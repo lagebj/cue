@@ -8,7 +8,7 @@ Behavioural scenarios are specified in [`features/cue.feature`](../features/cue.
 |---|---|
 | Boot without monitor/keyboard | Service starts, first cached cue armed, no audio |
 | Valid USB import | Root-level supported audio files ordered per the setlist contract below, copied locally and validated before activation |
-| Invalid/empty import or removal during copy | Previous valid cache retained, error reported |
+| Invalid/empty import or removal during copy | Previous valid cache retained, error reported; staging removed |
 | USB removed after import | Playback unaffected |
 | GO while idle | Only armed cue plays |
 | GO while playing | Ignored |
@@ -40,6 +40,21 @@ These resolve ambiguities not settled by the table above.
 8. **Invalid or empty setlist at startup**: Cue stays up in EMPTY with diagnostics; it never activates a partial set. The development-only `RELOAD` command rescans while idle; a failed or empty reload keeps the previous valid setlist.
 9. **Progress** in snapshots is a wall-clock estimate from confirmed start, not an mpv position.
 10. **Shutdown** (QUIT, end of input, SIGINT, SIGTERM) stops playback and releases resources; it does not wait for natural completion.
+
+## USB import and local cache (M2, ADR 0004-0008)
+
+1. **Automatic**: inserting (or booting with) one eligible USB stick imports it without any operator command. Several eligible filesystems at once import nothing (`ambiguous`).
+2. **Source contract**: the stick root is the setlist (same rules as above); the source is read-only and never modified; no metadata is written to it.
+3. **Local only**: after a successful import Cue plays only from the committed cache; removing the stick (or rebooting without it) changes nothing.
+4. **Atomic and validated**: a candidate becomes active only after full copy, integrity check and ffmpeg validation of the staged copy. Any failure, cancellation or removal leaves the active and previous setlists untouched and removes staging.
+5. **Identity**: identical content (names, order, bytes) is never copied twice and never resets the current cue; labels and timestamps do not matter.
+6. **Bounded storage**: active + at most one previous + one staging candidate, within `cache.max_total_bytes`, `max_setlist_bytes` and `min_free_bytes`; reclaimed automatically (abandoned staging, obsolete, previous; never the active or referenced setlist); an import that cannot fit is rejected with diagnostics.
+7. **Activation**: only while no cue is STARTING/PLAYING/STOPPING. Import work pauses during playback. A candidate that waited for playback, or lost a race with GO, is `pending` and applied only by the operator's `ACTIVATE`; natural completion never applies it. An import never starts audio, advances or interrupts a cue.
+8. **Recovery**: restart restores the last committed setlist, falls back to the previous generation if it is damaged, removes abandoned data, reports every recovery action, and never plays.
+9. **RELOAD** (cache modes) only rescans sources through the same pipeline; it cannot bypass validation or activation rules. In `directory` mode (development) it works as in M1.
+10. **Status**: terminal STATUS shows import state/progress, pending setlist, active id, previous availability, cache usage and capacity, free space, failure reason and recovery/cleanup warnings.
+
+Owner decisions pending: whether mid-set insertion while idle should require `ACTIVATE` (currently it auto-activates, ADR 0008); enabling NTFS.
 
 ## Output level (ADR 0003)
 

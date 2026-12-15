@@ -1,0 +1,28 @@
+# Physical target (Dell OptiPlex, 128 GB SSD): real USB source, local cache, explicit ALSA output.
+# Copy to a local file (not committed). There is NO audio fallback device.
+setlist:
+  source_mode: usb
+  supported_formats: [wav, flac, mp3]
+audio:
+  backend: alsa
+  device: "hw:CARD=EXAMPLE,DEV=0"   # placeholder; replace with the actual device name
+  sample_rate: 48000
+  channels: 2
+cache:
+  directory: ../.cue-work/cache     # appliance: /var/lib/cue/setlists (owned by the cue service user)
+  max_total_bytes: 21474836480      # 20 GiB ceiling (not preallocated)
+  max_setlist_bytes: 8589934592     # 8 GiB
+  min_free_bytes: 16106127360       # keep 15 GiB of the filesystem free
+  retain_previous: 1                # 0 or 1
+  verify_on_start: sizes            # sizes | checksums (checksums rehash cached files at start)
+usb:
+  filesystems: [vfat, exfat]        # add ntfs only after testing it (see docs/ARCHITECTURE.md)
+  poll_interval_seconds: 2
+  mount_timeout_seconds: 30
+  import_timeout_seconds: 3600
+playback:
+  start_timeout_seconds: 5
+  stop_timeout_seconds: 3
+logging:
+  level: INFO
+  format: text

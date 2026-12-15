@@ -1,0 +1,11 @@
+// EXAMPLE, not installed automatically (full systemd/provisioning is milestone 5). Review before use.
+// Lets ONLY the unprivileged "cue" service account mount removable (non-system) filesystems through
+// udisks2 so Cue itself needs no root. Cue always requests ro,nosuid,nodev,noexec.
+// Unmounting a filesystem the same user mounted needs no extra rule.
+polkit.addRule(function(action, subject) {
+    if (subject.user == "cue" &&
+        (action.id == "org.freedesktop.udisks2.filesystem-mount" ||
+         action.id == "org.freedesktop.udisks2.filesystem-mount-other-seat")) {
+        return polkit.Result.YES;
+    }
+});

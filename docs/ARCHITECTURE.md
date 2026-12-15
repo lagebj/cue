@@ -2,7 +2,7 @@
 
 ## Context and decisions
 
-Cue is a dedicated stage appliance, not a DAW or network service. The initial target is an existing Dell OptiPlex 9020 USFF with SSD, Debian 13 and USB Wi-Fi for SSH maintenance only. The reported RAM and SSD capacity are approximately 16 GB and 256 GB; verify locally. No hardware model is a software dependency.
+Cue is a dedicated stage appliance, not a DAW or network service. The initial target is an existing Dell OptiPlex 9020 USFF with SSD, Debian 13 and USB Wi-Fi for SSH maintenance only. The target has approximately 16 GB RAM and a **128 GB SSD** (not 256 GB); verify with `df` on the unit, because the cache budget and free-space reserve are sized for it. No hardware model is a software dependency.
 
 USB mass storage -> transactional local setlist cache -> cue engine -> mpv -> ALSA -> replaceable USB audio interface -> external analogue processing/bypass -> FOH or recording rig.
 
@@ -10,15 +10,15 @@ USB HID pedal -> evdev adapter -> cue commands -> cue engine. State may later fe
 
 ## Boundaries
 
-M1 implementation map (`cue/`): `state.py` (authoritative engine) · `setlist.py` (discovery/ordering) · `validate.py` (ffprobe + ffmpeg decode) · `loader.py` (candidate pipeline) · `config.py` · `playback.py` (mpv adapter, ADR 0001) · `app.py` (serialising command/event boundary and state snapshots) · `terminal.py` + `__main__.py` (operator input). Controllers call `CueApp.execute()` and read `CueApp.snapshot()`; a future HID adapter uses the same calls. Not yet implemented: import adapter, HID adapter, systemd lifecycle.
+M2 adds (`cue/`): `cache.py` (bounded transactional store: committed state, generations, reclamation, recovery; ADR 0006/0007) · `importer.py` (staged copy, fingerprint, verification, validation, activation hand-off) · `usb.py` (lsblk eligibility, udisks read-only mount, simulated directory source; ADR 0004/0005) · `ingest.py` (source events -> serialised import -> activation offer; ADR 0008) · `status.py`. Import and cue state are separate; `CueApp.activate_setlist` is the only activation point. Source modes: `directory` (M1, play in place), `simulated_usb` (a directory fed through the real import pipeline) and `usb`. M1 implementation map (`cue/`): `state.py` (authoritative engine) · `setlist.py` (discovery/ordering) · `validate.py` (ffprobe + ffmpeg decode) · `loader.py` (candidate pipeline) · `config.py` · `playback.py` (mpv adapter, ADR 0001) · `app.py` (serialising command/event boundary and state snapshots) · `terminal.py` + `__main__.py` (operator input). Controllers call `CueApp.execute()` and read `CueApp.snapshot()`; a future HID adapter uses the same calls. Not yet implemented: HID adapter, systemd lifecycle.
 
 Threading: operator thread and one thread per playback session; `CueApp` serialises everything on one lock. Adapters never hold that lock while joining threads.
 
 - Pure cue state model: serializes commands and accepts playback completion/failure notifications; owns cue identity and ordering.
 - Playback adapter: mpv (JSON IPC, one process per session; see ADR 0001) with explicit ALSA device; no automatic fallback or automatic playback. Confirm playback starts and ends, correlate events to playback generation, and stop safely on shutdown.
-- Import adapter: reads only explicitly eligible removable USB storage; copies to staging, validates actual audio with ffmpeg, atomically activates a complete cache only when idle; never executes USB contents. Ignore hidden files, directories and symlinks. Failed import retains last valid set. Do not import boot/system disks. Define unambiguous handling of multiple sticks before automatic import.
+- Import adapter (M2): discovers eligible removable filesystems (ADR 0004) by polling `lsblk`, mounts them read-only through udisks2 without elevating Cue (ADR 0005), reads the root with the M1 discovery code, fingerprints, checks the storage budget, stages a copy, verifies it, validates the staged audio with ffmpeg, and activates only when idle through the single activation point (ADR 0006-0008). It never writes to or executes anything from the source, never imports a boot/system or cache disk, and imports nothing when several removable filesystems are present. A failed import retains the last valid set.
 - HID adapter: select configured device by stable identity, map press edges to commands, ignore repeat/release events, handle reconnect without triggering commands. Limit device permissions; do not capture arbitrary keyboards in production.
-- Configuration: YAML (default location on the appliance /etc/cue/config.yaml; M1 takes `--config PATH`), PyYAML safe_load plus explicit schema validation that rejects unknown keys. Cache under /var/lib/cue. No database. Runtime state in memory. No credentials or audio assets in Git.
+- Configuration: YAML (default location on the appliance /etc/cue/config.yaml; M1 takes `--config PATH`), PyYAML safe_load plus explicit schema validation that rejects unknown keys. Cache under /var/lib/cue/setlists (`cache.directory`; development uses a temporary directory). No database. Runtime state in memory. No credentials or audio assets in Git.
 - Deployment: dedicated unprivileged service account, systemd, journal diagnostics, reproducible provisioning. Privileged mounting handled separately with least privilege. No desktop, HTTP server, network API or custom firmware required.
 
 ## Audio and physical design
@@ -29,3 +29,17 @@ Prefer class-compliant USB audio with balanced stereo outputs and optional addit
 
 Boot/restart never plays; natural completion arms next cue without playing; final cue completes the set without wrapping. STOP re-arms the current cue. NEXT/PREVIOUS ignored during playback. Playback errors never count as natural completion. Reconnection never triggers playback. Explicitly selected missing audio device inhibits playback. Controller disconnect does not interrupt an already playing cue. Hardware/driver failure handling must be tested on target.
 
+
+## USB import and cache (M2)
+
+**Flow**: USB mass storage -> `lsblk` discovery -> read-only mount (`udisksctl`, `ro,nosuid,nodev,noexec`) -> M1 root discovery/ordering -> SHA-256 fingerprint -> duplicate/budget checks -> staging copy -> verification -> ffmpeg validation of the staged copy -> (idle) atomic commit -> cleanup. All playback paths point into the committed cache, so the stick can be removed once the import is `activated` or `pending`.
+
+**Privileges**: Cue runs unprivileged. Only the mount action is delegated (polkit example in `deployment/polkit/`). Runtime packages: `python3 python3-yaml mpv ffmpeg util-linux udisks2` (devcontainer and `deployment/bootstrap.sh` already install them; there is no new Python dependency).
+
+**Filesystems**: FAT32 (`vfat`) and exFAT by default (Debian 13 kernel drivers). NTFS may be enabled with `usb.filesystems` but is unverified; failures are reported, not worked around. Unsupported or unreadable filesystems are reported and skipped.
+
+**Storage**: bounded by `cache.*` (defaults 20 GiB total, 8 GiB per setlist, 15 GiB free reserve, one previous generation). Nothing is preallocated and no routine manual cleanup is expected. Details, reclamation order and limits: ADR 0007. Transaction boundaries and recovery table: ADR 0006.
+
+**Logging**: structured events on stderr only (journald-friendly); no application-managed log files.
+
+**Known limits**: discovery latency is up to one poll interval; the free-space reserve is checked, not guaranteed against other writers; default startup integrity checks use sizes (not content); udisks/polkit/hotplug behaviour is verified only on the appliance.

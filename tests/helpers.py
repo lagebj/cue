@@ -71,3 +71,18 @@ class EventSink:
             ev = self.q.get(timeout=timeout)
             if ev[0] in events:
                 return ev
+
+
+def make_wav_py(path: str, seconds: float = 0.1, freq: int = 440) -> str:
+    """Fast valid WAV (no subprocess) for bulk tests."""
+    import math
+    import struct
+    import wave
+    rate = 8000
+    with wave.open(path, 'wb') as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b''.join(struct.pack('<h', int(8000 * math.sin(2 * math.pi * freq * i / rate)))
+                               for i in range(int(rate * seconds))))
+    return path

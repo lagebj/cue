@@ -8,11 +8,12 @@ import threading
 from .app import CueApp, Snapshot
 from .state import State
 
-HELP = """Commands: GO  STOP  NEXT  PREVIOUS  RESET  STATUS  RELOAD  HELP  QUIT
+HELP = """Commands: GO  STOP  NEXT  PREVIOUS  RESET  STATUS  RELOAD  ACTIVATE  HELP  QUIT
   GO       start the armed cue            STOP   stop playback, re-arm the same cue
   NEXT     arm next cue (idle only)       PREVIOUS  arm previous cue (idle only)
   RESET    arm first cue (idle only)      STATUS show state
-  RELOAD   rescan the source (idle only)  QUIT   stop playback and exit"""
+  RELOAD   rescan the source              ACTIVATE  apply a validated setlist that was deferred
+           (never bypasses import)          QUIT   stop playback and exit"""
 
 
 def format_status(s: Snapshot) -> str:
@@ -32,13 +33,44 @@ def format_status(s: Snapshot) -> str:
         text += f'\n  ERROR: {s.error}'
     if s.source:
         text += f'\n  source: {s.source}'
+    text += _import_lines(s)
     return text
 
 
+def _mib(n) -> str:
+    return f'{n / 1073741824:.1f} GiB' if n >= 1073741824 else f'{n / 1048576:.1f} MiB'
+
+
+def import_line(i) -> str:
+    text = f'import: {i.state}'
+    if i.total and i.state in ('fingerprinting', 'copying', 'verifying'):
+        text += f' {int(100 * i.done / i.total)}%'
+    if i.current and i.state in ('fingerprinting', 'copying', 'verifying', 'validating'):
+        text += f' ({i.current})'
+    if i.detail:
+        text += f': {i.detail}'
+    return text
+
+
+def _import_lines(s: Snapshot) -> str:
+    out = []
+    if s.import_status and s.import_status.state != 'idle':
+        out.append(import_line(s.import_status))
+    if s.import_status and s.import_status.pending_id:
+        out.append(f'PENDING setlist {s.import_status.pending_id[:12]}: type ACTIVATE when idle to switch')
+    st = s.storage
+    if st:
+        free = _mib(st.free) if st.free is not None else 'unknown'
+        out.append(f'setlist: {(s.setlist_id or "none")[:12]}  previous: {"yes" if st.previous_id else "no"}  '
+                   f'cache: {_mib(st.usage)} of {_mib(st.max_total)}  free: {free}')
+        out.extend(f'warning: {w}' for w in st.warnings)
+    return ''.join(f'\n  {line}' for line in out)
+
+
 class Terminal:
-    def __init__(self, app: CueApp, reload=None, stdin=None, stdout=None):
+    def __init__(self, app: CueApp, reload=None, stdin=None, stdout=None, activate=None):
         import sys
-        self.app, self.reload = app, reload
+        self.app, self.reload, self.activate = app, reload, activate
         self.stdin, self.stdout = stdin or sys.stdin, stdout or sys.stdout
         self._out = threading.Lock()
         self._last: tuple | None = None
@@ -48,10 +80,14 @@ class Terminal:
             print(text, file=self.stdout, flush=True)
 
     def on_change(self, s: Snapshot) -> None:
-        key = (s.state, s.position, s.error)
+        i = s.import_status
+        key = (s.state, s.position, s.error, i and (i.state, i.detail))
         if key != self._last:
-            self._last = key
-            self.say(format_status(s).split('\n  source')[0])
+            prev, self._last = self._last, key
+            if prev is None or prev[:3] != key[:3]:
+                self.say(format_status(s).split('\n  source')[0].split('\n  import:')[0])
+            if i and i.state != 'idle' and (prev is None or prev[3] != key[3]):
+                self.say(f'  {import_line(i)}')
 
     def run(self) -> None:
         self.app.subscribe(self.on_change)
@@ -67,6 +103,8 @@ class Terminal:
                 self.say(format_status(self.app.snapshot()))
             elif word == 'help':
                 self.say(HELP)
+            elif word == 'activate':
+                self.say(self.activate() if self.activate else 'ACTIVATE unavailable (no cache configured)')
             elif word == 'reload':
                 self.say(self.reload() if self.reload else 'RELOAD unavailable')
             else:

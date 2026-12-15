@@ -1,0 +1,20 @@
+# Development: simulated USB source feeding the REAL import pipeline into a local cache.
+# The "source" directory plays the role of the USB root; copy files in/out to simulate insertion.
+# Run: python3 -m cue --config examples/config.dev-usb-sim.yaml 2>>.cue-work/cue.log
+setlist:
+  source_mode: simulated_usb
+  source_directory: ../.cue-work/usb-sim
+  supported_formats: [wav, flac, mp3]
+audio:
+  backend: null_sink
+cache:                                  # small limits for development; the cache is created if absent
+  directory: ../.cue-work/cache
+  max_total_bytes: 536870912            # 512 MiB
+  max_setlist_bytes: 134217728          # 128 MiB
+  min_free_bytes: 1073741824            # 1 GiB left free
+  retain_previous: 1
+usb:
+  poll_interval_seconds: 1
+logging:
+  level: INFO
+  format: text

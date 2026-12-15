@@ -1,4 +1,4 @@
-# Canonical behavioural specification for Cue (M1).
+# Canonical behavioural specification for Cue (M1 playback, M2 USB import and cache).
 # Not executed by a BDD framework. Each scenario carries @test:<module.Class.method> tags naming the
 # unittest tests that verify it; tests/test_features.py checks that every tag resolves.
 
@@ -309,3 +309,318 @@ Feature: Offline operation
   Scenario: Runtime needs no network
     When Cue runs
     Then it loads no networking client libraries
+
+
+# ---------------------------------------------------------------------------------------------
+# M2: USB setlist management and bounded local cache. Device behaviour below is verified with
+# SIMULATED sources (lsblk fixtures, fake mount runners, temporary directories). Real udev/udisks,
+# FAT/exFAT mounts, hotplug and power-loss behaviour are verified only by docs/ACCEPTANCE.md on the Dell.
+# ---------------------------------------------------------------------------------------------
+
+Feature: USB source discovery
+
+  @test:tests.test_usb.EligibilityTests.test_usb_stick_is_eligible_with_stable_identity_not_device_name
+  Scenario: An eligible USB filesystem is identified by stable information, not its device name
+    Given a USB disk with a FAT32 partition
+    When devices are listed under different device names
+    Then the source identity is the filesystem UUID both times
+
+  @test:tests.test_ingest.AutomaticImportTests.test_device_present_at_startup_is_imported_and_activated_without_playback
+  Scenario: A device already connected at startup is imported and never starts audio
+    Given a USB setlist is connected when Cue starts
+    When discovery runs
+    Then the setlist is imported, activated and armed at cue 1
+    And no audio starts
+
+  @test:tests.test_ingest.AutomaticImportTests.test_duplicate_notifications_do_not_repeat_the_import
+  Scenario: Repeated device notifications trigger one import
+    Given a connected source
+    When it is reported by several consecutive scans
+    Then it is imported once
+
+  @test:tests.test_usb.EligibilityTests.test_system_disk_and_other_transports_excluded @test:tests.test_usb.EligibilityTests.test_disk_holding_the_cache_is_excluded
+  Scenario: System disks and the cache disk are never sources
+    Given a SATA disk, a USB disk carrying "/", and a USB disk carrying the cache
+    When devices are listed
+    Then none is eligible
+
+  @test:tests.test_usb.EligibilityTests.test_non_storage_usb_peripherals_never_appear_as_block_devices
+  Scenario: Non-storage devices are ignored
+    Given HID controllers, audio interfaces and optical or loop devices
+    When devices are listed
+    Then none is eligible
+
+  @test:tests.test_usb.EligibilityTests.test_unsupported_and_missing_filesystems_reported @test:tests.test_usb.EligibilityTests.test_ntfs_only_when_configured
+  Scenario: Unsupported filesystems are reported and skipped
+    Given a USB partition with ext4, no filesystem, or NTFS when only FAT32 and exFAT are configured
+    When devices are listed
+    Then it is not a source and the reason is reported
+
+  @test:tests.test_ingest.AutomaticImportTests.test_multiple_sources_are_ambiguous_nothing_imported_then_recovers @test:tests.test_usb.EligibilityTests.test_multiple_partitions_and_devices_listed_deterministically
+  Scenario: Several eligible sources import nothing
+    Given two eligible filesystems are present
+    When discovery runs
+    Then nothing is imported, the status is "ambiguous" and the active setlist is unchanged
+    And when only one remains it is imported
+
+  @test:tests.test_usb.MountTests.test_mounts_read_only_with_safe_options_without_shell_and_unmounts_own_mount
+  Scenario: Sources are mounted read-only with safe options and unmounted afterwards
+    Given an unmounted USB filesystem
+    When it is opened as a source
+    Then it is mounted ro,nosuid,nodev,noexec with arguments passed without a shell
+    And Cue unmounts the mount it created
+
+  @test:tests.test_usb.MountTests.test_rw_mount_is_rejected_and_cleaned_up @test:tests.test_usb.MountTests.test_foreign_read_write_mount_is_refused_and_left_mounted
+  Scenario: A writable source mount is refused
+    Given a source that is mounted read-write
+    When it is opened
+    Then it is refused, and only a mount Cue created is unmounted
+
+  @test:tests.test_usb.MountTests.test_foreign_read_only_mount_is_used_but_never_unmounted
+  Scenario: Another application's read-only mount is used but never unmounted
+    Given a filesystem already mounted read-only by another application
+    When it is imported
+    Then Cue reads it in place and does not unmount it
+
+  @test:tests.test_ingest.AutomaticImportTests.test_source_access_failure_is_reported @test:tests.test_usb.MountTests.test_mount_failure_reported_without_unmount
+  Scenario: Source access failure is reported
+    Given a source that cannot be mounted
+    When import is attempted
+    Then the import fails with the reason and the active setlist is unchanged
+
+
+Feature: Transactional import
+
+  @test:tests.test_importer.ImportTests.test_successful_import_activates_committed_local_generation
+  Scenario: A validated import becomes active only on activation and plays from local storage
+    Given a valid source
+    When it is imported
+    Then nothing is active until activation
+    And after activation every cue path is in the local cache
+
+  @test:tests.test_importer.ImportTests.test_root_only_ordering_and_source_untouched
+  Scenario: Import reuses root-only discovery and ordering and never modifies the source
+    Given root files with mixed numeric padding, a subdirectory, a symbolic link, hidden and unsupported files
+    When the source is imported
+    Then the cues are the M1 order of the root audio files and the source is byte-identical
+
+  @test:tests.test_importer.ImportTests.test_unusual_and_non_utf8_filenames_survive
+  Scenario: Unusual filenames are preserved
+    Given names with accents, spaces, quotes, newlines and invalid UTF-8
+    When the source is imported and the cache is restarted
+    Then the names are unchanged
+
+  @test:tests.test_importer.ImportTests.test_empty_source_changes_nothing
+  Scenario: An empty source changes nothing
+    Given an active setlist and a source with no audio files
+    When it is imported
+    Then the outcome is "empty" and the active setlist is unchanged
+
+  @test:tests.test_importer.ImportTests.test_invalid_audio_is_rejected_and_active_preserved @test:tests.test_ingest.AutomaticImportTests.test_failed_import_does_not_advance_or_reset_cue @test:tests.test_importer.RealValidationTests.test_real_audio_import_and_corrupt_audio_rejection
+  Scenario: Invalid audio rejects the whole candidate and preserves the active setlist
+    Given an active setlist and a candidate with one invalid file
+    When the candidate is imported
+    Then it fails with per-file diagnostics, validation ran on the staged copy
+    And the active setlist, previous generation and current cue are unchanged
+
+  @test:tests.test_importer.ImportTests.test_source_modified_during_import_is_detected @test:tests.test_importer.ImportTests.test_same_size_modification_during_import_is_detected
+  Scenario: A source file changing during import is detected
+    Given a source file modified after fingerprinting
+    When it is copied
+    Then the import fails and staging is removed
+
+  @test:tests.test_importer.ImportTests.test_integrity_verification_detects_damaged_staged_copy
+  Scenario: A damaged staged copy is not reported as success
+    Given a staged file altered after copying
+    When integrity is verified
+    Then the import fails
+
+  @test:tests.test_importer.ImportTests.test_removal_during_import_cancels_and_cleans_staging @test:tests.test_ingest.AutomaticImportTests.test_removal_during_import_cancels_and_preserves_active @test:tests.test_importer.ImportTests.test_source_io_error_mid_copy_fails_safely
+  Scenario: Removal during import cancels it and preserves the active setlist
+    Given an import in progress
+    When the source is removed or fails with an I/O error
+    Then the import is cancelled or fails, staging is removed and the active setlist is unchanged
+
+  @test:tests.test_importer.ImportTests.test_concurrent_import_attempts_are_serialised
+  Scenario: Concurrent imports are serialised
+    Given an import in progress
+    When another import is attempted
+    Then it is refused
+
+  @test:tests.test_ingest.AutomaticImportTests.test_failed_import_is_not_retried_until_reinsertion_or_reload
+  Scenario: A failed import is not silently retried
+    Given a source whose import failed
+    When it stays connected
+    Then no retry happens until reinsertion or RELOAD
+
+
+Feature: Setlist identity
+
+  @test:tests.test_importer.IdentityTests.test_identical_content_on_another_source_is_not_duplicated @test:tests.test_importer.IdentityTests.test_timestamps_and_labels_do_not_change_identity
+  Scenario: Identical content is never copied twice
+    Given the active setlist and the same files on another device with different timestamps
+    When it is imported
+    Then it is reported unchanged and no generation is added
+
+  @test:tests.test_importer.IdentityTests.test_modified_renamed_added_removed_are_new_identities
+  Scenario: Modified, renamed, added or removed files are new content
+    Given a setlist with one file modified, renamed, added or removed
+    When it is fingerprinted
+    Then each variant has its own identity
+
+  @test:tests.test_ingest.AutomaticImportTests.test_identical_reinsertion_does_not_reset_the_current_cue @test:tests.test_importer.IdentityTests.test_repeated_insertion_of_active_content_is_a_no_op
+  Scenario: Reinserting an unchanged setlist keeps the current cue
+    Given the active setlist with cue 2 armed
+    When the same content is inserted again
+    Then cue 2 stays armed and the committed state is not rewritten
+
+  @test:tests.test_importer.IdentityTests.test_candidate_equal_to_previous_reuses_it_without_copying
+  Scenario: A candidate equal to the previous generation reuses it
+    Given a previous generation
+    When the same content is inserted
+    Then it is promoted without copying
+
+  @test:tests.test_ingest.AutomaticImportTests.test_new_content_resets_to_first_cue_and_keeps_previous
+  Scenario: New content arms cue 1 and the old setlist becomes previous
+    Given an active setlist
+    When different valid content is activated
+    Then cue 1 is armed and the old setlist is the previous generation
+
+
+Feature: Storage budget
+
+  @test:tests.test_importer.BudgetTests.test_individual_setlist_limit
+  Scenario: The per-setlist limit is enforced
+    Given a candidate larger than the configured limit
+    When it is imported
+    Then it is rejected before staging
+
+  @test:tests.test_importer.BudgetTests.test_total_cache_limit_preserves_active_and_reports_diagnostics @test:tests.test_importer.BudgetTests.test_protected_playback_reference_is_never_deleted
+  Scenario: The total limit is enforced without evicting the active or referenced setlist
+    Given a candidate that fits only if the active setlist were deleted
+    When it is imported
+    Then it is rejected with diagnostics and the active setlist remains
+
+  @test:tests.test_importer.BudgetTests.test_minimum_free_space_reserve @test:tests.test_importer.BudgetTests.test_free_space_shrinking_during_import_is_detected
+  Scenario: The free-space reserve holds before and during copying
+    Given free space that is too low, or that shrinks while copying
+    When the import runs
+    Then it fails and staging is removed
+
+  @test:tests.test_importer.BudgetTests.test_enospc_while_writing
+  Scenario: A full filesystem is handled
+    Given a write that fails with ENOSPC
+    When the copy runs
+    Then the import fails with "storage full" and staging is removed
+
+  @test:tests.test_importer.BudgetTests.test_staging_counts_against_total_budget
+  Scenario: Staging data counts against the budget
+    Given an import in staging
+    When cache usage is measured
+    Then it includes the staged data
+
+  @test:tests.test_importer.BudgetTests.test_obsolete_and_abandoned_data_reclaimed_before_rejecting @test:tests.test_importer.BudgetTests.test_previous_generation_evicted_to_make_room_but_never_active
+  Scenario: Reclamation order is obsolete data, then the previous generation, never the active one
+    Given a tight budget with obsolete data or a previous generation
+    When an import needs room
+    Then obsolete data goes first, then the previous generation
+
+  @test:tests.test_importer.BoundedGrowthTests.test_many_distinct_setlists_keep_cache_bounded @test:tests.test_importer.BoundedGrowthTests.test_repeated_failed_imports_do_not_grow_cache @test:tests.test_importer.BoundedGrowthTests.test_retain_none_keeps_only_active
+  Scenario: Repeated imports do not grow the cache
+    Given 150 distinct setlists imported in sequence, or many failing imports
+    When each completes
+    Then at most two generations remain, no staging remains and usage stays under the limit
+
+  @test:tests.test_m2_config_cli.M2ConfigTests.test_defaults_match_the_proposed_128gb_policy @test:tests.test_m2_config_cli.M2ConfigTests.test_rejects_unsafe_and_inconsistent_storage_settings @test:tests.test_m2_config_cli.M2ConfigTests.test_rejects_system_directories_and_overlap_with_source
+  Scenario: Unsafe storage configuration is rejected
+    Given unbounded retention, a total smaller than two setlists, or a system directory as the cache
+    When configuration is loaded
+    Then it is rejected
+
+
+Feature: Activation boundaries
+
+  @test:tests.test_ingest.ActivationBoundaryTests.test_insertion_during_playback_waits_then_requires_explicit_activate
+  Scenario: Insertion during playback pauses the import and requires explicit ACTIVATE
+    Given a cue is playing and a new valid USB is inserted
+    When the import is held until playback is idle and completes
+    Then the setlist is reported pending and the active setlist is unchanged
+    And ACTIVATE switches to it without starting any audio
+
+  @test:tests.test_importer.ImportTests.test_import_is_gated_while_playback_is_active
+  Scenario: No import I/O runs while playback is active
+    Given playback is active
+    When an import is requested
+    Then nothing is staged or validated until playback is idle
+
+  @test:tests.test_ingest.ActivationBoundaryTests.test_activate_is_refused_during_playback_and_pending_is_kept @test:tests.test_ingest.ActivationBoundaryTests.test_go_wins_the_race_over_a_ready_import
+  Scenario: GO and a ready import are serialised; GO wins and activation waits
+    Given a validated candidate and an operator GO at nearly the same time
+    When both reach the application
+    Then activation is refused while playback is active and the candidate stays pending
+
+  @test:tests.test_ingest.ActivationBoundaryTests.test_natural_completion_does_not_activate_a_pending_setlist
+  Scenario: Natural completion never activates a pending setlist
+    Given a pending setlist and a cue that ends naturally
+    When the next cue is armed
+    Then the active setlist is unchanged and still pending
+
+  @test:tests.test_ingest.ActivationBoundaryTests.test_new_insertion_supersedes_a_pending_candidate_without_leaking_space
+  Scenario: A newer insertion replaces a pending candidate
+    Given a pending setlist
+    When another valid source is imported
+    Then the pending data is discarded and the cache stays bounded
+
+  @test:tests.test_m2_config_cli.TerminalM2Tests.test_activate_and_reload_route_through_injected_import_pipeline @test:tests.test_m2_config_cli.TerminalM2Tests.test_status_shows_import_pending_storage_and_warnings
+  Scenario: RELOAD and ACTIVATE use the import pipeline and status is visible
+    Given cache mode
+    When the operator types RELOAD or ACTIVATE or STATUS
+    Then the commands are delegated to the import pipeline and import, pending and storage state are shown
+
+
+Feature: USB removal and offline operation
+
+  @test:tests.test_ingest.AutomaticImportTests.test_removal_after_import_does_not_affect_active_setlist_or_restart @test:tests.test_ingest.LocalPlaybackTests.test_playback_uses_committed_cache_after_source_removal
+  Scenario: Playback and restart need no USB device after import
+    Given an imported setlist and a removed source
+    When cues play, or Cue restarts
+    Then audio plays from the local cache and the cached setlist is armed without playback
+
+  @test:tests.test_m2_config_cli.SimulatedUsbCliTests.test_import_activates_then_restarts_from_cache_without_source_and_never_plays
+  Scenario: The real CLI imports from a simulated USB and restarts from the cache silently
+    Given the CLI in simulated USB mode
+    When it imports, exits and restarts with an empty source
+    Then the cached setlist is armed and nothing plays
+
+
+Feature: Startup recovery and cleanup
+
+  @test:tests.test_cache.FaultInjectionTests.test_restart_after_interruption_at_each_boundary_is_consistent @test:tests.test_cache.FaultInjectionTests.test_crash_never_selects_an_uncommitted_newer_generation
+  Scenario: Interruption at any transaction boundary restores a consistent committed state
+    Given a simulated power loss before staging, during copy, after copy, after validation, around publication, around the state commit and during cleanup
+    When Cue restarts, twice
+    Then exactly the committed generations remain, usable and unchanged by the second restart
+
+  @test:tests.test_cache.RecoveryTests.test_missing_active_file_falls_back_to_previous @test:tests.test_cache.RecoveryTests.test_damaged_previous_is_dropped_active_kept @test:tests.test_cache.RecoveryTests.test_corrupt_manifest_triggers_fallback @test:tests.test_cache.RecoveryTests.test_checksum_verification_on_start_catches_bitflip
+  Scenario: A damaged active setlist falls back to the previous one
+    Given a missing, truncated, corrupt or (with checksum verification) altered active generation
+    When Cue starts
+    Then the previous generation becomes active and the recovery is reported
+
+  @test:tests.test_cache.RecoveryTests.test_both_generations_unusable_gives_empty_with_diagnostics @test:tests.test_cache.RecoveryTests.test_corrupt_state_restores_nothing_and_deletes_nothing
+  Scenario: With nothing usable Cue is EMPTY with diagnostics and deletes nothing it cannot account for
+    Given both generations are damaged, or the committed state is corrupt
+    When Cue starts
+    Then no setlist is active and the diagnostics say why
+
+  @test:tests.test_cache.RecoveryTests.test_abandoned_staging_and_orphans_removed_unexpected_left_alone @test:tests.test_cache.RecoveryTests.test_cleanup_never_follows_symbolic_links @test:tests.test_cache.RecoveryTests.test_delete_refuses_unmanaged_paths @test:tests.test_cache.LayoutTests.test_refuses_to_adopt_unrelated_directory_and_symlink_root
+  Scenario: Cleanup removes only application-owned obsolete data
+    Given abandoned staging, orphaned generations, unexpected entries and symbolic links in the cache
+    When Cue starts
+    Then staging and orphans are removed and unexpected or linked content is not followed or deleted
+
+  @test:tests.test_cache.FaultInjectionTests.test_cleanup_failure_is_reported_and_retried @test:tests.test_cache.RetentionTests.test_activation_rotates_active_previous_and_removes_older
+  Scenario: Cleanup is automatic, idempotent and retried
+    Given a cleanup that fails once
+    When cleanup runs again
+    Then the data is removed and a warning was reported meanwhile

@@ -1,0 +1,327 @@
+"""Transactional import of one source directory into the cache (ADR 0006, 0007).
+
+Stages: discover -> inspect -> order (cue.setlist) -> fingerprint (SHA-256 of names, sequence and
+content) -> duplicate check -> capacity assessment/reclamation -> stage -> copy -> verify -> validate
+(cue.validate on the STAGED copy) -> ready. A ready candidate stays in staging until activation
+(`activate`), which is the only point that changes the committed state. The source is only ever read.
+"""
+import hashlib
+import json
+import logging
+import os
+import stat
+import threading
+import time
+from dataclasses import dataclass, replace
+
+from . import logs
+from .cache import CacheError, CacheFull, CacheStore, FileEntry, Manifest, Transaction, estimate_cost, is_nospace
+from .setlist import Discovery, discover
+from .status import ImportStatus
+from .validate import Validator, validate_discovery
+
+CHUNK = 1 << 20
+HEADROOM_EVERY = 16  # chunks between free-space checks while copying
+
+
+class Cancelled(Exception):
+    pass
+
+
+class ImportFailure(Exception):
+    pass
+
+
+class Control:
+    """Cancellation, deadline, source liveness and the playback gate for one import."""
+
+    def __init__(self, cancel: threading.Event | None = None, timeout: float | None = None,
+                 alive=None, idle=None, poll: float = 0.1, on_wait=None):
+        self.cancel = cancel or threading.Event()
+        self.deadline = time.monotonic() + timeout if timeout else None
+        self.alive = alive or (lambda: True)
+        self.idle = idle or (lambda: True)
+        self.poll = poll
+        self.on_wait = on_wait
+        self.deferred = False  # True if work ever had to wait for playback to be idle
+
+    def check(self) -> None:
+        if self.cancel.is_set():
+            raise Cancelled('import cancelled')
+        if not self.alive():
+            raise Cancelled('source removed during import')
+        if self.deadline and time.monotonic() > self.deadline:
+            raise ImportFailure('import timed out')
+
+    def gate(self) -> None:
+        """Block while playback is active so import I/O and CPU never compete with a live cue."""
+        self.check()
+        while not self.idle():
+            if not self.deferred:
+                self.deferred = True
+                logs.event(logging.INFO, 'import_waiting_for_idle')
+                if self.on_wait:
+                    self.on_wait()
+            self.cancel.wait(self.poll)
+            self.check()
+
+
+@dataclass(frozen=True)
+class Candidate:
+    id: str
+    discovery: Discovery            # paths already point at the final generation directory
+    manifest: Manifest | None
+    tx: Transaction | None          # None when an existing previous generation is reused
+    total_bytes: int
+    reuse_previous: bool = False
+
+
+@dataclass(frozen=True)
+class ImportResult:
+    outcome: str                    # ready | unchanged | empty | failed | cancelled
+    reason: str | None = None
+    candidate: Candidate | None = None
+    fingerprint: str | None = None
+    deferred: bool = False
+    warnings: tuple[str, ...] = ()
+
+
+def _open_source(path: str):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, 'O_CLOEXEC', 0))
+    f = os.fdopen(fd, 'rb')
+    if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+        f.close()
+        raise ImportFailure(f'{os.path.basename(path)} is not a regular file')
+    return f
+
+
+def fingerprint(entries: list[tuple[str, int, str]]) -> str:
+    """Content identity: ordered (filename, size, SHA-256). Labels, device ids and timestamps are excluded."""
+    blob = json.dumps(['cue-setlist-v1', entries], separators=(',', ':'), ensure_ascii=True)
+    return hashlib.sha256(blob.encode('ascii')).hexdigest()
+
+
+class Importer:
+    def __init__(self, store: CacheStore, validator: Validator, formats, on_status=None, fault=None):
+        self.store, self.validator, self.formats = store, validator, formats
+        self.on_status = on_status or (lambda s: None)
+        self.fault = fault or (lambda n: None)
+        self._busy = threading.Lock()
+        self._last_emit = 0.0
+
+    def _emit(self, state, **kw) -> None:
+        self.on_status(ImportStatus(state, **kw))
+
+    def _progress(self, state, done, total, current) -> None:
+        now = time.monotonic()
+        if now - self._last_emit >= 0.25 or done >= total:
+            self._last_emit = now
+            self._emit(state, done=done, total=total, current=current)
+
+    def run(self, root: str, control: Control | None = None, protected=()) -> ImportResult:
+        control = control or Control()
+        control.on_wait = control.on_wait or (lambda: self._emit('waiting', detail='playback is active; import paused'))
+        if not self._busy.acquire(blocking=False):
+            return ImportResult('failed', 'another import is already in progress')
+        txs: list[Transaction] = []
+        try:
+            return self._pipeline(root, control, protected, txs)
+        except (Cancelled, ImportFailure, CacheFull, CacheError, OSError) as e:  # Crash (BaseException) is not caught
+            for t in txs:
+                self.store.abort(t)
+            if isinstance(e, Cancelled):
+                res = ImportResult('cancelled', str(e))
+            elif isinstance(e, (ImportFailure, CacheFull)):
+                res = ImportResult('failed', str(e))
+            else:
+                res = ImportResult('failed', f'storage error: {getattr(e, "strerror", None) or e}')
+        finally:
+            self._busy.release()
+        res = replace(res, deferred=control.deferred)
+        logs.event(logging.WARNING, 'import_' + res.outcome, reason=res.reason)
+        return res
+
+    # ------------------------------------------------------------------
+    def _pipeline(self, root, control, protected, txs):
+        control.gate()
+        self._emit('scanning')
+        try:
+            d = discover(root, self.formats)
+        except OSError as e:
+            raise ImportFailure(f'cannot read source: {e.strerror or e}')
+        for w in d.warnings:
+            logs.event(logging.WARNING, 'setlist_warning', detail=w)
+        if not d.cues:
+            logs.event(logging.WARNING, 'import_empty')
+            return ImportResult('empty', 'no supported audio files in the source root', deferred=control.deferred)
+        sizes = []
+        for c in d.cues:  # candidate inspection: sizes only; nothing is read yet
+            try:
+                sizes.append(os.lstat(c.path).st_size)
+            except OSError as e:
+                raise ImportFailure(f'cannot inspect {c.filename}: {e.strerror or e}')
+        total = sum(sizes)
+        limit = self.store.policy.max_setlist_bytes
+        if total > limit:
+            raise ImportFailure(f'setlist is {total} bytes, over the {limit} byte per-setlist limit')
+
+        # content identification (one read pass of the source)
+        self._emit('fingerprinting', total=total)
+        digests, done = [], 0
+        for c, size in zip(d.cues, sizes):
+            control.gate()
+            digests.append(self._digest(c.path, size, control, lambda n, c=c: self._progress('fingerprinting', done + n, total, c.filename)))
+            done += size
+        fp = fingerprint([[c.filename, s, h] for c, s, h in zip(d.cues, sizes, digests)])
+        logs.event(logging.INFO, 'import_fingerprint', fingerprint=fp, cues=len(d.cues), bytes=total)
+
+        st = self.store.state
+        if fp == st.active and not self.store.check_generation(fp):
+            logs.event(logging.INFO, 'import_duplicate_suppressed', fingerprint=fp, matches='active')
+            return ImportResult('unchanged', 'identical to the active setlist', fingerprint=fp,
+                                deferred=control.deferred, warnings=d.warnings)
+        if fp == st.previous and not self.store.check_generation(fp, checksums=True):
+            disc = self.store.load_discovery(fp)
+            logs.event(logging.INFO, 'import_reuses_previous', fingerprint=fp)
+            return ImportResult('ready', None, Candidate(fp, disc, None, None, total, True), fp,
+                                control.deferred, d.warnings)
+
+        self._emit('reserving', total=total)
+        self.store.reserve(estimate_cost(sizes), protected)
+        self.fault('before_staging')
+        tx = self.store.begin()
+        txs.append(tx)
+        logs.event(logging.INFO, 'import_staging', transaction=tx.id, fingerprint=fp)
+
+        copied = 0
+        for i, (c, size, want) in enumerate(zip(d.cues, sizes, digests)):
+            control.gate()
+            self.store.check_headroom(total - copied)
+            self._copy(c.path, os.path.join(tx.audio, c.filename), size, want, total - copied, control,
+                       lambda n, c=c: self._progress('copying', copied + n, total, c.filename))
+            copied += size
+            if i == 0:
+                self.fault('during_copy')
+        self.fault('after_copy')
+
+        self._emit('verifying', total=total)
+        done = 0
+        for c, size, want in zip(d.cues, sizes, digests):
+            control.gate()
+            if self._digest(os.path.join(tx.audio, c.filename), size, control, None, advise=True) != want:
+                raise ImportFailure(f'integrity check failed for staged {c.filename}')
+            done += size
+            self._progress('verifying', done, total, c.filename)
+
+        self._emit('validating', total=len(d.cues))
+        staged = discover(tx.audio, self.formats)
+        if [c.filename for c in staged.cues] != [c.filename for c in d.cues]:
+            raise ImportFailure('staged files do not resolve to the source sequence')
+        gate = _GatedValidator(self.validator, control, lambda n, name: self._progress('validating', n, len(d.cues), name))
+        valid, results = validate_discovery(staged, gate)
+        if valid is None:
+            raise ImportFailure('audio validation failed: ' + '; '.join(
+                f'{r.filename}: {r.problem}' for r in results if not r.ok))
+        self.fault('after_validation')
+
+        final = self.store.audio_dir(fp)
+        cues = tuple(replace(c, path=os.path.join(final, c.filename)) for c in valid.cues)
+        man = Manifest(fp, tuple(FileEntry(c.filename, s, h, c.duration) for c, s, h in zip(cues, sizes, digests)))
+        disc = Discovery(final, cues, d.warnings, d.ignored)
+        logs.event(logging.INFO, 'import_ready', transaction=tx.id, fingerprint=fp, cues=len(cues))
+        txs.clear()   # ownership passes to the Candidate
+        return ImportResult('ready', None, Candidate(fp, disc, man, tx, total), fp, control.deferred, d.warnings)
+
+    # ------------------------------------------------------------------
+    def _digest(self, path, size, control, progress, advise=False) -> str:
+        h, n = hashlib.sha256(), 0
+        try:
+            with (_open_source(path) if not advise else open(path, 'rb')) as f:
+                if advise:
+                    _drop_cache(f.fileno())
+                while block := f.read(CHUNK):
+                    h.update(block)
+                    n += len(block)
+                    control.check()
+                    if progress:
+                        progress(n)
+        except OSError as e:
+            raise ImportFailure(f'cannot read {os.path.basename(path)}: {e.strerror or e}')
+        if n != size:
+            raise ImportFailure(f'{os.path.basename(path)} changed size during import ({size} -> {n} bytes)')
+        return h.hexdigest()
+
+    def _copy(self, src, dst, size, want, remaining, control, progress) -> None:
+        h, n, chunks = hashlib.sha256(), 0, 0
+        try:
+            fin = _open_source(src)
+        except OSError as e:
+            raise ImportFailure(f'cannot open {os.path.basename(src)}: {e.strerror or e}')
+        with fin:
+            fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_CLOEXEC', 0), 0o600)
+            with os.fdopen(fd, 'wb') as fout:
+                while True:
+                    try:
+                        block = fin.read(CHUNK)
+                    except OSError as e:
+                        raise ImportFailure(f'cannot read {os.path.basename(src)}: {e.strerror or e}')
+                    if not block:
+                        break
+                    h.update(block)
+                    n += len(block)
+                    if n > size:
+                        raise ImportFailure(f'{os.path.basename(src)} grew during import')
+                    try:
+                        fout.write(block)
+                    except OSError as e:
+                        if is_nospace(e):
+                            raise ImportFailure(f'storage full while copying {os.path.basename(src)}')
+                        raise
+                    chunks += 1
+                    if chunks % HEADROOM_EVERY == 0:
+                        self.store.check_headroom(remaining - n)
+                    control.check()
+                    progress(n)
+                try:
+                    fout.flush()
+                    os.fsync(fout.fileno())
+                except OSError as e:
+                    if is_nospace(e):
+                        raise ImportFailure(f'storage full while copying {os.path.basename(src)}')
+                    raise
+                _drop_cache(fout.fileno())
+        if n != size or h.hexdigest() != want:
+            raise ImportFailure(f'{os.path.basename(src)} was modified during import')
+
+    # ------------------------------------------------------------------
+    def activate(self, cand: Candidate) -> Discovery:
+        """Commit a ready candidate (publish + atomic state replacement). Caller holds the playback lock."""
+        if cand.reuse_previous:
+            self.store.promote_previous()
+        else:
+            self.store.commit(cand.tx, cand.manifest)
+        return cand.discovery
+
+    def discard(self, cand: Candidate) -> None:
+        if cand.tx:
+            self.store.abort(cand.tx)
+
+
+class _GatedValidator:
+    def __init__(self, inner: Validator, control: Control, progress):
+        self.inner, self.control, self.progress, self.n = inner, control, progress, 0
+
+    def validate(self, cue):
+        self.control.gate()
+        r = self.inner.validate(cue)
+        self.n += 1
+        self.progress(self.n, cue.filename)
+        return r
+
+
+def _drop_cache(fd: int) -> None:
+    """Best effort: evict page cache so the verification pass reads the device, not memory."""
+    try:
+        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+    except (AttributeError, OSError):
+        pass

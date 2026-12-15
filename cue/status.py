@@ -1,0 +1,25 @@
+"""Operator-facing import and storage status (plain data, owned by no single subsystem)."""
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class ImportStatus:
+    """state: idle | detected | waiting | scanning | fingerprinting | reserving | copying | verifying |
+    validating | pending | activated | unchanged | empty | failed | cancelled | ambiguous | removed"""
+    state: str = 'idle'
+    detail: str | None = None          # human text: failure reason, ambiguity, warnings
+    done: int = 0                      # bytes processed in the current stage
+    total: int = 0
+    current: str | None = None         # file being processed
+    source: str | None = None          # short, non-identifying source description
+    pending_id: str | None = None      # fingerprint awaiting activation
+
+
+@dataclass(frozen=True)
+class StorageStatus:
+    active_id: str | None = None
+    previous_id: str | None = None
+    usage: int = 0
+    max_total: int = 0
+    free: int | None = None
+    warnings: tuple[str, ...] = ()     # recovery / cleanup warnings and actions

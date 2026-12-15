@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from . import logs
 from .setlist import Cue, Discovery
 from .state import CueEngine, State
+from .status import ImportStatus, StorageStatus
 
 COMMANDS = ('go', 'stop', 'next', 'previous', 'reset')
 
@@ -29,6 +30,9 @@ class Snapshot:
     error: str | None
     source: str | None
     warnings: tuple[str, ...] = ()
+    setlist_id: str | None = None   # cache generation id (fingerprint) of the loaded setlist, if cached
+    import_status: ImportStatus | None = None
+    storage: StorageStatus | None = None
 
 
 @dataclass(frozen=True)
@@ -48,6 +52,9 @@ class CueApp:
         self._listeners: list = []
         self._started_at: float | None = None
         self._shutdown = False
+        self._setlist_id: str | None = None
+        self._import: ImportStatus | None = None
+        self._storage: StorageStatus | None = None
 
     def subscribe(self, listener) -> None:
         """listener(snapshot) is called after every state change, under the app lock; keep it quick."""
@@ -68,20 +75,56 @@ class CueApp:
                 progress = min(1.0, (time.monotonic() - self._started_at) / cue.duration)
             return Snapshot(e.state, e.session, e.index + 1 if has else None, len(self._cues),
                             cue.filename if cue else None, nxt.filename if nxt else None,
-                            cue.duration if cue else None, progress, e.error, self._source, self._warnings)
+                            cue.duration if cue else None, progress, e.error, self._source, self._warnings,
+                            self._setlist_id, self._import, self._storage)
 
     # -- setlist ---------------------------------------------------------------
-    def load_setlist(self, d: Discovery) -> bool:
+    def load_setlist(self, d: Discovery, setlist_id: str | None = None) -> bool:
         """Activate a validated setlist. Refused (previous one retained) during playback or if empty."""
+        return self.activate_setlist(lambda: d, setlist_id)
+
+    def activate_setlist(self, commit, setlist_id: str | None = None) -> bool:
+        """The single activation point. `commit()` (may persist the cache state) runs under the app lock
+        and only when playback is idle, so a GO can never interleave with the swap; it returns the
+        Discovery to load. Returns False, changing nothing, if playback is active, after shutdown, if
+        `commit` raises, or if the setlist is empty."""
         with self._lock:
-            if self._shutdown or not self.engine.load(tuple(c.filename for c in d.cues)):
+            if self._shutdown or self.engine.active:
+                logs.event(logging.WARNING, 'setlist_rejected', state=self.engine.state.value)
+                return False
+            try:
+                d = commit()
+            except Exception as ex:
+                logs.event(logging.ERROR, 'setlist_activation_failed', reason=str(ex))
+                return False
+            if not self.engine.load(tuple(c.filename for c in d.cues)):
                 logs.event(logging.WARNING, 'setlist_rejected', source=d.source, cues=len(d.cues),
                            state=self.engine.state.value)
                 return False
-            self._cues, self._source, self._warnings = d.cues, d.source, d.warnings
-            logs.event(logging.INFO, 'setlist_activated', source=d.source, cues=len(d.cues))
+            self._cues, self._source, self._warnings, self._setlist_id = d.cues, d.source, d.warnings, setlist_id
+            logs.event(logging.INFO, 'setlist_activated', source=d.source, cues=len(d.cues), setlist=setlist_id)
             self._changed()
             return True
+
+    @property
+    def playback_active(self) -> bool:
+        with self._lock:
+            return self.engine.active
+
+    @property
+    def setlist_id(self) -> str | None:
+        with self._lock:
+            return self._setlist_id
+
+    def set_import_status(self, status: ImportStatus) -> None:
+        with self._lock:
+            self._import = status
+            self._changed()
+
+    def set_storage(self, status: StorageStatus) -> None:
+        with self._lock:
+            self._storage = status
+            self._changed()
 
     # -- commands ----------------------------------------------------------------
     def execute(self, command: str) -> Outcome:

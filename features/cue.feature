@@ -274,6 +274,15 @@ Feature: Playback lifecycle
     Then it has state, cue, position, total, next, duration, progress, error and source
 
 
+Feature: Fixed output level
+
+  @test:tests.test_mpv_integration.MpvIntegrationTests.test_level_is_pinned_at_unity_gain
+  Scenario: Playback uses a fixed unity-gain level
+    When the player is started
+    Then volume is 100, unmuted, with no ReplayGain, normalisation or filters
+    And the output level is managed outside Cue
+
+
 Feature: Shutdown and resource cleanup
 
   @test:tests.test_mpv_integration.MpvIntegrationTests.test_close_during_playback_terminates_and_removes_runtime_dir @test:tests.test_app.AppTests.test_shutdown_closes_player_and_is_idempotent @test:tests.test_terminal.CliEndToEndTests.test_stdin_eof_shuts_down_during_playback @test:tests.test_terminal.CliEndToEndTests.test_sigterm_shuts_down_cleanly

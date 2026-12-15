@@ -41,6 +41,10 @@ These resolve ambiguities not settled by the table above.
 9. **Progress** in snapshots is a wall-clock estimate from confirmed start, not an mpv position.
 10. **Shutdown** (QUIT, end of input, SIGINT, SIGTERM) stops playback and releases resources; it does not wait for natural completion.
 
+## Output level (ADR 0003)
+
+Cue plays every file at fixed unity gain: no volume control, ReplayGain, normalisation or filters. Output level is managed on the analog side (interface control, ALSA mixer, FOH or recording rig). Files should be mastered to a consistent level, for example peaks at or below -1 dBFS. Cue never changes mixer state.
+
 ## Deferred
 
 MIDI, custom controller, remote USB display, long USB extension choice, multichannel routing, rack construction, physical effects bypass and dry/wet capture. These are not requirements for the first software prototype; physical bypass and feedback should be assessed before live use.

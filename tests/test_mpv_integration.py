@@ -148,6 +148,12 @@ class MpvIntegrationTests(TempDirCase):
         self.assertEqual(self.sink.wait('stopped', 'error', 'ended')[0], 'stopped')
         self.assertIsNotNone(proc.poll())
 
+    def test_level_is_pinned_at_unity_gain(self):
+        argv = self.player._argv('/x.sock')
+        for flag in ('--volume=100', '--volume-max=100', '--mute=no', '--replaygain=no'):
+            self.assertIn(flag, argv)
+        self.assertFalse([a for a in argv if a.startswith(('--af', '--volume-gain', '--replaygain-preamp'))])
+
     def test_runtime_dir_is_private(self):
         self.assertEqual(os.stat(self.player._dir).st_mode & 0o777, 0o700)
 

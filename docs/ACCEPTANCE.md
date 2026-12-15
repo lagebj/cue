@@ -25,6 +25,8 @@ cp examples/config.alsa.yaml ~/cue-config.yaml   # local file, do not commit
 
 Edit `audio.device` to the exact name (for example `hw:CARD=<card>,DEV=0`; `plughw:` if the interface needs conversion) and `setlist.source_directory`. Mind the interface's levels and what is connected to its outputs: keep monitoring low before the first playback.
 
+Record the mixer state before and after (`amixer -c <card> contents`). Cue never changes it. Use the interface's own output control (or the ALSA mixer for onboard audio) to set a safe level before the first playback; Cue plays at a fixed level (ADR 0003).
+
 ## 5. Prepare a local setlist
 
 ```sh

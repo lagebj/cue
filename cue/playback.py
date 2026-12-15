@@ -96,6 +96,8 @@ class MpvPlayer:
         a = [self.mpv, '--no-config', '--idle=yes', '--no-video', '--no-terminal', '--msg-level=all=error',
              '--no-input-default-bindings', '--no-osc', '--audio-display=no', '--loop-file=no',
              '--loop-playlist=no', '--keep-open=no', '--pause=no', '--audio-fallback-to-null=no',
+             # fixed output level (ADR 0003): unity gain, no loudness processing; level is set externally
+             '--volume=100', '--volume-max=100', '--mute=no', '--replaygain=no', '--audio-normalize-downmix=no',
              f'--input-ipc-server={sock_path}']
         if self.audio.backend == 'alsa':
             dev = self.audio.device

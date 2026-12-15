@@ -52,19 +52,19 @@ Also note: delay between `go` and audible sound (ADR 0001 consequence), and any 
 
 ## Status
 
-Physical acceptance: **not complete.**
+Physical acceptance: **partially complete.** Steps 6-14 are verified on the Dell; step 15 (offline) is not run.
 
-Agent-run session, 2026-12-15, commit `5ebc54b`, Dell OptiPlex (Debian 13, mpv 0.40.0), device `hw:CARD=PCH,DEV=0` (onboard analog), run over SSH. Headphone mixer lowered by the owner's instruction from 87 (0 dB) to 40 (-35.25 dB); Master 60 (-20.25 dB); unchanged by Cue.
+Session 2026-12-15, commit `5ebc54b`, Dell OptiPlex (Debian 13, mpv 0.40.0), device `hw:CARD=PCH,DEV=0` (onboard analog, headphones), run over SSH by an agent with the owner listening. Mixer, changed only on the owner's instruction (Cue never touches it): `Headphone` 87 (0 dB) -> 40 -> 50 -> 60 -> **70 (-12.75 dB, final, kept by owner)**; `Master` 60 (-20.25 dB) unchanged. ALSA jack detection never reported the front-panel headphone plug (only the internal speaker showed as present), so sound reaching the headphones was confirmed by the owner's hearing, not by the jack state.
 
-| # | Observed by software/logs | Audible / owner |
+| # | Result | Evidence |
 |---|---|---|
-| 6-7 | Started, setlist of 3 loaded, READY cue 1, no playback for 5 s | n/a |
-| 8-9 | GO -> STARTING -> PLAYING via ALSA, no errors | **owner to confirm sound on headphones** (jack detection showed the plug in the rear mic jack, not a playback jack) |
-| 10 | STOP -> STOPPING -> READY same cue; replay started | owner |
-| 11 | Natural end armed next cue, did not start it (cues 1 and 2) | owner |
-| 12 | Cue 3 end -> COMPLETE; GO/NEXT ignored; RESET -> cue 1 | n/a |
-| 13 | Wrong device: ERROR with ALSA reason, no other device used, GO ignored, STOP re-armed | n/a |
-| 14 | QUIT, SIGTERM during playback: exit 0, no mpv left, no runtime files left | n/a |
-| 15 | **Not run** (networking not disabled, SSH link in use) | owner |
+| 6-7 | Pass | Started, 3 cues loaded, READY cue 1, no playback for 5 s (logs) |
+| 8-9 | Pass | GO -> PLAYING via ALSA; owner heard the tones on the headphones |
+| 10 | Pass (logs); owner heard playback | STOP -> STOPPING -> READY, same cue; replay started |
+| 11 | Pass | Natural end armed the next cue without starting it (cues 1, 2) |
+| 12 | Pass | Cue 3 end -> COMPLETE; GO/NEXT ignored; RESET -> cue 1 |
+| 13 | Pass | Wrong device: ERROR with ALSA reason, no other device used, GO ignored, STOP re-armed |
+| 14 | Pass | QUIT and SIGTERM during playback: exit 0, no mpv or runtime files left |
+| 15 | **Not run** | Networking not disabled (SSH link in use); owner to test from the console |
 
-GO to confirmed start was 100-145 ms in four sessions (log timestamps). This is not audible latency.
+GO to confirmed start was 100-145 ms in four sessions (log timestamps), not measured audible latency. Not tested: USB audio interface, USB storage, HID controller, cold boot, systemd.

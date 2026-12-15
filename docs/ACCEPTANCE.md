@@ -52,7 +52,7 @@ Also note: delay between `go` and audible sound (ADR 0001 consequence), and any 
 
 ## Status
 
-M1 physical acceptance: **partially complete.** Steps 6-14 are verified on the Dell (audible output confirmed by the owner); step 15 (offline) is not run. M2 acceptance (below) is **not run**.
+M1 physical acceptance: **partially complete.** Steps 6-14 are verified on the Dell (audible output confirmed by the owner); step 15 (offline) is not run. M2 acceptance (below) is **partially run** (agent-run, null audio, one exFAT stick; see section D).
 
 Session 2026-12-15, commit `5ebc54b`, Dell OptiPlex (Debian 13, mpv 0.40.0), device `hw:CARD=PCH,DEV=0` (onboard analog, headphones), run over SSH by an agent with the owner listening. Mixer, changed only on the owner's instruction (Cue never touches it): `Headphone` 87 (0 dB) -> 40 -> 50 -> 60 -> **70 (-12.75 dB, final, kept by owner)**; `Master` 60 (-20.25 dB) unchanged. ALSA jack detection never reported the front-panel headphone plug (only the internal speaker showed as present), so sound reaching the headphones was confirmed by the owner's hearing, not by the jack state.
 
@@ -73,7 +73,7 @@ GO to confirmed start was 100-145 ms in four sessions (log timestamps), not meas
 
 # M2 physical acceptance: USB import and bounded cache (owner-operated)
 
-**Status: NOT RUN.** Everything in M2 was tested only with simulated devices, fake mount runners, temporary directories and simulated power loss (fault injection). Real udev/udisks2/polkit behaviour, FAT32/exFAT mounts, hotplug, real audio from the cache and real power loss are unverified until you record results here. Cue never deploys, SSHes or mounts anything by itself in these steps; you run each command. Do not fill the system disk and do not pull power while a copy is running except as described in section C.
+**Status: PARTIALLY RUN (2026-12-15, agent-run over SSH with the owner present; details in section D).** Apart from the steps recorded in section D, everything in M2 was tested only with simulated devices, fake mount runners, temporary directories and simulated power loss (fault injection). Real udev/udisks2/polkit behaviour, FAT32/exFAT mounts, hotplug, real audio from the cache and real power loss are unverified until you record results here. Cue never deploys, SSHes or mounts anything by itself in these steps; you run each command. Do not fill the system disk and do not pull power while a copy is running except as described in section C.
 
 ## A. Preparation (steps 1-4)
 
@@ -126,4 +126,23 @@ Real power loss is the only way to verify the fsync/rename guarantees, and it ca
 
 ## D. Result template
 
-Date, commit, kernel, `udisksctl --version`, stick models/filesystems, per-step Pass/Fail/Not run with evidence (log lines, `ls`/`df` output). Until this section is filled in, M2 acceptance is **pending**.
+Date, commit, kernel, `udisksctl --version`, stick models/filesystems, per-step Pass/Fail/Not run with evidence (log lines, `ls`/`df` output). Until every step is recorded, M2 acceptance is **incomplete**.
+
+### Session 2026-12-15 (agent-run over SSH, owner inserting and removing the stick)
+
+Dell OptiPlex, Debian 13, kernel 7.3.4+deb13-amd64, 119 GB SSD (about 102 GB free), snapshot of commit `a6e1f8d` copied to a separate directory (the existing M1 deployment and the `cue` service were not touched). Stick: one USB stick, exFAT, about 58.6 GiB, 10 WAV files at the root (about 91 MiB). **Audio backend was `null_sink`: nothing was played, so no audible result is claimed.** `udisksctl` rejects `--version`; the udisks2 version was not recorded. Cue ran as the login user, not a `cue` service account. To allow the mount over SSH (no local seat) the owner installed a temporary polkit rule for that user, limited to the two `udisks2` filesystem-mount actions; it is not part of the repository and should be removed after testing.
+
+| Step | Result | Evidence and limits |
+|---|---|---|
+| Unit tests on the device | Pass | `python3 -m unittest discover -s tests`: 199 tests OK in 16.9 s (real ffmpeg/mpv, null audio) |
+| Real `lsblk` discovery, no stick | Pass | No eligible source; system disk and optical drive not offered |
+| Mount without polkit rule | Pass (negative) | `NotAuthorizedCanObtain`; `import: failed: source not accessible`; nothing mounted or imported; app stayed responsive; no sound |
+| 6 | Partial | `EMPTY: no cached setlist`; cache line showed real free space (101.8 GiB). Started with the stick already inserted, so the no-stick start is covered by step 23 |
+| 7 | Partial | Stick present at startup was detected, mounted and imported: `source_mounted options="ro,nosuid,nodev,noexec"`, 10 cues activated in about 8 s, `[READY] cue 1/10`, no sound. **Hot insertion while running was not tested** |
+| 8 | Partial | The mount options in the log are Cue's request; read-only was verified by Cue via `statvfs`. `findmnt` output was not captured; Cue unmounted its own mount (`source_unmounted ok=True`, no mountpoint afterwards) |
+| 14 | Partial | Same stick present at startup after a restart: `import_duplicate_suppressed matches="active"`, `import: unchanged`, 1 generation, 0 staging, cue state not reset. Live reinsertion and an identical copy on another stick were not tested |
+| 23 | Pass | Restart with the stick removed (no USB device in `lsblk`): `Cached setlist ... loaded (10 cues)`, `[READY] cue 1/10`, no sound, no errors; cache 91.5 MiB of 20 GiB |
+| Simulated source on the real SSD | Pass | Import, restart from the cache with an empty source, unchanged detection; one generation, no leftovers |
+| 5, 9-13, 15-22, 24 | **Not run** | Including real playback from the cache, removal during copy, mid-playback insertion, changed content and previous-generation retention, corrupt file, tiny budget, two sticks, ext4, FAT32, reboot and power loss. Section C was not performed |
+
+Test data under `~/cue-m2-run` and `~/cue-m2` on the device is disposable. Stick file names and device identifiers are deliberately not recorded here.

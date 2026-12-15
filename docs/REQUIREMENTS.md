@@ -56,6 +56,18 @@ These resolve ambiguities not settled by the table above.
 
 Owner decisions pending: whether mid-set insertion while idle should require `ACTIVATE` (currently it auto-activates, ADR 0008); enabling NTFS.
 
+## USB HID controller (M3, ADR 0009-0012)
+
+1. **Explicit and optional**: a `controller` section (`enabled`, `device.vendor_id`/`product_id`, optional `name`/`serial`, `mappings`, `exclusive`, `reconnect_interval_seconds`) enables it; without it Cue behaves as in M1/M2. Selection is by identity, never by "first keyboard"; ambiguous matches and unreadable devices accept no input.
+2. **Commands**: only `GO`, `STOP`, `NEXT`, `PREVIOUS` may be mapped, from observed Linux key codes; they pass through the same `CueApp.execute()` as the terminal and obey every existing rule. `RESET`, `RELOAD`, `ACTIVATE`, `QUIT` are terminal-only.
+3. **Presses only**: one command per intentional press; release, auto-repeat, duplicate presses, unmapped keys and non-key events do nothing. No gestures, chords or debounce.
+4. **Recovery is silent**: connecting, reconnecting, resynchronising (`SYN_DROPPED`) or starting with a button held never commands; a held button is unarmed until released. Disconnect never interrupts playback and reconnect never starts it.
+5. **Lifecycle**: discovery never blocks startup or the terminal; a missing, unreadable or ambiguous controller is reported in `STATUS` and logs; shutdown ends the worker and releases the handle and exclusive grab; faults in the worker never end the application.
+6. **Privileges**: Cue runs unprivileged; access comes from a udev rule scoped to the controller's USB ids (ADR 0011).
+7. **Status**: controller state (`searching`, `ready`, `disconnected`, `permission_denied`, `ambiguous`, `grab_failed`, `sync_lost`, `error`, `disabled`) is independent of cue state.
+
+Owner decisions pending: whether a pedal should be able to `ACTIVATE` a pending setlist or `RESET` a completed set (currently terminal-only, ADR 0012); real event codes, bounce and cable behaviour of the pedal are unverified.
+
 ## Output level (ADR 0003)
 
 Cue plays every file at fixed unity gain: no volume control, ReplayGain, normalisation or filters. Output level is managed on the analog side (interface control, ALSA mixer, FOH or recording rig). Files should be mastered to a consistent level, for example peaks at or below -1 dBFS. Cue never changes mixer state.

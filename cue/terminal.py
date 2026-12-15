@@ -4,6 +4,7 @@ It only translates lines into app commands and renders snapshots; it holds no
 cue rules. Playback runs in adapter threads, so input stays responsive.
 """
 import threading
+from dataclasses import replace
 
 from .app import CueApp, Snapshot
 from .state import State
@@ -34,6 +35,8 @@ def format_status(s: Snapshot) -> str:
     if s.source:
         text += f'\n  source: {s.source}'
     text += _import_lines(s)
+    if s.controller:
+        text += f'\n  {controller_line(s.controller)}'
     return text
 
 
@@ -49,6 +52,19 @@ def import_line(i) -> str:
         text += f' ({i.current})'
     if i.detail:
         text += f': {i.detail}'
+    return text
+
+
+def controller_line(c) -> str:
+    text = f'controller: {c.state}'
+    if c.state != 'disabled' and c.identity:
+        text += f' (configured {c.identity})'
+    if c.device:
+        text += f' device={c.device}'
+    if c.detail:
+        text += f': {c.detail}'
+    if c.last_command:
+        text += f'; last {c.last_command}' + ('' if c.last_accepted else ' (ignored)')
     return text
 
 
@@ -81,13 +97,16 @@ class Terminal:
 
     def on_change(self, s: Snapshot) -> None:
         i = s.import_status
-        key = (s.state, s.position, s.error, i and (i.state, i.detail))
+        c = s.controller
+        key = (s.state, s.position, s.error, i and (i.state, i.detail), c and (c.state, c.detail))
         if key != self._last:
             prev, self._last = self._last, key
             if prev is None or prev[:3] != key[:3]:
-                self.say(format_status(s).split('\n  source')[0].split('\n  import:')[0])
+                self.say(format_status(s).split('\n  source')[0].split('\n  import:')[0].split('\n  controller:')[0])
             if i and i.state != 'idle' and (prev is None or prev[3] != key[3]):
                 self.say(f'  {import_line(i)}')
+            if c and (prev is None or prev[4] != key[4]):
+                self.say(f'  {controller_line(replace(c, last_command=None))}')
 
     def run(self) -> None:
         self.app.subscribe(self.on_change)

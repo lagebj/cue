@@ -146,3 +146,55 @@ Dell OptiPlex, Debian 13, kernel 7.3.4+deb13-amd64, 119 GB SSD (about 102 GB fre
 | 5, 9-13, 15-22, 24 | **Not run** | Including real playback from the cache, removal during copy, mid-playback insertion, changed content and previous-generation retention, corrupt file, tiny budget, two sticks, ext4, FAT32, reboot and power loss. Section C was not performed |
 
 Test data under `~/cue-m2-run` and `~/cue-m2` on the device is disposable. Stick file names and device identifiers are deliberately not recorded here.
+
+
+---
+
+# M3 physical acceptance: USB HID controller (owner-operated)
+
+**Status: NOT RUN.** M3 was tested only with simulated evdev devices, a pipe-backed fake of the evdev API and real mpv with null audio. Real device discovery, udev permissions, evdev grab, event codes, bounce, hotplug, long-cable behaviour and audible playback from the pedal are unverified until you record results below. Cue never SSHes, deploys or changes permissions by itself; run each command yourself. Read `docs/CONTROLLER.md` first.
+
+## A. Preparation
+
+1. `sudo apt update && sudo apt install -y python3 python3-yaml python3-evdev mpv ffmpeg alsa-utils evtest usbutils udisks2`
+2. Connect the controller. Run `lsusb` and `python3 -m cue.hid_diag list`; record vendor/product ids, name, serial availability and every event node (unplug/replug to see which). Record `udevadm info` output for the node.
+3. Find the codes: `sudo python3 -m cue.hid_diag watch /dev/input/eventN --grab`; press each pedal several times, also hold one for a few seconds. Record names/codes, whether holding produces repeats, whether a press ever shows bounce (two presses for one push). If there are no `KEY_*`/`BTN_*` events, stop and report.
+4. Install the narrow udev rule and `cue-input` group (docs/CONTROLLER.md section 3); verify only that node is `root:cue-input 0660`.
+5. Copy `examples/config.alsa-usb.yaml` (or an M1 config), set audio and cache as in M1/M2, append the `controller` section with your ids and observed mappings.
+
+## B. Procedure
+
+| # | Action | Expected | Result |
+|---|---|---|---|
+| 1 | Start as a normal user without sudo: `python3 -m cue --config ~/cue-config.yaml 2>>~/cue.log` with the controller already connected | `controller: ready` in output/`STATUS`; log `controller_ready`; no sound; `id` shows no root | |
+| 2 | Quit, unplug, start Cue, then plug in the controller | `searching`, then `ready` within ~1-2 s; no sound | |
+| 3 | Hold a pedal while starting Cue, then release it | No command at start; log shows no `controller_command`; next press commands once | |
+| 4 | Load a valid setlist (USB or directory) | Armed cue 1, no sound | |
+| 5 | Press GO | Audible playback of cue 1 | |
+| 6 | Press GO repeatedly and hold it during playback | Playback unaffected; `command_ignored` entries only; no restart | |
+| 7 | Press STOP; GO again | Stops; same cue 1 re-armed; replays | |
+| 8 | Stop, then NEXT, NEXT, PREVIOUS; try NEXT/PREVIOUS during playback | Moves one position per press while idle; ignored while playing | |
+| 9 | Hold NEXT for 5 s | One move only | |
+| 10 | Press the pedals rapidly (normal and as fast as you can) | Every deliberate press counts once; note any bounce-doubled presses (would justify a debounce) | |
+| 11 | Start a long cue, unplug the controller | Audio continues uninterrupted; `controller: disconnected`; terminal still works | |
+| 12 | Replug the controller (try a different USB port too) while the cue plays and again while idle | `ready` again, new event path possible; no command at reconnect; cue state unchanged | |
+| 13 | Hold a pedal while replugging | No command until released and pressed again | |
+| 14 | After reconnect, press each pedal | Normal operation | |
+| 15 | Let a cue end naturally while the controller is disconnected, then reconnect | Next cue armed, not playing; no command at reconnect | |
+| 16 | Plug in an ordinary keyboard as well; type and press the mapped key names on it | Cue ignores it (not opened); typing works on the console; no `controller_*` log for it | |
+| 17 | Repeat 16 with `exclusive: true`: press pedals while at a console login prompt | No characters appear on the console from the pedal | |
+| 18 | Start a second Cue instance with the same config | Second reports `grab_failed`; only the first obeys the pedal | |
+| 19 | With two identical-id devices if available, or by copying the rule for a second pedal | `ambiguous`, no input accepted until `name`/`serial` is set | |
+| 20 | Remove yourself from `cue-input` (or temporarily use a wrong id in the rule), replug | `permission_denied` visible in STATUS/log; keyboard terminal works; restoring fixes it after replug | |
+| 21 | Insert and remove the USB setlist stick while using the pedal; insert a stick during playback | Pedal keeps working; import never plays; a stick inserted during playback is `pending` and needs `ACTIVATE` at the terminal (documented gap) | |
+| 22 | Disable networking (console) and repeat 5-8 | Identical | |
+| 23 | Quit with QUIT, then SIGTERM, then Ctrl-C, controller connected | Clean exit within ~1 s; `controller_released`, `controller_stopped`; afterwards the pedal types into the console again | |
+| 24 | `ls /proc/$(pgrep -f "cue --config")/fd | wc -l` before/after 20 unplug/replug cycles | No growth | |
+
+## C. Spare-keyboard substitute and later tests
+
+If the pedal is unavailable use a dedicated spare keyboard (docs/CONTROLLER.md section 7); record results as "spare keyboard", not as pedal acceptance. Later, repeat 5-15 with the intended extended USB cable and record dropouts or reconnects.
+
+## D. Result template
+
+Date, commit, kernel, `lsusb`/`hid_diag list` output (omit serials in committed notes), per-step Pass/Fail/Not run with log excerpts. M3 operational acceptance stays **pending** until every step is recorded with the real controller.

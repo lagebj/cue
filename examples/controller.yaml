@@ -1,0 +1,18 @@
+# Controller section to append to any Cue configuration (M1 directory, simulated_usb or usb mode).
+# PLACEHOLDERS: the ids and key names below are NOT a verified pedal mapping. Find yours with
+# docs/CONTROLLER.md (python3 -m cue.hid_diag list / watch). Remove "# " from the lines under "controller".
+controller:
+  enabled: false                 # explicit: true to use a physical controller
+  # backend: evdev
+  # device:
+  #   vendor_id: "1234"          # quoted hex from lsusb / hid_diag list
+  #   product_id: "5678"
+  #   name: "Example Pedal"      # optional: exact input name, to tell apart composite or identical devices
+  #   serial: "ABC123"           # optional: exact serial (uniq) where the device reports one
+  # mappings:                    # key name or numeric code reported by hid_diag watch; commands: GO STOP NEXT PREVIOUS
+  #   KEY_A: GO
+  #   KEY_B: STOP
+  #   KEY_C: PREVIOUS
+  #   KEY_D: NEXT
+  # exclusive: true              # grab the device so its keystrokes cannot reach the console (default)
+  # reconnect_interval_seconds: 1

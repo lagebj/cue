@@ -23,3 +23,18 @@ class StorageStatus:
     max_total: int = 0
     free: int | None = None
     warnings: tuple[str, ...] = ()     # recovery / cleanup warnings and actions
+
+
+@dataclass(frozen=True)
+class ControllerStatus:
+    """Physical controller state, independent of playback state (a disconnect is not a playback failure).
+
+    state: disabled | searching | disconnected | connected | ready | permission_denied | ambiguous |
+           grab_failed | sync_lost | error
+    `device` is a non-identifying description (name and USB id; never a serial number)."""
+    state: str = 'disabled'
+    detail: str | None = None
+    identity: str | None = None        # configured identity, e.g. "04b3:3108"
+    device: str | None = None          # connected device description
+    last_command: str | None = None    # last command a press produced, e.g. "GO"
+    last_accepted: bool | None = None  # whether the application accepted it

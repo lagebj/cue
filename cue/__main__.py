@@ -8,10 +8,12 @@ from . import logs
 from .app import CueApp
 from .cache import CacheError, CacheStore
 from .config import ConfigError, load
+from .hid import Controller
 from .importer import Importer
 from .ingest import Ingest
 from .loader import load_candidate
 from .playback import MpvPlayer
+from .status import ControllerStatus
 from .terminal import Terminal
 from .usb import DirectoryProvider, LsblkProvider
 from .validate import Validator
@@ -80,6 +82,13 @@ def main(argv=None) -> int:
         term.activate = ingest.activate_pending
     term.reload = reload
 
+    controller = None
+    if cfg.controller is not None:
+        if cfg.controller.enabled:
+            controller = Controller(app, cfg.controller)
+        else:
+            app.set_controller_status(ControllerStatus('disabled'))
+
     def on_term(signum, frame):
         raise SystemExit(0)
     signal.signal(signal.SIGTERM, on_term)
@@ -88,10 +97,14 @@ def main(argv=None) -> int:
         term.say(startup())
         if ingest:
             ingest.start()
+        if controller:
+            controller.start()  # discovery runs in its own thread; a missing controller never blocks startup
         term.run()
     except (KeyboardInterrupt, SystemExit):
         pass
     finally:
+        if controller:
+            controller.stop()
         if ingest:
             ingest.stop()
             ingest.store.close()

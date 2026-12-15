@@ -79,7 +79,7 @@ class ConfigTests(TempDirCase):
         base = VALID.format(src=self.tmp)
         self.assertIn('supported_formats', self.problems(base.replace('audio:', '  supported_formats: [ogg]\naudio:')))
         self.assertIn('unknown property "audio.mpv_args"', self.problems(base + '  mpv_args: [--foo]\n'))
-        self.assertIn('unknown top-level', self.problems(base + 'controller: {}\n'))
+        self.assertIn('unknown top-level', self.problems(base + 'midi: {}\n'))
 
     def test_logging_validation_and_safe_load(self):
         base = VALID.format(src=self.tmp)

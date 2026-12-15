@@ -1,4 +1,4 @@
-# Canonical behavioural specification for Cue (M1 playback, M2 USB import and cache).
+# Canonical behavioural specification for Cue (M1 playback, M2 USB import and cache, M3 USB HID controller).
 # Not executed by a BDD framework. Each scenario carries @test:<module.Class.method> tags naming the
 # unittest tests that verify it; tests/test_features.py checks that every tag resolves.
 
@@ -624,3 +624,120 @@ Feature: Startup recovery and cleanup
     Given a cleanup that fails once
     When cleanup runs again
     Then the data is removed and a warning was reported meanwhile
+
+
+Feature: USB HID controller discovery and selection (M3, ADR 0009)
+
+  @test:tests.test_hid.DiscoveryTests.test_connected_at_startup_is_ready_and_never_plays @test:tests.test_hid.DiscoveryTests.test_inserted_after_startup
+  Scenario: A configured controller is found at startup or inserted later and never plays
+    Given a configured controller connected at startup or inserted afterwards
+    When it is discovered
+    Then the controller is ready, its buttons work and nothing plays on its own
+
+  @test:tests.test_hid.DiscoveryTests.test_removal_then_reconnect_on_a_different_event_path @test:tests.test_hid.DiscoveryTests.test_discovery_failure_is_reported_and_retried
+  Scenario: Removal and reconnection are recovered even when the event device path changes
+    Given a ready controller
+    When it is unplugged and a device with the same identity appears on another event path
+    Then the controller reports disconnected, then ready, and works again
+
+  @test:tests.test_hid.DiscoveryTests.test_wrong_vendor_or_product_is_never_opened @test:tests.test_hid.DiscoveryTests.test_unrelated_keyboard_and_mouse_alongside_are_ignored
+  Scenario: Unrelated keyboards and mice cannot control Cue
+    Given a configured controller and other input devices
+    When the other devices produce key events
+    Then they are not opened, read or obeyed
+
+  @test:tests.test_hid.DiscoveryTests.test_multiple_matching_devices_are_ambiguous_and_read_nothing @test:tests.test_hid.DiscoveryTests.test_name_and_serial_disambiguate @test:tests.test_hid.DiscoveryTests.test_composite_device_node_without_the_mapped_keys_is_not_used
+  Scenario: Ambiguous matches are refused
+    Given several devices matching the configured identity
+    When none can be told apart safely
+    Then the controller reports ambiguous and accepts no events from any of them
+
+  @test:tests.test_hid.DiscoveryTests.test_permission_failure_is_visible_and_recovers @test:tests.test_hid.DiscoveryTests.test_grab_failure_does_not_accept_input_and_retries @test:tests.test_hid.DiscoveryTests.test_non_exclusive_diagnostic_mode_does_not_grab
+  Scenario: Permission and exclusive-access failures are visible and accept no input
+    Given a matching device that cannot be read or exclusively grabbed
+    When the controller attaches
+    Then the status says why, no commands are accepted and attachment is retried
+
+
+Feature: USB HID input processing and mapping (M3, ADR 0010)
+
+  @test:tests.test_hid.PressTrackerTests.test_edges @test:tests.test_hid.InputTests.test_press_commands_exactly_once_and_release_repeat_duplicates_do_not @test:tests.test_hid.InputTests.test_release_then_new_press_commands_again
+  Scenario: Only intentional presses command, exactly once
+    Given a mapped button
+    When it is pressed, repeats, is duplicated, is released and pressed again
+    Then each intentional press commands once and release, repeat and duplicate events never do
+
+  @test:tests.test_hid.InputTests.test_four_buttons_map_to_existing_commands @test:tests.test_hid.InputTests.test_ignored_command_is_reported_not_forced @test:tests.test_hid.InputTests.test_unmapped_and_unsupported_events_do_nothing @test:tests.test_hid_config_cli.ControllerConfigTests.test_commands_are_restricted_to_the_hid_allowlist @test:tests.test_hid_config_cli.ControllerConfigTests.test_mapping_keys_are_validated_and_duplicates_rejected
+  Scenario: Configured buttons issue only GO, STOP, NEXT and PREVIOUS
+    Given a configured mapping
+    When mapped, unmapped and unsupported events arrive
+    Then only allowlisted existing commands are issued and the engine decides their effect
+
+  @test:tests.test_hid.HeldButtonTests.test_button_held_at_startup_does_not_command_until_released_and_pressed_again @test:tests.test_hid.HeldButtonTests.test_button_held_during_reconnect_does_not_command @test:tests.test_hid.HeldButtonTests.test_events_queued_before_the_session_attaches_are_discarded_not_replayed @test:tests.test_hid.HeldButtonTests.test_press_arriving_before_snapshot_but_still_held_does_not_double_fire
+  Scenario: Held buttons and stale events never command after connect or reconnect
+    Given a button held, or events buffered, when the controller attaches
+    When it becomes ready
+    Then nothing is commanded until the button is released and pressed again
+
+  @test:tests.test_hid.InputTests.test_syn_dropped_suppresses_input_until_resync_and_never_commands
+  Scenario: Input synchronisation failure suppresses commands until resynchronised
+    Given a ready controller
+    When the kernel reports dropped events
+    Then input is ignored until resynchronised, held keys stay unarmed and nothing is commanded by the recovery
+
+
+Feature: USB HID controller and playback safety (M3, ADR 0009-0012)
+
+  @test:tests.test_hid.PlaybackSafetyTests.test_repeated_go_never_creates_concurrent_playback @test:tests.test_hid.PlaybackSafetyTests.test_navigation_ignored_while_playing @test:tests.test_hid.PlaybackSafetyTests.test_playback_failure_does_not_advance_and_hid_cannot_retry_implicitly @test:tests.test_hid_mpv.HidWithRealMpvTests.test_connect_never_plays_then_go_plays_and_repeated_go_is_one_session @test:tests.test_hid_mpv.HidWithRealMpvTests.test_stop_rearms_the_same_cue_and_it_can_replay
+  Scenario: Controller commands obey every existing playback rule
+    Given an armed setlist and real mpv playback
+    When the controller sends GO repeatedly, NEXT/PREVIOUS during playback and STOP
+    Then there is one playback session, navigation is ignored, STOP re-arms the same cue and failures do not advance
+
+  @test:tests.test_hid.PlaybackSafetyTests.test_disconnect_during_playback_does_not_interrupt_it @test:tests.test_hid.PlaybackSafetyTests.test_reconnect_after_disconnect_never_starts_playback_and_works_afterwards @test:tests.test_hid_mpv.HidWithRealMpvTests.test_disconnect_mid_playback_keeps_playing_reconnect_does_not_trigger_and_set_continues
+  Scenario: Disconnect during playback and reconnect do not touch playback
+    Given a cue playing from a controller command
+    When the controller is unplugged and replugged with a button held
+    Then the cue plays to its natural end, arms the next cue without playing it and the controller works afterwards
+
+  @test:tests.test_hid.PlaybackSafetyTests.test_terminal_and_hid_commands_share_state_and_stay_serialised @test:tests.test_hid.LifecycleTests.test_status_changes_reach_terminal_listener_independently_of_playback @test:tests.test_hid_config_cli.TerminalControllerTests.test_status_shows_controller_independently_of_playback
+  Scenario: Terminal and controller share one command boundary and status is independent of playback
+    Given simultaneous terminal and controller GO commands
+    When they race
+    Then exactly one starts playback and controller state is reported separately from cue state
+
+
+Feature: USB HID lifecycle and configuration (M3)
+
+  @test:tests.test_hid.LifecycleTests.test_start_does_not_block_without_a_controller_and_terminal_still_works @test:tests.test_hid_config_cli.CliControllerTests.test_enabled_but_absent_controller_does_not_block_startup_or_the_terminal
+  Scenario: A missing controller never blocks startup or the terminal
+    Given a controller is enabled but not connected
+    When Cue starts
+    Then it starts, reports searching and the terminal works
+
+  @test:tests.test_hid.LifecycleTests.test_shutdown_while_waiting_for_input_releases_handle_and_grab @test:tests.test_hid.LifecycleTests.test_shutdown_during_discovery @test:tests.test_hid.LifecycleTests.test_shutdown_stops_commands @test:tests.test_hid.RealEvdevHandleTests.test_full_adapter_over_real_handle_and_fd_balance
+  Scenario: Shutdown releases the device and ends all controller threads
+    Given a connected or searching controller
+    When Cue shuts down
+    Then the worker ends, the handle and exclusive grab are released and no later press acts
+
+  @test:tests.test_hid.LifecycleTests.test_worker_failure_is_contained_and_retried @test:tests.test_hid.LifecycleTests.test_exception_from_the_app_is_contained @test:tests.test_hid.LifecycleTests.test_repeated_connect_disconnect_cycles_leak_no_threads_or_handles
+  Scenario: Worker faults are contained and cycling leaks nothing
+    Given a controller worker fault or many connect/disconnect cycles
+    When they occur
+    Then the application keeps running, handles are closed and no threads accumulate
+
+  @test:tests.test_hid_config_cli.ControllerConfigTests.test_absent_section_keeps_m1_m2_configs_valid @test:tests.test_hid_config_cli.ControllerConfigTests.test_valid_configuration_resolves_codes_and_commands @test:tests.test_hid_config_cli.ControllerConfigTests.test_enabled_is_explicit @test:tests.test_hid_config_cli.ControllerConfigTests.test_enabled_requires_device_and_mappings @test:tests.test_hid_config_cli.ControllerConfigTests.test_device_ids_must_be_quoted_hex @test:tests.test_hid_config_cli.ControllerConfigTests.test_unknown_properties_backend_and_bounds_rejected
+  Scenario: Controller configuration is explicit, validated and optional
+    Given YAML with or without a controller section
+    When it is loaded
+    Then existing configurations stay valid and unsafe or ambiguous controller settings are rejected
+
+
+Feature: USB HID controller alongside USB setlist import (M3)
+
+  @test:tests.test_hid_m2.ControllerWithImportTests.test_import_activates_while_controller_connected_and_controller_then_plays_it @test:tests.test_hid_m2.ControllerWithImportTests.test_failed_import_leaves_controller_and_active_setlist_working @test:tests.test_hid_m2.ControllerWithImportTests.test_import_during_playback_stays_pending_and_hid_cannot_activate_it
+  Scenario: The controller keeps working through import, failure and pending activation
+    Given a ready controller and an import pipeline
+    When a setlist is imported, an import fails, or an import waits for playback
+    Then the controller keeps operating, never activates a pending setlist and plays only from the committed cache

@@ -34,7 +34,7 @@ Validation checks files, installed CLI commands and shared skill paths; it does 
 bash .devcontainer/smoke-audio.sh
 ```
 
-The smoke test generates a short WAV, decodes it through mpv with `--ao=null`, then removes it. It cannot verify physical sound output. The existing application foundation does not yet include playback, setlist import or HID adapters. Python dependencies are Debian packages (`python3-yaml`, `python3-evdev`) to match target provisioning; no pip into externally managed system Python. No systemd daemon, real USB devices, `/dev/snd`, host Docker socket or privileged mode required. Real hardware tests and service deployment are explicit operator actions on the Dell, using Git and SSH. Never use the Dell for automatic lifecycle checks.
+The smoke test generates a short WAV, decodes it through mpv with `--ao=null`, then removes it. It cannot verify physical sound output. The application includes M1 playback (mpv, null output in the container) but not USB import or HID adapters. Python dependencies are Debian packages (`python3-yaml`, `python3-evdev`) to match target provisioning; no pip into externally managed system Python. No systemd daemon, real USB devices, `/dev/snd`, host Docker socket or privileged mode required. Real hardware tests and service deployment are explicit operator actions on the Dell, using Git and SSH. Never use the Dell for automatic lifecycle checks.
 
 ## Codespaces (optional)
 

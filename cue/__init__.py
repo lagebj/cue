@@ -1,1 +1,4 @@
-"""Cue appliance domain model."""
+"""Cue appliance."""
+import logging
+
+logging.getLogger('cue').addHandler(logging.NullHandler())

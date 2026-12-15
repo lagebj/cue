@@ -10,11 +10,15 @@ USB HID pedal -> evdev adapter -> cue commands -> cue engine. State may later fe
 
 ## Boundaries
 
+M1 implementation map (`cue/`): `state.py` (authoritative engine) · `setlist.py` (discovery/ordering) · `validate.py` (ffprobe + ffmpeg decode) · `loader.py` (candidate pipeline) · `config.py` · `playback.py` (mpv adapter, ADR 0001) · `app.py` (serialising command/event boundary and state snapshots) · `terminal.py` + `__main__.py` (operator input). Controllers call `CueApp.execute()` and read `CueApp.snapshot()`; a future HID adapter uses the same calls. Not yet implemented: import adapter, HID adapter, systemd lifecycle.
+
+Threading: operator thread and one thread per playback session; `CueApp` serialises everything on one lock. Adapters never hold that lock while joining threads.
+
 - Pure cue state model: serializes commands and accepts playback completion/failure notifications; owns cue identity and ordering.
-- Playback adapter: mpv with explicit ALSA device; no automatic fallback or automatic playback. Confirm playback starts and ends, correlate events to playback generation, and stop safely on shutdown.
+- Playback adapter: mpv (JSON IPC, one process per session; see ADR 0001) with explicit ALSA device; no automatic fallback or automatic playback. Confirm playback starts and ends, correlate events to playback generation, and stop safely on shutdown.
 - Import adapter: reads only explicitly eligible removable USB storage; copies to staging, validates actual audio with ffmpeg, atomically activates a complete cache only when idle; never executes USB contents. Ignore hidden files, directories and symlinks. Failed import retains last valid set. Do not import boot/system disks. Define unambiguous handling of multiple sticks before automatic import.
 - HID adapter: select configured device by stable identity, map press edges to commands, ignore repeat/release events, handle reconnect without triggering commands. Limit device permissions; do not capture arbitrary keyboards in production.
-- Configuration: /etc/cue/config.yaml, PyYAML safe_load plus explicit schema validation. Cache under /var/lib/cue. No database. Runtime state in memory. No credentials or audio assets in Git.
+- Configuration: YAML (default location on the appliance /etc/cue/config.yaml; M1 takes `--config PATH`), PyYAML safe_load plus explicit schema validation that rejects unknown keys. Cache under /var/lib/cue. No database. Runtime state in memory. No credentials or audio assets in Git.
 - Deployment: dedicated unprivileged service account, systemd, journal diagnostics, reproducible provisioning. Privileged mounting handled separately with least privilege. No desktop, HTTP server, network API or custom firmware required.
 
 ## Audio and physical design

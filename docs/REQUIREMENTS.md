@@ -1,11 +1,13 @@
 # Requirements
 
+Behavioural scenarios are specified in [`features/cue.feature`](../features/cue.feature) (each scenario names its verifying tests). This document keeps the product contract and resolved decisions.
+
 ## V1 acceptance criteria
 
 | Scenario | Expected result |
 |---|---|
 | Boot without monitor/keyboard | Service starts, first cached cue armed, no audio |
-| Valid USB import | Root-level supported audio files sorted alphabetically by filename, copied locally and validated before activation |
+| Valid USB import | Root-level supported audio files ordered per the setlist contract below, copied locally and validated before activation |
 | Invalid/empty import or removal during copy | Previous valid cache retained, error reported |
 | USB removed after import | Playback unaffected |
 | GO while idle | Only armed cue plays |
@@ -20,7 +22,28 @@
 | Power/service restart | No automatic playback; valid cached set available |
 | Network disabled | All live functions work |
 
-WAV is preferred (24-bit/48 kHz); FLAC and MP3 are planned supported formats. Use zero-padded names such as 01_Intro.wav. A fixed case-insensitive sort with deterministic tie-break is proposed. Validate and document reset/recovery behaviour. Status display is deferred for initial prototype but required to evaluate stage usability.
+## Setlist contract (M1, ADR 0002)
+
+The source (local directory in M1, USB root later) is the setlist. Audio files (WAV, FLAC, MP3; extension case-insensitive) must be directly in its root. Subdirectories, hidden files, symbolic links and other files are ignored. Order: files named `<digits>_<name>` first by numeric value (any padding width), then the rest alphabetically (case-insensitive, original name as tie-break). Duplicate prefixes are allowed with a warning; gaps are fine. Timestamps, metadata and enumeration order never matter. A candidate is activated only if every file passes ffprobe inspection and a full ffmpeg decode; otherwise it is rejected with per-file diagnostics. An empty source yields EMPTY. WAV 24-bit/48 kHz is preferred. Status display beyond the terminal is deferred but required to evaluate stage usability.
+
+## Resolved behaviour (M1) — for owner review
+
+These resolve ambiguities not settled by the table above.
+
+1. **ERROR recovery**: nothing is retried automatically. GO is ignored in ERROR. STOP acknowledges the error and re-arms the same cue; NEXT, PREVIOUS and RESET re-arm (and clear the error).
+2. **COMPLETE**: only RESET leaves it (arms cue 1). GO/NEXT/PREVIOUS/STOP are ignored.
+3. **EMPTY**: all commands are ignored.
+4. **RESET** is accepted in READY, COMPLETE and ERROR; ignored during STARTING/PLAYING/STOPPING.
+5. **STOP** while STOPPING, READY, COMPLETE or EMPTY is ignored.
+6. **Failure while stopping**: if the player process is confirmed dead after a STOP request the cue is re-armed (stopped); only a process that cannot be terminated yields ERROR.
+7. **Natural end racing with STOP**: STOP wins; the same cue is re-armed and nothing advances.
+8. **Invalid or empty setlist at startup**: Cue stays up in EMPTY with diagnostics; it never activates a partial set. The development-only `RELOAD` command rescans while idle; a failed or empty reload keeps the previous valid setlist.
+9. **Progress** in snapshots is a wall-clock estimate from confirmed start, not an mpv position.
+10. **Shutdown** (QUIT, end of input, SIGINT, SIGTERM) stops playback and releases resources; it does not wait for natural completion.
+
+## Output level (ADR 0003)
+
+Cue plays every file at fixed unity gain: no volume control, ReplayGain, normalisation or filters. Output level is managed on the analog side (interface control, ALSA mixer, FOH or recording rig). Files should be mastered to a consistent level, for example peaks at or below -1 dBFS. Cue never changes mixer state.
 
 ## Deferred
 

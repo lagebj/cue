@@ -9,10 +9,12 @@ controller:
   #   product_id: "5678"
   #   name: "Example Pedal"      # optional: exact input name, to tell apart composite or identical devices
   #   serial: "ABC123"           # optional: exact serial (uniq) where the device reports one
-  # mappings:                    # key name or numeric code reported by hid_diag watch; commands: GO STOP NEXT PREVIOUS
+  # mappings:                    # key name or numeric code from hid_diag watch; commands: GO STOP NEXT PREVIOUS RESET
   #   KEY_A: GO
   #   KEY_B: STOP
-  #   KEY_C: PREVIOUS
   #   KEY_D: NEXT
+  #   KEY_C: {short: PREVIOUS, long: RESET}   # four buttons: tap = PREVIOUS (on release), hold = RESET
+  #   # with a fifth button map it directly instead:  KEY_E: RESET
+  # long_press_seconds: 1.5      # 0.3-10; only used by {short, long} mappings
   # exclusive: true              # grab the device so its keystrokes cannot reach the console (default)
   # reconnect_interval_seconds: 1

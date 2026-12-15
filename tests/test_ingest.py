@@ -192,7 +192,7 @@ class ActivationBoundaryTests(IngestRig):
         self.app.on_playback_event('stopped', self.app.engine.generation)
         self.assertFalse(self.app.playback_active)
 
-    def test_insertion_during_playback_waits_then_requires_explicit_activate(self):
+    def test_insertion_during_playback_waits_then_activates_automatically_when_idle(self):
         active = self.start_playing()
         del self.provider.devices['uuid:A']
         self.settle()
@@ -207,13 +207,9 @@ class ActivationBoundaryTests(IngestRig):
         self.finish_playback()
         t.join(15)
         s = self.app.snapshot()
-        self.assertEqual(s.import_status.state, 'pending')
-        self.assertEqual(self.store.state.active, active)              # idle alone does not activate it
-        self.assertEqual(s.total, 3)
-        self.assertEqual(self.player.plays.__len__(), 1)               # nothing started by the import
-        msg = self.ingest.activate_pending()
-        self.assertIn('activated', msg)
-        s = self.app.snapshot()
+        self.assertEqual(s.import_status.state, 'activated')           # no terminal command needed
+        self.assertNotEqual(self.store.state.active, active)
+        self.assertIsNone(self.ingest.pending)
         self.assertEqual((s.state, s.position, s.total), (State.READY, 1, 2))
         self.assertEqual(self.player.plays.__len__(), 1)
 
@@ -238,17 +234,59 @@ class ActivationBoundaryTests(IngestRig):
         self.assertEqual(self.ingest.pending, res.candidate)
         self.assertEqual(self.app.snapshot().total, 3)
         self.assertTrue(self.app.playback_active)
+        self.assertEqual(self.app.snapshot().import_status.state, 'pending')
+        self.finish_playback()                                         # the next idle moment applies it
+        self.ingest.process()
+        s = self.app.snapshot()
+        self.assertEqual((s.state, s.position, s.total, s.import_status.state), (State.READY, 1, 2, 'activated'))
+        self.assertEqual(len(self.player.plays), 1)                    # activation never starts audio
+        self.assertIsNone(self.ingest.pending)
 
-    def test_natural_completion_does_not_activate_a_pending_setlist(self):
+    def test_activation_wins_the_race_then_go_plays_cue_one_of_the_new_setlist(self):
+        self.insert('uuid:A', setlist(1, 3))
+        self.settle()
+        res = self.importer.run(self.source(setlist(2, 2)))
+        self.assertTrue(self.ingest._activate(res.candidate))          # activation first (serialised by the app)
+        self.assertEqual(self.app.snapshot().total, 2)
+        self.assertTrue(self.app.execute('go').accepted)
+        self.assertIn(self.store.state.active, self.player.plays[0][1])
+
+    def test_failed_idle_activation_keeps_the_active_setlist_and_does_not_loop(self):
+        self.insert('uuid:A', setlist(1, 3))
+        self.settle()
+        res = self.importer.run(self.source(setlist(2, 2)))
+
+        def boom(c):
+            raise RuntimeError('disk')
+        self.importer.activate = boom
+        self.assertFalse(self.ingest._activate(res.candidate))
+        self.assertEqual(self.app.snapshot().import_status.state, 'failed')
+        self.assertEqual(self.app.snapshot().total, 3)
+        self.ingest.process()
+        self.assertEqual(self.ingest._q.qsize(), 0)
+
+    def test_identical_content_keeps_the_current_cue_position(self):
+        self.insert('uuid:A', setlist(1, 3))
+        self.settle()
+        self.app.execute('next')
+        self.provider.devices.clear()
+        self.settle()
+        self.insert('uuid:A2', setlist(1, 3))
+        self.settle()
+        self.assertEqual((self.app.snapshot().import_status.state, self.app.snapshot().position), ('unchanged', 2))
+
+    def test_natural_completion_activates_a_pending_setlist_without_playing(self):
         self.start_playing()
         res = self.importer.run(self.source(setlist(2, 2)))
         self.ingest.pending = res.candidate
         gen = self.app.engine.generation
         self.app.on_playback_event('started', gen)
         self.app.on_playback_event('ended', gen)
+        self.ingest.process()                                          # worker handles the idle marker
         s = self.app.snapshot()
-        self.assertEqual((s.state, s.position, s.total), (State.READY, 2, 3))
-        self.assertIsNotNone(self.ingest.pending)
+        self.assertEqual((s.state, s.position, s.total), (State.READY, 1, 2))
+        self.assertIsNone(self.ingest.pending)
+        self.assertEqual(len(self.player.plays), 1)
 
     def test_new_insertion_supersedes_a_pending_candidate_without_leaking_space(self):
         self.start_playing()

@@ -1,6 +1,6 @@
 # USB HID controller (M3)
 
-Cue reads a foot controller through Linux evdev and turns **presses** into the commands `GO`, `STOP`, `NEXT`, `PREVIOUS` through the same application boundary as the terminal. It starts nothing by itself: connecting, reconnecting, or holding a button never plays audio (ADR 0009-0012). The Olympus RS31H is a reference only; its real event codes are **not verified** and nothing here hardcodes a model.
+Cue reads a foot controller through Linux evdev and turns **presses** into the commands `GO`, `STOP`, `NEXT`, `PREVIOUS` and `RESET` through the same application boundary as the terminal. It starts nothing by itself: connecting, reconnecting, or holding a button never plays audio (ADR 0009-0012). The Olympus RS31H is a reference only; its real event codes are **not verified** and nothing here hardcodes a model.
 
 Runtime dependency (Debian 13): `sudo apt install -y python3-evdev` (included in `deployment/bootstrap.sh`; diagnostics also use `usbutils evtest`). Nothing else is added; no network is needed.
 
@@ -49,12 +49,17 @@ controller:
   enabled: true
   backend: evdev
   device: {vendor_id: "04b3", product_id: "3108"}   # quoted hex; optional: name, serial
-  mappings: {KEY_A: GO, KEY_B: STOP, KEY_C: PREVIOUS, KEY_D: NEXT}   # YOUR observed names or numeric codes
+  mappings:                        # YOUR observed names or numeric codes
+    KEY_A: GO
+    KEY_B: STOP
+    KEY_D: NEXT
+    KEY_C: {short: PREVIOUS, long: RESET}   # tap = PREVIOUS, hold 1.5 s = RESET
+  long_press_seconds: 1.5          # optional, 0.3 to 10
   exclusive: true                  # default
   reconnect_interval_seconds: 1    # 0.1 to 30
 ```
 
-The section is optional; without it (or with `enabled: false`) nothing is opened. Only the four commands are accepted, the same code may not be mapped twice, ids must be quoted, unknown keys are rejected. Logical reference layout: main = GO, secondary = STOP, left = PREVIOUS, right = NEXT, but the physical mapping is whatever you observed. `exclusive: true` (default) takes an exclusive grab so the pedal cannot type into the console and a second Cue cannot share it; use `false` only for diagnostics.
+The section is optional; without it (or with `enabled: false`) nothing is opened. Only GO, STOP, NEXT, PREVIOUS and RESET are accepted, the same code may not be mapped twice, ids must be quoted, unknown keys are rejected. Logical reference layout: main = GO, secondary = STOP, right = NEXT, left = PREVIOUS (short) / RESET (long), but the physical mapping is whatever you observed. `exclusive: true` (default) takes an exclusive grab so the pedal cannot type into the console and a second Cue cannot share it; use `false` only for diagnostics.
 
 ## 5. Status and logs
 
@@ -62,7 +67,7 @@ The section is optional; without it (or with `enabled: false`) nothing is opened
 
 ## 6. Behaviour guarantees (simulated-tested; physical behaviour unverified)
 
-Only a press edge commands, once; releases, auto-repeats and duplicate presses do not. Keys held at connect, reconnect or after `SYN_DROPPED` are ignored until released. Queued events from before a session are discarded. Disconnect never stops playback and reconnect never starts it. `ACTIVATE`, `RESET`, `RELOAD` and `QUIT` are terminal-only (ADR 0012, including the pending-setlist gap). No debounce is implemented (ADR 0010).
+Only a press edge commands, once; releases, auto-repeats and duplicate presses do not. Keys held at connect, reconnect or after `SYN_DROPPED` are ignored until released. Queued events from before a session are discarded. Disconnect never stops playback and reconnect never starts it. `RELOAD`, `ACTIVATE` and `QUIT` are terminal-only; a newly inserted setlist activates by itself when idle, so no terminal is needed (ADR 0008, 0012). A gesture button's tap acts on release (not press); holding it for the threshold issues the long command once and its release issues nothing; disconnect, resync or a button held at connect cancel/prevent gestures (ADR 0010). With five or more buttons map RESET directly and skip gestures. No debounce is implemented.
 
 ## 7. Temporary spare keyboard (not pedal acceptance)
 

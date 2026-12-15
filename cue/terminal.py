@@ -13,7 +13,7 @@ HELP = """Commands: GO  STOP  NEXT  PREVIOUS  RESET  STATUS  RELOAD  ACTIVATE  H
   GO       start the armed cue            STOP   stop playback, re-arm the same cue
   NEXT     arm next cue (idle only)       PREVIOUS  arm previous cue (idle only)
   RESET    arm first cue (idle only)      STATUS show state
-  RELOAD   rescan the source              ACTIVATE  apply a validated setlist that was deferred
+  RELOAD   rescan the source              ACTIVATE  manual fallback: apply a deferred setlist (normally automatic)
            (never bypasses import)          QUIT   stop playback and exit"""
 
 
@@ -73,7 +73,7 @@ def _import_lines(s: Snapshot) -> str:
     if s.import_status and s.import_status.state != 'idle':
         out.append(import_line(s.import_status))
     if s.import_status and s.import_status.pending_id:
-        out.append(f'PENDING setlist {s.import_status.pending_id[:12]}: type ACTIVATE when idle to switch')
+        out.append(f'PENDING setlist {s.import_status.pending_id[:12]}: activates automatically when playback is idle')
     st = s.storage
     if st:
         free = _mib(st.free) if st.free is not None else 'unknown'

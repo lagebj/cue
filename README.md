@@ -15,7 +15,7 @@ scripts/make-dev-setlist.sh .cue-work/setlist 4        # synthetic tones
 python3 -m cue --config examples/config.dev-null.yaml 2>>.cue-work/cue.log
 ```
 
-Commands: `GO STOP NEXT PREVIOUS RESET STATUS RELOAD ACTIVATE HELP QUIT` (case-insensitive). Runtime dependencies are Debian packages: `python3 python3-yaml mpv ffmpeg util-linux udisks2` plus `python3-evdev` when a controller is enabled (ffprobe is part of ffmpeg; `lsblk` is util-linux; udisks2 is only needed for `source_mode: usb`).
+Commands: `GO STOP NEXT PREVIOUS RESET STATUS RELOAD ACTIVATE HELP QUIT` (case-insensitive; `ACTIVATE` is only a manual fallback, a newly inserted setlist activates automatically when idle). Runtime dependencies are Debian packages: `python3 python3-yaml mpv ffmpeg util-linux udisks2` plus `python3-evdev` when a controller is enabled (ffprobe is part of ffmpeg; `lsblk` is util-linux; udisks2 is only needed for `source_mode: usb`).
 
 Setlist sources (`setlist.source_mode`): `directory` (M1, plays in place), `simulated_usb` (a directory run through the real import and cache pipeline: `examples/config.dev-usb-sim.yaml`, silent) and `usb` (real removable media: `examples/config.alsa-usb.yaml`). In the two cache modes, copy files into or out of the source directory to simulate insertion. See ADRs 0004-0008 for discovery, privileges, the transaction, the storage budget and activation rules. Physical output: copy `examples/config.alsa.yaml`, set the device explicitly.
 

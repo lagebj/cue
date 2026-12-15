@@ -54,7 +54,8 @@ class CueEngine:
         non-playing states beyond READY (docs/REQUIREMENTS.md):
           ERROR:    STOP acknowledges and re-arms the same cue; NEXT/PREVIOUS/RESET
                     navigate and clear the error; GO is ignored (no implicit retry).
-          COMPLETE: only RESET leaves it.
+          COMPLETE: RESET arms the first cue, PREVIOUS arms the final cue; GO/NEXT/STOP are ignored.
+        Navigation (NEXT/PREVIOUS/RESET) never plays, never wraps and is ignored while STARTING/PLAYING/STOPPING.
           EMPTY:    everything ignored.
         """
         s = self.state
@@ -75,6 +76,8 @@ class CueEngine:
             self._arm(min(self.index + 1, len(self.cues) - 1))
         elif command == 'previous' and s in (State.READY, State.ERROR):
             self._arm(max(0, self.index - 1))
+        elif command == 'previous' and s == State.COMPLETE and self.cues:
+            self._arm(len(self.cues) - 1)   # back to the final cue (the set completed after it)
         return None
 
     def _arm(self, index: int) -> None:

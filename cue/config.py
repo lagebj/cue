@@ -2,6 +2,7 @@
 import os
 import re
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import yaml
 
@@ -48,9 +49,10 @@ class UsbConfig:
     import_timeout: float = 3600.0
 
 
-# Commands a physical controller may issue. Administrative commands (reset, reload, activate, quit) are
-# deliberately absent and not configurable (ADR 0009).
-HID_COMMANDS = ('go', 'stop', 'next', 'previous')
+# Commands a physical controller may issue. Administrative commands (reload, activate, quit) are
+# deliberately absent and not configurable (ADR 0012).
+HID_COMMANDS = ('go', 'stop', 'next', 'previous', 'reset')
+NAVIGATION = ('next', 'previous', 'reset')   # the only commands a long-press gesture may involve
 KEY_CODE_MAX = 0x2ff  # KEY_MAX of the Linux input subsystem
 
 
@@ -70,13 +72,21 @@ class DeviceIdentity:
         return text
 
 
+class Mapping(NamedTuple):
+    code: int                          # EV_KEY code
+    command: str                       # issued on press (immediate) or, with a long mapping, on short release
+    label: str                         # as written in the configuration
+    long_command: str | None = None    # issued once when the button is held for long_press_seconds
+
+
 @dataclass(frozen=True)
 class ControllerConfig:
     enabled: bool
     device: DeviceIdentity | None = None
-    mappings: tuple[tuple[int, str, str], ...] = ()   # (EV_KEY code, command, label) in configuration order
+    mappings: tuple[Mapping, ...] = ()   # in configuration order
     exclusive: bool = True
     reconnect_interval: float = 1.0
+    long_press: float = 1.5            # seconds; used only by mappings that define a long command
 
 
 @dataclass(frozen=True)
@@ -264,6 +274,10 @@ def _hex_id(dev: dict, key: str, problems: list[str]) -> int | None:
     return int(v.strip(), 16)
 
 
+def _cmd(v) -> str | None:
+    return v.strip().lower() if isinstance(v, str) else None
+
+
 def _key_code(key, problems: list[str]) -> int | None:
     if isinstance(key, int) and not isinstance(key, bool):
         if 1 <= key <= KEY_CODE_MAX:
@@ -292,7 +306,8 @@ def _controller(sec, problems: list[str]) -> ControllerConfig | None:
         problems.append('"controller" must be a mapping')
         return None
     for k in sec:
-        if k not in ('enabled', 'backend', 'device', 'mappings', 'exclusive', 'reconnect_interval_seconds'):
+        if k not in ('enabled', 'backend', 'device', 'mappings', 'exclusive', 'reconnect_interval_seconds',
+                     'long_press_seconds'):
             problems.append(f'unknown property "controller.{k}"')
     enabled = sec.get('enabled')
     if not isinstance(enabled, bool):
@@ -309,6 +324,11 @@ def _controller(sec, problems: list[str]) -> ControllerConfig | None:
             or not 0.1 <= interval <= 30):
         problems.append('"controller.reconnect_interval_seconds" must be a number from 0.1 to 30')
         interval = 1.0
+    long_press = sec.get('long_press_seconds', 1.5)
+    if (not isinstance(long_press, (int, float)) or isinstance(long_press, bool)
+            or not 0.3 <= long_press <= 10):
+        problems.append('"controller.long_press_seconds" must be a number from 0.3 to 10')
+        long_press = 1.5
     if not enabled:
         return ControllerConfig(False, exclusive=exclusive, reconnect_interval=float(interval))
 
@@ -333,14 +353,25 @@ def _controller(sec, problems: list[str]) -> ControllerConfig | None:
             identity = DeviceIdentity(vid, pid, extras.get('name'), extras.get('serial'))
 
     maps = sec.get('mappings')
-    resolved: list[tuple[int, str, str]] = []
+    resolved: list[Mapping] = []
     if not isinstance(maps, dict) or not maps:
         problems.append('"controller.mappings" is required: a mapping such as KEY_A: GO')
     else:
         seen: dict[int, str] = {}
         for key, cmd in maps.items():
             code = _key_code(key, problems)
-            c = cmd.strip().lower() if isinstance(cmd, str) else None
+            long_cmd = None
+            if isinstance(cmd, dict):   # {short: PREVIOUS, long: RESET}: the long-press gesture
+                if set(cmd) != {'short', 'long'}:
+                    problems.append(f'"controller.mappings": {key}: a gesture mapping needs exactly "short" and "long"')
+                    continue
+                c, long_cmd = (_cmd(cmd['short']), _cmd(cmd['long']))
+                if c not in NAVIGATION or long_cmd not in NAVIGATION or c == long_cmd:
+                    problems.append(f'"controller.mappings": {key}: long-press gestures are only for different '
+                                    f'{"/".join(x.upper() for x in NAVIGATION)} commands (never GO or STOP)')
+                    continue
+            else:
+                c = _cmd(cmd)
             if c not in HID_COMMANDS:
                 problems.append(f'"controller.mappings": {key}: {cmd!r} is not allowed; a controller may only '
                                 f'issue {", ".join(x.upper() for x in HID_COMMANDS)}')
@@ -351,5 +382,5 @@ def _controller(sec, problems: list[str]) -> ControllerConfig | None:
                 problems.append(f'"controller.mappings": {key} duplicates another entry for key code {code}')
                 continue
             seen[code] = c
-            resolved.append((code, c, str(key)))
-    return ControllerConfig(True, identity, tuple(resolved), exclusive, float(interval))
+            resolved.append(Mapping(code, c, str(key), long_cmd))
+    return ControllerConfig(True, identity, tuple(resolved), exclusive, float(interval), float(long_press))

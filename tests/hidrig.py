@@ -3,12 +3,13 @@ import queue
 import threading
 import time
 
-from cue.config import ControllerConfig, DeviceIdentity
+from cue.config import ControllerConfig, DeviceIdentity, Mapping
 from cue.hid import EV_KEY, EV_SYN, SYN_DROPPED, SYN_REPORT, Controller, DeviceGone, DeviceInfo
 
 VID, PID = 0x1234, 0x5678
 GO, STOP, PREV, NEXT = 30, 48, 46, 32          # arbitrary KEY_A, KEY_B, KEY_C, KEY_D codes (not real pedal codes)
-MAPPING = ((GO, 'go', 'KEY_A'), (STOP, 'stop', 'KEY_B'), (PREV, 'previous', 'KEY_C'), (NEXT, 'next', 'KEY_D'))
+MAPPING = (Mapping(GO, "go", "KEY_A"), Mapping(STOP, "stop", "KEY_B"), Mapping(PREV, "previous", "KEY_C"),
+           Mapping(NEXT, "next", "KEY_D"))
 
 
 def wait_for(cond, timeout=5.0):

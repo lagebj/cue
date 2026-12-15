@@ -107,7 +107,7 @@ Prepare USB sticks (FAT32 and, separately, exFAT) with a few WAV files in the **
 | 17 | Quit; set `cache.max_total_bytes: 100000000`, `max_setlist_bytes: 40000000`, `min_free_bytes: 0` (this simulates a tiny disk without filling the real one); start and insert a stick larger than 40 MB | `import: failed:` with a limit message; active setlist untouched. Restore the proposed limits afterwards | |
 | 18 | With the same small limits import three distinct ~30 MB setlists in turn | Oldest data is evicted automatically (`cache_evict_previous` in the log); usage stays at or below 100 MB | |
 | 19 | Start an import of a large (several hundred MB) setlist and pull the stick mid-copy | `import: cancelled: source removed`; staging removed; active setlist unchanged and playable | |
-| 20 | Start playing a long cue, then insert a different valid stick | Playback continues; `import: waiting`; after the cue ends/stops the import completes as `pending`; `activate` then switches (cue 1 armed, no sound) | |
+| 20 | Start playing a long cue, then insert a different valid stick | Playback continues; `import: waiting`; after the cue ends/stops the import completes and the new setlist activates automatically (M3 amendment; cue 1 armed, no sound); `activate` is not needed | |
 | 21 | Insert two sticks at once | `import: ambiguous`; nothing imported; remove one and the other imports | |
 | 22 | Try a stick formatted ext4 and one with a vfat label change only | ext4: logged `source_ineligible`, nothing imported; label change: `unchanged` | |
 | 23 | Quit and restart with no stick | Last setlist armed from cache (`Cached setlist ... loaded`), no sound, `recovery:` lines only if something was repaired | |
@@ -186,9 +186,15 @@ Test data under `~/cue-m2-run` and `~/cue-m2` on the device is disposable. Stick
 | 18 | Start a second Cue instance with the same config | Second reports `grab_failed`; only the first obeys the pedal | |
 | 19 | With two identical-id devices if available, or by copying the rule for a second pedal | `ambiguous`, no input accepted until `name`/`serial` is set | |
 | 20 | Remove yourself from `cue-input` (or temporarily use a wrong id in the rule), replug | `permission_denied` visible in STATUS/log; keyboard terminal works; restoring fixes it after replug | |
-| 21 | Insert and remove the USB setlist stick while using the pedal; insert a stick during playback | Pedal keeps working; import never plays; a stick inserted during playback is `pending` and needs `ACTIVATE` at the terminal (documented gap) | |
+| 21 | Insert and remove the USB setlist stick while using the pedal; insert a different stick during playback | Pedal keeps working; import never plays; the import waits for playback, then the new setlist activates by itself when the cue ends or is stopped (cue 1 armed, silent); no `ACTIVATE` needed | |
+| 21a | Press GO and insert a different stick within about a second of each other (repeat several times) | Either the cue plays and the new setlist activates after it, or the setlist activates first and GO plays its cue 1; never a mix, never an interruption; record which happened | |
 | 22 | Disable networking (console) and repeat 5-8 | Identical | |
 | 23 | Quit with QUIT, then SIGTERM, then Ctrl-C, controller connected | Clean exit within ~1 s; `controller_released`, `controller_stopped`; afterwards the pedal types into the console again | |
+| 25 | Rehearsal without a terminal: GO, STOP, GO (same cue again); NEXT, NEXT, PREVIOUS; PREVIOUS at cue 1; NEXT at the last cue; repeat a three-cue sequence by PREVIOUS twice then GO | Each step as specified; no wrap; navigation never plays and is ignored during playback | |
+| 26 | Let the last cue finish (COMPLETE), press GO, NEXT, STOP, then PREVIOUS, then GO | First three ignored; PREVIOUS arms the final cue; GO replays it | |
+| 27 | RESET: tap-and-hold the PREVIOUS button (or the dedicated RESET button) from the middle of the set and from COMPLETE; do it while a cue plays | Hold ~1.5 s arms cue 1 once, silent; releasing causes no PREVIOUS; during playback nothing happens | |
+| 28 | Short taps of the gesture button (normal and slow ~1 s) and holds just under/over the threshold; hold for 10 s | Taps give one PREVIOUS each on release; under-threshold holds give PREVIOUS, over give RESET once; 10 s hold gives RESET only once. Record whether 1.5 s feels right (`long_press_seconds`) | |
+| 29 | Hold the gesture button while unplugging, then replug while still holding it, then release | No PREVIOUS or RESET at any point | |
 | 24 | `ls /proc/$(pgrep -f "cue --config")/fd | wc -l` before/after 20 unplug/replug cycles | No growth | |
 
 ## C. Spare-keyboard substitute and later tests

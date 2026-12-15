@@ -540,12 +540,11 @@ Feature: Storage budget
 
 Feature: Activation boundaries
 
-  @test:tests.test_ingest.ActivationBoundaryTests.test_insertion_during_playback_waits_then_requires_explicit_activate
-  Scenario: Insertion during playback pauses the import and requires explicit ACTIVATE
+  @test:tests.test_ingest.ActivationBoundaryTests.test_insertion_during_playback_waits_then_activates_automatically_when_idle @test:tests.test_hid_m2.ControllerWithImportTests.test_import_during_playback_activates_automatically_when_idle_without_any_button
+  Scenario: Insertion during playback waits and then activates automatically when idle
     Given a cue is playing and a new valid USB is inserted
-    When the import is held until playback is idle and completes
-    Then the setlist is reported pending and the active setlist is unchanged
-    And ACTIVATE switches to it without starting any audio
+    When the import waits for playback to end and completes
+    Then the active setlist and playback are untouched until idle, then the new setlist is activated with cue 1 armed and nothing plays
 
   @test:tests.test_importer.ImportTests.test_import_is_gated_while_playback_is_active
   Scenario: No import I/O runs while playback is active
@@ -553,17 +552,20 @@ Feature: Activation boundaries
     When an import is requested
     Then nothing is staged or validated until playback is idle
 
-  @test:tests.test_ingest.ActivationBoundaryTests.test_activate_is_refused_during_playback_and_pending_is_kept @test:tests.test_ingest.ActivationBoundaryTests.test_go_wins_the_race_over_a_ready_import
-  Scenario: GO and a ready import are serialised; GO wins and activation waits
+  @test:tests.test_ingest.ActivationBoundaryTests.test_activate_is_refused_during_playback_and_pending_is_kept @test:tests.test_ingest.ActivationBoundaryTests.test_go_wins_the_race_over_a_ready_import @test:tests.test_ingest.ActivationBoundaryTests.test_activation_wins_the_race_then_go_plays_cue_one_of_the_new_setlist
+  Scenario: GO and a ready import are serialised by the application lock
     Given a validated candidate and an operator GO at nearly the same time
-    When both reach the application
-    Then activation is refused while playback is active and the candidate stays pending
+    When GO is serialised first
+    Then the cue plays to completion or STOP and the candidate activates at the next idle moment
+    And when activation is serialised first the following GO plays cue 1 of the new setlist
 
-  @test:tests.test_ingest.ActivationBoundaryTests.test_natural_completion_does_not_activate_a_pending_setlist
-  Scenario: Natural completion never activates a pending setlist
-    Given a pending setlist and a cue that ends naturally
-    When the next cue is armed
-    Then the active setlist is unchanged and still pending
+  @test:tests.test_ingest.ActivationBoundaryTests.test_natural_completion_activates_a_pending_setlist_without_playing @test:tests.test_ingest.ActivationBoundaryTests.test_failed_idle_activation_keeps_the_active_setlist_and_does_not_loop @test:tests.test_ingest.ActivationBoundaryTests.test_identical_content_keeps_the_current_cue_position
+  Scenario: A deferred setlist activates when playback becomes idle, never plays and never loops on failure
+    Given a pending setlist and a cue that ends or is stopped
+    When playback is idle
+    Then the setlist is activated with cue 1 armed and nothing plays
+    And a failed activation keeps the active setlist and is not retried in a loop
+    And identical content keeps the current cue position
 
   @test:tests.test_ingest.ActivationBoundaryTests.test_new_insertion_supersedes_a_pending_candidate_without_leaking_space
   Scenario: A newer insertion replaces a pending candidate
@@ -576,7 +578,28 @@ Feature: Activation boundaries
     Given cache mode
     When the operator types RELOAD or ACTIVATE or STATUS
     Then the commands are delegated to the import pipeline and import, pending and storage state are shown
+    (ACTIVATE remains only as a manual fallback; ordinary operation needs no terminal)
 
+
+Feature: Rehearsal navigation contract
+
+  @test:tests.test_state.RehearsalNavigationTests.test_navigation_moves_freely_one_step_and_never_plays_or_wraps @test:tests.test_state.RehearsalNavigationTests.test_reset_from_any_idle_cue_and_from_error @test:tests.test_state.RehearsalNavigationTests.test_navigation_cannot_interrupt_active_or_transitional_playback
+  Scenario: NEXT, PREVIOUS and RESET navigate freely, never wrap, never play and never interrupt playback
+    Given an armed setlist
+    When the operator navigates forwards, backwards and resets
+    Then each command moves exactly as specified, clamps at the ends and is ignored during playback
+
+  @test:tests.test_state.RehearsalNavigationTests.test_repeat_one_cue_with_stop_or_previous_then_go @test:tests.test_state.RehearsalNavigationTests.test_repeat_a_sequence_of_cues
+  Scenario: Individual cues and sequences of cues can be repeated
+    Given a cue or a run of cues just played
+    When the operator uses STOP, PREVIOUS and GO
+    Then the same cue or sequence plays again from its beginning
+
+  @test:tests.test_state.RehearsalNavigationTests.test_complete_state_navigation @test:tests.test_hid.RehearsalOverHidTests.test_complete_then_previous_replays_the_final_cue_and_reset_returns_to_start
+  Scenario: COMPLETE accepts only PREVIOUS (final cue) and RESET
+    Given the final cue completed
+    When GO, NEXT, STOP, PREVIOUS and RESET are sent
+    Then GO, NEXT and STOP are ignored, PREVIOUS arms the final cue and RESET arms the first
 
 Feature: USB removal and offline operation
 
@@ -736,8 +759,29 @@ Feature: USB HID lifecycle and configuration (M3)
 
 Feature: USB HID controller alongside USB setlist import (M3)
 
-  @test:tests.test_hid_m2.ControllerWithImportTests.test_import_activates_while_controller_connected_and_controller_then_plays_it @test:tests.test_hid_m2.ControllerWithImportTests.test_failed_import_leaves_controller_and_active_setlist_working @test:tests.test_hid_m2.ControllerWithImportTests.test_import_during_playback_stays_pending_and_hid_cannot_activate_it
-  Scenario: The controller keeps working through import, failure and pending activation
+  @test:tests.test_hid_m2.ControllerWithImportTests.test_import_activates_while_controller_connected_and_controller_then_plays_it @test:tests.test_hid_m2.ControllerWithImportTests.test_failed_import_leaves_controller_and_active_setlist_working
+  Scenario: The controller keeps working through import and import failure
     Given a ready controller and an import pipeline
     When a setlist is imported, an import fails, or an import waits for playback
-    Then the controller keeps operating, never activates a pending setlist and plays only from the committed cache
+    Then the controller keeps operating and plays only from the committed cache
+
+
+Feature: Controller rehearsal workflow and long-press gesture (M3)
+
+  @test:tests.test_hid.RehearsalOverHidTests.test_navigate_repeat_a_cue_and_a_sequence_and_reset @test:tests.test_hid.RehearsalOverHidTests.test_navigation_buttons_cannot_interrupt_playback @test:tests.test_hid_config_cli.ControllerConfigTests.test_reset_is_allowed_as_a_dedicated_button_and_as_a_long_press
+  Scenario: A rehearsal session needs no terminal
+    Given a controller with GO, STOP, NEXT, PREVIOUS and a RESET mapping
+    When the operator repeats cues and sequences, navigates and resets
+    Then every step behaves as with the terminal and navigation never interrupts playback
+
+  @test:tests.test_hid.GestureTrackerTests.test_short_press_issues_one_short_on_release_not_on_press @test:tests.test_hid.GestureTrackerTests.test_threshold_boundary_is_inclusive @test:tests.test_hid.GestureTrackerTests.test_repeats_and_duplicates_do_nothing_during_a_gesture @test:tests.test_hid.GestureTrackerTests.test_timeout_shrinks_to_the_deadline_and_other_buttons_stay_immediate @test:tests.test_hid.GestureControllerTests.test_short_press_is_exactly_one_previous_on_release @test:tests.test_hid.GestureControllerTests.test_long_press_issues_exactly_one_reset_at_the_threshold_and_release_is_silent @test:tests.test_hid.GestureControllerTests.test_reset_by_long_press_is_ignored_while_playing_and_never_starts_playback @test:tests.test_hid.GestureControllerTests.test_other_buttons_stay_immediate_and_gesture_free
+  Scenario: Short and long presses of one button are told apart
+    Given PREVIOUS (short) and RESET (long) share a button
+    When it is tapped, or held for the threshold, with auto-repeats and duplicates
+    Then a tap commands PREVIOUS once on release, a hold commands RESET once at the threshold and its release commands nothing
+
+  @test:tests.test_hid.GestureTrackerTests.test_held_at_sync_never_starts_a_gesture_and_cancel_clears_one @test:tests.test_hid.GestureControllerTests.test_disconnect_during_a_gesture_cancels_it @test:tests.test_hid.GestureControllerTests.test_button_held_through_reconnect_or_startup_starts_no_gesture @test:tests.test_hid.GestureControllerTests.test_syn_dropped_during_a_gesture_cancels_it @test:tests.test_hid_config_cli.ControllerConfigTests.test_long_press_is_navigation_only_and_validated
+  Scenario: Gestures are cancelled by recovery and never start from a held button
+    Given an incomplete gesture, or a gesture button held at startup or reconnect
+    When the device disconnects, resynchronises or reconnects
+    Then no command is issued and gestures exist only for NEXT, PREVIOUS and RESET, never GO or STOP

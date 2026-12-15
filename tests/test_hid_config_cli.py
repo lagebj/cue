@@ -51,7 +51,7 @@ class ControllerConfigTests(TempDirCase):
         c = self.load(GOOD).controller
         self.assertEqual((c.enabled, c.exclusive, c.reconnect_interval), (True, True, 2.0))
         self.assertEqual((c.device.vendor_id, c.device.product_id), (0x04b3, 0x310a))
-        self.assertEqual([(code, cmd) for code, cmd, _ in c.mappings],
+        self.assertEqual([(m.code, m.command) for m in c.mappings],
                          [(30, 'go'), (48, 'stop'), (46, 'previous'), (272, 'next')])
 
     def test_disabled_needs_no_device(self):
@@ -73,7 +73,7 @@ class ControllerConfigTests(TempDirCase):
             self.assertIn('vendor_id', p, bad)
 
     def test_commands_are_restricted_to_the_hid_allowlist(self):
-        for cmd in ('QUIT', 'RELOAD', 'RESET', 'ACTIVATE', 'rm -rf /', 'GO; STOP', '1'):
+        for cmd in ('QUIT', 'RELOAD', 'ACTIVATE', 'rm -rf /', 'GO; STOP', '1'):
             p = self.problems(GOOD.replace('KEY_A: GO', f'KEY_A: {cmd!r}'))
             self.assertIn('not allowed', p, cmd)
 
@@ -90,6 +90,23 @@ class ControllerConfigTests(TempDirCase):
         self.assertIn('backend', self.problems(GOOD.replace('evdev', 'hidraw')))
         for bad in ('0', '0.01', '31', '"1"'):
             self.assertIn('reconnect_interval', self.problems(GOOD.replace('seconds: 2', f'seconds: {bad}')))
+
+    def test_reset_is_allowed_as_a_dedicated_button_and_as_a_long_press(self):
+        c = self.load(GOOD.replace('BTN_LEFT: NEXT', 'BTN_LEFT: RESET')).controller
+        self.assertEqual(c.mappings[-1][:2], (272, 'reset'))
+        g = self.load(GOOD.replace('46: PREVIOUS', '46: {short: PREVIOUS, long: RESET}') + '  long_press_seconds: 1.5\n')
+        m = [m for m in g.controller.mappings if m.code == 46][0]
+        self.assertEqual((m.command, m.long_command, g.controller.long_press), ('previous', 'reset', 1.5))
+        self.assertIsNone([m for m in g.controller.mappings if m.code == 30][0].long_command)
+
+    def test_long_press_is_navigation_only_and_validated(self):
+        def gest(body):
+            return GOOD.replace('46: PREVIOUS', f'46: {body}')
+        for bad in ('{short: GO, long: RESET}', '{short: PREVIOUS, long: STOP}', '{short: PREVIOUS, long: PREVIOUS}',
+                    '{short: PREVIOUS}', '{short: PREVIOUS, long: RESET, extra: 1}', '{short: PREVIOUS, long: QUIT}'):
+            self.assertTrue(self.problems(gest(bad)), bad)
+        for bad in ('0.1', '11', '"2"', 'true'):
+            self.assertIn('long_press_seconds', self.problems(GOOD + f'  long_press_seconds: {bad}\n'))
 
     def test_default_exclusive_and_interval(self):
         c = self.load(GOOD.replace('  reconnect_interval_seconds: 2\n', '')).controller

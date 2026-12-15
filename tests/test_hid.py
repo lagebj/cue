@@ -2,10 +2,11 @@
 import errno
 import os
 import threading
+import time
 import unittest
 
 from cue.app import CueApp
-from cue.config import ControllerConfig, DeviceIdentity
+from cue.config import ControllerConfig, DeviceIdentity, Mapping
 from cue.hid import (EV_KEY, EV_SYN, SYN_DROPPED, SYN_REPORT, Controller, DeviceInfo, EvdevHandle, EvdevSource,
                      PressTracker)
 from cue.setlist import Cue, Discovery
@@ -562,7 +563,7 @@ class RealEvdevHandleTests(TempDirCase):
             return d
         app = CueApp(FakePlayer())
         app.load_setlist(setlist('a.wav', 'b.wav'))
-        ctl = Controller(app, make_config(mappings=((GO, 'go', 'KEY_A'),)),
+        ctl = Controller(app, make_config(mappings=(Mapping(GO, 'go', 'KEY_A'),)),
                          EvdevSource(self.make_tree(), '/dev/input', factory=factory))
         ctl.start()
         try:
@@ -582,6 +583,275 @@ class RealEvdevHandleTests(TempDirCase):
 class ControllerConfigObjectTests(unittest.TestCase):
     def test_describe_never_exposes_serial(self):
         self.assertNotIn('S123', DeviceIdentity(1, 2, 'n', 'S123').describe())
+
+
+class FakeClock:
+    def __init__(self):
+        self.t = 100.0
+
+    def __call__(self):
+        return self.t
+
+
+class GestureTrackerTests(unittest.TestCase):
+    def make(self, threshold=1.5):
+        self.clock = FakeClock()
+        return PressTracker({1, 2}, {1}, threshold, self.clock)
+
+    def test_short_press_issues_one_short_on_release_not_on_press(self):
+        t = self.make()
+        self.assertIsNone(t.press(1, 1))
+        self.clock.t += 0.2
+        self.assertEqual(t.press(1, 0), 'short')
+        self.assertIsNone(t.press(1, 0))
+
+    def test_threshold_boundary_is_inclusive(self):
+        t = self.make()
+        t.press(1, 1)
+        self.clock.t += 1.4999
+        self.assertEqual((t.due(), t.press(1, 0)), ([], 'short'))
+        t.press(1, 1)
+        self.clock.t += 1.5
+        self.assertEqual(t.due(), [1])
+        self.assertEqual(t.due(), [])                       # exactly once
+        self.assertIsNone(t.press(1, 0))                    # release after a long press commands nothing
+        t.press(1, 1)
+        self.clock.t += 1.5
+        self.assertEqual(t.press(1, 0), 'long')             # threshold reached but the timer has not run yet
+
+    def test_repeats_and_duplicates_do_nothing_during_a_gesture(self):
+        t = self.make()
+        t.press(1, 1)
+        for _ in range(5):
+            self.assertIsNone(t.press(1, 2))
+            self.assertIsNone(t.press(1, 1))
+        self.clock.t += 2
+        self.assertEqual(t.due(), [1])
+        self.assertIsNone(t.press(1, 2))
+        self.assertIsNone(t.press(1, 0))
+
+    def test_held_at_sync_never_starts_a_gesture_and_cancel_clears_one(self):
+        t = self.make()
+        t.reset({1})
+        self.clock.t += 5
+        self.assertEqual((t.due(), t.press(1, 2), t.press(1, 0)), ([], None, None))
+        t.press(1, 1)
+        t.reset(set())                                      # resync mid-gesture cancels it
+        self.clock.t += 5
+        self.assertEqual((t.due(), t.press(1, 0)), ([], None))
+        t.press(1, 1)
+        t.clear()
+        self.assertEqual(t.timeout(0.25), 0.25)
+
+    def test_timeout_shrinks_to_the_deadline_and_other_buttons_stay_immediate(self):
+        t = self.make()
+        self.assertEqual(t.press(2, 1), 'press')
+        t.press(1, 1)
+        self.clock.t += 1.4
+        self.assertAlmostEqual(t.timeout(0.25), 0.1, places=3)
+
+
+class GestureControllerTests(Base):
+    names = ('a.wav', 'b.wav', 'c.wav', 'd.wav')
+    LONG = 0.25
+
+    def setUp(self):
+        super().setUp()
+        self.app.engine.index = 0
+        self.maps = (Mapping(GO, 'go', 'KEY_A'), Mapping(STOP, 'stop', 'KEY_B'), Mapping(NEXT, 'next', 'KEY_D'),
+                     Mapping(PREV, 'previous', 'KEY_C', 'reset'))
+        self.h = self.source.plug('/dev/input/event3')
+
+    def start(self):
+        self.start_controller(self.app, self.source, mappings=self.maps, long_press=self.LONG)
+        self.wait_state('ready')
+
+    def pos(self):
+        return self.app.snapshot().position
+
+    def go_to(self, n):
+        for _ in range(n - 1):
+            self.assertTrue(self.app.execute('next').accepted)
+
+    def test_short_press_is_exactly_one_previous_on_release(self):
+        self.start()
+        self.go_to(3)
+        self.h.key(PREV, 1)
+        self.h.key(PREV, 2)
+        self.settle(self.h)
+        self.assertEqual(self.pos(), 3)                     # nothing yet: the gesture is undecided
+        self.h.key(PREV, 0)
+        self.assertTrue(wait_for(lambda: self.pos() == 2))
+        self.settle(self.h)
+        self.assertEqual(self.pos(), 2)
+
+    def test_long_press_issues_exactly_one_reset_at_the_threshold_and_release_is_silent(self):
+        self.start()
+        self.go_to(4)
+        self.h.key(PREV, 1)
+        self.assertTrue(wait_for(lambda: self.pos() == 1))  # RESET fires while the button is still held
+        for _ in range(5):
+            self.h.key(PREV, 2)                             # auto-repeat adds nothing
+        time.sleep(self.LONG * 2)
+        self.h.key(PREV, 0)
+        self.settle(self.h)
+        self.assertEqual(self.pos(), 1)                     # release did not issue PREVIOUS (or anything)
+        self.assertEqual(self.app.snapshot().controller.last_command, 'RESET')
+        self.h.tap(NEXT)
+        self.assertTrue(wait_for(lambda: self.pos() == 2))
+
+    def test_reset_by_long_press_is_ignored_while_playing_and_never_starts_playback(self):
+        self.start()
+        self.go_to(2)
+        self.h.tap(GO)
+        self.assertTrue(wait_for(lambda: self.commands_seen() == 1))
+        self.app.on_playback_event('started', self.app.snapshot().session)
+        self.h.key(PREV, 1)
+        time.sleep(self.LONG * 2)
+        self.h.key(PREV, 0)
+        self.settle(self.h)
+        self.assertEqual((self.pos(), self.app.snapshot().state, self.commands_seen()), (2, State.PLAYING, 1))
+
+    def test_disconnect_during_a_gesture_cancels_it(self):
+        self.start()
+        self.go_to(3)
+        self.h.key(PREV, 1)
+        self.source.unplug('/dev/input/event3')
+        self.wait_state('disconnected')
+        time.sleep(self.LONG * 2)
+        self.assertEqual(self.pos(), 3)                     # the threshold passing while disconnected did nothing
+        h2 = self.source.plug('/dev/input/event4')
+        self.wait_state('ready')
+        h2.key(PREV, 0)                                     # a stray release from the old gesture is harmless
+        self.settle(h2)
+        self.assertEqual(self.pos(), 3)
+
+    def test_button_held_through_reconnect_or_startup_starts_no_gesture(self):
+        self.h.held.add(PREV)
+        self.start()
+        self.go_to(3)
+        time.sleep(self.LONG * 2)
+        self.h.key(PREV, 2)
+        self.h.key(PREV, 0)
+        self.settle(self.h)
+        self.assertEqual(self.pos(), 3)                     # held at startup: no RESET, no PREVIOUS
+        self.source.unplug('/dev/input/event3')
+        self.wait_state('disconnected')
+        h2 = self.source.plug('/dev/input/event4')
+        h2.held.add(PREV)
+        self.wait_state('ready')
+        h2.key(PREV, 1)                                     # duplicate press for a button already down
+        time.sleep(self.LONG * 2)
+        h2.key(PREV, 0)
+        self.settle(h2)
+        self.assertEqual(self.pos(), 3)
+        h2.tap(PREV)                                        # a fresh press afterwards is a normal short press
+        self.assertTrue(wait_for(lambda: self.pos() == 2))
+
+    def test_syn_dropped_during_a_gesture_cancels_it(self):
+        self.start()
+        self.go_to(3)
+        self.h.key(PREV, 1)
+        self.h.raw(EV_SYN, SYN_DROPPED, 0)
+        self.wait_state('sync_lost')
+        self.h.raw(EV_SYN, SYN_REPORT, 0)
+        self.wait_state('ready')
+        time.sleep(self.LONG * 2)
+        self.h.key(PREV, 0)
+        self.settle(self.h)
+        self.assertEqual(self.pos(), 3)
+
+    def test_other_buttons_stay_immediate_and_gesture_free(self):
+        self.start()
+        self.h.key(NEXT, 1)
+        self.assertTrue(wait_for(lambda: self.pos() == 2))  # NEXT acts on press, no waiting
+        time.sleep(self.LONG * 2)
+        self.h.key(NEXT, 0)
+        self.settle(self.h)
+        self.assertEqual(self.pos(), 2)
+
+
+class RehearsalOverHidTests(Base):
+    """A terminal-free rehearsal session with dedicated RESET (no gestures)."""
+    names = ('1.wav', '2.wav', '3.wav', '4.wav')
+    RESET_KEY = 99
+
+    def setUp(self):
+        super().setUp()
+        self.h = self.source.plug(keys=(GO, STOP, PREV, NEXT, self.RESET_KEY))
+        maps = MAPPING + (Mapping(self.RESET_KEY, 'reset', 'KEY_X'),)
+        self.start_controller(self.app, self.source, mappings=maps)
+        self.wait_state('ready')
+
+    def tap_to(self, key, pos):
+        self.h.tap(key)
+        self.assertTrue(wait_for(lambda: self.app.snapshot().position == pos), self.app.snapshot())
+
+    def finish(self):
+        self.app.on_playback_event('ended', self.app.snapshot().session)
+
+    def test_navigate_repeat_a_cue_and_a_sequence_and_reset(self):
+        self.tap_to(NEXT, 2)
+        self.tap_to(NEXT, 3)
+        self.tap_to(PREV, 2)
+        self.tap_to(PREV, 1)
+        self.h.tap(PREV)                                    # boundary: no wrap
+        self.settle(self.h)
+        self.assertEqual(self.app.snapshot().position, 1)
+        self.tap_to(NEXT, 2)
+        for _ in range(2):                                  # repeat cue 2 twice
+            self.h.tap(GO)
+            self.assertTrue(wait_for(lambda: self.app.snapshot().state == State.STARTING))
+            self.h.tap(STOP)
+            self.assertTrue(wait_for(lambda: self.player.stops))
+            self.app.on_playback_event('stopped', self.app.snapshot().session)
+            self.assertTrue(wait_for(lambda: self.app.snapshot().state == State.READY))
+            self.player.stops.clear()
+            self.assertEqual(self.app.snapshot().position, 2)
+        for song in range(2):                               # repeat the sequence 2..3 twice
+            self.h.tap(GO)
+            self.assertTrue(wait_for(lambda: self.app.snapshot().state == State.STARTING))
+            self.app.on_playback_event('started', self.app.snapshot().session)
+            self.finish()
+            self.assertEqual(self.app.snapshot().position, 3)
+            self.h.tap(GO)
+            self.assertTrue(wait_for(lambda: self.app.snapshot().state == State.STARTING))
+            self.app.on_playback_event('started', self.app.snapshot().session)
+            self.finish()
+            self.assertEqual(self.app.snapshot().position, 4)
+            self.tap_to(PREV, 3)
+            self.tap_to(PREV, 2)
+        self.tap_to(self.RESET_KEY, 1)
+        self.assertEqual(self.app.snapshot().state, State.READY)
+
+    def test_complete_then_previous_replays_the_final_cue_and_reset_returns_to_start(self):
+        self.app.execute('next'); self.app.execute('next'); self.app.execute('next')
+        self.h.tap(GO)
+        self.assertTrue(wait_for(lambda: self.app.snapshot().state == State.STARTING))
+        self.app.on_playback_event('started', self.app.snapshot().session)
+        self.finish()
+        self.assertEqual(self.app.snapshot().state, State.COMPLETE)
+        self.h.tap(GO)
+        self.h.tap(NEXT)
+        self.settle(self.h)
+        self.assertEqual((self.app.snapshot().state, self.commands_seen()), (State.COMPLETE, 1))
+        self.h.tap(PREV)
+        self.assertTrue(wait_for(lambda: self.app.snapshot().state == State.READY))
+        self.assertEqual((self.app.snapshot().position, self.commands_seen()), (4, 1))
+        self.h.tap(GO)
+        self.assertTrue(wait_for(lambda: self.commands_seen() == 2))
+        self.app.on_playback_event('started', self.app.snapshot().session)
+        self.finish()
+        self.tap_to(self.RESET_KEY, 1)
+
+    def test_navigation_buttons_cannot_interrupt_playback(self):
+        self.h.tap(GO)
+        self.assertTrue(wait_for(lambda: self.app.snapshot().state == State.STARTING))
+        for k in (NEXT, PREV, self.RESET_KEY):
+            self.h.tap(k)
+        self.settle(self.h)
+        s = self.app.snapshot()
+        self.assertEqual((s.state, s.position, self.player.stops), (State.STARTING, 1, []))
 
 
 if __name__ == '__main__':

@@ -40,7 +40,7 @@ class ControllerWithImportTests(ControllerHarness, IngestRig):
         self.h.tap(NEXT)
         self.assertTrue(wait_for(lambda: self.app.snapshot().position == 2))
 
-    def test_import_during_playback_stays_pending_and_hid_cannot_activate_it(self):
+    def test_import_during_playback_activates_automatically_when_idle_without_any_button(self):
         self.insert('uuid:A', setlist(1, 3))
         self.settle()
         active = self.app.snapshot().setlist_id
@@ -54,14 +54,14 @@ class ControllerWithImportTests(ControllerHarness, IngestRig):
         t.start()
         self.assertTrue(wait_for(lambda: self.app.snapshot().import_status.state == 'waiting'))
         self.h.tap(NEXT)                                         # ignored: playback active
+        self.assertEqual(self.app.snapshot().setlist_id, active)
         self.app.on_playback_event('ended', self.app.snapshot().session)
         t.join(15)
-        self.assertEqual(self.app.snapshot().import_status.state, 'pending')
-        for _ in range(3):                                       # no button maps to ACTIVATE: stays pending
-            self.h.tap(NEXT)
-        self.assertTrue(wait_for(lambda: self.app.snapshot().position == 3))
-        self.assertEqual(self.app.snapshot().setlist_id, active)   # ACTIVATE needs the terminal (known gap)
-        self.assertEqual(self.app.snapshot().import_status.state, 'pending')
+        self.ingest.process()
+        s = self.app.snapshot()
+        self.assertEqual((s.import_status.state, s.state, s.position, s.total), ('activated', State.READY, 1, 2))
+        self.assertNotEqual(s.setlist_id, active)
+        self.assertEqual(len(self.player.plays), 1)              # activation never plays
 
 
 if __name__ == '__main__':

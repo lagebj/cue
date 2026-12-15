@@ -19,6 +19,7 @@ import os
 import re
 import select
 import threading
+import time
 from dataclasses import dataclass, replace
 
 from . import logs
@@ -142,29 +143,62 @@ class EvdevSource:
 
 # -- press-edge detection -----------------------------------------------------------------------------------
 class PressTracker:
-    """Turns raw EV_KEY values into intentional presses. `down` is every mapped key believed held, whether or
-    not it produced a command: a key stays unarmed until its release is seen."""
+    """Turns raw EV_KEY values into intentional actions. `down` is every mapped key believed held, whether or
+    not it produced a command: a key stays unarmed until its release is seen.
 
-    def __init__(self, codes):
+    press() returns None or one of
+      'press'  an immediate button went down;
+      'short'  a gesture button was released before `long_press` seconds;
+      'long'   a gesture button was held `long_press` seconds (also returned by due(), exactly once per hold).
+    Gesture timing uses a monotonic clock. A gesture can only start from a fresh press edge observed in a
+    synchronised session, so a key held at connect/resync never starts one, and reset()/clear() cancel any
+    gesture in progress."""
+
+    def __init__(self, codes, gesture_codes=(), long_press: float = 1.5, clock=time.monotonic):
         self.codes = frozenset(codes)
+        self.gestures = frozenset(gesture_codes) & self.codes
+        self.long_press, self.clock = long_press, clock
         self.down: set[int] = set()
+        self.started: dict[int, float] = {}   # gesture buttons down whose long press has not fired
 
     def reset(self, held) -> None:
         """(Re)synchronise: keys held right now are unarmed until released. Never yields a command."""
         self.down = set(held) & self.codes
+        self.started.clear()
 
     def clear(self) -> None:
         self.down.clear()
+        self.started.clear()
 
-    def press(self, code: int, value: int) -> bool:
+    def press(self, code: int, value: int) -> str | None:
         if code not in self.codes:
-            return False
+            return None
         if value == 0:
             self.down.discard(code)
+            t = self.started.pop(code, None)
+            if t is not None:
+                return 'long' if self.clock() - t >= self.long_press else 'short'
         elif value == 1 and code not in self.down:
             self.down.add(code)
-            return True
-        return False  # auto-repeat (2), duplicate press, anything else
+            if code in self.gestures:
+                self.started[code] = self.clock()
+            else:
+                return 'press'
+        return None  # auto-repeat (2), duplicate press, or a release of a button that is not mid-gesture
+
+    def due(self) -> list[int]:
+        """Gesture buttons whose long press threshold has just been reached (each reported once)."""
+        now = self.clock()
+        out = [c for c, t in self.started.items() if now - t >= self.long_press]
+        for c in out:
+            del self.started[c]
+        return out
+
+    def timeout(self, default: float) -> float:
+        """How long a blocking read may wait before a long press falls due."""
+        if not self.started:
+            return default
+        return min(default, max(0.001, min(self.started.values()) + self.long_press - self.clock()))
 
 
 # -- the adapter ----------------------------------------------------------------------------------------------
@@ -172,9 +206,10 @@ class Controller:
     def __init__(self, app: CueApp, cfg: ControllerConfig, source=None):
         assert cfg.enabled and cfg.device
         self.app, self.cfg, self.source = app, cfg, source or EvdevSource()
-        self.commands = {code: cmd for code, cmd, _ in cfg.mappings if cmd in HID_COMMANDS}
-        self.labels = {code: label for code, _, label in cfg.mappings}
-        self.tracker = PressTracker(self.commands)
+        self.commands = {m.code: m.command for m in cfg.mappings if m.command in HID_COMMANDS}
+        self.long_commands = {m.code: m.long_command for m in cfg.mappings if m.long_command in HID_COMMANDS}
+        self.labels = {m.code: m.label for m in cfg.mappings}
+        self.tracker = PressTracker(self.commands, self.long_commands, cfg.long_press)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._status = ControllerStatus('searching', identity=cfg.device.describe())
@@ -306,7 +341,9 @@ class Controller:
         dropping = False
         while not self._stop.is_set():
             try:
-                events = h.read(POLL)
+                for code in self.tracker.due():
+                    self._issue(code, 'long')
+                events = h.read(self.tracker.timeout(POLL))
                 for etype, code, value in events:
                     if etype == EV_SYN:
                         if code == SYN_DROPPED:
@@ -332,9 +369,12 @@ class Controller:
 
     def _key(self, code: int, value: int) -> None:
         logs.event(logging.DEBUG, 'controller_raw', code=code, value=value)
-        if not self.tracker.press(code, value):
-            return
-        command = self.commands[code]
+        kind = self.tracker.press(code, value)
+        if kind:
+            self._issue(code, kind)
+
+    def _issue(self, code: int, kind: str) -> None:
+        command = self.long_commands[code] if kind == 'long' else self.commands[code]
         if command not in HID_COMMANDS:  # defence in depth; config validation already guarantees this
             logs.event(logging.ERROR, 'controller_command_refused', command=command)
             return
@@ -343,7 +383,7 @@ class Controller:
         except Exception:
             logging.getLogger('cue').exception('command failed')
             return
-        logs.event(logging.INFO, 'controller_command', key=self.labels[code], command=command.upper(),
+        logs.event(logging.INFO, 'controller_command', key=self.labels[code], gesture=kind, command=command.upper(),
                    accepted=out.accepted, message=out.message)
         with self._lock:
             self._status = replace(self._status, last_command=command.upper(), last_accepted=out.accepted)

@@ -6,7 +6,7 @@ Target: Debian 13 on a Dell OptiPlex 9020 USFF. Audio: mpv and ALSA; replaceable
 
 ## Current status
 
-M1 software implemented: YAML configuration, deterministic filename-ordered setlists from a local directory (the future USB root), ffprobe/ffmpeg validation, the cue state machine, mpv JSON-IPC playback and a plain terminal controller. USB import, HID input and systemd integration are not yet implemented. **Physical (ALSA/OptiPlex) acceptance is pending** — see [acceptance procedure](docs/ACCEPTANCE.md).
+M1 (playback) and M2 (USB import) are implemented in software: YAML configuration, deterministic filename-ordered setlists, ffprobe/ffmpeg validation, the cue state machine, mpv JSON-IPC playback, a plain terminal controller, automatic USB discovery with read-only mounting, and a transactional, bounded local setlist cache with automatic cleanup and power-loss recovery. HID input and systemd integration are not yet implemented. Audible ALSA output on the OptiPlex was confirmed by the owner (M1). **M2 USB, hotplug and udisks behaviour has only been tested with simulated devices.** See the [acceptance procedure](docs/ACCEPTANCE.md) for what remains unverified.
 
 ## Run in the devcontainer (silent null audio)
 
@@ -15,7 +15,9 @@ scripts/make-dev-setlist.sh .cue-work/setlist 4        # synthetic tones
 python3 -m cue --config examples/config.dev-null.yaml 2>>.cue-work/cue.log
 ```
 
-Commands: `GO STOP NEXT PREVIOUS RESET STATUS RELOAD HELP QUIT` (case-insensitive). Runtime dependencies are Debian packages: `python3 python3-yaml mpv ffmpeg` (ffprobe is part of ffmpeg). Physical output: copy `examples/config.alsa.yaml`, set the device explicitly.
+Commands: `GO STOP NEXT PREVIOUS RESET STATUS RELOAD ACTIVATE HELP QUIT` (case-insensitive). Runtime dependencies are Debian packages: `python3 python3-yaml mpv ffmpeg util-linux udisks2` (ffprobe is part of ffmpeg; `lsblk` is util-linux; udisks2 is only needed for `source_mode: usb`).
+
+Setlist sources (`setlist.source_mode`): `directory` (M1, plays in place), `simulated_usb` (a directory run through the real import and cache pipeline: `examples/config.dev-usb-sim.yaml`, silent) and `usb` (real removable media: `examples/config.alsa-usb.yaml`). In the two cache modes, copy files into or out of the source directory to simulate insertion. See ADRs 0004-0008 for discovery, privileges, the transaction, the storage budget and activation rules. Physical output: copy `examples/config.alsa.yaml`, set the device explicitly.
 
 Setlist rules: put WAV/FLAC/MP3 files directly in the root of the source; name them `01_Intro.wav`, `2_Next.wav` … (any digit count) for explicit order, otherwise they sort alphabetically after numbered files. See [requirements](docs/REQUIREMENTS.md) and [`features/cue.feature`](features/cue.feature).
 

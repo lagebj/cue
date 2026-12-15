@@ -1,0 +1,17 @@
+# Physical target (Dell OptiPlex): explicit ALSA output. Copy to a local file, e.g.
+# ~/cue-config.yaml (not committed), and set the device found with `aplay -L`.
+# There is NO fallback: if the device is missing, playback fails visibly.
+setlist:
+  source_directory: /home/cue/setlist
+  supported_formats: [wav, flac, mp3]
+audio:
+  backend: alsa
+  device: "hw:CARD=EXAMPLE,DEV=0"   # placeholder; replace with the actual device name
+  sample_rate: 48000
+  channels: 2
+playback:
+  start_timeout_seconds: 5
+  stop_timeout_seconds: 3
+logging:
+  level: INFO
+  format: text

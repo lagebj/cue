@@ -1,0 +1,14 @@
+# Development configuration: real mpv decoding, null audio output (silent).
+# Run: python3 -m cue --config examples/config.dev-null.yaml
+# Relative paths resolve against this file's directory.
+setlist:
+  source_directory: ../.cue-work/setlist   # models the root of a USB setlist device
+  supported_formats: [wav, flac, mp3]
+audio:
+  backend: null_sink   # silent null output (mpv --ao=null)
+playback:
+  start_timeout_seconds: 5
+  stop_timeout_seconds: 3
+logging:
+  level: INFO      # logs go to stderr; redirect with 2>>cue.log to keep the terminal clean
+  format: text     # text | json

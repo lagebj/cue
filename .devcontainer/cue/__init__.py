@@ -1,0 +1,1 @@
+"""Cue appliance domain model."""

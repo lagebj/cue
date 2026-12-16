@@ -20,7 +20,7 @@ else
 fi
 
 # Application: root-owned, not writable by the service account. Replace atomically-ish, leave no old copy.
-VERSION=$(git -C "$SRC" describe --always --dirty 2>/dev/null || echo unknown)
+VERSION=$(cat "$SRC/VERSION" 2>/dev/null || git -C "$SRC" describe --always --dirty 2>/dev/null || echo unknown)
 rm -rf /opt/cue.new
 mkdir -p /opt/cue.new
 cp -R "$SRC/cue" /opt/cue.new/cue

@@ -1,6 +1,8 @@
 """YAML configuration: safe parsing and explicit validation. Unknown keys are errors."""
 import os
+import re
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import yaml
 
@@ -47,6 +49,46 @@ class UsbConfig:
     import_timeout: float = 3600.0
 
 
+# Commands a physical controller may issue. Administrative commands (reload, activate, quit) are
+# deliberately absent and not configurable (ADR 0012).
+HID_COMMANDS = ('go', 'stop', 'next', 'previous', 'reset')
+NAVIGATION = ('next', 'previous', 'reset')   # the only commands a long-press gesture may involve
+KEY_CODE_MAX = 0x2ff  # KEY_MAX of the Linux input subsystem
+
+
+@dataclass(frozen=True)
+class DeviceIdentity:
+    vendor_id: int
+    product_id: int
+    name: str | None = None      # exact input device name (optional narrowing)
+    serial: str | None = None    # exact "uniq" value, where the device reports one (optional narrowing)
+
+    def describe(self) -> str:
+        text = f'{self.vendor_id:04x}:{self.product_id:04x}'
+        if self.name:
+            text += f' name="{self.name}"'
+        if self.serial:
+            text += ' serial=*'  # never echo a serial number into logs or status
+        return text
+
+
+class Mapping(NamedTuple):
+    code: int                          # EV_KEY code
+    command: str                       # issued on press (immediate) or, with a long mapping, on short release
+    label: str                         # as written in the configuration
+    long_command: str | None = None    # issued once when the button is held for long_press_seconds
+
+
+@dataclass(frozen=True)
+class ControllerConfig:
+    enabled: bool
+    device: DeviceIdentity | None = None
+    mappings: tuple[Mapping, ...] = ()   # in configuration order
+    exclusive: bool = True
+    reconnect_interval: float = 1.0
+    long_press: float = 1.5            # seconds; used only by mappings that define a long command
+
+
 @dataclass(frozen=True)
 class Config:
     source_directory: str | None
@@ -59,6 +101,7 @@ class Config:
     source_mode: str = 'directory'
     cache: CacheConfig | None = None
     usb: UsbConfig = UsbConfig()
+    controller: ControllerConfig | None = None   # None: no controller section (terminal-only)
 
 
 def load(path: str) -> Config:
@@ -101,7 +144,7 @@ def parse(data, base_dir: str = '.') -> Config:
     if not isinstance(data, dict):
         raise ConfigError(['configuration must be a YAML mapping'])
     for k in data:
-        if k not in ('setlist', 'audio', 'playback', 'logging', 'cache', 'usb'):
+        if k not in ('setlist', 'audio', 'playback', 'logging', 'cache', 'usb', 'controller'):
             problems.append(f'unknown top-level property "{k}"')
     sl = _section(data, 'setlist', {'source_mode', 'source_directory', 'supported_formats'}, problems, True)
     ca = _section(data, 'cache', {'directory', 'max_total_bytes', 'max_setlist_bytes', 'min_free_bytes',
@@ -161,11 +204,12 @@ def parse(data, base_dir: str = '.') -> Config:
         problems.append('"logging.format" must be "text" or "json"')
     cache = _cache(ca, mode, src, base_dir, problems)
     usb = _usb(us, mode, problems)
+    controller = _controller(data.get('controller'), problems)
     if problems:
         raise ConfigError(problems)
     return Config(src, tuple(f.lower() for f in fmts),
                   AudioConfig(backend, device.strip() if device else None, rate, chans),
-                  float(start_t), float(stop_t), level, fmt, mode, cache, usb)
+                  float(start_t), float(stop_t), level, fmt, mode, cache, usb, controller)
 
 
 def _int(sec, key, default, problems, minimum=0):
@@ -218,3 +262,125 @@ def _usb(us: dict, mode: str, problems: list[str]) -> UsbConfig:
     mount = _num(us, 'mount_timeout_seconds', 'usb.mount_timeout_seconds', 30.0, problems)
     imp = _num(us, 'import_timeout_seconds', 'usb.import_timeout_seconds', 3600.0, problems)
     return UsbConfig(tuple(fs), float(poll), float(mount), float(imp))
+
+
+def _hex_id(dev: dict, key: str, problems: list[str]) -> int | None:
+    v = dev.get(key)
+    label = f'controller.device.{key}'
+    # Must be a quoted string: unquoted YAML would turn 1234 into decimal and 0451 into octal.
+    if not isinstance(v, str) or not re.fullmatch(r'(0x)?[0-9a-fA-F]{1,4}', v.strip()):
+        problems.append(f'"{label}" is required: a quoted hexadecimal USB id such as "04b3" (see lsusb)')
+        return None
+    return int(v.strip(), 16)
+
+
+def _cmd(v) -> str | None:
+    return v.strip().lower() if isinstance(v, str) else None
+
+
+def _key_code(key, problems: list[str]) -> int | None:
+    if isinstance(key, int) and not isinstance(key, bool):
+        if 1 <= key <= KEY_CODE_MAX:
+            return key
+        problems.append(f'"controller.mappings": key code {key} is outside 1..{KEY_CODE_MAX}')
+        return None
+    if isinstance(key, str) and re.fullmatch(r'(KEY|BTN)_[A-Z0-9_]+', key):
+        try:
+            from evdev import ecodes
+        except ImportError:
+            problems.append(f'"controller.mappings": cannot resolve {key}: python3-evdev is not installed '
+                            '(use numeric codes or install it)')
+            return None
+        code = ecodes.ecodes.get(key)
+        if isinstance(code, int) and 1 <= code <= KEY_CODE_MAX:
+            return code
+    problems.append(f'"controller.mappings": {key!r} is not a Linux key/button name (KEY_*, BTN_*) or code; '
+                    'find the real codes with the diagnostic procedure (docs/CONTROLLER.md)')
+    return None
+
+
+def _controller(sec, problems: list[str]) -> ControllerConfig | None:
+    if sec is None:
+        return None
+    if not isinstance(sec, dict):
+        problems.append('"controller" must be a mapping')
+        return None
+    for k in sec:
+        if k not in ('enabled', 'backend', 'device', 'mappings', 'exclusive', 'reconnect_interval_seconds',
+                     'long_press_seconds'):
+            problems.append(f'unknown property "controller.{k}"')
+    enabled = sec.get('enabled')
+    if not isinstance(enabled, bool):
+        problems.append('"controller.enabled" is required and must be true or false')
+        enabled = False
+    if sec.get('backend', 'evdev') != 'evdev':
+        problems.append('"controller.backend" must be "evdev"')
+    exclusive = sec.get('exclusive', True)
+    if not isinstance(exclusive, bool):
+        problems.append('"controller.exclusive" must be true or false')
+        exclusive = True
+    interval = sec.get('reconnect_interval_seconds', 1.0)
+    if (not isinstance(interval, (int, float)) or isinstance(interval, bool)
+            or not 0.1 <= interval <= 30):
+        problems.append('"controller.reconnect_interval_seconds" must be a number from 0.1 to 30')
+        interval = 1.0
+    long_press = sec.get('long_press_seconds', 1.5)
+    if (not isinstance(long_press, (int, float)) or isinstance(long_press, bool)
+            or not 0.3 <= long_press <= 10):
+        problems.append('"controller.long_press_seconds" must be a number from 0.3 to 10')
+        long_press = 1.5
+    if not enabled:
+        return ControllerConfig(False, exclusive=exclusive, reconnect_interval=float(interval))
+
+    identity = None
+    dev = sec.get('device')
+    if not isinstance(dev, dict):
+        problems.append('"controller.device" is required when the controller is enabled '
+                        '(vendor_id and product_id; a controller is never selected by "first keyboard")')
+    else:
+        for k in dev:
+            if k not in ('vendor_id', 'product_id', 'name', 'serial'):
+                problems.append(f'unknown property "controller.device.{k}"')
+        vid, pid = _hex_id(dev, 'vendor_id', problems), _hex_id(dev, 'product_id', problems)
+        extras = {}
+        for k in ('name', 'serial'):
+            v = dev.get(k)
+            if v is not None and (not isinstance(v, str) or not v.strip()):
+                problems.append(f'"controller.device.{k}" must be a non-empty string')
+            elif v is not None:
+                extras[k] = v
+        if vid is not None and pid is not None:
+            identity = DeviceIdentity(vid, pid, extras.get('name'), extras.get('serial'))
+
+    maps = sec.get('mappings')
+    resolved: list[Mapping] = []
+    if not isinstance(maps, dict) or not maps:
+        problems.append('"controller.mappings" is required: a mapping such as KEY_A: GO')
+    else:
+        seen: dict[int, str] = {}
+        for key, cmd in maps.items():
+            code = _key_code(key, problems)
+            long_cmd = None
+            if isinstance(cmd, dict):   # {short: PREVIOUS, long: RESET}: the long-press gesture
+                if set(cmd) != {'short', 'long'}:
+                    problems.append(f'"controller.mappings": {key}: a gesture mapping needs exactly "short" and "long"')
+                    continue
+                c, long_cmd = (_cmd(cmd['short']), _cmd(cmd['long']))
+                if c not in NAVIGATION or long_cmd not in NAVIGATION or c == long_cmd:
+                    problems.append(f'"controller.mappings": {key}: long-press gestures are only for different '
+                                    f'{"/".join(x.upper() for x in NAVIGATION)} commands (never GO or STOP)')
+                    continue
+            else:
+                c = _cmd(cmd)
+            if c not in HID_COMMANDS:
+                problems.append(f'"controller.mappings": {key}: {cmd!r} is not allowed; a controller may only '
+                                f'issue {", ".join(x.upper() for x in HID_COMMANDS)}')
+                continue
+            if code is None:
+                continue
+            if code in seen:
+                problems.append(f'"controller.mappings": {key} duplicates another entry for key code {code}')
+                continue
+            seen[code] = c
+            resolved.append(Mapping(code, c, str(key), long_cmd))
+    return ControllerConfig(True, identity, tuple(resolved), exclusive, float(interval), float(long_press))

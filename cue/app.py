@@ -1,7 +1,7 @@
 """Application boundary: the one place where operator commands and playback
 events are serialized onto the authoritative CueEngine.
 
-Controllers (terminal now, USB HID later) call execute()/snapshot(); the
+Controllers (terminal and USB HID) call execute()/snapshot(); the
 playback adapter reports through on_playback_event(). Neither contains cue rules.
 """
 import logging
@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from . import logs
 from .setlist import Cue, Discovery
 from .state import CueEngine, State
-from .status import ImportStatus, StorageStatus
+from .status import ControllerStatus, ImportStatus, StorageStatus
 
 COMMANDS = ('go', 'stop', 'next', 'previous', 'reset')
 
@@ -33,6 +33,7 @@ class Snapshot:
     setlist_id: str | None = None   # cache generation id (fingerprint) of the loaded setlist, if cached
     import_status: ImportStatus | None = None
     storage: StorageStatus | None = None
+    controller: ControllerStatus | None = None   # None: no controller configured
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,7 @@ class CueApp:
         self._setlist_id: str | None = None
         self._import: ImportStatus | None = None
         self._storage: StorageStatus | None = None
+        self._controller: ControllerStatus | None = None
 
     def subscribe(self, listener) -> None:
         """listener(snapshot) is called after every state change, under the app lock; keep it quick."""
@@ -76,7 +78,7 @@ class CueApp:
             return Snapshot(e.state, e.session, e.index + 1 if has else None, len(self._cues),
                             cue.filename if cue else None, nxt.filename if nxt else None,
                             cue.duration if cue else None, progress, e.error, self._source, self._warnings,
-                            self._setlist_id, self._import, self._storage)
+                            self._setlist_id, self._import, self._storage, self._controller)
 
     # -- setlist ---------------------------------------------------------------
     def load_setlist(self, d: Discovery, setlist_id: str | None = None) -> bool:
@@ -124,6 +126,11 @@ class CueApp:
     def set_storage(self, status: StorageStatus) -> None:
         with self._lock:
             self._storage = status
+            self._changed()
+
+    def set_controller_status(self, status: ControllerStatus) -> None:
+        with self._lock:
+            self._controller = status
             self._changed()
 
     # -- commands ----------------------------------------------------------------

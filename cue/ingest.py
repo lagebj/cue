@@ -13,8 +13,12 @@ from . import logs
 from .app import CueApp
 from .cache import CacheStore
 from .importer import Candidate, Control, ImportResult, Importer
+from .state import ACTIVE
 from .status import ImportStatus, StorageStatus
 from .usb import SourceError
+
+
+_IDLE = object()   # queue marker: playback may have become idle; apply a deferred setlist
 
 
 class Ingest:
@@ -26,6 +30,7 @@ class Ingest:
         self.known: dict = {}
         self.handled: set = set()
         self.pending: Candidate | None = None
+        self._no_auto: str | None = None           # candidate whose automatic activation failed while idle
         self.status = ImportStatus()
         self._ignored_seen: set = set()
         self._q: queue.Queue = queue.Queue()
@@ -34,6 +39,7 @@ class Ingest:
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
         importer.on_status = self._set_status
+        app.subscribe(self._on_app_change)
 
     # -- status -----------------------------------------------------------------------
     def _set_status(self, s: ImportStatus) -> None:
@@ -46,6 +52,20 @@ class Ingest:
         st = self.store.status()
         self.app.set_storage(StorageStatus(st['active'], st['previous'], st['usage'], st['max_total'], st['free'],
                                            tuple(self.notes[-6:])))
+
+    def _on_app_change(self, snap) -> None:
+        """App listener (runs under the app lock: only queue a marker). A deferred setlist is applied
+        automatically as soon as playback is idle (ADR 0008)."""
+        cand = self.pending
+        if (cand is not None and cand.id != self._no_auto and snap.state not in ACTIVE
+                and not self._stop.is_set()):
+            self._q.put(_IDLE)
+
+    def _activate_when_idle(self) -> None:
+        cand = self.pending
+        if cand is not None and not self.app.playback_active:
+            self._activate(cand)
+            self._cleanup()
 
     # -- lifecycle ------------------------------------------------------------------------
     def start(self) -> None:
@@ -77,7 +97,10 @@ class Ingest:
             try:
                 if src is None or self._stop.is_set():
                     return
-                self._import(src)
+                if src is _IDLE:
+                    self._activate_when_idle()
+                else:
+                    self._import(src)
             except Exception:
                 logging.getLogger('cue').exception('import crashed')
                 self._set_status(ImportStatus('failed', 'internal error; see log'))
@@ -92,7 +115,9 @@ class Ingest:
             except queue.Empty:
                 return
             try:
-                if src is not None:
+                if src is _IDLE:
+                    self._activate_when_idle()
+                elif src is not None:
                     self._import(src)
             finally:
                 self._q.task_done()
@@ -142,6 +167,7 @@ class Ingest:
 
     # -- import -----------------------------------------------------------------------------
     def _import(self, src) -> None:
+        self._no_auto = None
         if self.pending:
             logs.event(logging.INFO, 'pending_superseded', pending=self.pending.id)
             self.importer.discard(self.pending)
@@ -167,13 +193,10 @@ class Ingest:
     def _finish(self, res) -> None:
         if res.outcome == 'ready':
             cand = res.candidate
-            if res.deferred or self.app.playback_active:
-                self.pending = cand
-                logs.event(logging.INFO, 'activation_deferred', fingerprint=cand.id, reason='playback was active')
-                self._set_status(ImportStatus('pending', 'validated while playback was active; ACTIVATE '
-                                              'when idle to switch (never automatic)', pending_id=cand.id))
+            if self.app.playback_active:
+                self._defer(cand, 'playback is active')
             else:
-                self._activate(cand)
+                self._activate(cand)   # idle now, even if the import waited for playback to end
         elif res.outcome == 'unchanged':
             self._set_status(ImportStatus('unchanged', res.reason))
         elif res.outcome == 'empty':
@@ -188,15 +211,25 @@ class Ingest:
             self.pending = None
             logs.event(logging.INFO, 'import_activated', fingerprint=cand.id, reused=cand.reuse_previous)
             self._set_status(ImportStatus('activated', f'{len(cand.discovery.cues)} cues'))
-        else:
-            self.pending = cand
-            logs.event(logging.INFO, 'activation_deferred', fingerprint=cand.id, reason='refused by app')
-            self._set_status(ImportStatus('pending', 'activation refused (playback active); ACTIVATE when idle',
+        elif self.app.playback_active:
+            self._defer(cand, 'refused by app (playback active)')
+        else:   # idle but refused (commit error, empty): keep the active setlist, do not retry in a loop
+            self.pending, self._no_auto = cand, cand.id
+            logs.event(logging.ERROR, 'activation_failed', fingerprint=cand.id)
+            self._set_status(ImportStatus('failed', 'activation failed; active setlist unchanged (see log)',
                                           pending_id=cand.id))
         return ok
 
+    def _defer(self, cand: Candidate, reason: str) -> None:
+        self.pending = cand
+        logs.event(logging.INFO, 'activation_deferred', fingerprint=cand.id, reason=reason)
+        self._set_status(ImportStatus('pending', 'validated; will activate automatically when playback is idle',
+                                      pending_id=cand.id))
+        if not self.app.playback_active:   # playback ended meanwhile: do not wait for another change
+            self._q.put(_IDLE)
+
     def activate_pending(self) -> str:
-        """Operator-explicit activation of a deferred setlist (ACTIVATE)."""
+        """Manual fallback (terminal ACTIVATE): same idle-only rule as the automatic path."""
         cand = self.pending
         if cand is None:
             return 'No pending setlist.'

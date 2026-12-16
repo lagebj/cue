@@ -1,4 +1,4 @@
-# Canonical behavioural specification for Cue (M1 playback, M2 USB import and cache).
+# Canonical behavioural specification for Cue (M1 playback, M2 USB import and cache, M3 USB HID controller).
 # Not executed by a BDD framework. Each scenario carries @test:<module.Class.method> tags naming the
 # unittest tests that verify it; tests/test_features.py checks that every tag resolves.
 
@@ -540,12 +540,11 @@ Feature: Storage budget
 
 Feature: Activation boundaries
 
-  @test:tests.test_ingest.ActivationBoundaryTests.test_insertion_during_playback_waits_then_requires_explicit_activate
-  Scenario: Insertion during playback pauses the import and requires explicit ACTIVATE
+  @test:tests.test_ingest.ActivationBoundaryTests.test_insertion_during_playback_waits_then_activates_automatically_when_idle @test:tests.test_hid_m2.ControllerWithImportTests.test_import_during_playback_activates_automatically_when_idle_without_any_button
+  Scenario: Insertion during playback waits and then activates automatically when idle
     Given a cue is playing and a new valid USB is inserted
-    When the import is held until playback is idle and completes
-    Then the setlist is reported pending and the active setlist is unchanged
-    And ACTIVATE switches to it without starting any audio
+    When the import waits for playback to end and completes
+    Then the active setlist and playback are untouched until idle, then the new setlist is activated with cue 1 armed and nothing plays
 
   @test:tests.test_importer.ImportTests.test_import_is_gated_while_playback_is_active
   Scenario: No import I/O runs while playback is active
@@ -553,17 +552,20 @@ Feature: Activation boundaries
     When an import is requested
     Then nothing is staged or validated until playback is idle
 
-  @test:tests.test_ingest.ActivationBoundaryTests.test_activate_is_refused_during_playback_and_pending_is_kept @test:tests.test_ingest.ActivationBoundaryTests.test_go_wins_the_race_over_a_ready_import
-  Scenario: GO and a ready import are serialised; GO wins and activation waits
+  @test:tests.test_ingest.ActivationBoundaryTests.test_activate_is_refused_during_playback_and_pending_is_kept @test:tests.test_ingest.ActivationBoundaryTests.test_go_wins_the_race_over_a_ready_import @test:tests.test_ingest.ActivationBoundaryTests.test_activation_wins_the_race_then_go_plays_cue_one_of_the_new_setlist
+  Scenario: GO and a ready import are serialised by the application lock
     Given a validated candidate and an operator GO at nearly the same time
-    When both reach the application
-    Then activation is refused while playback is active and the candidate stays pending
+    When GO is serialised first
+    Then the cue plays to completion or STOP and the candidate activates at the next idle moment
+    And when activation is serialised first the following GO plays cue 1 of the new setlist
 
-  @test:tests.test_ingest.ActivationBoundaryTests.test_natural_completion_does_not_activate_a_pending_setlist
-  Scenario: Natural completion never activates a pending setlist
-    Given a pending setlist and a cue that ends naturally
-    When the next cue is armed
-    Then the active setlist is unchanged and still pending
+  @test:tests.test_ingest.ActivationBoundaryTests.test_natural_completion_activates_a_pending_setlist_without_playing @test:tests.test_ingest.ActivationBoundaryTests.test_failed_idle_activation_keeps_the_active_setlist_and_does_not_loop @test:tests.test_ingest.ActivationBoundaryTests.test_identical_content_keeps_the_current_cue_position
+  Scenario: A deferred setlist activates when playback becomes idle, never plays and never loops on failure
+    Given a pending setlist and a cue that ends or is stopped
+    When playback is idle
+    Then the setlist is activated with cue 1 armed and nothing plays
+    And a failed activation keeps the active setlist and is not retried in a loop
+    And identical content keeps the current cue position
 
   @test:tests.test_ingest.ActivationBoundaryTests.test_new_insertion_supersedes_a_pending_candidate_without_leaking_space
   Scenario: A newer insertion replaces a pending candidate
@@ -576,7 +578,28 @@ Feature: Activation boundaries
     Given cache mode
     When the operator types RELOAD or ACTIVATE or STATUS
     Then the commands are delegated to the import pipeline and import, pending and storage state are shown
+    (ACTIVATE remains only as a manual fallback; ordinary operation needs no terminal)
 
+
+Feature: Rehearsal navigation contract
+
+  @test:tests.test_state.RehearsalNavigationTests.test_navigation_moves_freely_one_step_and_never_plays_or_wraps @test:tests.test_state.RehearsalNavigationTests.test_reset_from_any_idle_cue_and_from_error @test:tests.test_state.RehearsalNavigationTests.test_navigation_cannot_interrupt_active_or_transitional_playback
+  Scenario: NEXT, PREVIOUS and RESET navigate freely, never wrap, never play and never interrupt playback
+    Given an armed setlist
+    When the operator navigates forwards, backwards and resets
+    Then each command moves exactly as specified, clamps at the ends and is ignored during playback
+
+  @test:tests.test_state.RehearsalNavigationTests.test_repeat_one_cue_with_stop_or_previous_then_go @test:tests.test_state.RehearsalNavigationTests.test_repeat_a_sequence_of_cues
+  Scenario: Individual cues and sequences of cues can be repeated
+    Given a cue or a run of cues just played
+    When the operator uses STOP, PREVIOUS and GO
+    Then the same cue or sequence plays again from its beginning
+
+  @test:tests.test_state.RehearsalNavigationTests.test_complete_state_navigation @test:tests.test_hid.RehearsalOverHidTests.test_complete_then_previous_replays_the_final_cue_and_reset_returns_to_start
+  Scenario: COMPLETE accepts only PREVIOUS (final cue) and RESET
+    Given the final cue completed
+    When GO, NEXT, STOP, PREVIOUS and RESET are sent
+    Then GO, NEXT and STOP are ignored, PREVIOUS arms the final cue and RESET arms the first
 
 Feature: USB removal and offline operation
 
@@ -624,3 +647,141 @@ Feature: Startup recovery and cleanup
     Given a cleanup that fails once
     When cleanup runs again
     Then the data is removed and a warning was reported meanwhile
+
+
+Feature: USB HID controller discovery and selection (M3, ADR 0009)
+
+  @test:tests.test_hid.DiscoveryTests.test_connected_at_startup_is_ready_and_never_plays @test:tests.test_hid.DiscoveryTests.test_inserted_after_startup
+  Scenario: A configured controller is found at startup or inserted later and never plays
+    Given a configured controller connected at startup or inserted afterwards
+    When it is discovered
+    Then the controller is ready, its buttons work and nothing plays on its own
+
+  @test:tests.test_hid.DiscoveryTests.test_removal_then_reconnect_on_a_different_event_path @test:tests.test_hid.DiscoveryTests.test_discovery_failure_is_reported_and_retried
+  Scenario: Removal and reconnection are recovered even when the event device path changes
+    Given a ready controller
+    When it is unplugged and a device with the same identity appears on another event path
+    Then the controller reports disconnected, then ready, and works again
+
+  @test:tests.test_hid.DiscoveryTests.test_wrong_vendor_or_product_is_never_opened @test:tests.test_hid.DiscoveryTests.test_unrelated_keyboard_and_mouse_alongside_are_ignored
+  Scenario: Unrelated keyboards and mice cannot control Cue
+    Given a configured controller and other input devices
+    When the other devices produce key events
+    Then they are not opened, read or obeyed
+
+  @test:tests.test_hid.DiscoveryTests.test_multiple_matching_devices_are_ambiguous_and_read_nothing @test:tests.test_hid.DiscoveryTests.test_name_and_serial_disambiguate @test:tests.test_hid.DiscoveryTests.test_composite_device_node_without_the_mapped_keys_is_not_used
+  Scenario: Ambiguous matches are refused
+    Given several devices matching the configured identity
+    When none can be told apart safely
+    Then the controller reports ambiguous and accepts no events from any of them
+
+  @test:tests.test_hid.DiscoveryTests.test_permission_failure_is_visible_and_recovers @test:tests.test_hid.DiscoveryTests.test_grab_failure_does_not_accept_input_and_retries @test:tests.test_hid.DiscoveryTests.test_non_exclusive_diagnostic_mode_does_not_grab
+  Scenario: Permission and exclusive-access failures are visible and accept no input
+    Given a matching device that cannot be read or exclusively grabbed
+    When the controller attaches
+    Then the status says why, no commands are accepted and attachment is retried
+
+
+Feature: USB HID input processing and mapping (M3, ADR 0010)
+
+  @test:tests.test_hid.PressTrackerTests.test_edges @test:tests.test_hid.InputTests.test_press_commands_exactly_once_and_release_repeat_duplicates_do_not @test:tests.test_hid.InputTests.test_release_then_new_press_commands_again
+  Scenario: Only intentional presses command, exactly once
+    Given a mapped button
+    When it is pressed, repeats, is duplicated, is released and pressed again
+    Then each intentional press commands once and release, repeat and duplicate events never do
+
+  @test:tests.test_hid.InputTests.test_four_buttons_map_to_existing_commands @test:tests.test_hid.InputTests.test_ignored_command_is_reported_not_forced @test:tests.test_hid.InputTests.test_unmapped_and_unsupported_events_do_nothing @test:tests.test_hid_config_cli.ControllerConfigTests.test_commands_are_restricted_to_the_hid_allowlist @test:tests.test_hid_config_cli.ControllerConfigTests.test_mapping_keys_are_validated_and_duplicates_rejected
+  Scenario: Configured buttons issue only GO, STOP, NEXT and PREVIOUS
+    Given a configured mapping
+    When mapped, unmapped and unsupported events arrive
+    Then only allowlisted existing commands are issued and the engine decides their effect
+
+  @test:tests.test_hid.HeldButtonTests.test_button_held_at_startup_does_not_command_until_released_and_pressed_again @test:tests.test_hid.HeldButtonTests.test_button_held_during_reconnect_does_not_command @test:tests.test_hid.HeldButtonTests.test_events_queued_before_the_session_attaches_are_discarded_not_replayed @test:tests.test_hid.HeldButtonTests.test_press_arriving_before_snapshot_but_still_held_does_not_double_fire
+  Scenario: Held buttons and stale events never command after connect or reconnect
+    Given a button held, or events buffered, when the controller attaches
+    When it becomes ready
+    Then nothing is commanded until the button is released and pressed again
+
+  @test:tests.test_hid.InputTests.test_syn_dropped_suppresses_input_until_resync_and_never_commands
+  Scenario: Input synchronisation failure suppresses commands until resynchronised
+    Given a ready controller
+    When the kernel reports dropped events
+    Then input is ignored until resynchronised, held keys stay unarmed and nothing is commanded by the recovery
+
+
+Feature: USB HID controller and playback safety (M3, ADR 0009-0012)
+
+  @test:tests.test_hid.PlaybackSafetyTests.test_repeated_go_never_creates_concurrent_playback @test:tests.test_hid.PlaybackSafetyTests.test_navigation_ignored_while_playing @test:tests.test_hid.PlaybackSafetyTests.test_playback_failure_does_not_advance_and_hid_cannot_retry_implicitly @test:tests.test_hid_mpv.HidWithRealMpvTests.test_connect_never_plays_then_go_plays_and_repeated_go_is_one_session @test:tests.test_hid_mpv.HidWithRealMpvTests.test_stop_rearms_the_same_cue_and_it_can_replay
+  Scenario: Controller commands obey every existing playback rule
+    Given an armed setlist and real mpv playback
+    When the controller sends GO repeatedly, NEXT/PREVIOUS during playback and STOP
+    Then there is one playback session, navigation is ignored, STOP re-arms the same cue and failures do not advance
+
+  @test:tests.test_hid.PlaybackSafetyTests.test_disconnect_during_playback_does_not_interrupt_it @test:tests.test_hid.PlaybackSafetyTests.test_reconnect_after_disconnect_never_starts_playback_and_works_afterwards @test:tests.test_hid_mpv.HidWithRealMpvTests.test_disconnect_mid_playback_keeps_playing_reconnect_does_not_trigger_and_set_continues
+  Scenario: Disconnect during playback and reconnect do not touch playback
+    Given a cue playing from a controller command
+    When the controller is unplugged and replugged with a button held
+    Then the cue plays to its natural end, arms the next cue without playing it and the controller works afterwards
+
+  @test:tests.test_hid.PlaybackSafetyTests.test_terminal_and_hid_commands_share_state_and_stay_serialised @test:tests.test_hid.LifecycleTests.test_status_changes_reach_terminal_listener_independently_of_playback @test:tests.test_hid_config_cli.TerminalControllerTests.test_status_shows_controller_independently_of_playback
+  Scenario: Terminal and controller share one command boundary and status is independent of playback
+    Given simultaneous terminal and controller GO commands
+    When they race
+    Then exactly one starts playback and controller state is reported separately from cue state
+
+
+Feature: USB HID lifecycle and configuration (M3)
+
+  @test:tests.test_hid.LifecycleTests.test_start_does_not_block_without_a_controller_and_terminal_still_works @test:tests.test_hid_config_cli.CliControllerTests.test_enabled_but_absent_controller_does_not_block_startup_or_the_terminal
+  Scenario: A missing controller never blocks startup or the terminal
+    Given a controller is enabled but not connected
+    When Cue starts
+    Then it starts, reports searching and the terminal works
+
+  @test:tests.test_hid.LifecycleTests.test_shutdown_while_waiting_for_input_releases_handle_and_grab @test:tests.test_hid.LifecycleTests.test_shutdown_during_discovery @test:tests.test_hid.LifecycleTests.test_shutdown_stops_commands @test:tests.test_hid.RealEvdevHandleTests.test_full_adapter_over_real_handle_and_fd_balance
+  Scenario: Shutdown releases the device and ends all controller threads
+    Given a connected or searching controller
+    When Cue shuts down
+    Then the worker ends, the handle and exclusive grab are released and no later press acts
+
+  @test:tests.test_hid.LifecycleTests.test_worker_failure_is_contained_and_retried @test:tests.test_hid.LifecycleTests.test_exception_from_the_app_is_contained @test:tests.test_hid.LifecycleTests.test_repeated_connect_disconnect_cycles_leak_no_threads_or_handles
+  Scenario: Worker faults are contained and cycling leaks nothing
+    Given a controller worker fault or many connect/disconnect cycles
+    When they occur
+    Then the application keeps running, handles are closed and no threads accumulate
+
+  @test:tests.test_hid_config_cli.ControllerConfigTests.test_absent_section_keeps_m1_m2_configs_valid @test:tests.test_hid_config_cli.ControllerConfigTests.test_valid_configuration_resolves_codes_and_commands @test:tests.test_hid_config_cli.ControllerConfigTests.test_enabled_is_explicit @test:tests.test_hid_config_cli.ControllerConfigTests.test_enabled_requires_device_and_mappings @test:tests.test_hid_config_cli.ControllerConfigTests.test_device_ids_must_be_quoted_hex @test:tests.test_hid_config_cli.ControllerConfigTests.test_unknown_properties_backend_and_bounds_rejected
+  Scenario: Controller configuration is explicit, validated and optional
+    Given YAML with or without a controller section
+    When it is loaded
+    Then existing configurations stay valid and unsafe or ambiguous controller settings are rejected
+
+
+Feature: USB HID controller alongside USB setlist import (M3)
+
+  @test:tests.test_hid_m2.ControllerWithImportTests.test_import_activates_while_controller_connected_and_controller_then_plays_it @test:tests.test_hid_m2.ControllerWithImportTests.test_failed_import_leaves_controller_and_active_setlist_working
+  Scenario: The controller keeps working through import and import failure
+    Given a ready controller and an import pipeline
+    When a setlist is imported, an import fails, or an import waits for playback
+    Then the controller keeps operating and plays only from the committed cache
+
+
+Feature: Controller rehearsal workflow and long-press gesture (M3)
+
+  @test:tests.test_hid.RehearsalOverHidTests.test_navigate_repeat_a_cue_and_a_sequence_and_reset @test:tests.test_hid.RehearsalOverHidTests.test_navigation_buttons_cannot_interrupt_playback @test:tests.test_hid_config_cli.ControllerConfigTests.test_reset_is_allowed_as_a_dedicated_button_and_as_a_long_press
+  Scenario: A rehearsal session needs no terminal
+    Given a controller with GO, STOP, NEXT, PREVIOUS and a RESET mapping
+    When the operator repeats cues and sequences, navigates and resets
+    Then every step behaves as with the terminal and navigation never interrupts playback
+
+  @test:tests.test_hid.GestureTrackerTests.test_short_press_issues_one_short_on_release_not_on_press @test:tests.test_hid.GestureTrackerTests.test_threshold_boundary_is_inclusive @test:tests.test_hid.GestureTrackerTests.test_repeats_and_duplicates_do_nothing_during_a_gesture @test:tests.test_hid.GestureTrackerTests.test_timeout_shrinks_to_the_deadline_and_other_buttons_stay_immediate @test:tests.test_hid.GestureControllerTests.test_short_press_is_exactly_one_previous_on_release @test:tests.test_hid.GestureControllerTests.test_long_press_issues_exactly_one_reset_at_the_threshold_and_release_is_silent @test:tests.test_hid.GestureControllerTests.test_reset_by_long_press_is_ignored_while_playing_and_never_starts_playback @test:tests.test_hid.GestureControllerTests.test_other_buttons_stay_immediate_and_gesture_free
+  Scenario: Short and long presses of one button are told apart
+    Given PREVIOUS (short) and RESET (long) share a button
+    When it is tapped, or held for the threshold, with auto-repeats and duplicates
+    Then a tap commands PREVIOUS once on release, a hold commands RESET once at the threshold and its release commands nothing
+
+  @test:tests.test_hid.GestureTrackerTests.test_held_at_sync_never_starts_a_gesture_and_cancel_clears_one @test:tests.test_hid.GestureControllerTests.test_disconnect_during_a_gesture_cancels_it @test:tests.test_hid.GestureControllerTests.test_button_held_through_reconnect_or_startup_starts_no_gesture @test:tests.test_hid.GestureControllerTests.test_syn_dropped_during_a_gesture_cancels_it @test:tests.test_hid_config_cli.ControllerConfigTests.test_long_press_is_navigation_only_and_validated
+  Scenario: Gestures are cancelled by recovery and never start from a held button
+    Given an incomplete gesture, or a gesture button held at startup or reconnect
+    When the device disconnects, resynchronises or reconnects
+    Then no command is issued and gestures exist only for NEXT, PREVIOUS and RESET, never GO or STOP

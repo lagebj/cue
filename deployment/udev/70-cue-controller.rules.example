@@ -1,0 +1,9 @@
+# Cue controller access (docs/CONTROLLER.md). Example, not installed automatically.
+# Replace XXXX/YYYY with your controller's USB ids (lsusb; the same ids as controller.device in the Cue config)
+# and install as /etc/udev/rules.d/70-cue-controller.rules. Only event nodes of THAT USB device become readable
+# by the group "cue-input"; no other input device is touched and nothing becomes world-readable.
+#
+#   sudo groupadd --system cue-input
+#   sudo usermod -aG cue-input "$USER"          # later: the dedicated Cue service account
+#   sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=input --action=change
+SUBSYSTEM=="input", KERNEL=="event[0-9]*", ATTRS{idVendor}=="XXXX", ATTRS{idProduct}=="YYYY", GROUP="cue-input", MODE="0660"

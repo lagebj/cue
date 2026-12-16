@@ -18,6 +18,7 @@ Behavioural scenarios are specified in [`features/cue.feature`](../features/cue.
 | Natural completion | Arm next; after last cue mark complete |
 | Playback failure | Explicit error, no advance |
 | Controller disconnect/reconnect | Current clip continues; no phantom command |
+| Insert a different USB setlist | Imported, validated and activated automatically when idle (deferred during playback); nothing plays |
 | Audio interface missing | Explicit error, no fallback |
 | Power/service restart | No automatic playback; valid cached set available |
 | Network disabled | All live functions work |
@@ -31,7 +32,7 @@ The source (local directory in M1, USB root later) is the setlist. Audio files (
 These resolve ambiguities not settled by the table above.
 
 1. **ERROR recovery**: nothing is retried automatically. GO is ignored in ERROR. STOP acknowledges the error and re-arms the same cue; NEXT, PREVIOUS and RESET re-arm (and clear the error).
-2. **COMPLETE**: only RESET leaves it (arms cue 1). GO/NEXT/PREVIOUS/STOP are ignored.
+2. **COMPLETE**: RESET arms cue 1 and PREVIOUS arms the final cue (M3). GO/NEXT/STOP are ignored.
 3. **EMPTY**: all commands are ignored.
 4. **RESET** is accepted in READY, COMPLETE and ERROR; ignored during STARTING/PLAYING/STOPPING.
 5. **STOP** while STOPPING, READY, COMPLETE or EMPTY is ignored.
@@ -49,12 +50,28 @@ These resolve ambiguities not settled by the table above.
 4. **Atomic and validated**: a candidate becomes active only after full copy, integrity check and ffmpeg validation of the staged copy. Any failure, cancellation or removal leaves the active and previous setlists untouched and removes staging.
 5. **Identity**: identical content (names, order, bytes) is never copied twice and never resets the current cue; labels and timestamps do not matter.
 6. **Bounded storage**: active + at most one previous + one staging candidate, within `cache.max_total_bytes`, `max_setlist_bytes` and `min_free_bytes`; reclaimed automatically (abandoned staging, obsolete, previous; never the active or referenced setlist); an import that cannot fit is rejected with diagnostics.
-7. **Activation**: only while no cue is STARTING/PLAYING/STOPPING. Import work pauses during playback. A candidate that waited for playback, or lost a race with GO, is `pending` and applied only by the operator's `ACTIVATE`; natural completion never applies it. An import never starts audio, advances or interrupts a cue.
+7. **Activation** (ADR 0008, amended in M3): only while no cue is STARTING/PLAYING/STOPPING. Import work pauses during playback. A validated candidate is activated automatically at the first idle moment (cue 1 armed, nothing plays); a candidate that waited for playback, or lost a race with GO, is `pending` until then. If GO is serialised before activation the cue plays and the candidate waits; if activation is first, GO plays cue 1 of the new setlist. A failed activation keeps the active setlist. Identical content never resets the cue position. Terminal `ACTIVATE` is only a manual fallback. An import never starts audio or interrupts a cue.
 8. **Recovery**: restart restores the last committed setlist, falls back to the previous generation if it is damaged, removes abandoned data, reports every recovery action, and never plays.
 9. **RELOAD** (cache modes) only rescans sources through the same pipeline; it cannot bypass validation or activation rules. In `directory` mode (development) it works as in M1.
 10. **Status**: terminal STATUS shows import state/progress, pending setlist, active id, previous availability, cache usage and capacity, free space, failure reason and recovery/cleanup warnings.
 
-Owner decisions pending: whether mid-set insertion while idle should require `ACTIVATE` (currently it auto-activates, ADR 0008); enabling NTFS.
+Owner decisions pending: enabling NTFS. (Mid-set insertion auto-activating is decided: ADR 0008, M3.)
+
+## USB HID controller (M3, ADR 0009-0012)
+
+1. **Explicit and optional**: a `controller` section (`enabled`, `device.vendor_id`/`product_id`, optional `name`/`serial`, `mappings`, `exclusive`, `reconnect_interval_seconds`) enables it; without it Cue behaves as in M1/M2. Selection is by identity, never by "first keyboard"; ambiguous matches and unreadable devices accept no input.
+2. **Commands**: only `GO`, `STOP`, `NEXT`, `PREVIOUS`, `RESET` may be mapped, from observed Linux key codes; they pass through the same `CueApp.execute()` as the terminal and obey every existing rule. `RELOAD`, `ACTIVATE`, `QUIT` are terminal-only.
+3. **Presses only**: one command per intentional press; release, auto-repeat, duplicate presses, unmapped keys and non-key events do nothing. The only gesture is the optional long press (`{short: X, long: Y}`, threshold `long_press_seconds`, default 1.5 s) between different NEXT/PREVIOUS/RESET commands: a tap commands `X` once on release, a hold commands `Y` once at the threshold and its release commands nothing; recovery events cancel it. No GO/STOP gestures, double presses, chords or debounce.
+4. **Recovery is silent**: connecting, reconnecting, resynchronising (`SYN_DROPPED`) or starting with a button held never commands; a held button is unarmed until released. Disconnect never interrupts playback and reconnect never starts it.
+5. **Lifecycle**: discovery never blocks startup or the terminal; a missing, unreadable or ambiguous controller is reported in `STATUS` and logs; shutdown ends the worker and releases the handle and exclusive grab; faults in the worker never end the application.
+6. **Privileges**: Cue runs unprivileged; access comes from a udev rule scoped to the controller's USB ids (ADR 0011).
+7. **Status**: controller state (`searching`, `ready`, `disconnected`, `permission_denied`, `ambiguous`, `grab_failed`, `sync_lost`, `error`, `disabled`) is independent of cue state.
+
+Real event codes, bounce, long-press feel and cable behaviour of the pedal are unverified. Four-button reference mapping: GO, STOP, NEXT, PREVIOUS (short) / RESET (long).
+
+## Rehearsal navigation (M3)
+
+Rehearsal is a primary use case and needs no terminal. GO plays the armed cue from its beginning; STOP re-arms the same cue; NEXT/PREVIOUS move exactly one cue while idle; RESET arms cue 1 while idle. Navigation never plays, never wraps (PREVIOUS at cue 1 and NEXT at the last cue do nothing) and is ignored during STARTING/PLAYING/STOPPING. Natural completion arms the next cue; completing the final cue enters COMPLETE, where GO, NEXT and STOP are ignored, **PREVIOUS arms the final cue** and RESET arms cue 1. Repeating a cue: STOP then GO, or PREVIOUS after it ended then GO; repeating a song: PREVIOUS back to its first cue. No song grouping or extra metadata.
 
 ## Output level (ADR 0003)
 

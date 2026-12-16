@@ -1,0 +1,239 @@
+"""USB audio selection and lifecycle (ADR 0013). The ALSA tree is a SIMULATED /proc/asound; no hardware evidence."""
+import os
+import stat
+import sys
+import threading
+import time
+import unittest
+
+from cue.app import CueApp
+from cue.audio import AudioMonitor, AudioResolver, discover_usb_interfaces
+from cue.config import AudioConfig, ConfigError, parse
+from cue.playback import MpvPlayer
+from cue.setlist import Cue, Discovery
+from cue.state import State
+from tests.helpers import TempDirCase
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _w(path, text, mode='w'):
+    with open(path, mode) as f:
+        f.write(text)
+
+
+class FakeAsound:
+    """Builds /proc/asound and /sys/class/sound look-alikes in a temp dir."""
+    def __init__(self, root):
+        self.proc, self.sys = os.path.join(root, 'proc'), os.path.join(root, 'sys')
+        os.makedirs(self.proc)
+        os.makedirs(self.sys)
+
+    def card(self, n, cid, usbid=None, playback=(0,), capture=(), pci=False):
+        d = os.path.join(self.proc, f'card{n}')
+        os.makedirs(d)
+        _w(os.path.join(d, 'id'), cid + '\n')
+        if usbid:
+            _w(os.path.join(d, 'usbid'), usbid + '\n')
+        for p in playback:
+            os.makedirs(os.path.join(d, f'pcm{p}p'))
+        for c in capture:
+            os.makedirs(os.path.join(d, f'pcm{c}c'))
+        dev = os.path.join(self.sys, 'devices', 'pci0000:00' if pci else 'usb1/1-1', f'c{n}')
+        os.makedirs(dev, exist_ok=True)
+        link = os.path.join(self.sys, f'card{n}')
+        os.makedirs(link, exist_ok=True)
+        os.symlink(dev, os.path.join(link, 'device'))
+
+    def remove(self, n):
+        import shutil
+        shutil.rmtree(os.path.join(self.proc, f'card{n}'))
+
+    def resolver(self, **kw):
+        return AudioResolver(AudioConfig('alsa', None, 48000, 2, 'auto_usb'), self.proc, self.sys)
+
+
+class Discovery_(TempDirCase):
+    def setUp(self):
+        super().setUp()
+        self.fa = FakeAsound(self.tmp)
+
+    def test_single_usb_interface_selected_with_explicit_target(self):
+        self.fa.card(0, 'PCH', pci=True)
+        self.fa.card(1, 'HDMI', pci=True)
+        self.fa.card(2, 'iD4', usbid='2708:0001')
+        st = self.fa.resolver().resolve()
+        self.assertEqual((st.state, st.interface), ('ready', 'iD4'))
+        self.assertEqual(st.device, 'alsa/plughw:CARD=iD4,DEV=0')
+
+    def test_none_is_unavailable_never_onboard_fallback(self):
+        self.fa.card(0, 'PCH', pci=True)
+        self.fa.card(1, 'HDMI', pci=True)
+        st = self.fa.resolver().resolve()
+        self.assertEqual(st.state, 'unavailable')
+        self.assertIsNone(st.device)
+
+    def test_multiple_interfaces_ambiguous(self):
+        self.fa.card(1, 'A', usbid='1111:0001')
+        self.fa.card(2, 'B', usbid='2222:0002')
+        st = self.fa.resolver().resolve()
+        self.assertEqual((st.state, st.device, st.interfaces), ('ambiguous', None, ('A', 'B')))
+
+    def test_capture_only_and_midi_only_excluded(self):
+        self.fa.card(1, 'Mic', usbid='1111:0001', playback=(), capture=(0,))
+        self.fa.card(2, 'Midi', usbid='2222:0002', playback=())
+        self.assertEqual(discover_usb_interfaces(self.fa.proc, self.fa.sys), [])
+
+    def test_several_playback_endpoints_are_one_interface(self):
+        self.fa.card(1, 'Multi', usbid='1111:0001', playback=(3, 0, 1))
+        found = discover_usb_interfaces(self.fa.proc, self.fa.sys)
+        self.assertEqual([(i.card_id, i.device) for i in found], [('Multi', 0)])
+        self.assertEqual(self.fa.resolver().resolve().state, 'ready')
+
+    def test_sysfs_usb_path_used_when_no_usbid_file(self):
+        self.fa.card(1, 'Odd')                    # usb/ path in sysfs, no usbid
+        self.assertEqual(len(discover_usb_interfaces(self.fa.proc, self.fa.sys)), 1)
+
+    def test_card_index_change_resolves_by_stable_id(self):
+        self.fa.card(2, 'iD4', usbid='2708:0001')
+        first = self.fa.resolver().resolve()
+        self.fa.remove(2)
+        self.fa.card(5, 'iD4', usbid='2708:0001')   # re-enumerated on a different card number
+        self.assertEqual(self.fa.resolver().resolve().device, first.device)
+
+    def test_replacement_interface_needs_no_configuration(self):
+        self.fa.card(2, 'iD4', usbid='2708:0001')
+        r = self.fa.resolver()
+        self.assertEqual(r.resolve().interface, 'iD4')
+        self.fa.remove(2)
+        self.assertEqual(r.resolve().state, 'unavailable')
+        self.fa.card(3, 'Scarlett', usbid='1235:8210')
+        self.assertEqual((r.resolve().state, r.resolve().interface), ('ready', 'Scarlett'))
+
+    def test_explicit_and_null_selection_unchanged(self):
+        st = AudioResolver(AudioConfig('alsa', 'hw:CARD=X,DEV=0')).resolve()
+        self.assertEqual((st.state, st.device), ('ready', 'alsa/hw:CARD=X,DEV=0'))
+        self.assertEqual(AudioResolver(AudioConfig('null_sink')).resolve().state, 'null')
+        self.assertIsNone(AudioResolver(AudioConfig('null_sink')).gate())
+
+
+class ConfigSchema(unittest.TestCase):
+    base = {'setlist': {'source_directory': '/tmp', 'supported_formats': ['wav']}}
+
+    def audio(self, **a):
+        return parse({**self.base, 'audio': a})
+
+    def test_auto_usb(self):
+        self.assertEqual(self.audio(backend='alsa', selection='auto_usb').audio.selection, 'auto_usb')
+
+    def test_default_is_explicit_and_backward_compatible(self):
+        c = self.audio(backend='alsa', device='hw:CARD=X,DEV=0')
+        self.assertEqual((c.audio.selection, c.audio.device), ('explicit', 'hw:CARD=X,DEV=0'))
+
+    def test_invalid_combinations_rejected(self):
+        for a in (dict(backend='alsa', selection='auto_usb', device='hw:0'), dict(backend='alsa'),
+                  dict(backend='null_sink', selection='auto_usb'), dict(backend='alsa', selection='bogus')):
+            with self.assertRaises(ConfigError, msg=a):
+                self.audio(**a)
+
+
+def cues(tmp, n=2):
+    cs = []
+    for i in range(n):
+        p = os.path.join(tmp, f'0{i+1}_c.wav')
+        _w(p, b'x', 'wb')
+        cs.append(Cue(os.path.basename(p), p, i + 1, None))
+    return Discovery(tmp, tuple(cs))
+
+
+class Lifecycle(TempDirCase):
+    """Real MpvPlayer + real adapters against a SIMULATED mpv and ALSA tree."""
+    def setUp(self):
+        super().setUp()
+        self.fa = FakeAsound(self.tmp)
+        self.argv = os.path.join(self.tmp, 'argv.txt')
+        os.environ['CUE_FAKE_ARGV'] = self.argv
+        self.addCleanup(os.environ.pop, 'CUE_FAKE_ARGV', None)
+        fake = os.path.join(self.tmp, 'mpv')
+        with open(fake, 'w') as f:
+            f.write(f'#!/bin/sh\nexec {sys.executable} {HERE}/fake_mpv.py "$@"\n')
+        os.chmod(fake, 0o755)
+        self.resolver = self.fa.resolver()
+        self.app = CueApp()
+        self.player = MpvPlayer(self.resolver.cfg, self.app.on_playback_event, 3, 2, mpv=fake, resolver=self.resolver)
+        self.app.attach_player(self.player)
+        self.app.audio_gate = self.resolver.gate
+        self.mon = AudioMonitor(self.app, self.resolver, self.player, 0.05)
+        self.addCleanup(self.app.shutdown)
+        self.addCleanup(self.mon.stop)
+        self.app.load_setlist(cues(self.tmp))
+
+    def argv_text(self):
+        with open(self.argv) as f:
+            return f.read()
+
+    def wait(self, state, t=5):
+        end = time.monotonic() + t
+        while time.monotonic() < end:
+            if self.app.snapshot().state == state:
+                return
+            time.sleep(0.02)
+        self.fail(f'wanted {state}, got {self.app.snapshot()}')
+
+    def test_go_rejected_without_interface_and_nothing_advances(self):
+        snap = self.app.snapshot()
+        out = self.app.execute('go')
+        self.assertFalse(out.accepted)
+        after = self.app.snapshot()
+        self.assertEqual((after.state, after.position), (State.READY, snap.position))
+        self.assertFalse(os.path.exists(self.argv))      # mpv never started
+
+    def test_ambiguous_blocks_go(self):
+        self.fa.card(1, 'A', usbid='1:1')
+        self.fa.card(2, 'B', usbid='2:2')
+        self.assertFalse(self.app.execute('go').accepted)
+        self.assertEqual(self.app.snapshot().state, State.READY)
+
+    def test_interface_connected_after_start_plays_on_explicit_target(self):
+        self.mon.start()
+        self.assertEqual(self.app.snapshot().audio.state, 'unavailable')
+        self.fa.card(7, 'iD4', usbid='2708:0001')
+        time.sleep(0.3)
+        self.assertEqual(self.app.snapshot().audio.state, 'ready')
+        self.assertEqual(self.app.snapshot().state, State.READY)   # connecting never plays
+        self.assertTrue(self.app.execute('go').accepted)
+        self.wait(State.PLAYING)
+        self.assertIn('--audio-device=alsa/plughw:CARD=iD4,DEV=0', self.argv_text())
+
+    def test_interface_lost_during_playback_then_recovery(self):
+        self.fa.card(7, 'iD4', usbid='2708:0001')
+        self.mon.start()
+        self.app.execute('go')
+        self.wait(State.PLAYING)
+        self.fa.remove(7)
+        self.wait(State.ERROR)
+        s = self.app.snapshot()
+        self.assertEqual(s.position, 1)                            # current cue retained, not advanced
+        self.assertIn('lost', s.error)
+        self.assertEqual(s.audio.state, 'unavailable')
+        self.assertFalse(self.app.execute('go').accepted)          # GO ignored in ERROR: no implicit retry
+        self.fa.card(9, 'Other', usbid='3:3')                      # a different interface reconnected
+        time.sleep(0.3)
+        self.assertEqual(self.app.snapshot().state, State.ERROR)   # reconnection never resumes or plays
+        self.app.execute('stop')                                   # established acknowledgement
+        self.assertEqual((self.app.snapshot().state, self.app.snapshot().position), (State.READY, 1))
+        self.assertTrue(self.app.execute('go').accepted)
+        self.wait(State.PLAYING)
+        self.assertEqual(len(self.argv_text().splitlines()), 2)
+
+    def test_interface_lost_while_idle_is_only_reported(self):
+        self.fa.card(7, 'iD4', usbid='2708:0001')
+        self.mon.start()
+        self.fa.remove(7)
+        time.sleep(0.3)
+        s = self.app.snapshot()
+        self.assertEqual((s.state, s.position, s.audio.state), (State.READY, 1, 'unavailable'))
+
+
+if __name__ == '__main__':
+    unittest.main()

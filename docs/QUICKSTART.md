@@ -1,0 +1,36 @@
+# Cue rehearsal quick start
+
+Cue is a prototype for rehearsal, not a qualified live-show appliance. It needs no network, screen, keyboard login or terminal.
+
+## Bring
+OptiPlex with power cable · USB audio interface (any class-compliant one with stereo outputs) · the dedicated Cue keyboard · USB stick with the setlist · cables from the interface's analog outputs to the mixer/recording rig. Keep monitoring low until you hear the first cue.
+
+## Prepare the USB stick (before leaving)
+Audio files (WAV, FLAC, MP3) directly in the root of a FAT32 or exFAT stick: no folders. Order: numeric prefixes first (`01_Intro.wav`, `02_Song.wav`, `10_Outro.wav`), then other names alphabetically. **Insert the stick into the powered appliance at home and let it import first**; a failed import leaves the previously cached setlist active and nothing on the appliance tells you. The cached setlist survives reboot, so the stick only needs to be present again if you change the setlist.
+
+## Start
+1. Connect the audio interface, keyboard and stick (they may also be connected after boot), and the analog outputs.
+2. Connect power and press the power button once. Wait about [TIME] seconds. Cue is silent until you press F1.
+
+## Keys
+| Key | Function |
+|---|---|
+| F1 | Play current cue |
+| F2 | Stop and re-arm current cue |
+| F3 | Select previous cue |
+| F4 | Select next cue |
+| F5 | Return to first cue |
+
+Repeat a cue: F2 then F1 (or F3 then F1 after it has ended). Return to the start: F5. Navigation is ignored while a cue plays. When a cue ends the next one is armed but never started; after the last cue only F3 and F5 do anything.
+
+## Audio interface
+Cue uses the one USB audio interface that is connected; nothing is configured. Swapping interfaces while Cue is idle needs no restart. With two interfaces connected, or none, F1 does nothing: connect exactly one. A replacement must be USB class-compliant and expose a stereo playback output on Debian. Cue never changes the interface's level; set levels on the interface/mixer.
+
+## Shutdown
+Short-press the power button once and wait for the machine to power off.
+
+## Troubleshooting (no screen)
+- No sound after F1: check the interface is connected (only one), its outputs and mixer levels; press F2, wait a second, F1 again. If the interface was unplugged during a cue, F2 acknowledges it.
+- Nothing responds to keys: unplug and replug the keyboard; if still nothing, restart with the power button.
+- Wrong or old music: a new stick that failed validation leaves the old setlist active. Re-import at home with the maintenance network and read `journalctl -u cue.service -b`.
+- No status display or sounds exist by design; Cue never makes sounds of its own.

@@ -37,6 +37,8 @@ def format_status(s: Snapshot) -> str:
     text += _import_lines(s)
     if s.controller:
         text += f'\n  {controller_line(s.controller)}'
+    if s.audio:
+        text += f'\n  audio: {s.audio.state}: {s.audio.detail}'
     return text
 
 

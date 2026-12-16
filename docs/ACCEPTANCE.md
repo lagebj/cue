@@ -204,3 +204,24 @@ If the pedal is unavailable use a dedicated spare keyboard (docs/CONTROLLER.md s
 ## D. Result template
 
 Date, commit, kernel, `lsusb`/`hid_diag list` output (omit serials in committed notes), per-step Pass/Fail/Not run with log excerpts. M3 operational acceptance stays **pending** until every step is recorded with the real controller.
+
+---
+
+# M4 physical acceptance: headless appliance (rehearsal prototype)
+
+**Status: see the results table below; anything NOT RUN is unverified.** Automated tests use simulated ALSA, evdev and mpv and are not hardware evidence. Never claim a step from simulation.
+
+| # | Step | Result | Evidence |
+|---|---|---|---|
+| 1 | `install.sh` completes; service runs as `cue`; enabled | NOT RUN | |
+| 2 | Service stays running with no peripherals | NOT RUN | |
+| 3 | Audient iD4 detected and selected automatically (`audio_status` in journal, no iD4 in config) | NOT RUN | |
+| 4 | Audible stereo playback through the iD4 | NOT RUN | |
+| 5 | iD4 unplug while idle / playing, replug: recovery, no playback | NOT RUN | |
+| 6 | A different USB interface selected automatically and audible | NOT RUN (awaiting rehearsal if unavailable) | |
+| 7 | Keyboard F1-F5, held key, hotplug, no stray command | NOT RUN | |
+| 8 | USB stick import, silent; removal after import | NOT RUN | |
+| 9 | Natural completion, COMPLETE, PREVIOUS/RESET | NOT RUN | |
+| 10 | Service restart restores cache silently | NOT RUN | |
+| 11 | Cold boot offline, keyboard only, time to ready | NOT RUN | |
+| 12 | Short power press shuts down gracefully | NOT RUN | |

@@ -38,3 +38,17 @@ class ControllerStatus:
     device: str | None = None          # connected device description
     last_command: str | None = None    # last command a press produced, e.g. "GO"
     last_accepted: bool | None = None  # whether the application accepted it
+
+
+@dataclass(frozen=True)
+class AudioStatus:
+    """Audio output availability, independent of cue state.
+
+    state: ready (output resolved) | unavailable (no eligible USB interface) | ambiguous (several) | null (dev sink)
+    `device` is the explicit ALSA target handed to mpv; `interface` the stable ALSA card id."""
+    state: str = 'unavailable'
+    selection: str = 'explicit'
+    detail: str | None = None
+    device: str | None = None
+    interface: str | None = None
+    interfaces: tuple[str, ...] = ()   # every eligible USB interface found (card ids)

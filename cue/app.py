@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from . import logs
 from .setlist import Cue, Discovery
 from .state import CueEngine, State
-from .status import ControllerStatus, ImportStatus, StorageStatus
+from .status import AudioStatus, ControllerStatus, ImportStatus, StorageStatus
 
 COMMANDS = ('go', 'stop', 'next', 'previous', 'reset')
 
@@ -34,6 +34,7 @@ class Snapshot:
     import_status: ImportStatus | None = None
     storage: StorageStatus | None = None
     controller: ControllerStatus | None = None   # None: no controller configured
+    audio: AudioStatus | None = None
 
 
 @dataclass(frozen=True)
@@ -57,6 +58,8 @@ class CueApp:
         self._import: ImportStatus | None = None
         self._storage: StorageStatus | None = None
         self._controller: ControllerStatus | None = None
+        self._audio: AudioStatus | None = None
+        self.audio_gate = None   # callable -> None | reason; GO is rejected, state unchanged, while it returns a reason
 
     def subscribe(self, listener) -> None:
         """listener(snapshot) is called after every state change, under the app lock; keep it quick."""
@@ -78,7 +81,7 @@ class CueApp:
             return Snapshot(e.state, e.session, e.index + 1 if has else None, len(self._cues),
                             cue.filename if cue else None, nxt.filename if nxt else None,
                             cue.duration if cue else None, progress, e.error, self._source, self._warnings,
-                            self._setlist_id, self._import, self._storage, self._controller)
+                            self._setlist_id, self._import, self._storage, self._controller, self._audio)
 
     # -- setlist ---------------------------------------------------------------
     def load_setlist(self, d: Discovery, setlist_id: str | None = None) -> bool:
@@ -128,6 +131,11 @@ class CueApp:
             self._storage = status
             self._changed()
 
+    def set_audio_status(self, status: AudioStatus) -> None:
+        with self._lock:
+            self._audio = status
+            self._changed()
+
     def set_controller_status(self, status: ControllerStatus) -> None:
         with self._lock:
             self._controller = status
@@ -141,6 +149,11 @@ class CueApp:
         with self._lock:
             e = self.engine
             before = (e.state, e.index)
+            if command == 'go' and e.state == State.READY and self.audio_gate and not self._shutdown:
+                reason = self.audio_gate()
+                if reason:   # no audio output: reject before any transition so the cue stays armed
+                    logs.event(logging.WARNING, 'command_rejected', command=command, reason=reason)
+                    return Outcome(False, reason)
             if self._shutdown:
                 intent = None
             else:

@@ -4,7 +4,7 @@
 2. First vertical slice (M1; software implemented, audible ALSA output on the OptiPlex confirmed by the owner, remaining acceptance steps tracked in `docs/ACCEPTANCE.md`): explicit local directory, terminal commands via SSH, mpv/ALSA adapter, explicit audio device, real WAV playback. Validate stop/end/error semantics and startup silence on Dell.
 3. USB import (M2; software implemented, physical acceptance pending per `docs/ACCEPTANCE.md`): transactional bounded cache, validated audio, read-only removable media discovery, idle-only activation and fault injection.
 4. HID (M3; software implemented, physical acceptance pending per `docs/ACCEPTANCE.md`): evdev selection by configured identity, press-edge mapping to GO/STOP/NEXT/PREVIOUS, repeat/held-button suppression, reconnect and resynchronisation safety, narrow udev permissions; spare-keyboard test then real pedal. Rehearsal navigation (RESET, PREVIOUS from COMPLETE), automatic idle-time setlist activation and an optional long-press RESET gesture remove the need for a terminal in normal operation.
-5. Appliance lifecycle: unprivileged systemd service, provisioning and diagnostics, cold boot and offline tests, local recovery instructions.
-6. Stage qualification: extended USB cable, feedback/display, audio interface selection, level and noise checks, effects bypass, rack integration and rehearsal stress testing.
+5. Appliance lifecycle (M4; software implemented, physical acceptance per `docs/ACCEPTANCE.md`): headless mode, unprivileged systemd service, installer, automatic USB audio interface selection, power-button shutdown, offline operation, diagnostics and `docs/QUICKSTART.md`.
+6. Stage qualification: extended USB cable, feedback/display, level and noise checks, effects bypass, rack integration and rehearsal stress testing.
 
 Do not purchase hardware to complete milestones 1–2. Do not declare stage-ready until hardware and failure tests pass.

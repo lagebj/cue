@@ -63,6 +63,8 @@ class DeviceIdentity:
     product_id: int
     name: str | None = None      # exact input device name (optional narrowing)
     serial: str | None = None    # exact "uniq" value, where the device reports one (optional narrowing)
+    interface: int | None = None  # USB interface number (the "/inputN" end of phys): tells apart the several
+                                  # event nodes of one composite keyboard; independent of the USB port
 
     def describe(self) -> str:
         text = f'{self.vendor_id:04x}:{self.product_id:04x}'
@@ -70,6 +72,8 @@ class DeviceIdentity:
             text += f' name="{self.name}"'
         if self.serial:
             text += ' serial=*'  # never echo a serial number into logs or status
+        if self.interface is not None:
+            text += f' interface={self.interface}'
         return text
 
 
@@ -350,7 +354,7 @@ def _controller(sec, problems: list[str]) -> ControllerConfig | None:
                         '(vendor_id and product_id; a controller is never selected by "first keyboard")')
     else:
         for k in dev:
-            if k not in ('vendor_id', 'product_id', 'name', 'serial'):
+            if k not in ('vendor_id', 'product_id', 'name', 'serial', 'interface'):
                 problems.append(f'unknown property "controller.device.{k}"')
         vid, pid = _hex_id(dev, 'vendor_id', problems), _hex_id(dev, 'product_id', problems)
         extras = {}
@@ -360,8 +364,12 @@ def _controller(sec, problems: list[str]) -> ControllerConfig | None:
                 problems.append(f'"controller.device.{k}" must be a non-empty string')
             elif v is not None:
                 extras[k] = v
+        iface = dev.get('interface')
+        if iface is not None and (not isinstance(iface, int) or isinstance(iface, bool) or not 0 <= iface <= 255):
+            problems.append('"controller.device.interface" must be a small non-negative integer')
+            iface = None
         if vid is not None and pid is not None:
-            identity = DeviceIdentity(vid, pid, extras.get('name'), extras.get('serial'))
+            identity = DeviceIdentity(vid, pid, extras.get('name'), extras.get('serial'), iface)
 
     maps = sec.get('mappings')
     resolved: list[Mapping] = []

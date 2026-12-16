@@ -49,6 +49,11 @@ class DeviceInfo:
         return f'"{self.name}" {self.vendor:04x}:{self.product:04x}'
 
 
+def _interface_of(phys: str) -> int | None:
+    m = re.search(r'/input(\d+)$', phys or '')
+    return int(m.group(1)) if m else None
+
+
 # -- real evdev source ------------------------------------------------------------------------------------
 def _read_attr(*parts: str) -> str | None:
     try:
@@ -270,7 +275,8 @@ class Controller:
     def _matches(self, d: DeviceInfo) -> bool:
         i = self.cfg.device
         return (d.vendor == i.vendor_id and d.product == i.product_id
-                and (i.name is None or d.name == i.name) and (i.serial is None or d.uniq == i.serial))
+                and (i.name is None or d.name == i.name) and (i.serial is None or d.uniq == i.serial)
+                and (i.interface is None or _interface_of(d.phys) == i.interface))
 
     def _absent(self, detail: str | None = None) -> None:
         self._set('disconnected' if self._seen else 'searching', detail)
@@ -313,7 +319,7 @@ class Controller:
                       '(docs/CONTROLLER.md)', denied[0].describe())
         elif opened:
             self._set('ambiguous', f'{len(opened)} devices match the configured identity '
-                      f'({", ".join(h.info.path for h in opened)}); add device.name or device.serial')
+                      f'({", ".join(h.info.path for h in opened)}); add device.interface, device.name or device.serial')
         else:
             self._absent('a device with the configured id is present but lacks the mapped keys')
         return None

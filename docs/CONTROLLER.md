@@ -24,6 +24,8 @@ sudo python3 -m cue.hid_diag watch /dev/input/event5 --grab     # prints e.g. "K
 sudo evtest /dev/input/event5                                    # alternative; shows every event type
 ```
 
+While the service runs, the first press of any key that is not mapped is logged at INFO as `controller_key_unmapped` (key name and code; auto-repeat and releases are not logged), so a working keyboard sending an unexpected key is distinguishable from a keyboard sending nothing. It never issues a command.
+
 `hid_diag` never creates the application and cannot play. `--grab` keeps the keystrokes from typing into the console. Press every pedal several times and write down the name for each. If a pedal produces no `KEY_*`/`BTN_*` events (for example only `EV_REL`/`EV_ABS`/`EV_MSC`), stop: M3 supports `EV_KEY` only; document the observation and the adapter extension needed, do not guess.
 
 ## 3. Permissions (never run Cue as root)

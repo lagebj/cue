@@ -1,0 +1,22 @@
+# V2 hardware and qualification dependencies
+
+Simulated tests (fake adapters, null audio) show correctness, never hardware capability. Nothing below is qualified. "Supported" means documented evidence on the exact revision, device, cable and setlist, recorded in `docs/ACCEPTANCE.md` (or a successor record) by the operator. Agents never deploy to, reboot or play audio on the OptiPlex without operator action.
+
+| Item | Needed by | Current state | Gate to call it supported |
+|---|---|---|---|
+| OptiPlex 9020 (Debian 13, 16 GB, 128 GB SSD) | all physical rows | M7A partial on `a37908f`: playback with iD4, spare-keyboard HID, USB import/cache, status, three offline cold boots (monitor connected) | Remaining V0 rows; per-milestone physical rows |
+| USB audio interface, stereo (iD4) | USB-only workflow | Audible stereo confirmed by operator; second-interface behaviour NOT RUN | V0 rows |
+| Four-output USB interface (UMC1820 retest or other) | V4, V5, composite/stereo-bus rows (A07, A11, A12, A35) | Unqualified; the earlier UMC1820 rehearsal failure is not evidence of incompatibility | I01–I04 evidence and a device profile |
+| Foot pedal (three or more controls) | V0, V7, A04, A15 | Not qualified; spare keyboard only; held key at boot stalls GRUB (accepted risk) | Event codes, bounce, boot enumeration, ergonomics (P03) |
+| Samsung Galaxy S10, cables, optional powered hub | V11, A26, A27 | Not qualified; HTC One M8 fallback experiment only | I12, I13 |
+| Isolated DI sends and analog returns in the rehearsal rig | V7, A15 | Rig routing unverified | Operator verifies levels and feedback safety |
+| Band, FOH, external FX on Bus B | V9, V12, A30, A31, A38 | Not available | Musician approval; sound engineer verifies levels and routing |
+| Measurement rig (loopback, meter) | A07, A10, A14, GO/STOP latency targets | Not available | Method recorded with results |
+| Power-loss and long-duration tests | A21, A31, soak | Operator-accepted risk for V1 | Operator-run |
+
+## Evidence rules
+
+1. A feature scenario tagged `@status:hardware` is satisfied only by a dated acceptance record, never by `unittest`.
+2. Discovery is not proof of sound: report "discovered", "channel mapping verified" and "output proven" separately (spec §7.1).
+3. Record revision, kernel, device identity, cable, configuration and setlist with each result; keep unverified rows as NOT RUN.
+4. No real audio, deployment or reboot without operator authorisation; test signals on an interface are operator-authorised.

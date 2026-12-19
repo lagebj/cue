@@ -8,6 +8,10 @@ USB mass storage -> transactional local setlist cache -> cue engine -> mpv -> AL
 
 USB HID pedal -> evdev adapter -> cue commands -> cue engine. Operational state is published read-only to a volatile status file (M5, ADR 0015, `docs/DISPLAY.md`) that the terminal dashboard and a future independent USB display read. Olympus RS31H or equivalent is a reference, not a requirement. Exact HID mappings and cable length remain unverified (M3 implements the adapter; see `docs/CONTROLLER.md`).
 
+## V2 direction
+
+Proposed (not accepted, not implemented): [V2 specification](specs/creative-performance-appliance.md) and ADRs 0016-0024 ([register](V2-DECISIONS.md)). The sections below describe the shipped appliance.
+
 ## Boundaries
 
 M5 adds (`cue/`): `contract.py` (pure projection of a `Snapshot` into the versioned, bounded JSON contract) · `publisher.py` (`StatusPublisher`: one thread, bounded lock wait, atomic single-file replacement, bounded failure logging; ADR 0015) · `presentation.py` (stdlib-only decoding, freshness and readiness shared by consumers) · `status_view.py` (read-only terminal dashboard). `CueApp` gains `try_snapshot(timeout)`, `Snapshot.previous_filename` and `Snapshot.import_outcome` (`status.ImportOutcome`); `config.StatusConfig` adds the optional `status` section; the unit's runtime directory is 0755. The display is outside Cue Core: `Cue Core -> status.json -> independent USB display adapter -> display device`.

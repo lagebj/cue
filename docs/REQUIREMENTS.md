@@ -98,6 +98,10 @@ Rehearsal is a primary use case and needs no terminal. GO plays the armed cue fr
 
 Cue plays every file at fixed unity gain: no volume control, ReplayGain, normalisation or filters. Output level is managed on the analog side (interface control, ALSA mixer, FOH or recording rig). Files should be mastered to a consistent level, for example peaks at or below -1 dBFS. Cue never changes mixer state.
 
+## V2 direction
+
+The proposed V2 contract lives in [`docs/specs/creative-performance-appliance.md`](specs/creative-performance-appliance.md); conflicts with this document are listed in [`docs/specs/reconciliation.md`](specs/reconciliation.md). Nothing in this document changes until a V2 ADR is accepted and implemented.
+
 ## Deferred
 
 MIDI, custom controller, remote USB display, long USB extension choice, multichannel routing, rack construction, physical effects bypass and dry/wet capture. These are not requirements for the first software prototype; physical bypass and feedback should be assessed before live use.

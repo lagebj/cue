@@ -8,6 +8,40 @@
 6. Operational status (M5; software implemented, physical acceptance per `docs/ACCEPTANCE.md`): versioned read-only status file in `/run/cue`, terminal reference dashboard, readiness and freshness model, visible failed imports, fixtures and `docs/DISPLAY.md` for a future USB display (ADR 0015). No display hardware or transport is part of M5.
 7. Appliance qualification (M7A; partially complete, 2026-12-19): deployment of `a37908f`, M2 and M3 behaviour with the spare keyboard, the iD4, M5 status, three offline cold boots and USB import and cache scenarios were executed on the OptiPlex; remaining tests are recorded as operator-accepted risk or blocked by hardware in `docs/ACCEPTANCE.md`. Two inherited defects were corrected (indeterminate ALSA reads, managed controller udev rule).
 8. Physical display integration (not started): an independent USB adapter (Android Open Accessory with a Galaxy S10, or a USB-serial display), Android or firmware application and mounting.
-9. Stage qualification: extended USB cable, feedback/display, level and noise checks, effects bypass, rack integration and rehearsal stress testing.
+9. Stage qualification (V1, unfinished; tracked as V0 below): extended USB cable, feedback/display, level and noise checks, effects bypass, rack integration and rehearsal stress testing.
 
 Do not purchase hardware to complete milestones 1–2. Do not declare stage-ready until hardware and failure tests pass.
+
+## V2: creative and performance appliance (proposed, owner review pending)
+
+Source: [specification](specs/creative-performance-appliance.md) §14 (waves), reconciled with the milestones above and the actual dependencies. Milestone IDs **V0–V12** avoid colliding with M1–M9. Decisions are Proposed ([V2-DECISIONS](V2-DECISIONS.md)); every milestone leaves the appliance coherent and tested, and none changes behaviour without an accepted ADR. A milestone starts with its planned scenarios in `features/v2/` and its ADR accepted. No V2 milestone has started.
+
+Hardware key: **S10** Galaxy S10 · **Pedal** physical foot controller · **4-out** qualified four-output USB interface · **Room** rehearsal space · **OptiPlex** access to the target. "None" means development and automated tests in the devcontainer suffice; physical qualification is a separate row in [V2-QUALIFICATION](V2-QUALIFICATION.md).
+
+| ID | Milestone | Purpose | Scope / exclusions | Depends on | Scenarios | Acceptance evidence | Hardware to progress | Performance and compatibility |
+|---|---|---|---|---|---|---|---|---|
+| V0 | Remaining V1 qualification | Close operator-accepted M7A risks that block stage use | Pedal events and boot stall, second interface, long cables, headless boot, soak, power loss; no software features | M7A record | `cue.feature` (implemented) | `docs/ACCEPTANCE.md` rows | Pedal, OptiPlex, interfaces | Separate concern; may run in parallel with any software milestone |
+| V1 | Domain model and operational contracts | Cue/layer/asset identity, legacy one-layer adapter, manifest schema, mode/command/state simulation | No playback change, no persistence of creative data; decisions ADR 0016, 0017, 0018 | owner decisions P01, P04 | appliance-modes, composite-cues (planned/proposed) | Equivalence tests: every existing cue behaves identically through the adapter | None | Legacy suite unchanged; schema is a new compatibility surface |
+| V2 | Controller protocol and configuration foundation | Typed bidirectional protocol (fake transport), staged YAML settings, deterministic diagnostics codes | No phone, no real transport, no AI; v1 status untouched | V1, ADR 0023 | controller-and-configuration | Protocol and race tests; config rollback tests | None | Additive, separately versioned; GO/STOP independent of it |
+| V3 | Loudness analysis and attenuation-only normalisation | Offline LUFS/true-peak measurement, never-amplifying gain, pinned in builds | Opt-in only; unity stays default; no creative engine | V1, ADR 0022, I11 | audio-routing (loudness) | Known-wave fixtures; ADR 0003 default test unchanged | None (listening later) | Import stays bounded; measurement deferred while playing |
+| V4 | Multichannel playback feasibility | Investigation I01–I05 and device-profile design; recommend a backend | Investigation and fake adapter only; no replacement of mpv path | ADR 0019 proposal | audio-routing (planned/hardware) | Evidence notes with measurements; ADR 0019 accepted or rejected | 4-out, OptiPlex | USB-only path preserved until parity |
+| V5 | Composite cues and deterministic playback | Layers, offsets, loop, intro-loop-outro, release, authored stop policy, activation profiles | Manually prepared fixtures; no creative engine | V1, V4, ADR 0018 accepted | composite-cues | Simulated engine tests, then A05–A12, A20 physical | 4-out (qualification), none for simulated | Second backend contract must equal the first |
+| V6 | Asset management, storage protection, publishing | Shared admission, protection, transactional publication, rollback, backup/restore | No creative content yet; existing cache untouched | V1, ADR 0020, I15 | assets-and-storage | Fault injection and stress (A21–A23), A06 | OptiPlex for power-loss only | Existing cache keys and ADR 0007 behaviour preserved |
+| V7 | Audio input capture and initial offline generation | Bounded capture from one DI or an asset; offline analysis; one basic instrument; manual recipe | CREATIVE only; no AI, no live generation, no spatial features beyond centre | V2, V6, ADR 0016, 0024, I06, I07 | creative-workflow | Fixtures (A16, A17), physical A15 | Room and DI sends for A15; none for fixtures | Workers isolated; PERFORMANCE unchanged |
+| V8 | Basic instruments, effects and static per-layer panning | Piano and synth palette, basic FX, static placement and width | Static spatial parameters only; rendered into assets | V7, ADR 0021, I08 | stereo-spatialization (static scenarios) | Per-channel render analysis (A33), A35 on hardware | None to render; 4-out to qualify | Asset size within creative budgets |
+| V9 | Expanded recipes, width, movement and stereo effects | Bounded movement, delay/reverb/ping-pong, loop-seam and release continuity, mono and phase validation, mono audition | Offline rendering only; nothing live | V8, I09, I10, I11 | stereo-spatialization (movement, validation) | A34, A37, A38 | Room for listening | Peak validation per channel and combined |
+| V10 | Local AI interpretation of creative and spatial intent | Constrained structured output to validated recipes with manual fallback | No cloud; model unchosen until I16; no activation by AI | V7, V8, ADR 0024, I16 | creative-workflow, stereo-spatialization (AI) | Prompt corpus and adversarial tests (A18, A28) | OptiPlex benchmarks | Disabling the model leaves the show identical |
+| V11 | Dedicated smartphone integration | Real transport and Android application against the V2 protocol | Not a prerequisite for V1–V10 | V2, ADR 0023, I12, I13 | controller-and-configuration (hardware) | A26, A27 | S10, cables | Phone failure never affects playback |
+| V12 | Integrated rehearsal and concert qualification | End-to-end creative and performance workflow on the full rig | Owner approval of the supported configuration | All above | all `@status:hardware` | A30–A32 | Everything | Stage-ready claim only here |
+
+### Progress without particular hardware
+
+| Can progress without | Milestones |
+|---|---|
+| S10 | V0–V10 and V12 preparation; V11 can prototype against the fake transport |
+| Physical pedal | V1–V6, V8–V10 (keyboard emulation as today) |
+| Four-output interface | V1–V3, V6–V10 software (V8/V9 render and analyse without it); V4 and V5 qualification need it |
+| Rehearsal space | V1–V6, V8 rendering, V10; V7 uses recorded fixtures; V9 listening and V12 need it |
+| OptiPlex access | V1–V3, V6 software, V8–V9 rendering; V4, V7 performance, V10 benchmarks need it |
+
+**Recommended first implementation milestone: V1**, preceded by the owner decisions P01 and P04 (ADR 0018, 0017). It is pure software, needs no hardware and defines the contracts everything else depends on. A parallel low-risk track is V3 (hardware-free) and the hardware-free investigations I08–I11 and I15.

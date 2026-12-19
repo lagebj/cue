@@ -1,0 +1,813 @@
+# Cue — Creative and Performance Appliance
+## Functional and architectural specification
+
+| Field | Value |
+|---|---|
+| Version | 0.2 — repository draft (owner review pending) |
+| Date | 19 December 2026 |
+| Project | [lagebj/cue](https://github.com/lagebj/cue) |
+| Target | Dell OptiPlex 9020 USFF, Debian 13, 16 GB RAM, 128 GB SSD |
+| Audience | Band/operator, technical owner, coding agent |
+| Baseline | M1–M5 and M7A (partial), through merged PR #10 (main `5efe83d`; PR #9 merged as `a37908f`) |
+| Status | Proposed target contract; not a claim of implementation or hardware qualification. No V2 behaviour is implemented. |
+| Governance | See [docs/specs/README.md](README.md) for how this document relates to requirements, features, ADRs, tests and acceptance evidence. Reconciliation with the repository: [reconciliation.md](reconciliation.md). |
+
+---
+
+## 1. Purpose and design intent
+
+Cue is a portable, offline, dedicated audio appliance for a band. Its original purpose is to play an ordered set of prepared audio clips from USB, on demand, using a foot controller. The expanded purpose is to let musicians create complementary musical layers during rehearsal, combine those layers with existing samples, and perform the resulting arrangements reliably without a dedicated additional musician.
+
+Cue is not a DAW, a general-purpose computer, an autonomous band member, a compulsory backing-track system, or a live AI music generator. It should add texture, space, movement, harmonic support and occasional restrained melodic detail. The band remains the focus. Silence is a valid and desirable contribution.
+
+**The band leads. Cue follows the operator. Complexity belongs in preparation and the appliance, not in the pedal interaction during performance.**
+
+### 1.1 Requirements language
+
+- **MUST / MUST NOT**: acceptance requirement for the proposed architecture, unless explicitly assigned to a later milestone.
+- **SHOULD**: default preference; deviations need a documented reason.
+- **MAY**: optional extension.
+- **Proposed default**: a value or design decision offered for owner review, not an already ratified decision.
+- **Qualification gate**: a claim that requires testing on the actual hardware before being promoted to a supported capability.
+
+This document is a product and architectural contract, not a commitment to one language, audio framework or machine-learning runtime. The coding agent must reconcile it with the current repository and ADRs before changing implementation. Existing behavior is preserved unless a change is explicitly approved and migration is covered.
+
+### 1.2 Non-negotiable outcomes
+
+1. Power on and reach a silent, usable state without internet, LAN, Wi-Fi, Bluetooth, monitor, keyboard or login.
+2. Existing root-only USB setlist playback remains a first-class workflow; it does not require creative features, a smartphone or AI.
+3. Rehearsal and concerts use the **same performance engine, cue manifests and operator commands**.
+4. All concert material is prepared, auditioned, approved and published before performance. In Performance Mode there is no audio generation, input-driven synthesis, AI interpretation, transcription or creative rendering.
+5. A single GO operates one logical cue, irrespective of the number of files, layers, loops or buses behind it.
+6. STOP must end every active layer of that cue; it must not be dependent on the display or AI.
+7. No automatic playback at boot, import, mode change, reconnection, recovery, navigation or natural completion.
+8. Imported audio and creative audio can play simultaneously, with independent stereo outputs.
+9. The appliance controls storage automatically, with hard limits, protected published content and recoverable transactions.
+10. The smartphone is a dedicated wired human interface, not the authority over audio or persistent state.
+11. Hardware is replaceable. Audio interface and controller capability are verified per device; no silent fallback to an unintended output.
+12. Experimental capabilities must not compromise the original playback appliance.
+13. Stereo is a creative dimension prepared in rehearsal (§7.4): all spatial behaviour is rendered into approved stereo assets before publication, and performance reproduces it without AI, random modulation, live analysis, generation or a phone. Imported finished material on Bus A keeps its original stereo image.
+14. Original imported audio files are never modified; storage is automatic, bounded and recoverable; YAML remains the appliance configuration format.
+
+## 2. Current baseline and outstanding qualification
+
+Repository evidence inspected: PR #2 (USB cache), #3 (HID/navigation), #4 (headless/audio), #5 (diagnostics), #8 (status), #9 (merged as `a37908f`: indeterminate ALSA reads and managed udev cleanup) and #10 (merged as `5efe83d`: consolidated M7A acceptance record). Current main: `5efe83d`. Version 0.2 reconciles the draft against the repository documents, ADRs 0001–0015 and `features/cue.feature` (see [reconciliation.md](reconciliation.md)); it is not a line-by-line audit of every source file.
+
+| Area | Existing contract or reported state | Required treatment |
+|---|---|---|
+| Import | Root audio files, read-only USB, validation, transactional cache, idle-only activation, cleanup | Retain original workflow and ordering, including arbitrary numeric-prefix width |
+| Playback | mpv/ALSA, one logical cue, explicit GO/STOP, no wrap/automatic play | Add composite playback behind the same contract; preserve compatibility |
+| Navigation | PREVIOUS/NEXT/RESET idle navigation; PREVIOUS from COMPLETE arms final cue | No loss of rehearsal navigation |
+| HID | evdev, identity, edge commands, optional navigation long press; no commands on reconnect | Preserve reliability; do not depend on a specific pedal model |
+| Hardware | Sole USB audio device automatic selection; no unintended fallback | Add explicit multichannel capability profiles when required |
+| Operations | Headless systemd appliance; read-only diagnose | Retain offline use, operator-run deployment/rollback |
+| Status | v1 JSON snapshot /run/cue/status.json, 4 Hz, stale after approximately 2 s | Keep old consumer compatible; version new control protocol separately |
+| Qualification | M7A (partial, 2026-12-19, revision `a37908f`): iD4 and spare-keyboard playback, HID, USB import/cache, M5 status and three offline cold boots exercised on the OptiPlex; many rows are operator-accepted risk or NOT RUN; the real pedal, display and any multichannel interface are unqualified | Evidence and gaps live in `docs/ACCEPTANCE.md`. No stage-ready claim. |
+| PR #9 | Merged. Indeterminate ALSA reads never abort or redirect playback; managed controller udev rule converges (ADR 0013 amendment) | Preserve. Physical fault not reproduced; covered by simulated tests only |
+
+The current USB cache policy (`cue/config.py`, ADR 0007) is 20 GiB total, 8 GiB per setlist and a 15 GiB minimum free-space reserve, with at most one previous generation. This specification does not change them. The M7A record observed about 102 GB free on the target SSD.
+
+Target hardware is the OptiPlex, not a newer development machine. The Samsung Galaxy S10 is the primary candidate display, HTC One M8 a fallback experiment only. Neither the physical display nor the final foot pedal has yet been qualified. The Behringer UMC1820 failure at rehearsal is not evidence that the interface is incompatible; a boot failure was observed subsequently. Retest the complete output path.
+
+## 3. System boundaries and responsibilities
+
+```mermaid
+flowchart TD
+    subgraph Controller["Operator area (2–10 m from appliance)"]
+      Phone["Dedicated smartphone / touchscreen"]
+      Pedal["USB HID foot controller"]
+    end
+    subgraph Cue["Headless OptiPlex appliance"]
+      Link["USB controller transport"]
+      Core["Authoritative mode, cue and command state"]
+      Perf["Performance engine"]
+      Creative["Creative workers: capture, analysis, synthesis, render"]
+      AI["Optional local intent interpreter"]
+      Assets["Validated assets, recipes, manifests and settings"]
+      Storage["Shared storage and retention guard"]
+      Status["Read-only status publisher"]
+      Phone <-->|USB data + power| Link
+      Pedal -->|USB HID| Core
+      Link <-->|Validated commands/status| Core
+      Core --> Perf
+      Core --> Creative
+      Creative --> AI
+      Creative <--> Assets
+      Perf -->|Read approved assets| Assets
+      Assets --> Storage
+      Core --> Status
+      Status --> Link
+    end
+    USB["USB setlist stick (read-only)"] --> Assets
+    Rig["Selected isolated analog rehearsal sends"] --> Interface["USB audio interface"]
+    Interface -->|Selected inputs in Creative Mode only| Creative
+    Creative -->|Audition, controlled output| Interface
+    Perf -->|Synchronized buses| Interface
+    Interface --> A["Bus A: sample L/R → FOH or recording"]
+    Interface --> B["Bus B: atmosphere L/R → external FX → FOH or recording"]
+```
+
+Principles:
+
+- Core owns mode, command arbitration, readiness, playback instance, active/pending set, storage references and authorization. There is one authority, not competing state machines in the phone, AI and player.
+- Performance engine is logically isolated from creative workers. Prefer process isolation and enforce resource limits if practical. An optional feature can fail independently.
+- Audio engine owns the physical playback stream. Creative audition and performance cannot independently contend for the same device.
+- Asset/manifest store is local, durable and authoritative; smartphone stores at most UI preferences and bounded temporary state.
+- Status publication remains non-blocking, bounded and independent of consumers.
+- USB data/control must not create a network dependency; temporary maintenance Wi-Fi may be used only during explicit service work.
+- Physical FX units are outside the software safety envelope. Cue controls its own signal and stopping, not tails, volume changes or feedback created downstream.
+
+## 4. Modes and lifecycle
+
+| Mode/state | Intended use | Allowed | Prohibited |
+|---|---|---|---|
+| PERFORMANCE | Concert and rehearsal playback | GO, STOP, navigation, status, safe shutdown; read-only inspection | Capture, generate, audition draft, change settings, publish/delete, AI |
+| CREATIVE | Rehearsal preparation | Capture, analysis, intent, render/live experimentation where qualified, audition, edit and approve drafts | Automatic performance playback, uncontrolled live source monitoring, modifying published versions |
+| MANAGEMENT | Idle maintenance | Settings, diagnostics, storage, import/export, profile/select/publish management | Sound generation or performance GO unless explicit return to PERFORMANCE |
+| BOOT / SHUTDOWN / RECOVERY | System lifecycle | Recover and validate transactions; initialize silently; stop/release resources | Trigger playback, restore a running session, resume recording |
+
+### 4.1 Mode rules
+
+- Every cold boot defaults to PERFORMANCE, restores the last valid selected set/profile if available, and is silent. It may instead be NOT READY; never silently substitute a materially different set.
+- Mode change requires an explicit operator action while idle. It must not reinterpret a held pedal, resume playback, initiate audition or start input capture.
+- Before entering PERFORMANCE, cancel/join creative jobs, close capture handles, finish/abort writes safely and verify resources. If transition cannot quiesce, report failure rather than arm uncertain playback.
+- Before entering CREATIVE or MANAGEMENT, all active performance audio must have ended, including configured in-appliance releases. Stop first; mode changes are not STOP.
+- A mode transition increments a control epoch, clears pending mode-specific commands and requires fresh physical edges after release.
+- Disconnecting the phone does not pause or stop a performance, change mode, or trigger anything. Creative capture has duration and storage bounds and can still be stopped by pedal; do not leave indefinite unattended generation. On disconnection, prohibit new phone-dependent operations until a valid session returns; provide a documented local cancel/recovery path. Reboot returns to silent PERFORMANCE.
+- A keyboard can emulate HID commands for qualification, but the final appliance must not depend on a keyboard.
+- Management or creative activities cannot consume resources while PERFORMANCE is active, except existing bounded USB/cache operations and bounded health/status functions. New import behavior must obey the established noninterference contract. Bounded import validation/loudness metadata calculation while silent is not creative generation; defer added heavyweight analysis when playback is active.
+
+## 5. Domain model and identity
+
+| Entity | Purpose | Key invariants |
+|---|---|---|
+| Setlist | Ordered performance collection, flat or grouped into songs | A revision has stable cue order and explicit references |
+| Song | Optional grouping/context, title and creative intent | No automatic timeline or playback at song boundary |
+| Cue | One operator-triggered musical event | One GO launches one selected cue instance |
+| Layer | One or more prepared audio segments with timing, gain, channel mapping, start/stop behavior | No independent pedal action needed; belongs to a cue instance |
+| Asset | Immutable audio bytes, source capture, analysis or rendered material | Stable content identity; integrity and provenance recorded |
+| Recipe | Versioned musical intent and validated synthesis/FX instructions | Editable in CREATIVE only; never required to play a published cue |
+| Take | A bounded captured passage or generated candidate | Temporary until explicitly retained; includes source channel/timing metadata |
+| Arrangement revision | Editable cue/layer relationship and behavior | Cannot mutate published revision |
+| Published performance build | Immutable resolved manifest plus required audio | All required files present, protected, offline-playable |
+| Device profile | Observed device identity, physical-channel mapping, supported rates/capabilities | Explicitly qualified; stable identity, not volatile ALSA card number |
+| Appliance config | System policy and defaults (YAML) | Validated, revisioned, safe to roll back |
+
+### 5.1 Identity and USB compatibility
+
+- A raw USB import is still a set of audio files at the root of the device. No subdirectories, manifests, database, naming changes or phone required.
+- Numeric prefixes with 1, 2, 3, 4 or more digits order numerically as current contract specifies; non-numbered filenames use the existing alphabetic rules. Mixed names, equal numeric prefixes, casing, Unicode and duplicate filenames must retain a deterministic, tested tie-break, not an accidental filesystem order. Confirm exact existing algorithm in code before implementation.
+- Every raw imported file becomes a logical one-layer cue on Bus A. Preserve the existing USB behavior including idle/deferred activation.
+- For enriched arrangements, reference immutable content by stable ID plus cryptographic content digest; filenames remain operator-friendly labels, not reliable identifiers. Identical bytes may be reused across song/cue revisions. A changed file under the same name is a different asset and must not silently replace published content.
+- When re-importing a USB set with renamed/replaced files, show proposed associations, ambiguous matches and missing references in MANAGEMENT; require explicit resolution for authored compositions. Never infer a match from title alone.
+- Publication owns/protects every required imported asset even if its original USB cache is later evicted. Implement a shared content store or separately accounted immutable copies/references; there must be no dangling references or double-counted space.
+- A song may contain zero cues, one cue, or many. Silence between and within cues is valid; no need for a file covering an entire song.
+- A setlist may mix USB-derived, creative-only and composite cues. Publishing is not required for the legacy simple USB workflow; successful verified import already creates its playable snapshot.
+
+### 5.2 Activation policy (proposed explicit distinction)
+
+Two setlist operating profiles:
+
+1. **USB-only (default on existing installations):** existing root-only import, automatic activation while idle, defer while playing. Does not depend on display or published creative store.
+2. **Prepared show:** an explicitly selected published revision on local storage. New USB insertion may stage/import, but must not replace the show, reorder its cues or change asset bytes without explicit idle selection. Reboot restores the selected published version silently, even with no USB attached.
+
+Profile switching is an idle management action and persists atomically. Active performance does not switch from one profile to another because a USB stick is inserted or removed. If the selected build is corrupt, missing, or incompatible, report NOT READY; allow deliberate selection of a valid previous build or USB-only mode. Do not silently switch to a different performance plan.
+
+## 6. Performance contract
+
+### 6.1 State and commands
+
+Proposed high-level states (map onto existing core rather than introduce an unrelated state machine):
+
+| State | Meaning |
+|---|---|
+| NOT_READY | No verified playable set, missing/incompatible device, or unresolved prerequisite |
+| READY | A specific cue is armed; silence; GO permitted |
+| PLAYING | One logical cue instance active, possibly several layers including scheduled starts |
+| STOPPING | Normal release/fade in progress; remaining delayed starts canceled |
+| COMPLETE | End of set; no wrap; PREVIOUS can arm last cue |
+| ERROR | Failed cue/session; no automatic restart; show cause and recovery |
+
+| Command | READY | PLAYING | STOPPING | COMPLETE / NOT_READY |
+|---|---|---|---|---|
+| GO | Validate required dependencies, start armed instance once | Ignore (default) | Ignore | Reject safely |
+| STOP | No-op | Cancel pending starts; stop all active layers using configured behavior | Force hard stop of in-appliance audio if necessary | No-op |
+| NEXT | Arm next logical cue or COMPLETE per existing rule | Ignore | Ignore | Existing boundary behavior |
+| PREVIOUS | Arm previous logical cue, no wrap | Ignore | Ignore | COMPLETE arms final cue; NOT_READY rejects where needed |
+| RESET | Arm first cue; no play | Ignore | Ignore | Arm first if valid |
+
+Commands must be serialized so racing GO/navigation, import or mode transitions cannot select or start the wrong cue. Repeated key presses, stale events, reconnected devices, button hold and lost-sync events retain current protective behavior. A failed start must not leave orphan layers or advance the set.
+
+### 6.2 Stop and advancement semantics (requires owner sign-off)
+
+Important distinction: fixed content naturally completes, whereas a loop needs a deliberate ending. Retain legacy STOP semantics for raw USB cues (abort and re-arm, no auto-advance); natural completion arms the next cue without starting it.
+
+For **prepared show cues**, proposed normal workflow:
+
+- Finite cue: natural completion arms next; operator STOP early cancels/re-arms same cue by default.
+- Operator-ended cue (any required indefinite layer): STOP is normal musical termination, performs the authored release, then arms next without starting it.
+- A prepared finite or indefinite cue may explicitly specify its normal STOP completion policy (re-arm same vs arm next). Default as above, visible in authoring preview and operator status. No hidden dependence on filename, instrument or current layer.
+- A second STOP during STOPPING is an immediate local audio abort and re-arms the interrupted cue; it is not a gesture needed for routine operation. Runtime errors and emergency aborts never imply successful completion. Hardware downstream tails may remain audible.
+- A cue may not move its queue cursor until its logical termination is acknowledged; no new GO during fade. A failed release must be bounded and fail safe to silence. No automatic next playback.
+- Rehearsal repeat: after normal completion PREVIOUS re-arms just-played cue; after STOP that re-arms, GO repeats. RESET and direct idle selection support longer rehearsal jumps.
+- Default no cross-cue overlap, no GO-to-transition while playing. Intra-cue overlaps are supported. Cross-cue crossfade is a separate future ADR and is not needed for initial creative scope.
+
+This is a deliberate, limited extension of the original stop/re-arm rule. Alternative for review: use re-arm after every STOP and require explicit NEXT even for loops; simpler state contract but less ergonomic live. The coding agent must not adopt either as an undocumented behavior change.
+
+### 6.3 Physical controls
+
+Logical command interface is hardware-neutral. Retain existing keyboard mapping (F1 GO, F2 STOP, F3 PREVIOUS, F4 NEXT, F5 RESET, subject to repository check) for testing. Initial three-pedal candidate:
+
+| Pedal | Performance | Creative capture |
+|---|---|---|
+| Left | PREVIOUS (or NEXT if rehearsal testing favors it) | Audition selected candidate only when explicitly armed |
+| Center | GO | START CAPTURE / GENERATE according to clearly selected workflow |
+| Right | STOP | STOP CAPTURE / GENERATION / AUDITION; safe cancellation |
+
+This physical mapping is provisional, not a new device requirement. Both NEXT and PREVIOUS plus RESET must remain available without combinations via controller UI idle navigation, separate HID controls if available, or the test keyboard. The core command contract is independent of the hardware layout. Screen should show contextual pedal function; STOP is stable across modes. If the display fails, GO and STOP remain sufficient for linear operation, and any configured physical navigation continues to work. No routine operation should depend on multi-press, chord, long-press or tempo tap gestures. Existing optional navigation long press may remain backward compatible.
+
+### 6.4 Layer lifecycle
+
+Baseline authored layer types:
+
+| Type | Contract |
+|---|---|
+| One-shot | Play prepared finite audio once |
+| Loop | Play approved segment, repeat at validated loop points until finite count/duration or STOP |
+| Intro–loop–outro | Optional intro once, sustain loop, release/outro on normal stop; no new interpretation |
+| Fixed-offset layer | Start at an explicit offset on shared cue clock, subject to cancellation |
+| Silent period | No output; permitted within a cue or while awaiting GO |
+
+Layer parameters: start offset, source bounds, playback type, loop region/count/duration, pre-rendered or deterministically applied crossfade, relative gain, destination bus, required flag, stop behavior, bounded release duration. Initial implementation can support all layers as required; optional layers are a future explicit feature, never a reason to silently omit sound.
+
+- No loop that requires live riff, tempo or note recognition in PERFORMANCE.
+- A note or rhythmic phrase is not automatically aligned to a band that changes tempo. During authoring, identify tempo-sensitive material; choose short operator-triggered phrases, free-running/non-rhythmic loops, or explicitly agreed click-synchronized arrangements if ever supported. No hidden auto-warp.
+- An indefinite required layer keeps the cue active until STOP, even when all finite layers have finished.
+- A finite cue completes only when required scheduled starts and layers have ended, including in-engine tails. If an essential layer fails, abort whole cue, show fault and re-arm safely.
+- STOP before a delayed layer begins cancels that start permanently for this instance.
+- Loop points should be auditioned and discontinuities tested; use prepared crossfades or suitable edits to avoid audible clicks. The same asset can be used with different approved behavior.
+- For normal release, fade or play prepared outro with a strict max duration (proposed default maximum 10 s, configurable within qualified bounds); no indefinite tail. On engine error/device loss, stop/release resources as quickly as possible.
+- Delay offsets and loop timing use one audio sample clock / frame timeline, not independent timers in the phone or unsynchronized player launches. Render all necessary alignment/resampling before publication where possible.
+- Perform should consume approved bytes plus deterministic playback operations only (mix, delay, loop, gain, fades). No synth/plugin/ML dependency in the performance hot path.
+
+### 6.5 Illustrative cue
+
+One GO plays the USB intro on Bus A; the local piano joins 15 s later on Bus B, plays for 30 s, and ends. A local synth texture starts at cue start on Bus B and loops until STOP. At 60 s the USB sample ends naturally, but the logical cue remains PLAYING. Whenever the band is ready, STOP begins a six-second synth release; then the next cue is armed silently.
+
+```yaml
+# Illustrative proposed manifest; not a current Cue config file.
+schema_version: 1
+cue_id: cue-intro-01
+title: Intro with distant piano and evolving texture
+completion: all_required_layers_finished
+stop_completion: advance_after_normal_release
+layers:
+  - asset_id: asset-imported-intro
+    bus: samples
+    offset_ms: 0
+    playback: {type: one_shot}
+    gain_db: 0
+    stop: {type: fade, duration_ms: 250}
+  - asset_id: asset-piano-render
+    bus: atmosphere
+    offset_ms: 15000
+    playback: {type: one_shot}
+    gain_db: -9
+    stop: {type: fade, duration_ms: 500}
+  - asset_id: asset-texture-render
+    bus: atmosphere
+    offset_ms: 0
+    playback:
+      type: loop
+      loop_start_frame: 0
+      loop_end_frame: 576000
+      crossfade_frames: 2400
+      repeat: until_stop
+    gain_db: -12
+    stop: {type: fade, duration_ms: 6000}
+```
+
+Actual frame ranges and gains would be determined from validated rendered assets. The schema must specify sample rate, channel layout, bounds, digest and required status via the referenced manifest/asset records. All fields must be validated before activation; do not execute arbitrary user-supplied code or plugin paths from a manifest.
+
+## 7. Audio I/O and processing
+
+### 7.1 Output topology
+
+| Logical bus | Contents | Initial physical mapping example | External treatment |
+|---|---|---|---|
+| samples | USB-imported/preproduced audio, including already mixed cues | USB playback channels 1–2 | Direct FOH/recording |
+| atmosphere | Approved creative-derived sound | USB playback channels 3–4 | Optional external FX/pedals/processor, then FOH/recording |
+
+Physical numbering above is a convention, not a guarantee about any given interface. Hardware may mirror monitor outputs, require saved standalone routing, expose different channel layouts or have fewer physical outputs. Probe actual capabilities and verify channel-to-jack mapping with test signals; no automatic assumptions.
+
+- Use a single qualified multi-output USB interface and one coherent playback clock for composite cues. Design for replaceability and explicit channel maps, not a specific vendor SDK.
+- A simple two-output device remains valid for USB-only cues. A prepared cue requiring two buses must be rejected when the required independent paths are absent. Do not silently mix Bus B into Bus A, downmix, choose internal speakers or switch interfaces.
+- Allow explicit user choice of a different qualified mapping, while idle; display what changed and require verification. No audio test signal without operator authorization.
+- Existing mpv+ALSA path is the baseline. Do not assume two independently launched mpv processes can reliably share an interface or achieve synchronized starts. A multichannel playback/mixer backend spike must prove shared device access, timing, stop, xruns, hotplug, error semantics and real routing before selecting architecture. Prefer a single synchronized stream, and avoid maintaining divergent behavior contracts across backends. Pre-render compatible PCM/stems when useful; retain distinct logical buses.
+- Use a common qualified engine format (proposed 48 kHz, stereo 24-bit PCM assets, float processing internally; device-specific actual format). Explicitly convert off the performance path; no clock conflict or unannounced routing.
+- Mix layers with headroom on each bus. Validate combined peaks, gain transitions and worst-case loop overlap, not only individual files. No implicit automatic compressor/limiter altering authored sound; prevent unsafe digital clipping through preparation and gain constraints. Any emergency protection must be documented, qualified and visible.
+- Publish readiness only at evidence level achieved (device discovered vs channel mapping qualified vs output proven). Never imply physical sound was heard from ALSA discovery alone.
+- Extra USB audio devices appearing mid-cue must not abort a still-present bound device; genuinely ambiguous selection blocks new GO unless an explicit qualified profile resolves it. Real device loss stops the active session; recovery does not start audio. Indeterminate enumeration errors are not proof of loss (PR #9 concern).
+- External line outputs, FX input level/impedance, stereo/mono routing, ground/isolation and FOH gain staging require sound engineer verification. Pedals may need suitable line/instrument-level conversion. Preserve direct path for finished audio; external FX selection is optional and is not controlled by AI.
+
+### 7.2 Inputs during rehearsal
+
+Initial support: one isolated mono clean guitar or bass DI input, selected by the operator. Later: additional independently selected instrument and rhythmic/dynamic analysis inputs.
+
+| Source | Possible analysis | Suggested use |
+|---|---|---|
+| Clean guitar DI | Stable pitches, note onsets, chords where confidence allows | Piano suggestions, harmony, constrained melodic material |
+| Bass DI | Root notes, rhythmic contour | Low harmonic support |
+| Kick/drum submix | Onsets, pulse, density | Sparse event placement, dynamics |
+| Band submix | Relative energy/envelope | Density or level suggestions; not reliable isolated pitch transcription |
+| Imported sample | Harmonic/rhythmic/texture analysis where supported | Complementary generated stem |
+| Previously captured passage | Same analysis without repeated performance | Multiple interpretations from one take |
+
+The audio input need not be routed directly to the output. Input capture/analysis is explicit in CREATIVE, disabled in PERFORMANCE. Never use the microphone or USB interface as accidental pass-through. Monitor the generated signal through the recording rig; dry input monitoring only via deliberate, qualified routes.
+
+In BRØNN's rehearsal setup, the documented routing hub is the RME Digiface USB/TotalMix with SSL 18 as master clock, Scarlett 18i20 and Audient ASP800 integrated by ADAT, and P16 personal monitoring. Exact current analog sends and ADAT patch are to verify. Prefer separately routed analog line sends from existing rig to Cue, excluding Cue's own return, and distinct analog stereo returns to the rig. This leaves recording/monitoring and clock architecture intact. Do not connect ADAT or alter clocks just to achieve the first creative capture. Guard against feedback and clipping; confirm input/output levels and monitoring manually.
+
+### 7.3 Attenuation-only loudness normalization
+
+Goal: reduce unintended volume jumps in prepared USB samples, without altering originals or increasing quiet clips.
+
+- Optional policy, off/by default unity for legacy compatibility until owner enables it. When enabled, measure integrated loudness (LUFS) and true peak (dBTP) offline during import/prepare using a qualified measurement implementation. Store source digest, measured values, algorithm/version, computed gain and policy revision. No destructive rewrite or extra normalized full-file copy.
+- Proposed exploratory defaults: target -18 LUFS, maximum -2 dBTP; verify against the band/FOH. These are not a universal live standard.
+- For valid measurements and zero initial user gain: applied gain in dB = min(0, target_lufs - measured_lufs, peak_ceiling_dbtp - measured_dbtp). Always non-positive. Finite measurement required; silence and invalid/too-short readings marked unmeasurable rather than arbitrarily amplified or normalized.
+- Example: measured -12 LUFS and -0.5 dBTP => min(0, -6, -1.5) = -6 dB. Measured -23 LUFS and -5 dBTP => 0 dB. This is attenuation-only and cannot make quiet clips louder.
+- Explicit per-asset/cue enable or bypass; explain gain before committing. Preserve relative dynamic intent; matching isolated LUFS values does not guarantee perceived matching live contexts.
+- Creative stems have individually authored gain/balance and combined bus headroom; do not independently normalize every texture to the same loudness. Use analysis as advice, not a mechanism to make an atmospheric layer dominant.
+- Gain policy changes are idle-only and staged; active published show pins its effective gains and policy revision. Re-publish or intentionally activate a new validated revision to change them. New USB-only defaults apply under the existing idle activation contract, not mid-cue.
+- If a policy mandates valid measurement/peak ceiling and analysis is missing, flag and block affected publication (or explicit reviewed override); never pretend an unknown peak has been verified. Do not remeasure active/playing assets in PERFORMANCE. For an explicitly enabled USB-only policy, bounded loudness measurement of a newly staged import is permitted while silent as part of import validation; defer new measurement work while audio is playing, and do not activate the new set until its policy is satisfied.
+- Separate configurable playback attenuation from hardware/FOH gain; no uncontrolled global amplification or claim of hearing safety. Measure/report digital levels and final bus peak budgets.
+
+### 7.4 Creative stereo spatialization
+
+Stereo is an additional dimension of musical expression, not merely an output format. The atmosphere bus (Bus B) is a stereo field in which generated layers have position, width, depth and movement. Centred, narrow and static sounds remain valid and are the default; the engine must not force every layer to move or to occupy the full image. This section states requirements and bounds on behaviour. **Parameter names, panning law, algorithms, effect framework and numeric bounds are implementation decisions** that follow investigations I08–I11 and an accepted ADR (proposed ADR 0021).
+
+#### 7.4.1 Spatial capabilities
+
+| ID | Requirement |
+|---|---|
+| SP-01 | Each generated layer has independent placement in the stereo field. Static positions include left, centre, right and intermediate positions. |
+| SP-02 | The model distinguishes **panning a mono source** (placing it) from **adjusting an existing stereo source** (width and balance). Width and balance are independent of position. |
+| SP-03 | Slow, bounded spatial movement is available per layer, with explicit type, depth and rate; movement is optional and off by default. |
+| SP-04 | Note- or event-dependent placement is supported (e.g. register-dependent or alternating placement). Alternating or randomised placement is deterministic and applies only where explicitly selected; randomness uses a recorded seed (§8.4). |
+| SP-05 | Stereo delay, stereo reverb and spatial ambience are available as effects; ping-pong delay and other qualified spatial effects are optional additions. Wet/dry balance is a parameter. |
+| SP-06 | Different instruments or layers inside one recipe have independent spatial settings. |
+| SP-07 | Defaults are conservative: no extreme hard panning and no intrusive movement unless the operator chooses it. |
+| SP-08 | A centred, narrow, static layer is always a valid recipe; no capability may require movement or full width. |
+
+Illustrative arrangements (descriptive intent, not a schema): (A) a centred low drone with a slowly moving upper texture; (B) sparse piano slightly left of centre with distant bell-like responses to the right; (C) a relatively narrow melodic layer with a wide, evolving atmospheric synth; (D) several complementary textures occupying different parts of the field without competing with the musicians.
+
+#### 7.4.2 Preparation, not performance
+
+| ID | Requirement |
+|---|---|
+| SP-10 | All spatial behaviour (placement, movement, width, delays, reverb, stereo relationships) is prepared in CREATIVE and **rendered into approved stereo assets before publication**. |
+| SP-11 | PERFORMANCE reproduces the approved arrangement using only approved bytes and the deterministic operations of §6.4 (mix, delay, loop, gain, fades). It requires no local AI inference, random creative modulation, live audio analysis, real-time generation, connected smartphone or additional pedal operation. |
+| SP-12 | Looping assets preserve coherent stereo movement across loop boundaries: movement phase, delay and reverb state are continuous at the seam, or the asset is prepared (e.g. rendered over an integer number of movement periods, or with a prepared crossfade) so that both channels are continuous. |
+| SP-13 | Configured stops and release tails terminate correctly on both channels within the bounded release (§6.4). A tail may not remain on one channel after the other has ended unless that is the approved result. |
+| SP-14 | One GO starts the complete logical cue regardless of how many stereo layers or spatial behaviours it contains (§1.2, item 5). |
+
+#### 7.4.3 Routing and compatibility
+
+| ID | Requirement |
+|---|---|
+| SP-20 | Bus A (imported and preproduced setlist audio) and Bus B (approved creative and atmospheric audio) are independent stereo buses (§7.1). The independent physical L/R mapping of **both** buses is verified per device profile with test signals before a prepared cue is admitted (Qualification gate). |
+| SP-21 | The original stereo image of imported finished material is preserved by default. Bus A is never automatically widened, panned, remixed or spatially modified. |
+| SP-22 | Attenuation-only normalization (§7.3) applies one gain to both channels of a stereo asset, so it preserves left/right balance. Per-channel or mid/side gain correction is not part of normalization. |
+| SP-23 | Stereo-required material is never silently reduced to mono. A mono FOH configuration or mono external FX chain requires an explicitly selected and verified routing, or a separately prepared compatible version of the asset. A cue whose required stereo routing cannot be satisfied is refused before any audio starts (§7.1), with no unintended mono or alternative output. |
+
+#### 7.4.4 Musical and operational quality
+
+| ID | Requirement |
+|---|---|
+| SP-30 | Peak and headroom validation is performed **per channel and for the combined bus**, including worst-case loop overlap and release tails. A stereo effect that raises one channel above the other's peak is a validation finding, not an automatic gain change. |
+| SP-31 | Movement is smooth: validation identifies discontinuities in level, position or phase (within and across loop seams) as findings before approval. |
+| SP-32 | Controlled **mono audition** is available in CREATIVE so the operator can judge mono compatibility without changing the stored asset or the routing used in performance. |
+| SP-33 | Unacceptable phase cancellation is detected or identified in preparation (for example mono-sum level loss beyond a configured bound) and reported with the affected layer. The bound is an investigation outcome (I11), not a fixed number here. |
+| SP-34 | The essential musical contribution of a layer should survive listening from different positions in the room (including off-axis and mono-summed). Judging this is a band decision (§13.3); the software only reports the measurable indicators. |
+| SP-35 | Spatial behaviour is explicitly auditioned and approved, per layer and as a composite cue, before publication. Approval binds exact bytes and settings (§11.3). |
+| SP-36 | Stereo effects add dimension without making Cue a distraction; defaults and limits (SP-07) serve that aim. |
+
+#### 7.4.5 Operator control
+
+| ID | Requirement |
+|---|---|
+| SP-40 | The dedicated controller (§10) lets the operator inspect and manually adjust each layer's position, width, movement type, depth and rate, spatial effects and wet/dry balance, independently of AI. Manual edits are validated against the same bounds as AI proposals. |
+| SP-41 | The local AI interpreter (§9) translates spatial intent into these supported, validated parameters and never writes outside them. |
+
+These are proposed user-facing concepts, not a prescribed schema.
+
+## 8. Creative workflow
+
+Creative Mode is a rehearsal tool. A creative session is scoped to a song or cue and can reuse an existing imported sample or a recorded musical passage. It does not implicitly create a track for the whole song.
+
+### 8.1 Standard end-to-end workflow
+
+1. Start in PERFORMANCE; rehearse the currently selected set.
+2. When idle, explicitly enter CREATIVE on the dedicated controller.
+3. Select song and cue, or create a new draft cue. Existing published revision remains immutable.
+4. Choose input(s), test the input meter/route without sending unrequested sound, or choose an existing asset. Define intended musical role, target sound, density, pitch relationship, dynamic behavior and where the cue belongs.
+5. Choose capture-first (initial supported path) or live experimentation (optional qualified path); arm the session using the screen. Show precise pedal meaning.
+6. Press GO on the pedal to begin bounded capture and, if selected/qualified, real-time generation. No requirement to interact with the touchscreen while playing.
+7. Play a passage with the band. Press STOP to stop capture/generation; finish allowed effect tails, finalize the source and candidate safely. In capture-first mode, STOP requests the already-selected offline recipe/render job after capture finalization; it must not cause playback.
+8. Inspect the captured passage, detected notes and resulting recipe. Audition a candidate explicitly, using the same intended output bus and appropriate audition level. Stop using pedal.
+9. Iterate creatively by modifying the recipe, asking for alternative interpretations or manually changing parameters. Reuse the capture/analysis when appropriate rather than making another recording.
+10. Define layer playback: finite/loop/intro-loop-release, timing, output bus, gain, how STOP ends it. Combine USB and creative layers if desired.
+11. Audition the complete composite cue with the band in rehearsal, including loop seam, delayed starts, silence, stop behavior and handoff to standby.
+12. Save and approve selected version. Publish a performance revision, explicitly activate it when idle, and return to PERFORMANCE.
+13. Rehearse with the same performance manifest, engine and pedal interaction used during a concert. If changes are needed, start another draft; never modify the running/published arrangement in place.
+
+### 8.2 Capture-first vs live experimentation
+
+| Workflow | During pedal GO → STOP | After STOP | Priority |
+|---|---|---|---|
+| Capture-first | Record selected source, no generation required | Analyze, synthesize/render, audition | First implementation and always-available creative fallback |
+| Live experimentation | Record selected source and render audible provisional texture via qualified low-latency processing | Finalize captured output, optionally re-render offline and audition | Later capability, must pass hardware checks |
+| Existing asset | No capture necessary; explicit generate action can use selected asset | Analyze/render/iterate offline | Early creative feature |
+
+The foot pedal controls the **armed creative operation**, not arbitrary AI chat or background jobs. GO initiates capture/qualified generation; STOP ends an active operation. If a render is in progress, STOP requests cancellation and leaves a consistent draft; if no operation is active it does nothing. Explicit UI action can start offline jobs without pedal when working from existing material. GO while capture or audition is active is ignored. No automatic audition or publication at job completion. Camera/microphone of phone not used by default.
+
+Creative state example: IDLE → ARMED → CAPTURING (and optional LIVE_GENERATING) → FINALIZING → ANALYZING/RENDERING → CANDIDATE_READY → AUDITIONING → CANDIDATE_READY → APPROVED. Failure/cancel from every long-running state returns to a specific safe state with no audio. Bound jobs by time, input bytes, output bytes, CPU/memory and cancellation lifetime. All long work asynchronous relative to control plane. At most one foreground capture/audition and initially one heavyweight creative render/analysis job. Progress and cancel status must be shown.
+
+### 8.3 Sound vocabulary
+
+The aim is expressive range, not an engine tied only to doom drones.
+
+| Family | Example sounds |
+|---|---|
+| Clean melodic | Felt/piano pings, bells, sparse plucked notes, gentle counter-melody |
+| Synth | Warm pad, slowly evolving drone, pulse, low harmonic support |
+| Organic | Bowed/string-like texture, breath-like sound, transformed captured guitar |
+| Processed | Granular, reversed, stretched, filtered or modulated textures |
+| Harmonic | Sustained chord tones, octave/fifth support, restrained lead motif |
+| Silence | No contribution when it would compete with the band |
+
+Each recipe may contain multiple instrument/layer blocks. For each define source and interpretation, musical role, pitch/register mapping, note density, time behavior, envelope, sound/instrument, effects, stereo width, relative gain, randomness seed, confidence handling and candidate duration.
+
+Start with a small curated palette of licensed/offline instruments and effects (e.g. one simple synth, one sampled keyboard or bell, EQ/filter, delay and reverb). Expand only when it creates value. The system does not need a general plugin marketplace, proprietary plugin UI or DAW session support. Store licenses/provenance and version of every shipped instrument/sound asset.
+
+Each layer block also carries its stereo placement and movement (§7.4). Potential behaviors: note-following; octave relationship; sustained harmonics; sparse note selection; bounded call-and-response; constrained arpeggio/lead motif; dynamics/energy response; slowly evolving textures; non-tonal effects. A sustained atmospheric layer and sporadic piano may come from the same source with independent behavior rules. The system must not force all output into a common wave, pitch-follow mode or density. **A lead-like texture can exist without seeking to become the band's lead instrument**: limit note density, upper-register intrusion, prominence and duration, audition in context, and let musicians approve exceptions.
+
+### 8.4 Audio interpretation and uncertainty
+
+- Begin with single-instrument clean DI recordings; estimate monophonic pitch/onsets and stable note segments, then qualify polyphonic detection offline. Low-tuned guitar, distortion, power chords, bends, noise and overlapping instruments can produce false notes. Never assume transcription is exact.
+- Derive note-event/feature data with confidence and timestamps. Where unclear, discard or flag events, ask for clean input or allow operator to set root/key/scale/range. An unrecognized chord must not become a confidently invented melody.
+- Candidate implementations: conventional DSP for basic pitch/onsets/envelope and offline lightweight transcription such as Spotify Basic Pitch as an experiment. No required model or framework until target benchmark and dependency/license review. These are implementation candidates, not current supported features.
+- An optional note/event preview should let the operator remove spurious notes or adjust simplified pitch/scale choices without needing a DAW. Keep manual control low-complexity; raw detailed MIDI editing may remain external.
+- A captured take can be analyzed independently from source audio routing. It is the derived events/texture or explicitly chosen recorded sound that should be heard, not unintended dry pass-through.
+- Creative dynamic response may be recorded into a stem; it is not repeated against live input during a show. A dynamic strategy that depends on actual real-time intensity is a creative preview behavior only unless rendered into a deterministic approved result.
+- Keep source capture, feature cache, recipe and output identity separable. Rendering must be reproducible to the extent supported (seed, algorithm/engine/instrument versions, input digests and settings recorded). Exact performance reproduction relies on the approved audio bytes, not rerunning the recipe with an assumed identical result.
+
+## 9. Local AI intent interpreter
+
+### 9.1 Role
+
+The language model is an **interpreter of creative intent**, not a waveform generator, autonomous composer, player or system administrator. It takes textual input from the smartphone and a bounded description of supported capabilities, then proposes a structured recipe or recipe revision. A deterministic application validates its output; actual synthesis is performed by the sound engine.
+
+Example interaction:
+
+> "Give me distant, clean piano pings that respond occasionally to the guitar, not every note. Add a warm dark synth underneath that evolves more slowly. Keep both out of the way when the band gets loud. The texture should continue until I stop it."
+
+A proposal may be:
+
+- Piano instrument; high register with constrained octave relationship; stable high-confidence notes only; sparse event selection, bounded overlap; long soft ambience.
+- Synth instrument; lower harmonic follower, slow attack, evolving filter, restrained level; loopable sustain and prepared release.
+- Selected clean DI as source; dynamics inferred during capture, then rendered; no automatic live behavior in performance.
+- Two independently editable layer blocks on atmosphere bus; optional synchronized reference USB clip.
+- Clarification if a choice cannot be inferred: which guitar/input? should piano follow notes directly or answer in the gaps? which layer repeats?
+
+The UI shows the interpreted plan, assumptions, unavailable capabilities and proposed changes before the operator chooses to generate. Do not claim that a prompt itself created, auditioned or approved sound.
+
+### 9.2 Requirements for AI
+
+| ID | Requirement |
+|---|---|
+| AI-01 | Local operation, no cloud, telemetry, remote inference or network required |
+| AI-02 | Inference outside performance/audio callback; stopped or inactive in PERFORMANCE |
+| AI-03 | Structured model output constrained to an explicit versioned recipe schema and installed capability registry |
+| AI-04 | Deterministic validation of types, ranges, instruments, maximum layers, resources, routing and supported effects; reject unsupported or unsafe fields |
+| AI-05 | Propose a draft/diff, never activate, publish, change system settings, delete assets or directly issue audio/HID commands |
+| AI-06 | Ask for specific missing intent when needed; do not invent capabilities or source notes |
+| AI-07 | Manual recipe/template editing remains possible if AI is slow, unavailable, or disabled |
+| AI-08 | Preserve prompt and recipe revision locally where operator opts to retain it, within bounded storage; no sensitive paths/diagnostics in prompt by default |
+| AI-09 | Treat all model output as untrusted data; no generated code, shell commands, arbitrary file paths, plugin loads or arbitrary tool execution |
+| AI-11 | Spatial intent (position, width, movement, spatial effects, wet/dry) is translated into the same validated parameters as other recipe fields (§7.4, SP-41). Example intent: "keep the low synth centred, make the upper texture drift slowly between the sides, and add occasional distant piano notes slightly to the left". Requests for unsupported spatial behaviour are reported, not approximated silently. |
+| AI-10 | Local inference may assist explaining diagnostic status in CREATIVE/MANAGEMENT; authoritative operational messages in PERFORMANCE are deterministic and never fabricated or AI-dependent |
+
+Use a small quantized text model as a candidate on CPU first. A runtime such as llama.cpp with constrained structured output is an investigation path; schema validation remains an appliance responsibility. Select model after measuring interpretation quality on BRØNN-like prompts, latency, CPU/RAM/disk requirements and licensing. Do not specify a permanent model or depend on the old integrated GPU; GPU acceleration is optional only after a successful compatibility and contention spike. Model/instrument downloads happen at explicit maintenance time, not on stage. Record versions/checksums and allow rollback. Do not ship model weights of uncertain redistribution license.
+
+Desired model behavior: concise, musical, recognize silence/background, respect user instructions, translate emotional descriptions to testable settings, avoid repetitive stock drones, avoid unjustified high confidence. If no supported interpretation is available, ask or offer a supported alternative. Text-only AI is sufficient initially; audio analysis serves as structured facts rather than requiring a large multimodal model.
+
+### 9.3 Recipe structure and revision
+
+Illustrative intent/schema shape, not runnable code or binding parameter naming:
+
+```yaml
+schema_version: 1
+recipe_id: recipe-017
+intent: Fragile distant piano; slow warm harmonic bed; background only.
+source:
+  type: captured_passage
+  asset_id: take-guitar-001
+interpretation:
+  analysis_id: notes-001
+  confidence_policy: skip_uncertain
+  key_hint: null
+layers:
+  - instrument: felt_piano
+    behavior: sparse_note_follow
+    octave: 1
+    density: sparse
+    role: background_melodic
+    envelope: {attack: soft, release: long}
+    effects: [{type: reverb, amount: moderate}]
+    stereo: {position: slightly_left, width: narrow, movement: none}   # spatial intent, see §7.4
+    gain_db: -12
+  - instrument: warm_synth
+    behavior: harmonic_sustain
+    octave: -1
+    role: harmonic_texture
+    envelope: {attack: slow, release: long}
+    effects: [{type: filter, movement: slow}]
+    stereo: {position: center, width: wide, movement: {type: slow_drift, depth: small}}
+    gain_db: -15
+render:
+  seed: 741
+  requested_behavior: intro_loop_release
+```
+
+Symbolic values are proposal-stage intent. The validated executable recipe must resolve them into exact engine parameters or supported enumerations and bounds; unsupported instrument IDs are rejected. Final published layer behavior is configured separately from recipe and validated against actual audio file/frame bounds. AI can suggest, not silently set, the final performance arrangement.
+
+## 10. Smartphone controller
+
+### 10.1 Product intent
+
+The phone is part of the appliance: dedicated purpose, no social apps, notifications or general browsing, no SIM/network requirement, no sleep/lock interruption while in operational use. Primary candidate Samsung Galaxy S10, old HTC M8 only if needed. The phone is intended to be 2–10 m away next to the pedal. Transport, charging, kiosk provisioning, cable robustness, storage battery behavior and boot are explicit qualification items, not assumed capabilities.
+
+Preferred investigation: USB host/accessory transport (e.g. Android Open Accessory or tested serial alternative) for data and appliance-provided power without IP, Wi-Fi or Bluetooth. The OptiPlex remains USB host with audio interface and HID controller. Verify both data and sufficient charging under sustained screen-on workload, including powered hub/repeater if required at 10 m; do not backfeed host or assume a passive cable or accessory mode guarantees charging. Test the exact phone model/OS/version/variant and cable. Do not require rooting or custom ROM unless evidence justifies it and supportability is understood. Prefer dedicated app/kiosk/device-owner policy where feasible. No promise of unattended power-on from fully depleted/off phone until tested. If that cannot be achieved, documented minimal operator action (power on phone) is an owner decision, not a hidden lifecycle dependency.
+
+Storage for one week and occasional month unpowered: test shutdown/standby behavior, actual battery health, safe charging and recovery after depletion. Screen/battery thermal and charging behavior must be qualified under real rehearsal length. Damaged/swollen battery or unreliable cable disqualifies the device. Performance mode remains usable without phone; lack of display never induces playback. Mount securely within operator reach and strain-relieve floor cables.
+
+### 10.2 Screen modes
+
+| Screen | User needs and constraints |
+|---|---|
+| Performance | Large current/armed cue title, song context, READY/PLAYING/STOPPING/STANDBY/COMPLETE/error, last played, progress/elapsed when valid, explicit looping state, next cue, sample/atmosphere readiness, controller link, connection freshness |
+| Idle navigation | Select next/previous/reset or jump to song/cue when permitted; never initiates playback |
+| Creative | Choose song/cue/source, input meters, capture/analysis/render state, AI conversation, recipe/layers, audition/stop, edit, approve |
+| Arrangement | Assign imported/creative assets, inspect and adjust per-layer stereo position, width, movement, spatial effects and wet/dry (SP-40), offsets, loops/release/gain, buses, cue completion and stop policy; intuitive preview of one GO |
+| Assets/Storage | Usage by category, protected space, reclaimable bytes, source/candidate identity, references and revisions, audition from CREATIVE, explicit deletion/export |
+| Settings | Configured device profile/routing, gain/LUFS, storage limits, creative bounds, controller, diagnostics; stage/validate/apply/revert only while idle with appropriate mode |
+| Diagnostics | Deterministic actionable reason (e.g. "Atmosphere outputs not available", "Setlist rejected; previous retained", "Status link lost"); no raw sensitive paths by default |
+
+UI should not show a running countdown for an indefinite loop. Show elapsed, LOOPING/UNTIL STOP and actual pending release. Silence is STANDING BY, not necessarily error. Avoid tiny text and distracting animations in performance. Disable controls whose commands are not admitted in current state; on stale/lost status, replace readiness with explicit UNKNOWN/LINK LOST and disable mutating actions. No assumption that USB connection/status presence proves playback hardware or audio path ready.
+
+### 10.3 Bidirectional protocol and authority
+
+- Preserve existing v1 read-only snapshot and terminal client compatibility. New fields require explicit version compatibility or an additive contract; no breaking existing decoder. A separate versioned command/response transport, initially transport-independent (local implementation + fake USB adapter), carries structured requests and result codes.
+- Adapter is not a proxy shell or unrestricted filesystem API. Allowlist semantic commands with typed payloads, size limits, mode admission, session/epoch and request IDs. Enforce on appliance, not just UI.
+- Proposed request envelope fields: protocol version, session ID, command ID, expected state/config/manifest revision where relevant, action, typed payload. Response: command ID, accepted/rejected/in-progress, stable error code, current revision/state and safe explanatory detail.
+- Appliance validates input length/depth/encoding, finite numeric ranges, unknown command, authorization, revision conflicts, duplicate/out-of-order/replayed requests. Reconnect creates new session, invalidates queued old commands, reads fresh authoritative state. Idempotency for non-idempotent operations; no automatic GO retries, no offline command queue. Confirm delete/publish/config change explicitly with fresh revision.
+- Heartbeat, monotonic freshness and stale acceptance ordering retain current v1 guarantees (roughly 4 Hz and 2-second staleness). Remote clock uses receiver's elapsed time, not assumed wall clock synchronization. New instance detection, seq progression, bounded queues and dropped status under backpressure. Transport failure never blocks pedal/audio, lifecycle or storage commit.
+- Wired possession is not blanket privilege. Pair/provision allowed controller identity explicitly, restrict command rights per mode, protect device permissions and use least-privilege local IPC. No arbitrary remote administration; no ADB debug bridge required in production.
+- Commands from HID and phone share one arbitration boundary; phone may navigate while idle but is not needed for GO/STOP. Any UI playback/test action requires conscious selection and an appropriate mode; no unintended touch triggers in performance.
+- Settings updates persist through the appliance config service, not direct YAML writes from phone. Storage UI never directly mounts or deletes arbitrary paths.
+
+## 11. Storage and asset lifecycle
+
+### 11.1 Requirements
+
+128 GB SSD is a hardware constraint, not an assumption of 128 GiB usable capacity. Maintain actual free-space measurement of relevant filesystem, and one shared admission/retention policy across USB cache, captures, analysis, drafts, rendered assets, published arrangements, AI models, instruments, logs, export scratch and transactional staging. Never solve space pressure by routinely asking operator to manually clean disk.
+
+Proposed starting budgets (validate physical available capacity and model requirements before approval; all GiB):
+
+| Category | Proposed hard limit | Policy |
+|---|---:|---|
+| USB cache | 20 total, 8 per set (existing discussed constraints) | Active and previous, transaction staging included in admission |
+| Creative working set | 8 | Capture, analysis, drafts, temp render; bounded, LRU eligible cleanup |
+| Durable/pinned creative and published audio | 12 | No auto-deletion of required active/previous published or explicitly pinned assets |
+| Models and instruments | 8 | Explicit provisioning and replacement; no background download |
+| Logs/other temporary | Bounded by configured system and application limits | Rotated journal/logs, limited crash/temp/export files |
+| Minimum free reserve | 15 | Global hard floor for Cue-managed writes; must cover OS and non-Cue growth margin |
+
+The category budgets are ceilings, not allocations or a promise that all can simultaneously be filled. Deduplicate physical bytes by reference/content where practical; never count shared bytes both as free and protected or miscount actual copies. A new job requires category space **and** global space including staging/write amplification and bytes reserved by concurrent jobs. The global reserve takes precedence. If free space cannot be guaranteed (another process writes, disk error), abort/finalize safely, do not corrupt committed state. Performance audio reads should continue, and STOP commands still accepted.
+
+Data sizes: 48 kHz, 24-bit stereo uncompressed PCM ≈ 1.04 decimal GB/hour (0.97 GiB/hour), before overhead; mono capture roughly half. Multiple input streams and candidate renders add linearly. Cap number of inputs, channels, duration, candidate count and actual bytes. Initial proposed max 10 min per take (enough for a musical passage; configurable with absolute approved upper bound); 3 recent disposable render candidates per recipe; 14 days retention for unpinned abandoned takes/drafts (or earlier if pressure). Expiration uses conservative timestamps; incorrect RTC must not delete protected material. These values are starting points, not current implementation.
+
+### 11.2 Lifecycle and protection
+
+- **Temporary:** partial/staged files, cancel/crash remnants. Remove automatically after safe recovery; never activate until complete.
+- **Working draft:** disposable unapproved take/analysis/render. Retain while current job/revision references it; evict eligible older drafts under budget/TTL with clear status.
+- **Retained source:** explicitly pin/retain captures needed for future reinterpretation. Source deletion may make future re-render impossible but must not break an approved render; confirm consequence. Protected against automatic cleanup when pinned.
+- **Approved asset:** candidate musically accepted; protected unless explicitly unapproved/deleted as permitted. Approval does not itself change active set.
+- **Published build:** immutable content closure. Active and previous valid published builds must retain every required dependency, including imported audio; referenced or playing bytes cannot be deleted.
+- **Archived:** old unreferenced versions may be reclaimed under an explicit retention policy if not pinned/protected; do not implicitly delete any approved material under pressure. Owner decides archive/unapprove/delete/export. Keep metadata small and bounded; avoid infinite revision/tombstone growth.
+
+Eviction order: abandoned staging and eligible temp → oldest eligible unpinned disposable analysis/candidates → obsolete unreferenced cache/archives according to explicit retention. Never evict active, pending transaction, playing asset, approved/pinned, current/previous published build or protected source. If no safe candidates remain, refuse new import/capture/render/publish and display required/reclaimable space. Keep current performance intact. Eviction happens at safe points outside audio hot path; transactional import compatibility remains.
+
+### 11.3 Publication and transactional integrity
+
+- Draft revision is mutable through controlled commands. Approval binds exact candidate bytes and settings. Publication creates immutable manifest with resolved file identities/digests, builds and validates full dependency closure, precomputes playback formats/loop points/timing/effective gains, validates device-capability requirements and estimates per-bus headroom.
+- Stage all writes within budget, verify lengths/checksums and decode validity, persist referenced bytes and metadata before atomically switching active manifest pointer. Crash during publication: recover old valid revision or fully committed new revision; never partially active content. Keep previous revision and demonstrate rollback.
+- Activation is idle-only and explicit for prepared shows; does not start audio. Generation/approval/publish never auto-activate. Existing USB-only verified auto-activation remains separate.
+- Build is portable across **qualified** devices by logical bus requirements and format, not hard-coded ALSA card numbers; resolve physical mapping before GO. Distinguish content validation from device qualification.
+- Avoid destructive cleanup of existing cache when introducing asset DB. Migration must be idempotent and rollback compatible or have tested backup/restore. Select storage technology after examining repo; prefer minimal dependency and reliable local transaction mechanism over distributable database.
+- Track source digest, recipe/instrument/engine/model versions, timestamps if available, approval and publication metadata; retain only necessary prompts and diagnostic data.
+
+### 11.4 Backup, restore and storage UI
+
+User can export an explicitly selected project/setlist with sources (optional), rendered assets, recipes, manifest, configuration subset and checksums to a separate writable backup USB device from MANAGEMENT. Normal root-only import USB remains read-only; never automatically write to it. Require explicit target confirmation, free-space check, removable-media identity and safe eject. Export is staged or clearly marked incomplete until verified. Restore is validated, rejects traversal/oversize/unsupported version, cannot overwrite existing published assets or active selection silently; stage then activate manually. Export/restore must work offline and preserve repeatable performance without needing original model. A backup is not claimed until verification completes.
+
+Display category usage, reserved/free bytes, protected and reclaimable portions; when space is low show why deletion is blocked and what can safely be reclaimed. Confirm destructive actions, present references and consequences, support batch removal of eligible drafts. No delete button for active/published-required objects. UI is optional; automatic retention and admission still operate without phone. User may export archives and explicitly remove obsolete approved material when desired, but routine cleanup should be automatic.
+
+## 12. Configuration, security and diagnostics
+
+- Retain YAML as human-readable appliance configuration. Introduce schema/version migration, typed ranges and validation with backward-compatible defaults. UI presents understandable settings rather than raw YAML editor.
+- Separate global policy (storage, mode, preferred device profiles, defaults) from immutable setlist revision settings and device qualification metadata. Config changes require MANAGEMENT and idle, expected revision, explicit validation preview then atomic apply. Preserve prior known-good config and rollback; invalid candidate cannot replace current config.
+- Settings affecting audio (normalization, gain, routing, formats, playback behavior) require revalidation of affected builds. Show if pending activation/re-publish/restart is needed; no changes to a playing cue. Settings cannot disable essential safeguards such as minimum reserve, command validation or safe boot.
+- Local service uses least privilege; only managed udev permission scope, read-only mounts for ordinary input media, not root shell or arbitrary file browsing. Treat USB media, filenames, codecs, backups, config, phone messages and AI output as untrusted. Bound parser/decode/render processes; protect against path traversal, symlinks, malformed content, oversized inputs and command injection.
+- Pin or verify artifact versions and licensing. Maintenance/install/update explicitly allowed by owner when idle; no background package/model update, network login or cloud service requirement. Offline deployment bundle must include chosen dependencies or installed verified versions. No automatic SSH/deploy/reboot/real playback by coding agent without explicit operational authorization.
+- Logs structured, rate-limited, rotated; distinguish discovery, verified mapping, session failure, command rejection, mode transition, publication, storage refusal, link loss and AI failure. Avoid uncontrolled full payload or raw audio in logs. Existing --diagnose remains read-only and must not open audio, grab HID or modify persistent store.
+- Deterministic health codes drive display, supported by clear messages with action (e.g., connect qualified interface, select show, free protected assets via export). AI may explain codes in management only but cannot change severity/readiness or fabricate observations.
+- System clock drift/CMOS reset must not create automatic audio or destructive cleanup. Keep monotonic runtime timing. BIOS must remain UEFI; power/boot/CMOS reliability and headless OS behavior are physical qualification.
+- Shutdown is operator-initiated, bounded and fails silent: stop audio, cancel drafts safely, release controller/interface, commit/abort metadata, publish shutdown best effort. No requirement to perform manual destructive power interruption tests without approval.
+
+## 13. Quality attributes and qualification
+
+Functional tests in a devcontainer demonstrate correctness under simulated conditions; real hardware evidence is required for a supported performance configuration. Do not claim stage-ready from tests with null audio. Test the exact commit, OS/kernel, device profile, cable length, interface firmware/config, controller mapping and setlist.
+
+### 13.1 Proposed acceptance targets to refine on the OptiPlex
+
+| Attribute | Starting target / measurement |
+|---|---|
+| Cold boot | 3 sequential boots with network absent, monitor/keyboard absent when actual pedal available; aim for READY within 30 s with cached set and qualified device; record actual cold times and explicit NOT READY cases |
+| GO responsiveness | Aim p95 ≤ 100 ms from debounced press to first scheduled audible frame for preloaded assets, not counting authored silence, fade or instrument attack; measure loopback with timestamped stimulus |
+| STOP responsiveness | Aim p95 ≤ 100 ms to begin requested fade/cancel; hard abort aim ≤ 100 ms to silence at interface, excluding hardware buffer/tail; normal release ends within authored max plus measured backend latency |
+| Layer timing | Same-clock start offsets within one processing block and aim ≤ 1 ms measured alignment for simultaneous prepared stems; no accumulating drift during long loops |
+| Audio stability | No observed xruns, dropouts, clipping or unintended outputs during representative 60-min mixed-cue soak, including imports/status/phone disconnect; record measurement method |
+| Isolation | AI/creative worker failures and stalled controller/status transport cannot perturb PERFORMANCE playback/STOP; no creative model memory/compute required during performance |
+| Freshness | 4 Hz status target, unknown/stale after 2 s without progression; no false live indication after malformed/replayed traffic |
+| Storage | All writes admitted against budgets/global reserve; repeated sessions/imports/crashes cause bounded growth; no manual routine cleanup |
+| Creative latency | Offline analysis/render duration and real-time factor measured by task; suggested initial goal a 30-second isolated passage rendered in ≤ passage duration for basic engine, model intent response ≤ 15 s for typical short prompt; benchmark rather than promise |
+| Real-time creative | Test and document round-trip latency and pitch tracking quality; aim for usable playing response chosen by band (initial exploratory goal ≤ 30 ms for simple DSP, excluding musically deliberate delays); if not achieved, disable that live feature and retain capture-first |
+| Resource headroom | Record peak and sustained CPU, available RAM, swap, disk and temp bytes on target; initial goal no swap pressure or real-time underruns during performance, memory/disk budgets enforced for workers |
+| Power/cabling | S10 display continuously usable and maintaining charge over representative 2–3 h rehearsal on qualified 2 m and 10 m cable solutions; storage/depletion and reconnection tested |
+
+Targets are proposed and need measurement before being elevated to contractual hardware support. Software must fail closed even when a timing target cannot be met. A separate measurement rig can be used in qualification; it is not a production dependency.
+
+### 13.2 Acceptance matrix
+
+All rows below are **NOT RUN for this specification**. Existing M1–M5 acceptance remains mandatory; this matrix supplements it. Evidence must include test IDs/logs, observed audio/loopback where appropriate, configuration and build hashes, actual outcomes, and blockers. Each development milestone provides automated positive/negative/fault-injection tests plus matching docs; no indefinite "will test later" stage-ready claim.
+
+| ID | Scenario / expected result | Evidence |
+|---|---|---|
+| A01 | Existing root-only stick, numeric padding widths and alphabetical names; no subfolder import; same deterministic ordering and current valid formats | Regression + real FAT32/exFAT |
+| A02 | USB-only import while idle activates silently; while playing defers until idle; invalid/power-interrupted replacement leaves previous valid cache | Automated fault injection + physical approved tests |
+| A03 | Boot restores supported legacy/published set without playing; without media/device reports reason; no network, console or phone required | Physical cold boots |
+| A04 | One GO, held/repeated key, stale SYN/reconnect, racing GO/NEXT/import; at most one logical cue and correct selection | Automated deterministic races + real HID |
+| A05 | STOP raw one-shot re-arms; natural completion arms next; previous from COMPLETE restores final; reset/next never play or interrupt; no wrap | Regression + pedal |
+| A06 | Published show survives removal of original stick and cache eviction; inserting another USB does not change show | Integration + physical stick |
+| A07 | Composite cue: one GO simultaneously starts sample on A and texture on B, correct L/R, no bleed, fixed delayed piano offset | Real four-channel loopback/listening |
+| A08 | Finite sample finishes while required loop continues; current cue remains PLAYING. STOP cancels all pending starts, ends loop with bounded release, then arms correct next/same cue, no sound until new GO | Integration + physical |
+| A09 | STOP during STOPPING hard-aborts safely; arm policy as approved; GO ignored during fade; no orphan processes or later delayed sound | Fault injection + loopback |
+| A10 | Repeated seam playback, intro/loop/outro sequencing, stop mid-intro, stop near seam, very long loop and all-required-layer completion | Buffer tests + listening/60-min soak |
+| A11 | USB audio device missing, incompatible 2-channel path for 4-channel cue, ambiguity, extra interface mid-cue, real bound-device removal, transient discovery error, replug | Simulated + actual multiple interfaces |
+| A12 | Swap qualified interface profile while idle, verify physical output channel map. No fallback/downmix/mix onto wrong FOH channel | Physical interface profiles |
+| A13 | Level analysis normalizes loud sample down, leaves quiet sample non-amplified, handles silence/invalid analysis; original digest unchanged; policy change not mid-cue | Known wave fixtures + listening |
+| A14 | Combined bus peak/headroom check with overlapping loop crossfade and simultaneous layers; no digital clipping in approved arrangement | Render/loopback measurement |
+| A15 | Arm capture, pedal GO/STOP, selected DI input only; no unintended pass-through; no capture in PERFORMANCE; canceled/failed job produces no valid asset | Physical isolated sends + faults |
+| A16 | One capture supports multiple distinct interpretations: sparse clean piano, dark texture, both; all individually auditionable; low-confidence notes rejected/flagged | Target audio fixtures + musician acceptance |
+| A17 | Imported sample serves as creative reference, original bytes untouched; resulting approved local stem plays in sync on other bus | Integration + physical |
+| A18 | AI prompt produces validated draft or clear clarification; unsupported terms, invalid schema, oversized answers, injection/malicious commands rejected; manual recipe path still works | Offline quality corpus + adversarial tests |
+| A19 | Start/stop optional live generation with pedal, capture bounded, audition controlled, release tails end; resource pressure disables/aborts live feature without affecting published show | Qualification gate only |
+| A20 | Publish immutable arrangement, reproduce exact rendered bytes/playback across reboot with model/AI disabled; active/previous rollback valid | Digest comparison + physical reboot |
+| A21 | Crash or ENOSPC at each capture/render/publish/activation boundary, corrupt asset/manifest; no partial activation, current build protected | Deterministic fault injection + non-destructive real cases |
+| A22 | Many imports plus creative takes/analysis/candidates/logs; quotas/reservations bound usage; protected dependencies never evicted; refuse write when only protected content remains | Stress test, realistic byte sizes |
+| A23 | Phone asset manager shows protected/reclaimable bytes; explicit deletion rejects referenced asset; verified backup export + restore in fresh test instance; no write to source USB | Integration + removable media |
+| A24 | Settings invalid value/revision/race while playing rejected; staged YAML valid change/rollback survives restart; show keeps pinned audio gain until republished | Automated + UI |
+| A25 | Mode switch blocked while active; held pedal crossing transitions sends no new command; creative jobs stopped before performance; no playback on mode change | Deterministic tests + HID |
+| A26 | Phone disconnection/stalled USB service, stale/duplicate/reordered/malformed messages, reconnect, phone crash; current playback unchanged, pedal STOP works, status unknown until fresh snapshot | Protocol tests + real cable |
+| A27 | Dedicated S10 kiosk, no network/no lock, startup and reconnect; charge sustained at 2–10 m; after one week/month storage or depletion safe recovery/documented operator action | Physical phone/cable/power |
+| A28 | AI worker absent/crashed/high-load in CREATIVE; no AI process needed for performance, prepared release plays without any model or internet | Fault injection + physical |
+| A29 | Export/publish/diagnose and logging contain no unapproved sensitive paths or commands; malformed USB/backup/metadata rejected; least-privilege controls | Security and operational tests |
+| A30 | Full band rehearsal: create/capture/generate, approve/publish, return to PERFORMANCE, play composite cue with real FOH/recording sends, repeat/navigate, stand by silently for arbitrary duration | Operator/band acceptance |
+| A31 | Full offline concert dry run: no creative jobs, no keyboard/monitor or network; repeated GO/STOP, external FX on B only, telephone disconnected during performance, normal shutdown | Physical rehearsal-length soak |
+| A32 | Approved deployment and rollback of compatible config/assets/database; prior release can still run original USB workflow; no automatic reboot/playback | Operator-run deployment evidence |
+| A33 | Spatially distinct layers (e.g. piano slightly left, synth centred) render with the intended placement; source audio bytes unchanged | Render analysis fixtures (per-channel energy) + listening |
+| A34 | Approved stereo movement reproduced in PERFORMANCE with AI and creative engine absent and phone disconnected; no generation, bit-identical to approved asset | Digest comparison + physical |
+| A35 | Imported stereo sample keeps its image while a moving atmospheric layer plays on Bus B; independent physical L/R on both buses; attenuation-only gain preserves L/R balance | Fixture analysis + real four-output loopback |
+| A36 | Stereo-required cue refused when routing is unavailable or only mono/shared; no mono or alternative output chosen; explicit verified mono routing or separately prepared version is the only way to play on mono FOH | Simulated + physical interface profiles |
+| A37 | Stereo loop and release continuity: both channels validated, discontinuities, per-channel and combined peaks and phase cancellation identified; tails end on both channels | Fixture tests + 60-min soak listening |
+| A38 | Mono audition in CREATIVE does not alter stored asset or performance routing; musicians confirm the contribution survives from different positions | Operator/band acceptance |
+
+### 13.3 Creative acceptance is more than software tests
+
+A technically correct transcription or render can still be musically wrong. Evaluate with the band in context:
+- Does the arrangement complement the song rather than duplicate a guitar or create a competing lead?
+- Does it leave meaningful space, including silence?
+- Are piano pings/lead motifs rhythmically and harmonically acceptable at actual rehearsal tempo?
+- Does the texture remain useful if the riff is repeated longer (for unmetered/loop-safe assets)?
+- Is stereo placement and movement musically supportive from different positions in the room and in mono, without drawing attention away from the band?
+- Are levels appropriate on separated FOH buses with external FX? Are tails and loop seams natural?
+- Can the operator play their instrument and operate a cue without changing attention, remembering where they are in a complex timeline or touching the display?
+- Would the band miss the contribution if it were removed, without necessarily noticing it while present?
+
+Musical approval is an operator/band decision, not an AI score or a model confidence threshold.
+
+## 14. Delivery roadmap and architectural gates
+
+**The repository roadmap (`docs/ROADMAP.md`) is authoritative for milestone identifiers and sequencing; this table is the source guidance it reconciles (waves map to milestones V0–V12 there).** Spatial work spans waves 6–8: static per-layer placement with the first renders, width/movement/stereo effects with richer behaviours, spatial intent with the AI interpreter. Use small reviewable PRs and avoid one giant rewrite. Each stage must leave the legacy appliance working and testable. The names below describe proposed new work, not a claim about the repository's existing milestone numbering. The coding agent should update ADRs, requirements and acceptance maps using native repo conventions after owner signs off.
+
+| Wave | Scope | Exit gate / dependency |
+|---|---|---|
+| 0 — finish v1 qualification | Close any PR #9 review/remediation, deploy approved main, execute M7A strict offline/physical baseline | Actual audible interface output, keyboard/pedal when available, cache/boot/rollback, evidence; no new stage risk |
+| 1 — model and contracts | Spec/ADRs, legacy one-layer adapter, stable logical cue/layer/asset identities, manifest schema, mode/command/state simulation; transport-independent status/config contract | Existing behavior and tests pass; decide STOP/advance and profile activation; no hardware dependency |
+| 2 — controller/config foundation | Bidirectional typed local protocol with fake transport, validated YAML settings/loudness measurement and revisioning, deterministic diagnostics | No raw file/shell access; mode isolation; no phone required to test |
+| 3 — playback engine spike | Prove one coherent multichannel stream, physical channel profile, sample-clock alignment, two buses, failure/STOP | Actual four-output USB interface required for qualification; preserve original path until parity proven |
+| 4 — composite cue playback | Finite/loop/intro-loop-release, offsets, combined headroom, authored stop policy, prepared manifest activation | A05–A14, A20/21 representative cases; no creative engine necessary; manually prepared fixtures |
+| 5 — asset lifecycle + publication | Shared quota/reservation, reference protection, draft/approval/publish/rollback, import reconciliation, export/restore, storage settings/API | Power-loss/fault-injection and storage stress; approved version reproducible offline |
+| 6 — creative input and render MVP | Bounded capture from one selected clean DI or existing asset, offline notes/onsets, one basic synth + sparse piano, basic FX, manual recipe; render and audition/publish | A15–A17/20/22; demonstrate musically distinct results on target hardware |
+| 7 — richer creative behaviors | More instruments, layered recipes, note motifs, harmonic/drum/dynamic analysis, loop preparation; optionally qualified real-time creative processing | Musical approval, CPU/latency/storage budget; live creative capability remains optional |
+| 8 — local AI interpreter | Constrained intent → validated recipe/diff with manual fallback, local runtime benchmark, license/model artifacts, diagnostics explanation outside performance | A18/28; test prompt corpus, disable model and perform identical show |
+| P — dedicated smartphone (parallel once hardware available) | USB power/data transport + native dedicated UI using tested contracts; exact S10 model/kiosk/boot/cable qualification | A23–A27, A30/31. Can prototype app/transport simulator before device; physical guarantee cannot be made without phone |
+| F — integrated rehearsal/production | Complete hardware rig, real controller assignments and FOH buses; repeatable end-to-end creative and performance workflow | A30–A32 and all relevant inherited requirements pass; owner approves supported configuration |
+
+Dependencies: Wave 1 decisions precede schema changes. Wave 4 needs proven backend path; Wave 5 should be designed early and implemented before retaining creative assets; Waves 6–8 depend on initial storage guard; phone UI can advance against fake/local protocol without hardware but cannot be qualified until real S10/cable. Creative and AI work is not a prerequisite for composite playback. Do not order a major backend rewrite before the actual interface spike.
+
+Scope intentionally deferred: fully autonomous performance recognition/triggering, real-time AI composition at concerts, live adaptation against input in PERFORMANCE, cross-cue overlapping GO, mandatory click/tempo maps, cloud/network control, arbitrary plugin marketplace, DAW-style editing, native GPU requirement, external effects MIDI automation. Each would need a separate decision and must not be introduced incidentally.
+
+## 15. Decision register
+
+### 15.1 Settled product direction from the conversation
+
+| Decision | Direction |
+|---|---|
+| D01 | Offline appliance; no network dependence. Audio and foot controller USB. Smartphone wired sole-purpose control interface; AOA/serial selection to test. |
+| D02 | USB root-only, filenames determine sequence, simple USB-only remains available. |
+| D03 | Rehearsal is creative production/approval; live consumes already generated and approved material. |
+| D04 | Smartphone supports creation, operational feedback, settings and storage. Foot pedal starts/stops creative operation, and performs simple logical GO/STOP live. |
+| D05 | AI interprets natural-language intended atmosphere into requirements/recipes; multiple possible instruments/effects, not only drones. |
+| D06 | Song has multiple cues, arbitrary musical gaps, not forced whole-song timeline. |
+| D07 | Imported and generated tracks may play simultaneously with separately routable stereo buses, external FX optional. |
+| D08 | Attenuation-only normalization option; no destructive amplification. |
+| D09 | Automatic storage bounds on small SSD; protect approved material. |
+| D10 | Cue complements band, does not become focus; configuration and complexity are built into preparation/appliance. |
+| D11 | Stereo is a creative dimension: layers have independent placement, width, bounded movement and spatial effects, all rendered in rehearsal; imported Bus A material keeps its original image (§7.4). Centred, narrow and static sounds stay valid. |
+
+### 15.2 Proposed decisions needing confirmation / qualification
+
+| ID | Recommendation | Consequence / alternative |
+|---|---|---|
+| P01 | STOP on a prepared operator-ended cue completes it and arms next; finite early STOP re-arms. Existing raw USB semantics unchanged. | Keeps loop exit a single press. All-STOP-re-arm alternative requires NEXT for sustained cue and extra live action. Confirm before coding behavior. |
+| P02 | Default GO during PLAYING/STOPPING ignored; no cross-cue overlap initially. | Simpler fault containment; later explicit transition contract if musical need. |
+| P03 | Three pedal preferred GO/STOP/PREVIOUS, NEXT/RESET on touchscreen or extra HID keys; actual assignment after rehearsal trial. | Fewer physical controls than logical operations. Need verify sufficient navigation without screen for intended use; consider four/five pedal hardware if necessary, no mandatory combinations. |
+| P04 | Explicit USB-only vs prepared show profile, persists last selection; no automatic USB substitution of published show. | Prevents accidental concert set replacement; simple USB remains default for existing installation. |
+| P05 | Target logical 48 kHz, four-channel interface profile; one shared clock and backend; final hardware/model not selected. | Two-output interface retained for USB-only. Must prove physical mapping/latency. |
+| P06 | First capture path clean mono DI, offline capture-first + synth/piano before optional live experimentation. | Lower risk, supports immediate foot workflow and rendered show; measured live capability may come later. |
+| P07 | Example loudness -18 LUFS, -2 dBTP attenuation only; disabled for existing installs until configured. | Band/FOH approves values, policy pinned in published version. |
+| P08 | Working/durable/model quotas and capture limits in §11, actual available capacity verified; no protected eviction. | Refuse new work rather than lose approved show; adjust after measurements. |
+| P09 | CPU-first small local text model and lightweight audio analysis; GPU optional benchmark. | No AI dependency in playback; exact model/runtime/license deliberately unchosen. |
+| P10 | S10 dedicated mode, AOA or alternative wired transport, 2–10 m power/data; no promise of automatic wake from depleted battery until proven. | Need real device; possibly require a simple explicit phone startup or alternate hardware if lifecycle fails. |
+| P11 | Keep original asset bytes and content-address identity; migration/storage implementation to be decided after repo inspection, export to separate confirmed USB. | Prevents cache cleanup or USB renaming from breaking published show. |
+| P13 | Spatial parameters, panning law, stereo processing and rendering algorithms, movement and mono-compatibility bounds are chosen after investigations I08–I11; recommended: static per-layer placement first, movement and stereo effects later (V8 then V9). | Avoids committing to an effect framework early; mono-compatible default width bounds must be measured. |
+| P12 | Technical quality targets, job bounds, release max and stop metrics in §§6/8/11/13 are provisional. | Benchmarks on actual OptiPlex, physical devices and band audition decide acceptance thresholds. |
+
+### 15.3 Open implementation questions
+
+- Exact CPU variant, available disk space, thermal behavior and integrated GPU capability of target unit; do not assume modern acceleration.
+- Which replacement USB audio interface will be used at rehearsal and concert? Can it independently route four physical outputs under Linux? Which inputs are available/qualified, sample rates and direct-monitor setup?
+- Actual S10 variant, OS and battery condition, kiosk provisioning, host accessory permission/boot behavior, active cable and charging solution at 10 m.
+- Exact three-pedal device and whether GO, STOP and both directions can be comfortably supported with available controls.
+- Timing tolerance of generated melodic elements without a click. Are specific songs suitable for short phrases versus free-running textures?
+- Preferred durable asset backup policy (e.g. rehearsal-end export, periodic manual backup) and whether approved source captures must always be retained.
+- What is the minimum acceptable creative palette for BRØNN's first working demo? Proposed: sparse piano, dark/warm evolving synth, optional combination; clean input from one guitar.
+- Which spatial defaults and bounds (width, movement depth/rate, mono-sum loss) suit the band, and is a mono FOH or mono external FX chain ever in use?
+- Does the owner want one common STOP termination policy for all authored cues, or explicit policy by cue type as recommended?
+
+## 16. Definition of done for the expanded appliance
+
+A usable release is not defined by having an AI model, a beautiful screen or a long list of instruments. It is defined by the following demonstrated workflow:
+
+1. A band member brings the compact appliance to rehearsal, connects power, USB interface, USB pedal and dedicated wired controller. Connects separate sample/atmosphere outputs and isolated selected source input as required.
+2. It boots silently offline and restores the selected valid set; a basic USB stick can be used without a phone.
+3. In CREATIVE, choose a passage, specify a desired complementary sound with manual controls or local AI, and start/stop the capture or qualified generation via pedal while playing. Produce and audition piano, synth or another distinct texture, individually or together.
+4. Create an arrangement combining an existing USB sample and one or more generated layers, with a loop or prepared release where helpful. Approve and publish it, without changing the original USB sample.
+5. Return to PERFORMANCE without leaving creative tasks active. One pedal GO plays the composite material through two separately controllable stereo outputs, aligned to the prepared event. STOP ends it correctly; gap lengths and subsequent GO are controlled by the musician, not a song-length track. A rehearsal repeat is easy.
+6. Reboot without internet or original USB; the selected approved show remains available and silent until GO. Unplug the phone during a performance test; pedal playback and STOP remain functional. Disable AI and play the same approved show.
+7. Inspect storage and config on the dedicated controller. Routine abandoned take and cache cleanup occurs automatically within policy; approved show cannot be deleted by cleanup. Demonstrate export, restore, rollback and disk pressure behavior.
+8. All relevant automated, hardware and musician acceptance criteria pass on the exact qualified configuration, and outstanding limits are documented.
+
+Only then call the supported configuration stage-ready. Optional future sounds and richer interpretations can grow without changing the live pedal contract.
+
+---
+
+### Owner review and adoption
+
+This document is stored at `docs/specs/creative-performance-appliance.md`. Existing ADRs are not replaced; conflicts are listed in [reconciliation.md](reconciliation.md) and each needs an owner decision recorded as an ADR (proposals are in `docs/adr/`, status Proposed, and the register is `docs/V2-DECISIONS.md`). No implementation, deployment or hardware test is part of establishing this document.
+
+The decisions that need earliest resolution are P01 (normal STOP/advance semantics), P04 (prepared show vs USB activation), P05 (output routing/engine), P08 (storage/published asset protection) and, for spatial work, P13. The rest can evolve behind stable interfaces.
+
+**Design test:** The preparation workflow may take time. The concert workflow must remain as simple as stepping on a pedal, and Cue should be just as useful when the best thing it can contribute is silence.

@@ -54,6 +54,7 @@
     "state": "unavailable",
     "selection": "auto_usb",
     "missing": true,
+    "indeterminate": false,
     "ambiguous": false,
     "null_output": false,
     "interface": null,

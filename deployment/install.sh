@@ -52,7 +52,10 @@ mkdir -p /etc/polkit-1/rules.d   # only creates it if missing; never changes an 
 install -m 0644 "$SRC/deployment/polkit/50-cue-udisks.rules.example" /etc/polkit-1/rules.d/50-cue-udisks.rules
 
 # Narrow input permission for the ONE configured controller (ids come from the local config, not from Git).
-sh "$SRC/deployment/controller-rule.sh" "$CFG" "$SRC/deployment/udev/70-cue-controller.rules.example" /etc/udev/rules.d/70-cue-controller.rules
+# Invalid controller config or a failed udev step is reported and fails the run at the end, after everything else is
+# installed; the next run converges (the helper always reloads and re-triggers udev).
+RULE_RC=0
+sh "$SRC/deployment/controller-rule.sh" "$CFG" "$SRC/deployment/udev/70-cue-controller.rules.example" /etc/udev/rules.d/70-cue-controller.rules || RULE_RC=$?
 
 # Power button and sleep policy.
 install -d /etc/systemd/logind.conf.d /etc/systemd/sleep.conf.d
@@ -63,3 +66,7 @@ systemctl kill -s HUP systemd-logind 2>/dev/null || true
 install -m 0644 "$SRC/deployment/systemd/cue.service" /etc/systemd/system/cue.service
 systemctl daemon-reload
 echo "installed $VERSION. Enable and start are explicit: systemctl enable --now cue.service"
+if [ "$RULE_RC" -ne 0 ]; then
+    echo "WARNING: the controller udev rule was not applied (see the message above); fix it and run the installer again." >&2
+    exit "$RULE_RC"
+fi

@@ -40,6 +40,11 @@ def make_app(names=NAMES, audio='ready', controller='ready', cached=True, **kw):
                                          'alsa/hw:CARD=iD4', 'iD4', ('iD4',)))
     elif audio == 'unavailable':
         app.set_audio_status(AudioStatus('unavailable', 'auto_usb', 'no USB audio playback interface connected'))
+    elif audio == 'indeterminate':
+        # the resolver text names a /proc path and a kernel error: neither may reach the published status
+        app.set_audio_status(AudioStatus('unavailable', 'auto_usb',
+                                         'cannot inspect ALSA devices (Input/output error: /proc/asound/card1/id)',
+                                         indeterminate=True))
     elif audio == 'ambiguous':
         app.set_audio_status(AudioStatus('ambiguous', 'auto_usb', 'several USB audio interfaces connected (iD4, UMC1820)',
                                          interfaces=('iD4', 'UMC1820')))
@@ -80,6 +85,10 @@ def scenarios():
     s['state_error'] = (a.snapshot(), op)
     s['audio_missing'] = (make_app(audio='unavailable').snapshot(), op)
     s['audio_ambiguous'] = (make_app(audio='ambiguous').snapshot(), op)
+    s['audio_indeterminate'] = (make_app(audio='indeterminate').snapshot(), op)
+    a = make_app(); a.set_audio_status(AudioStatus('unavailable', 'auto_usb', 'cannot inspect ALSA devices (EIO)',
+                                                   indeterminate=True))
+    s['audio_indeterminate_playing'] = (playing(a), op)
     s['controller_missing'] = (make_app(controller='disconnected').snapshot(), op)
     a = make_app(); a.set_import_status(ImportStatus('copying', None, 400, 1000, '02_Song.flac', 'USB LABEL1'))
     s['import_in_progress'] = (a.snapshot(), op)

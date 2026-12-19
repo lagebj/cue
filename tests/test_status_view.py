@@ -84,6 +84,13 @@ class RenderTests(unittest.TestCase):
         self.assertIn('no USB audio interface connected', '\n'.join(sv.render(view_of('audio_missing'))))
         self.assertIn('Controller: disconnected', '\n'.join(sv.render(view_of('controller_missing'))))
 
+    def test_indeterminate_audio_is_shown_as_uncertain(self):
+        text = '\n'.join(sv.render(view_of('audio_indeterminate')))
+        self.assertIn('cannot inspect USB audio interfaces', text)
+        self.assertNotIn('no USB audio interface connected', text)
+        playing = '\n'.join(sv.render(view_of('audio_indeterminate_playing')))
+        self.assertIn('PLAYING', playing)
+
     def test_complete_is_not_shown_as_armed(self):
         text = '\n'.join(sv.render(view_of('state_complete')))
         self.assertIn('last played; set complete', text)

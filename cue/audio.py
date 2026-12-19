@@ -84,9 +84,12 @@ def _discover(proc: str, sys_sound: str) -> list[UsbInterface]:
         usb_id = _read(base, 'usbid')
         if usb_id is None:  # not the USB-audio driver's proc entry: fall back to the sysfs device path
             try:
-                real = os.path.realpath(os.path.join(sys_sound, name, 'device'))
-            except OSError:
-                continue
+                # strict: the default realpath() swallows lstat/readlink errors and returns a guessed path
+                real = os.path.realpath(os.path.join(sys_sound, name, 'device'), strict=True)
+            except OSError as e:
+                if _absent(e):
+                    continue    # no sysfs device entry: not demonstrably a USB card
+                raise InspectionError(e.errno, f'{e.strerror}: {os.path.join(sys_sound, name)}') from e
             if '/usb' not in real:
                 continue
         try:

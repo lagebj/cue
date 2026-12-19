@@ -14,8 +14,12 @@ Group=cue
 SupplementaryGroups=audio cue-input
 Environment=PYTHONPATH=/opt/cue PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/var/lib/cue
 Environment=XDG_RUNTIME_DIR=/run/cue
+# /run/cue is volatile (tmpfs), created for the service user at start and removed at stop. It holds the operational
+# status file (status.json, mode 0644, no secrets) that local read-only consumers such as `python3 -m cue.status_view`
+# and a future display adapter read; the directory is therefore traversable (0755). Writable by the service only;
+# mpv's IPC sockets live in private 0700 subdirectories. Persistent state stays in /var/lib/cue (StateDirectory).
 RuntimeDirectory=cue
-RuntimeDirectoryMode=0700
+RuntimeDirectoryMode=0755
 StateDirectory=cue
 StateDirectoryMode=0750
 WorkingDirectory=/var/lib/cue

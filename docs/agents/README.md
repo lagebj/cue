@@ -4,6 +4,7 @@ Read only what is relevant to the current task.
 
 - Product behavior and safety: [REQUIREMENTS](../REQUIREMENTS.md)
 - Architecture, hardware boundaries and platform: [ARCHITECTURE](../ARCHITECTURE.md)
+- Operational status contract and display integration: [DISPLAY](../DISPLAY.md)
 - Scope and milestones: [ROADMAP](../ROADMAP.md)
 - Local development, authentication, skills and test workflow: [devcontainer guide](../../.devcontainer/README.md)
 

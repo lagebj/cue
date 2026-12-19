@@ -338,3 +338,54 @@ class LocalPlaybackTests(TempDirCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class FailedImportVisibilityTests(IngestRig):
+    """M5: a rejected stick must stay visible after it is removed, while the old cache keeps playing."""
+
+    def payload(self):
+        from cue import contract
+        return contract.build(self.app.snapshot(), version='t', instance='i' * 32, lifecycle='operational',
+                              seq=1, mono=1.0, interval=0.25)
+
+    def bad_stick(self):
+        bad = setlist(9)
+        bad['01_track0.wav'] = b'BAD' + b'x' * 50
+        return bad
+
+    def test_rejected_import_with_older_cache_survives_removal_and_is_cleared_by_success(self):
+        self.insert('uuid:A', setlist(1, 3))
+        self.settle()
+        good = self.app.snapshot().setlist_id
+        del self.provider.devices['uuid:A']
+        self.settle()
+        self.insert('uuid:B', self.bad_stick())
+        self.settle()
+        out = self.payload()['import']
+        self.assertEqual((out['last_outcome']['result'], out['last_outcome']['previous_setlist_retained']), ('failed', True))
+        self.assertEqual(self.app.snapshot().setlist_id, good, 'the old cache stays active')
+        del self.provider.devices['uuid:B']                              # the failed stick is pulled
+        self.settle()
+        after = self.payload()
+        self.assertEqual(after['import']['last_outcome']['result'], 'failed', 'removal must not hide the failure')
+        self.assertTrue(after['import']['errors'])
+        self.assertFalse(after['setlist']['confirmed_this_session'])
+        self.assertEqual(self.player.plays, [])
+        self.insert('uuid:C', setlist(1, 3))                              # identical valid content: confirmed
+        self.settle()
+        again = self.payload()
+        self.assertEqual((again['import']['last_outcome']['result'], again['import']['errors']), ('unchanged', []))
+        self.assertTrue(again['setlist']['confirmed_this_session'])
+
+    def test_successful_replacement_clears_the_failure(self):
+        self.insert('uuid:A', setlist(1, 3))
+        self.settle()
+        del self.provider.devices['uuid:A']
+        self.insert('uuid:B', self.bad_stick())
+        self.settle()
+        self.assertFalse(self.payload()['import']['last_outcome']['ok'])
+        del self.provider.devices['uuid:B']
+        self.insert('uuid:C', setlist(2, 2))
+        self.settle()
+        p = self.payload()
+        self.assertEqual((p['import']['last_outcome']['result'], p['setlist']['cues'], p['import']['errors']), ('activated', 2, []))

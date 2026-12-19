@@ -28,6 +28,13 @@ playback:
 logging:
   level: INFO
   format: text
+# Operational status for read-only displays (docs/DISPLAY.md). Optional: with no "status" section Cue publishes
+# to $XDG_RUNTIME_DIR/status.json, which the systemd unit sets to /run/cue/status.json (volatile tmpfs).
+# Leave this commented out unless you need to change it: an older Cue rejects the unknown "status" key.
+# status:
+#   enabled: true
+#   file: /run/cue/status.json
+#   interval_seconds: 0.25          # 0.1 to 1.0; consumers treat 2 s without a heartbeat as stale
 controller:
   enabled: false                    # set true and the real ids to use the rehearsal keyboard
   backend: evdev

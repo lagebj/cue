@@ -1,4 +1,5 @@
-# Canonical behavioural specification for Cue (M1 playback, M2 USB import and cache, M3 USB HID controller).
+# Canonical behavioural specification for Cue (M1 playback, M2 USB import and cache, M3 USB HID controller,
+# M4 appliance, M5 operational status).
 # Not executed by a BDD framework. Each scenario carries @test:<module.Class.method> tags naming the
 # unittest tests that verify it; tests/test_features.py checks that every tag resolves.
 
@@ -785,3 +786,111 @@ Feature: Controller rehearsal workflow and long-press gesture (M3)
     Given an incomplete gesture, or a gesture button held at startup or reconnect
     When the device disconnects, resynchronises or reconnects
     Then no command is issued and gestures exist only for NEXT, PREVIOUS and RESET, never GO or STOP
+
+
+Feature: Operational status publication (M5)
+
+  @test:tests.test_contract.PlaybackContractTests.test_schema_and_runtime_identity @test:tests.test_contract.FixtureTests.test_fixtures_match_the_live_contract
+  Scenario: Cue publishes a versioned operational state contract
+    Given a running application
+    When its snapshot is published
+    Then the message carries a schema version, an application instance identifier, a sequence number and a monotonic timestamp
+    And it matches the documented fixtures
+
+  @test:tests.test_publisher.PublisherTests.test_heartbeat_advances_without_any_state_change @test:tests.test_publisher.PublisherTests.test_progress_updates_without_state_transitions
+  Scenario: Heartbeats and progress are published without state changes
+    Given an idle or a playing application
+    When time passes with no state transition
+    Then the sequence number and timestamp advance
+    And playing progress is updated
+
+  @test:tests.test_publisher.PublisherTests.test_concurrent_readers_never_observe_partial_json @test:tests.test_publisher.PublisherTests.test_no_temp_files_or_growth_across_many_publications
+  Scenario: Readers never see partial or accumulating status
+    Given several readers and thousands of publications
+    When the status file is replaced
+    Then every read is a complete message
+    And exactly one status file exists and its size stays bounded
+
+  @test:tests.test_contract.BoundsAndPrivacyTests.test_message_is_bounded_even_for_hostile_input @test:tests.test_contract.BoundsAndPrivacyTests.test_unicode_control_characters_and_undecodable_names_are_valid_json @test:tests.test_contract.BoundsAndPrivacyTests.test_no_absolute_paths_serials_or_secrets
+  Scenario: The message is bounded, valid for any filename and free of paths and serials
+    Given cue names with control characters, undecodable bytes and huge text
+    When the message is built
+    Then it is strict ASCII JSON below the size bound
+    And it contains no absolute path or serial number
+
+  @test:tests.test_contract.PlaybackContractTests.test_complete_does_not_present_the_final_cue_as_armed @test:tests.test_contract.PlaybackContractTests.test_stop_rearms_and_never_reports_paused
+  Scenario: COMPLETE is not armed and STOP is not pause
+    Given the final cue has completed, or a cue was stopped
+    When the state is published
+    Then COMPLETE shows no armed cue and no next cue
+    And a stopped cue is READY and armed, never paused
+
+  @test:tests.test_ingest.FailedImportVisibilityTests.test_rejected_import_with_older_cache_survives_removal_and_is_cleared_by_success
+  Scenario: A rejected USB setlist stays visible while the old cache remains active
+    Given a valid cached setlist and an invalid USB setlist
+    When the import fails and the stick is removed
+    Then the failure and the retained setlist are still reported this session
+    And a later successful or identical import clears it
+
+  @test:tests.test_contract.SetlistAndImportContractTests.test_restart_forgets_outcome_and_does_not_claim_confirmation
+  Scenario: After a restart a restored cache is not proof of a successful import
+    Given a restart with a cached setlist
+    When the first status is published
+    Then no import outcome is claimed and the setlist is not marked confirmed
+
+  @test:tests.test_presentation.ReadinessTests.test_armed_cue_is_not_readiness @test:tests.test_presentation.ReadinessTests.test_missing_controller_is_visible_but_not_blocking @test:tests.test_presentation.ReadinessTests.test_failed_import_with_retained_cache_is_a_warning_naming_the_retained_setlist
+  Scenario: Operator readiness is separate from the engine state
+    Given an armed cue with a missing audio interface, a missing controller or a failed import
+    When readiness is assessed
+    Then each condition is visible and readiness is not READY
+    And no GO restriction is added
+
+  @test:tests.test_presentation.FreshnessTests.test_heartbeat_keeps_it_live_and_silence_makes_it_stale_after_two_seconds @test:tests.test_presentation.FreshnessTests.test_crash_residue_is_stale_on_first_sight_by_the_same_host_clock @test:tests.test_status_view.HeadlessProcessTests.test_sigkill_leaves_the_file_but_the_consumer_detects_staleness_within_the_threshold
+  Scenario: Consumers detect stale state
+    Given a consumer showing READY or PLAYING
+    When heartbeats stop, or Cue is killed leaving the last file
+    Then the consumer reports a lost connection within two seconds
+
+  @test:tests.test_presentation.FreshnessTests.test_incompatible_version @test:tests.test_presentation.DecodeTests.test_invalid_payloads @test:tests.test_presentation.FreshnessTests.test_new_application_instance_is_adopted_even_with_a_lower_sequence @test:tests.test_presentation.FreshnessTests.test_graceful_shutdown_is_not_ready_even_while_fresh
+  Scenario: Consumers handle versions, invalid data, restarts and shutdown
+    Given unsupported, invalid, oversized, restarted and shutting-down status
+    When the consumer interprets it
+    Then it reports incompatible, invalid, a new instance or shutting down and never ready
+
+  @test:tests.test_status_view.FollowerTests.test_consumer_starts_before_cue_then_follows_it_and_survives_restarts_and_a_crash @test:tests.test_status_view.FollowerTests.test_several_simultaneous_consumers_and_a_killed_consumer
+  Scenario: The terminal dashboard starts at any time, reconnects and tolerates other consumers
+    Given the dashboard started before Cue
+    When Cue starts, plays, restarts and crashes
+    Then the dashboard follows each change and reconnects without a restart
+    And several or killed dashboards do not affect publication
+
+  @test:tests.test_status_view.ReadOnlyBoundaryTests.test_the_dashboard_imports_nothing_that_can_touch_playback_hardware_or_storage @test:tests.test_status_view.ReadOnlyBoundaryTests.test_the_dashboard_has_no_command_input @test:tests.test_status_view.RenderTests.test_terminal_control_sequences_in_filenames_cannot_reach_the_terminal
+  Scenario: The dashboard is strictly read-only
+    Given the terminal dashboard
+    When it runs
+    Then it imports no application, audio, controller, cache or playback module and accepts no commands
+    And terminal control characters in cue names never reach the terminal
+
+  @test:tests.test_publisher.PublisherTests.test_missing_directory_fails_quietly_then_recovers_without_restart @test:tests.test_publisher.PublisherTests.test_write_failure_leaves_no_temp_file_and_keeps_the_last_good_message @test:tests.test_publisher.RealPlaybackUnaffectedTests.test_real_mpv_null_playback_completes_while_publication_fails
+  Scenario: Publication failures never interrupt playback and recover without a restart
+    Given a status file that cannot be written
+    When cues play and the problem is later fixed
+    Then playback is unaffected, failures are logged at a bounded rate and publication resumes by itself
+
+  @test:tests.test_publisher.PublisherTests.test_a_stalled_application_stops_the_heartbeat_instead_of_republishing_old_state @test:tests.test_publisher.PublisherTests.test_publisher_never_holds_the_application_lock_while_writing
+  Scenario: A stalled application is not shown as fresh
+    Given an application that cannot deliver a snapshot
+    When the publisher runs
+    Then it writes nothing new and never writes while holding the application lock
+
+  @test:tests.test_publisher.PublisherTests.test_cue_semantics_are_identical_with_and_without_a_busy_publisher @test:tests.test_status_view.HeadlessProcessTests.test_restart_publishes_a_new_instance_and_never_starts_playback
+  Scenario: Status publication does not change cue behaviour and a restart never plays
+    Given the same command and event sequence with and without publication
+    When it is applied
+    Then the same states result, nothing plays automatically and a restart starts no playback
+
+  @test:tests.test_config.StatusSectionTests.test_existing_configuration_without_a_status_section_is_valid @test:tests.test_deploy.UnitTests.test_runtime_directory_is_volatile_systemd_owned_and_readable_by_local_consumers
+  Scenario: Existing configurations keep working and the runtime directory is owned by systemd
+    Given an appliance configuration from before M5
+    When the new version starts under the updated unit
+    Then status is published to the runtime directory without any configuration change

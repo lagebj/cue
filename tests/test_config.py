@@ -100,3 +100,36 @@ class ConfigTests(TempDirCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class StatusSectionTests(unittest.TestCase):
+    BASE = {'setlist': {'source_directory': '.'}, 'audio': {'backend': 'null_sink'}}
+
+    def parse(self, status=None, env=None):
+        import os
+        from unittest import mock
+        data = dict(self.BASE)
+        if status is not None:
+            data['status'] = status
+        with mock.patch.dict(os.environ, env or {}, clear=False):
+            if env is not None and 'XDG_RUNTIME_DIR' not in env:
+                os.environ.pop('XDG_RUNTIME_DIR', None)
+            return config.parse(data)
+
+    def test_existing_configuration_without_a_status_section_is_valid(self):
+        self.assertEqual(self.parse(env={'XDG_RUNTIME_DIR': '/run/cue'}).status.file, '/run/cue/status.json')
+
+    def test_no_runtime_directory_means_publication_off_not_an_error(self):
+        self.assertIsNone(self.parse(env={}).status.file)
+
+    def test_explicit_file_and_interval(self):
+        s = self.parse({'file': '/run/cue/status.json', 'interval_seconds': 0.5}).status
+        self.assertEqual((s.file, s.interval), ('/run/cue/status.json', 0.5))
+
+    def test_disabled(self):
+        self.assertIsNone(self.parse({'enabled': False}, env={'XDG_RUNTIME_DIR': '/run/cue'}).status.file)
+
+    def test_invalid_values_are_reported(self):
+        for bad in ({'file': 'relative.json'}, {'interval_seconds': 5}, {'interval_seconds': 0.01}, {'enabled': 'yes'}, {'bogus': 1}):
+            with self.assertRaises(ConfigError, msg=str(bad)):
+                self.parse(bad)

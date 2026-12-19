@@ -16,6 +16,23 @@ class ImportStatus:
 
 
 @dataclass(frozen=True)
+class ImportOutcome:
+    """The most recent import RESULT of this application session. Unlike ImportStatus it is not replaced by
+    idle/detected/removed, so a rejected USB setlist stays visible after the stick is pulled. A restart forgets it.
+
+    result: activated | unchanged (a success; clears any earlier failure)
+            failed | cancelled | ambiguous | empty (nothing was imported)
+    retained: a previously active setlist is still the one in use (only meaningful for the failures)."""
+    result: str
+    detail: str | None = None
+    retained: bool = False
+
+    @property
+    def ok(self) -> bool:
+        return self.result in ('activated', 'unchanged')
+
+
+@dataclass(frozen=True)
 class StorageStatus:
     active_id: str | None = None
     previous_id: str | None = None

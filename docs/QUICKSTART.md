@@ -10,7 +10,7 @@ Audio files (WAV, FLAC, MP3) directly in the root of a FAT32 or exFAT stick: no 
 
 ## Start
 1. Connect the audio interface, keyboard and stick (they may also be connected after boot), and the analog outputs.
-2. Connect power and press the power button once. Wait about [TIME] seconds. Cue is silent until you press F1.
+2. Connect power and press the power button once. Wait about 30 seconds (measured 26 s from power button to Cue ready on the OptiPlex). Cue is silent until you press F1.
 
 ## Keys
 | Key | Function |

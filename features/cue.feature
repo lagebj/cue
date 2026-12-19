@@ -932,3 +932,21 @@ Feature: Operational status publication (M5)
     Given an import in progress, a pending or failed replacement, or a controller that is only connected
     When readiness is shown
     Then no activation is implied and the controller is not available before ready
+
+  @test:tests.test_presentation.NumericBoundsTests.test_decode_never_raises_for_oversized_integers_and_returns_invalid @test:tests.test_presentation.NumericBoundsTests.test_the_dashboard_exits_3_without_a_traceback @test:tests.test_presentation.NumericBoundsTests.test_the_consumer_survives_and_recovers_after_an_oversized_value
+  Scenario: Oversized numbers are invalid status, not an exception
+    Given a status whose numeric fields hold integers beyond float range
+    When a consumer decodes it
+    Then it is INVALID STATUS, the dashboard exits 3 without a traceback and recovers on the next valid message
+
+  @test:tests.test_presentation.AcceptedStateOrderingTests.test_reordered_older_message_never_replaces_the_newest_accepted_state @test:tests.test_presentation.AcceptedStateOrderingTests.test_invalid_then_duplicate_within_the_freshness_window_stays_invalid @test:tests.test_presentation.AcceptedStateOrderingTests.test_invalid_then_a_genuinely_newer_sequence_recovers_with_that_payload
+  Scenario: Older or duplicate messages change nothing and cannot revive an invalidated display
+    Given READY, PLAYING and a reordered READY, or a malformed message followed by a duplicate
+    When the consumer interprets them
+    Then PLAYING stays displayed, and INVALID STATUS persists until a strictly newer sequence
+
+  @test:tests.test_publisher.PreflightIsolationTests.test_a_stalled_preflight_does_not_delay_startup_commands_or_shutdown @test:tests.test_publisher.PreflightIsolationTests.test_each_filesystem_check_is_individually_isolated @test:tests.test_publisher.PreflightIsolationTests.test_an_unsafe_destination_never_begins_publication @test:tests.test_publisher.PreflightIsolationTests.test_main_runs_no_status_filesystem_check_itself
+  Scenario: Status filesystem preflight never blocks the appliance
+    Given a stalled, failing or unsafe preflight
+    When Cue starts, plays and shuts down
+    Then startup, commands, playback and shutdown proceed and nothing is published unless preflight succeeded

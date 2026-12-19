@@ -360,7 +360,7 @@ class FreshnessHistoryTests(unittest.TestCase):
             v = feed(b'{garbage')
             self.assertEqual((v.link, v.payload), (pr.INVALID, None))
             v = feed(self.msg(5, mono=clock.t - 5))
-            self.assertEqual(v.link, pr.STALE, f'replay revived the state (same_host={same_host})')
+            self.assertEqual((v.link, v.payload), (pr.INVALID, None), f'replay revived the state (same_host={same_host})')
             self.assertNotEqual(v.assessment.headline, 'READY')
 
     def test_repeated_invalid_payloads_keep_the_history(self):
@@ -369,8 +369,11 @@ class FreshnessHistoryTests(unittest.TestCase):
         clock.t += 3
         for junk in (b'', b'{', b'[]', b'\xff', b'x' * 70000, b'{"schema":"cue.status","schema_version":9}'):
             self.assertIn(feed(junk).link, (pr.INVALID, pr.INCOMPATIBLE))
-        self.assertEqual(feed(self.msg(7, mono=0)).link, pr.STALE)
-        self.assertEqual(feed(self.msg(6, mono=0)).link, pr.STALE)
+        for seq in (7, 6):    # the remembered verdict is the last bad read's (here: incompatible), never live
+            v = feed(self.msg(seq, mono=0))
+            self.assertIn(v.link, (pr.INVALID, pr.INCOMPATIBLE))
+            self.assertIsNone(v.payload)
+        self.assertEqual(feed(self.msg(8, mono=0)).link, pr.LIVE)
 
     def test_a_genuinely_newer_message_after_garbage_restores_live(self):
         for same_host in (True, False):
@@ -411,7 +414,8 @@ class FreshnessHistoryTests(unittest.TestCase):
         self.assertEqual(link.update(self.msg(2, mono=-1.0 + 1e9), 1.5).link, pr.LIVE)
         self.assertEqual(link.update(self.msg(2, mono=9e8), 4.0).link, pr.STALE)
         link.update(b'junk', 4.1)
-        self.assertEqual(link.update(self.msg(2, mono=9e8), 4.2).link, pr.STALE)
+        self.assertEqual(link.update(self.msg(2, mono=9e8), 4.2).link, pr.INVALID)
+        self.assertEqual(link.update(self.msg(3, mono=9e8), 4.3).link, pr.LIVE)
 
 
 class SetlistStatusTests(unittest.TestCase):
@@ -468,3 +472,203 @@ class SetlistStatusTests(unittest.TestCase):
         a = pr.assess(pr.LIVE, sc.payload(app.snapshot(), 'operational'))
         self.assertEqual(a.level, pr.ATTENTION)
         self.assertTrue(any('not yet ready' in i.text for i in a.issues))
+
+
+class NumericBoundsTests(unittest.TestCase):
+    """P1 (PR #8 final review): huge integers must be rejected by bounds, never raise OverflowError."""
+
+    HUGE = 10 ** 400
+
+    FIELDS = (('normal_operation', lambda p, v: p.update(mono=v)),
+              ('normal_operation', lambda p, v: p.update(heartbeat_interval=v)),
+              ('state_playing', lambda p, v: p['playback'].update(duration=v)),
+              ('state_playing', lambda p, v: p['playback'].update(elapsed=v)),
+              ('state_playing', lambda p, v: p['playback'].update(remaining=v)),
+              ('state_playing', lambda p, v: p['playback'].update(progress=v)),
+              ('import_in_progress', lambda p, v: p['import'].update(progress=v)))
+
+    def decode_with(self, name, edit, value):
+        return pr.decode(edited(name, lambda p: edit(p, value)))
+
+    def test_decode_never_raises_for_oversized_integers_and_returns_invalid(self):
+        for name, edit in self.FIELDS:
+            for value in (self.HUGE, -self.HUGE, 10 ** 4000):
+                payload, link, why = self.decode_with(name, edit, value)
+                self.assertEqual((payload, link), (None, pr.INVALID), (name, value))
+
+    def test_booleans_are_never_numbers(self):
+        for name, edit in self.FIELDS:
+            for value in (True, False):
+                self.assertEqual(self.decode_with(name, edit, value)[1], pr.INVALID, (name, value))
+
+    def test_non_finite_floats_and_out_of_range_floats(self):
+        for name, edit in self.FIELDS:
+            for value in (float('nan'), float('inf'), float('-inf'), 1e308, -1e308, -0.5):
+                self.assertEqual(self.decode_with(name, edit, value)[1], pr.INVALID, (name, value))
+
+    def test_valid_boundary_values_are_accepted(self):
+        ok = (('normal_operation', lambda p, v: p.update(mono=v), (0, 0.0, 1e10, 10 ** 10)),
+              ('normal_operation', lambda p, v: p.update(heartbeat_interval=v), (0.01, 60, 0.25)),
+              ('state_playing', lambda p, v: p['playback'].update(duration=v), (0, 1e7, 10 ** 7)),
+              ('state_playing', lambda p, v: p['playback'].update(progress=v), (0, 1, 0.0, 1.0)),
+              ('import_in_progress', lambda p, v: p['import'].update(progress=v), (0, 1, 0.5)))
+        for name, edit, values in ok:
+            for v in values:
+                payload, link, why = self.decode_with(name, edit, v)
+                self.assertIsNone(link, (name, v, why))
+
+    def test_an_unexpected_exception_in_validation_cannot_escape_the_decoding_boundary(self):
+        from unittest import mock
+        with mock.patch.object(pr, '_check', side_effect=OverflowError('boom')):
+            payload, link, why = pr.decode(raw())
+        self.assertEqual((payload, link), (None, pr.INVALID))
+        self.assertIn('validation', why)
+
+    def test_the_consumer_survives_and_recovers_after_an_oversized_value(self):
+        link = pr.StatusLink(same_host=False)
+        self.assertEqual(link.update(raw(seq=1, mono=1.0), 0.0).link, pr.LIVE)
+        v = link.update(edited('normal_operation', lambda p: p.update(mono=self.HUGE, seq=2)), 0.1)
+        self.assertEqual((v.link, v.payload, v.assessment.level), (pr.INVALID, None, pr.NOT_READY))
+        self.assertEqual(link.update(raw(seq=3, mono=1.0), 0.2).link, pr.LIVE)
+
+    def test_the_dashboard_exits_3_without_a_traceback(self):
+        import subprocess, sys, tempfile
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 's.json')
+            with open(path, 'wb') as f:
+                f.write(edited('normal_operation', lambda p: p.update(mono=self.HUGE)))
+            r = subprocess.run([sys.executable, '-m', 'cue.status_view', '--once', '--file', path], cwd=root,
+                               env=dict(os.environ, PYTHONPATH=root), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 3)
+        self.assertIn('INVALID STATUS', r.stdout)
+        self.assertNotIn('Traceback', r.stderr)
+
+    def test_all_golden_fixtures_still_decode(self):
+        for name in sc.scenarios():
+            with open(sc.fixture_path(name), 'rb') as f:
+                self.assertIsNone(pr.decode(f.read())[1], name)
+
+
+import os  # noqa: E402  (used by the dashboard test above)
+
+
+class AcceptedStateOrderingTests(unittest.TestCase):
+    """P2 (PR #8 final review): the accepted payload only ever moves forward; invalidation needs a newer message."""
+
+    def msg(self, name, seq, inst='a' * 32, mono=0.0):
+        return raw(name, seq=seq, mono=mono, instance=inst)
+
+    def headline(self, v):
+        return v.assessment.headline
+
+    def model(self, same_host):
+        clock = Clock()
+        link = pr.StatusLink(same_host=same_host, clock=clock)
+        return clock, link
+
+    def test_reordered_older_message_never_replaces_the_newest_accepted_state(self):
+        for same_host in (True, False):
+            clock, link = self.model(same_host)
+            clock.t = 100.0
+            m = lambda name, seq: self.msg(name, seq, mono=clock.t)
+            seen = []
+            for name, seq in (('state_ready', 42), ('state_playing', 43), ('state_ready', 42)):
+                v = link.update(m(name, seq), clock.t)
+                clock.t += 0.25
+                seen.append((self.headline(v), v.payload['seq'], v.payload['playback']['state'], v.link))
+            self.assertEqual([s[0] for s in seen], ['READY', 'PLAYING', 'PLAYING'], same_host)
+            self.assertEqual([s[1] for s in seen], [42, 43, 43])
+            self.assertEqual({s[3] for s in seen}, {pr.LIVE})
+
+    def test_a_conflicting_duplicate_sequence_does_not_change_the_accepted_payload(self):
+        clock, link = self.model(False)
+        link.update(self.msg('state_playing', 43), 0.0)
+        v = link.update(self.msg('state_ready', 43), 0.1)
+        self.assertEqual((v.payload['playback']['state'], self.headline(v)), ('playing', 'PLAYING'))
+
+    def test_equal_and_lower_sequences_do_not_refresh_freshness(self):
+        clock, link = self.model(False)
+        link.update(self.msg('state_ready', 10), 0.0)
+        self.assertEqual(link.update(self.msg('state_playing', 10), 1.9).link, pr.LIVE)
+        v = link.update(self.msg('state_playing', 9), 2.1)
+        self.assertEqual((v.link, v.payload['seq'], v.payload['playback']['state']), (pr.STALE, 10, 'ready'))
+        self.assertEqual(link.update(self.msg('state_playing', 10), 10.0).link, pr.STALE)
+
+    def test_invalid_then_duplicate_within_the_freshness_window_stays_invalid(self):
+        for same_host in (True, False):
+            clock, link = self.model(same_host)
+            clock.t = 50.0
+            first = link.update(self.msg('state_ready', 42, mono=clock.t), clock.t)
+            self.assertEqual((self.headline(first), first.link), ('READY', pr.LIVE))
+            clock.t += 0.25
+            bad = link.update(b'{malformed', clock.t)
+            clock.t += 0.25
+            dup = link.update(self.msg('state_ready', 42, mono=50.0), clock.t)
+            clock.t += 0.25
+            dup2 = link.update(self.msg('state_ready', 42, mono=50.0), clock.t)
+            for v in (bad, dup, dup2):
+                self.assertEqual((v.link, v.payload, v.assessment.headline), (pr.INVALID, None, 'INVALID STATUS'), same_host)
+                self.assertEqual(v.assessment.level, pr.NOT_READY)
+
+    def test_invalid_then_lower_sequence_stays_invalid(self):
+        clock, link = self.model(False)
+        link.update(self.msg('state_ready', 42), 0.0)
+        link.update(b'junk', 0.1)
+        v = link.update(self.msg('state_ready', 41), 0.2)
+        self.assertEqual((v.link, v.payload), (pr.INVALID, None))
+
+    def test_invalid_then_a_genuinely_newer_sequence_recovers_with_that_payload(self):
+        for same_host in (True, False):
+            clock, link = self.model(same_host)
+            clock.t = 10.0
+            link.update(self.msg('state_ready', 42, mono=clock.t), clock.t)
+            link.update(b'junk', clock.t + 0.1)
+            link.update(self.msg('state_ready', 42, mono=clock.t), clock.t + 0.2)
+            v = link.update(self.msg('state_playing', 43, mono=clock.t + 0.3), clock.t + 0.3)
+            self.assertEqual((v.link, v.payload['seq'], v.assessment.headline), (pr.LIVE, 43, 'PLAYING'), same_host)
+
+    def test_repeated_invalid_messages_keep_the_history_and_the_verdict(self):
+        clock, link = self.model(False)
+        link.update(self.msg('state_playing', 43), 0.0)
+        for i in range(6):
+            self.assertEqual(link.update(b'x' * (i + 1), 0.1 + i).link, pr.INVALID)
+        self.assertEqual(link.update(self.msg('state_playing', 43), 7.0).link, pr.INVALID)
+        self.assertEqual(link.update(self.msg('state_playing', 44), 7.1).link, pr.LIVE)
+
+    def test_stale_duplicates_stay_stale_and_expiry_still_works(self):
+        clock, link = self.model(False)
+        link.update(self.msg('state_playing', 5), 0.0)
+        v = link.update(self.msg('state_playing', 5), 3.0)
+        self.assertEqual((v.link, v.assessment.headline), (pr.STALE, 'CONNECTION LOST'))
+        self.assertEqual(v.payload['seq'], 5, 'the last accepted state may be shown only as last known')
+
+    def test_new_application_instance_replaces_the_accepted_payload_with_a_lower_sequence(self):
+        clock, link = self.model(False)
+        link.update(self.msg('state_playing', 500, inst='a' * 32), 0.0)
+        v = link.update(self.msg('state_ready', 1, inst='b' * 32), 0.5)
+        self.assertEqual((v.link, v.note, v.payload['playback']['state'], v.payload['app']['instance'][0]), (pr.LIVE, 'new application instance', 'ready', 'b'))
+
+    def test_same_host_monotonic_check_is_still_applied(self):
+        clock, link = self.model(True)
+        clock.t = 100.0
+        self.assertEqual(link.update(self.msg('state_ready', 1, mono=40.0), 100.0).link, pr.STALE)
+        self.assertEqual(link.update(self.msg('state_ready', 2, mono=100.1), 100.1).link, pr.LIVE)
+
+    def test_lifecycle_shutdown_message_and_duplicates(self):
+        clock, link = self.model(False)
+        link.update(self.msg('state_ready', 8), 0.0)
+        v = link.update(self.msg('shutdown', 9), 0.1)
+        self.assertEqual((v.link, v.payload['app']['lifecycle']), (pr.SHUTDOWN, 'shutting_down'))
+        v = link.update(self.msg('state_ready', 8), 0.2)       # an older operational message must not undo it
+        self.assertEqual((v.link, v.payload['app']['lifecycle']), (pr.SHUTDOWN, 'shutting_down'))
+        self.assertEqual(link.update(self.msg('state_ready', 1, inst='c' * 32), 0.3).link, pr.LIVE)
+
+    def test_missing_file_while_invalid_is_not_a_live_indication_and_recovery_needs_a_newer_message(self):
+        clock, link = self.model(False)
+        link.update(self.msg('state_ready', 3), 0.0)
+        link.update(b'junk', 0.1)
+        v = link.update(None, 0.2)
+        self.assertEqual((v.link, v.payload), (pr.STALE, None))
+        self.assertEqual(link.update(self.msg('state_ready', 3), 0.3).link, pr.INVALID)
+        self.assertEqual(link.update(self.msg('state_ready', 4), 0.4).link, pr.LIVE)

@@ -25,6 +25,12 @@ The v1 contract is finalised with these corrections; none changes the architectu
 * **Volatility enforced.** Confirmed non-volatile destinations, and destinations that would overwrite a foreign file, disable publication (logged, Cue unaffected). Indeterminate filesystems do not disable it: publication is optional, the uncertainty is logged, and refusing on missing evidence would turn a diagnostic aid into an outage of the aid. `status.allow_non_volatile` is a documented development override.
 * **Readiness.** `controller.available` is true only in `ready` (`connected` precedes the grab and drain). `setlist.confirmed_this_session` is set by an import in this run and stays set if a later replacement fails; `setlist_status()` separates confirmed, restored, importing, pending and rejected.
 
+## Amendment 2 (PR #8 final review)
+
+* **Numeric validation** compares bounds before any float conversion (`math.isfinite` raised `OverflowError` for integers beyond float range) and `decode()` contains any unexpected validation exception, so the shared boundary returns INVALID STATUS for every malformed message.
+* **Accepted state moves forward only.** `StatusLink` replaces the accepted payload and freshness only for a higher sequence or a new instance; after a malformed message the verdict persists until such an advance, so duplicates, replays and reordered messages can neither change nor revive the display.
+* **Preflight on the worker.** The volatility and destination checks moved from `__main__` into the publisher worker (`preflight=`); a stalled or failing check delays only the status feature (start waits at most 0.5 s), and nothing is written before it succeeds.
+
 ## Alternatives
 
 * **A local network service** (HTTP/WebSocket on loopback or USB networking): rejected. It adds a listening surface, an authentication question, client lifecycle and a runtime dependency to an appliance whose rule is no networking; slow clients need back-pressure policy; a display would need IP.

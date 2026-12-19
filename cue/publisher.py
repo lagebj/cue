@@ -19,8 +19,9 @@ class StatusPublisher:
     LOCK_WAIT = 0.5        # longest the application lock is awaited for one snapshot
     LOG_EVERY = 30.0       # failures are logged at most this often (first one immediately)
 
-    def __init__(self, app, path: str, version: str, interval: float = 0.25, clock=time.monotonic):
+    def __init__(self, app, path: str, version: str, interval: float = 0.25, clock=time.monotonic, preflight=None):
         self.app, self.path, self.version, self.interval, self.clock = app, path, version, interval, clock
+        self.preflight = preflight                # callable -> None | reason; runs on the worker, never on the caller
         self.instance = uuid.uuid4().hex          # new on every application start
         self.lifecycle = 'initialising'
         self.seq = 0
@@ -66,7 +67,25 @@ class StatusPublisher:
         if self._thread:
             self._thread.join(timeout)
 
+    def _preflight_ok(self) -> bool:
+        """Status-specific filesystem checks, on the worker so that a stalled or failing filesystem cannot delay the
+        appliance. Any doubt (an exception included) disables publication; nothing is written before this succeeds."""
+        if self.preflight is None:
+            return True
+        try:
+            problem = self.preflight()
+        except Exception as e:
+            problem = f'preflight failed ({type(e).__name__}); publication disabled'
+        if problem:
+            logs.event(logging.ERROR, 'status_publication_disabled', file=self.path, reason=problem)
+            return False
+        return True
+
     def _run(self) -> None:
+        if not self._preflight_ok():
+            self._first.set()
+            self._stop.wait()                      # disabled: idle until stop(); never writes, not even a final snapshot
+            return
         while not self._stop.is_set():
             self._turn()
             self._first.set()
@@ -165,6 +184,15 @@ def target_problem(path: str, allow_non_volatile: bool = False, mounts: str = '/
     if not allow_non_volatile and is_volatile(path, mounts) is False:
         return 'not on volatile storage (tmpfs); use /run/cue or set status.allow_non_volatile for development only'
     return _foreign(path) or _foreign(path + '.tmp')
+
+
+def preflight(path: str, allow_non_volatile: bool = False) -> str | None:
+    """The complete status-specific preflight: None if publication may begin, otherwise the reason it must not."""
+    problem = target_problem(path, allow_non_volatile)
+    if problem is None and not allow_non_volatile and is_volatile(path) is None:
+        logs.event(logging.WARNING, 'status_path_volatility_unknown', file=path,
+                   detail='cannot tell whether the filesystem is volatile; publishing anyway')
+    return problem
 
 
 def is_volatile(path: str, mounts: str = '/proc/mounts') -> bool | None:

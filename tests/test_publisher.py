@@ -553,3 +553,136 @@ class StatusConfigOverrideTests(unittest.TestCase):
         self.assertTrue(config.parse(dict(base, status={'file': '/x/s.json', 'allow_non_volatile': True})).status.allow_non_volatile)
         with self.assertRaises(config.ConfigError):
             config.parse(dict(base, status={'allow_non_volatile': 'yes'}))
+
+
+class PreflightIsolationTests(TempDirCase):
+    """P2 (PR #8 final review): the status-specific filesystem checks run on the publisher worker, never on the
+    appliance's own startup path."""
+
+    def setUp(self):
+        super().setUp()
+        self.path = os.path.join(self.tmp, 'status.json')
+        self.app = sc.make_app()
+        self.entered, self.release = threading.Event(), threading.Event()
+        self.addCleanup(self.release.set)
+
+    def make(self, preflight, **kw):
+        pub = StatusPublisher(self.app, self.path, 'test', interval=0.01, preflight=preflight, **kw)
+        pub.START_WAIT = 0.2
+        self.addCleanup(pub._stop.set)
+        self.addCleanup(lambda: pub._thread and pub._thread.join(3))
+        return pub
+
+    def stalled(self):
+        def preflight():
+            self.entered.set()
+            self.release.wait(10)
+            return None
+        return preflight
+
+    def test_a_stalled_preflight_does_not_delay_startup_commands_or_shutdown(self):
+        pub = self.make(self.stalled())
+        t = time.monotonic()
+        pub.start()
+        self.assertTrue(self.entered.wait(2))
+        self.assertLess(time.monotonic() - t, 1.5)
+        self.assertTrue(self.app.execute('next').accepted, 'the appliance keeps accepting commands')
+        sc.go(self.app)
+        self.app.on_playback_event('started', self.app.engine.generation)
+        self.assertEqual(self.app.snapshot().state, State.PLAYING)
+        t = time.monotonic()
+        pub.set_lifecycle('operational')
+        pub.set_lifecycle('shutting_down')
+        self.app.shutdown()
+        pub.stop(0.3)
+        self.assertLess(time.monotonic() - t, 1.5)
+        self.assertTrue(self.app.player.closed)
+        self.assertFalse(os.path.exists(self.path), 'nothing is published while preflight has not succeeded')
+
+    def test_each_filesystem_check_is_individually_isolated(self):
+        stalls = {'is_volatile': lambda *a, **k: (self.entered.set(), self.release.wait(10), True)[2],
+                  '_foreign': lambda *a, **k: (self.entered.set(), self.release.wait(10), None)[2]}
+        for name, stall in stalls.items():
+            self.entered.clear()
+            self.release.clear()
+            with mock.patch.object(pubmod, name, stall):
+                pub = self.make(lambda: pubmod.preflight(self.path, name == '_foreign'))
+                t = time.monotonic()
+                pub.start()
+                self.assertTrue(self.entered.wait(2), name)
+                self.assertLess(time.monotonic() - t, 1.5, name)
+                pub.stop(0.2)
+                self.release.set()
+                pub._thread.join(3)
+
+    def test_after_the_stall_ends_normal_publication_begins(self):
+        pub = self.make(self.stalled())
+        pub.start()
+        self.assertTrue(self.entered.wait(2))
+        self.assertFalse(os.path.exists(self.path))
+        self.release.set()
+        self.assertTrue(wait_for(lambda: os.path.exists(self.path)))
+        self.assertEqual(read(self.path)['schema_version'], 1)
+
+    def test_a_preflight_exception_disables_publication_safely_and_is_logged_once(self):
+        def boom():
+            raise PermissionError('denied')
+        pub = self.make(boom)
+        with self.assertLogs('cue', 'ERROR') as logs:
+            pub.start()
+            time.sleep(0.15)
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn('PermissionError', logs.records[0].fields['reason'])
+        self.assertFalse(os.path.exists(self.path))
+        self.assertTrue(pub._thread.is_alive())
+        pub.set_lifecycle('operational')
+        pub.stop(1.0)
+        self.assertFalse(os.path.exists(self.path), 'a disabled publisher never writes, not even a final snapshot')
+        self.assertFalse(pub._thread.is_alive())
+
+    def test_an_unsafe_destination_never_begins_publication(self):
+        with open(self.path, 'w') as f:
+            f.write('precious')
+        written = []
+        with mock.patch.object(StatusPublisher, '_write', lambda p, d: written.append(d)):
+            pub = self.make(lambda: pubmod.preflight(self.path, True))
+            with self.assertLogs('cue', 'ERROR') as logs:
+                pub.start()
+                time.sleep(0.15)
+            pub.stop(1.0)
+        self.assertEqual(written, [])
+        self.assertIn('not a Cue status file', logs.records[0].fields['reason'])
+        with open(self.path) as f:
+            self.assertEqual(f.read(), 'precious')
+
+    def test_a_confirmed_non_volatile_destination_is_disabled_unless_overridden(self):
+        with mock.patch.object(pubmod, 'is_volatile', return_value=False):
+            pub = self.make(lambda: pubmod.preflight(self.path, False))
+            with self.assertLogs('cue', 'ERROR') as logs:
+                pub.start()
+                time.sleep(0.15)
+            pub.stop(1.0)
+            self.assertIn('volatile', logs.records[0].fields['reason'])
+            self.assertFalse(os.path.exists(self.path))
+            ok = self.make(lambda: pubmod.preflight(self.path, True))
+            ok.start()
+            self.assertTrue(wait_for(lambda: os.path.exists(self.path)))
+
+    def test_successful_preflight_publishes_normally_and_unknown_volatility_only_warns(self):
+        with mock.patch.object(pubmod, 'is_volatile', return_value=None):
+            pub = self.make(lambda: pubmod.preflight(self.path, False))
+            with self.assertLogs('cue', 'WARNING') as logs:
+                pub.start()
+                self.assertTrue(wait_for(lambda: os.path.exists(self.path)))
+            self.assertEqual(logs.records[0].getMessage(), 'status_path_volatility_unknown')
+        pub.set_lifecycle('operational')
+        self.assertTrue(wait_for(lambda: read(self.path)['app']['lifecycle'] == 'operational'))
+        pub.stop(1.0)
+        self.assertEqual(read(self.path)['app']['lifecycle'], 'shutting_down')
+
+    def test_main_runs_no_status_filesystem_check_itself(self):
+        with open(os.path.join(ROOT, 'cue', '__main__.py'), encoding='utf-8') as f:
+            src = f.read()
+        for call in ('target_problem(', 'is_volatile(', '_foreign(', 'os.path.exists', 'os.stat', 'os.lstat'):
+            self.assertNotIn(call, src, f'__main__ must not run {call} on the startup path')
+        self.assertIn('preflight=', src)

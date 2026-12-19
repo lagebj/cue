@@ -66,8 +66,17 @@ def _int(lo, hi, none=False):
 
 
 def _num(lo, hi, none=False):
-    return lambda v: (v is None and none) or (isinstance(v, (int, float)) and not isinstance(v, bool)
-                                              and math.isfinite(v) and lo <= v <= hi)
+    """Bounds are compared first and never convert: Python compares an int of any size with a float exactly, whereas
+    math.isfinite(10**400) raises OverflowError. Only real floats need the finiteness check."""
+    def check(v):
+        if v is None:
+            return none
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return False
+        if isinstance(v, float) and not math.isfinite(v):
+            return False
+        return lo <= v <= hi
+    return check
 
 
 def _text(none=False, empty=True, limit=MAX_TEXT):
@@ -159,7 +168,10 @@ def decode(raw: bytes) -> tuple[dict | None, str | None, str | None]:
         return None, INVALID, 'schema_version missing'
     if v not in SUPPORTED_SCHEMA_VERSIONS:
         return None, INCOMPATIBLE, f'schema version {v} is not supported (supported: {list(SUPPORTED_SCHEMA_VERSIONS)})'
-    problem = _structure(p)
+    try:
+        problem = _structure(p)
+    except Exception as e:   # the decoding boundary must never raise, whatever a hostile message contains
+        problem = f'validation failed unexpectedly ({type(e).__name__})'
     return (None, INVALID, problem) if problem else (p, None, None)
 
 
@@ -177,12 +189,15 @@ class StatusLink:
 
     def __init__(self, stale_after: float = STALE_AFTER, same_host: bool = True, clock=time.monotonic):
         self.stale_after, self.same_host, self.clock = stale_after, same_host, clock
+        # last ACCEPTED message: it only ever moves forward (higher seq) or to a new instance
         self._instance: str | None = None
         self._seq = -1
         self._mono = 0.0
         self._lifecycle: str | None = None
-        self._advanced = 0.0
+        self._advanced = 0.0            # consumer-clock time of the last advance: the only freshness input
         self._payload: dict | None = None
+        # verdict of the latest read: set by a malformed read, cleared only by a genuine advance
+        self._invalid: tuple[str, str | None] | None = None
 
     def update(self, raw: bytes | None, now: float | None = None) -> View:
         now = self.clock() if now is None else now
@@ -192,7 +207,7 @@ class StatusLink:
             return self._judge(now, 'status file disappeared')
         payload, link, why = decode(raw)
         if payload is None:
-            self._payload = None
+            self._invalid = (link, why)
             return _view(link, None, why)
         note = None
         instance, seq = payload['app']['instance'], payload['seq']
@@ -200,21 +215,26 @@ class StatusLink:
             if self._instance is not None and instance != self._instance:
                 note = 'new application instance'
             self._instance, self._seq, self._mono = instance, seq, payload['mono']
-            self._lifecycle, self._advanced = payload['app']['lifecycle'], now
-        # an equal or lower sequence of the same instance is a replay or reorder: shown, but never a refresh
-        self._payload = payload
+            self._lifecycle, self._advanced, self._payload = payload['app']['lifecycle'], now, payload
+            self._invalid = None
+        elif self._invalid is not None:
+            # equal or lower sequence after a malformed message: a replay cannot restore the picture
+            return _view(self._invalid[0], None, self._invalid[1])
+        # otherwise an equal or lower sequence changes nothing: neither the accepted payload nor the freshness
         return self._judge(now, note)
 
     def unreadable(self, reason: str) -> View:
         """The source exists but cannot be read (permissions, I/O error): invalid; history is kept."""
-        self._payload = None
+        self._invalid = (INVALID, reason)
         return _view(INVALID, None, reason)
 
     def _judge(self, now: float, note: str | None) -> View:
         age = now - self._advanced
+        if self._invalid is not None:       # only reachable with no file: nothing valid is on show
+            return _view(STALE, None, note, age)
         if self._lifecycle == 'shutting_down':
             return _view(SHUTDOWN, self._payload, note or 'Cue is shutting down', age)
-        stale = age > self.stale_after or self._payload is None
+        stale = age > self.stale_after
         if self.same_host:
             behind = now - self._mono
             stale = stale or behind > self.stale_after or behind < -self.stale_after

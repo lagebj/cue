@@ -226,6 +226,47 @@ Date, commit, kernel, `lsusb`/`hid_diag list` output (omit serials in committed 
 | 11 | Cold boot offline, keyboard only, time to ready | PARTIAL 2026-12-19 | 2026-12-16 rehearsal: the boot never reached Cue (no boot in journal or wtmp); the BIOS had reverted to Legacy boot on a UEFI-only disk (GPT, no BIOS-boot partition), suspected dead CMOS battery. Battery replaced and BIOS set to UEFI. 2026-12-19: shut down, AC pulled for over a minute, power button, no monitor: booted in UEFI to Cue unattended, `audio_status ready` (iD4), `controller_ready`, cached setlist restored, nothing played; clock correct; `systemd-analyze` 25.7 s to userspace (firmware 13.4, loader 8.3, kernel 1.5, userspace 2.5), Cue logged startup about 2 s into the boot. F1 then F2 played and stopped cue 1 (operator heard it). Not fully offline: the Wi-Fi adapter was attached during the boot. A strict no-network run, BIOS prompts without a monitor, and repeat cold boots are NOT RUN. |
 | 12 | Short power press shuts down gracefully | PASS 2026-12-16 (operator-reported) | Journal for the shutdown not reviewed. |
 
-**Accepted risk (operator decision, 2026-12-19).** The operator chose to proceed without running: a strict no-network cold boot, an idle iD4 unplug, COMPLETE with PREVIOUS/RESET, a held key at connect, BIOS prompts without a monitor, a second USB interface (UMC1820) and the removal-after-import check. These are NOT verified and the rows above stay PARTIAL or NOT RUN; they are accepted risks, not passes. Known behaviour: a second USB audio device plugged in during a cue aborts it as an interface loss (fail-safe, cue retained); a follow-up change is planned.
+**Accepted risk (operator decision, 2026-12-19).** The operator chose to proceed without running: a strict no-network cold boot, an idle iD4 unplug, COMPLETE with PREVIOUS/RESET, a held key at connect, BIOS prompts without a monitor, a second USB interface (UMC1820) and the removal-after-import check. These are NOT verified and the rows above stay PARTIAL or NOT RUN; they are accepted risks, not passes. Software update (PR #6, merged after this decision): a second USB audio device plugged in during a cue no longer aborts a cue running on its own, still-present interface (`tests/test_audio.py`; GO is then rejected as ambiguous until one interface remains). That fix is verified only with simulated ALSA and real mpv null output; the physical second-interface row above remains NOT RUN, so the accepted risk is reduced in software, not closed by hardware evidence.
 
 **Limitations.** The UMC1820 and a second USB interface are untested. Audibility is operator-confirmed; software cannot prove analog output. `audio_status ready` means discovery only (USB card with a playback PCM), not that the device opens or sounds.
+
+
+---
+
+# M5 physical acceptance: operational status (operator-executed)
+
+**Status: NOT RUN.** M5 was verified only in the development container with simulated devices, a fake player, real mpv with null output and the real headless process writing to a temporary directory. None of that is evidence about the appliance's systemd runtime directory, real USB behaviour or a physical display. Cue never SSHes, deploys, restarts or plays by itself; run every command yourself, and do not do the upgrade during a performance. Restarting the service never starts playback, but it stops a cue that is playing.
+
+## Deploy or upgrade (operator)
+
+1. On the OptiPlex, in a checkout of the reviewed commit: `git fetch && git checkout <commit>` then `sudo deployment/install.sh`. It replaces `/opt/cue` and the unit, keeps `/etc/cue/config.yaml` and `/var/lib/cue`, and does not restart anything. No configuration change is needed: without a `status` section Cue publishes to `$XDG_RUNTIME_DIR/status.json`, which the unit sets to `/run/cue`.
+2. When idle (no cue playing): `sudo systemctl restart cue.service` (the new unit's `RuntimeDirectoryMode=0755` applies only after a restart; `daemon-reload` was done by the installer).
+3. Inspect: `ls -ld /run/cue; ls -l /run/cue/status.json; findmnt -T /run/cue` (expect `drwxr-xr-x cue cue`, a `-rw-r--r--` file, FSTYPE `tmpfs`); `journalctl -u cue.service -b | grep -i status_` (expect no `status_publication_failed`); `PYTHONPATH=/opt/cue python3 -m cue.status_view --once; echo $?` (expect 0); live: `PYTHONPATH=/opt/cue python3 -m cue.status_view`.
+
+## Rollback (operator)
+
+`git checkout <previous commit>`, `sudo deployment/install.sh`, then `sudo systemctl restart cue.service` when idle. Nothing in `/etc/cue/config.yaml` needs to change **unless you added a `status:` section**: older versions reject that unknown key and the service would not start, so remove the section first. `/run/cue` is volatile and recreated by systemd; a 0755 runtime directory is harmless to the old version. The old unit file restores mode 0700.
+
+## Steps
+
+| # | Step | Expected | Result |
+|---|---|---|---|
+| 1 | Install and restart as above; run the inspection commands | Directory and file as listed; `--once` exit 0; heartbeat `seq` increases about four times a second (`watch -n0.5 "grep -o 'seq.:[0-9]*' /run/cue/status.json"`) | |
+| 2 | Boot or restart with no USB interface and no controller | `NOT READY` with the missing audio interface blocking, controller warning if configured; the service stays active | |
+| 3 | Connect the interface and keyboard | READY; audio and controller lines change within about a second; nothing plays | |
+| 4 | Press F1 (low monitor level), watch the dashboard over SSH | STARTING, PLAYING with progress and remaining time, then READY on the next cue; F2 during a cue gives STOPPING then READY on the same cue (never "paused") | |
+| 5 | Play to the last cue | `SET COMPLETE`; the final cue is not shown as armed; F5 or F3 re-arm | |
+| 6 | Insert a deliberately invalid stick (a corrupt audio file) while a valid setlist is cached, then remove it | `last import: FAILED - previous setlist STILL ACTIVE` with the reason stays after removal; the old setlist still plays | |
+| 7 | Insert a valid stick (new, then an identical one) | `activated` or `unchanged` clears the warning | |
+| 8 | Restart the service | New instance id; `confirmed by import this session: no`; no failed import is remembered; nothing plays | |
+| 9 | Unplug the interface during idle; plug a *second* interface while a cue plays | Idle: NOT READY (audio missing). Second device mid-cue: playback continues, the dashboard shows ambiguous audio, GO is refused until one remains (PR #6 behaviour; also covers the second-interface row of M4) | |
+| 10 | `sudo systemctl stop cue.service` then `ls /run/cue` | Directory gone; a dashboard left running shows waiting or connection lost, never READY | |
+| 11 | `sudo kill -9 $(systemctl show -p MainPID --value cue.service)` (the service restarts itself) | Dashboard shows CONNECTION LOST within about 2 s, then a new instance | |
+| 12 | Leave the dashboard open for a rehearsal hour; `df /run` and `ls -l /run/cue` before and after | No growth; one `status.json` (plus a momentary `.tmp`); no new file under `/var/lib/cue` caused by status | |
+| 13 | Run two dashboards and kill one | The other and Cue are unaffected | |
+| 14 | `journalctl -u cue.service -b \| grep -i 'status_publication_disabled\|volatility'` | No output (the destination is confirmed tmpfs). Optional: a scratch config with `status.file` on `/var/tmp` and no override logs `status_publication_disabled`, writes nothing there, and Cue plays and stops normally | |
+| 15 | Unplug the keyboard, then reconnect it; watch the dashboard | `disconnected`, then `connected` (briefly, not available) then `ready`; a `ready` controller is the only one shown as available | |
+| 16 | Provoke a controller permission error (remove the udev rule on a scratch boot) and a rejected stick | The dashboard shows a fixed summary, never `/dev/input/...` or a staging path; the same detail is in `journalctl` | |
+| 17 | `sudo systemctl stop cue.service` while a cue plays and a status reader is open (optional: `sudo chmod` is not needed) | The service stops within its normal time; playback ends; the reader shows shutting down, then waiting/lost | |
+
+Record date, commit, kernel and per-step Pass/Fail/Not run with log excerpts (omit serials). M5 operational acceptance stays **pending** until every step is recorded. The automated suite covers the publisher stalling at startup, in operation and at shutdown with deterministic fakes; it is not evidence about a real stalled or full runtime filesystem. A passing M5 says nothing about a USB display, which has no hardware and no transport yet.

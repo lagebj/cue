@@ -6,9 +6,11 @@ Cue is a dedicated stage appliance, not a DAW or network service. The initial ta
 
 USB mass storage -> transactional local setlist cache -> cue engine -> mpv -> ALSA -> replaceable USB audio interface -> external analogue processing/bypass -> FOH or recording rig.
 
-USB HID pedal -> evdev adapter -> cue commands -> cue engine. State may later feed an independent USB display at the musician's position. Olympus RS31H or equivalent is a reference, not a requirement. Exact HID mappings and cable length remain unverified (M3 implements the adapter; see `docs/CONTROLLER.md`).
+USB HID pedal -> evdev adapter -> cue commands -> cue engine. Operational state is published read-only to a volatile status file (M5, ADR 0015, `docs/DISPLAY.md`) that the terminal dashboard and a future independent USB display read. Olympus RS31H or equivalent is a reference, not a requirement. Exact HID mappings and cable length remain unverified (M3 implements the adapter; see `docs/CONTROLLER.md`).
 
 ## Boundaries
+
+M5 adds (`cue/`): `contract.py` (pure projection of a `Snapshot` into the versioned, bounded JSON contract) · `publisher.py` (`StatusPublisher`: one thread, bounded lock wait, atomic single-file replacement, bounded failure logging; ADR 0015) · `presentation.py` (stdlib-only decoding, freshness and readiness shared by consumers) · `status_view.py` (read-only terminal dashboard). `CueApp` gains `try_snapshot(timeout)`, `Snapshot.previous_filename` and `Snapshot.import_outcome` (`status.ImportOutcome`); `config.StatusConfig` adds the optional `status` section; the unit's runtime directory is 0755. The display is outside Cue Core: `Cue Core -> status.json -> independent USB display adapter -> display device`.
 
 M4 adds (`cue/`): `audio.py` (USB audio discovery by stable card id, `AudioResolver` GO gate, `AudioMonitor` interface-loss polling; ADR 0013) · `diagnose.py` (read-only `--diagnose` summary) · headless mode in `__main__.py` and `deployment/` (installer, systemd unit, udev/polkit/logind; ADR 0014).
 
@@ -31,6 +33,14 @@ Prefer class-compliant USB audio with balanced stereo outputs and optional addit
 
 Boot/restart never plays; natural completion arms next cue without playing; final cue completes the set without wrapping. STOP re-arms the current cue. NEXT/PREVIOUS ignored during playback. Playback errors never count as natural completion. Reconnection never triggers playback. Explicitly selected missing audio device inhibits playback. Controller disconnect does not interrupt an already playing cue. Hardware/driver failure handling must be tested on target.
 
+
+## Operational status (M5)
+
+**Worker**: one daemon thread does all status I/O; lifecycle calls set a flag and wake it (they never wait on it), `stop()` joins with a bound and a stalled worker is abandoned. The start-up preflight (`publisher.preflight`: volatility, destination and `.tmp` inspection) also runs on the worker; non-volatile or foreign targets disable publication and nothing is written before it succeeds. **Flow**: `CueApp.try_snapshot` (the only moment the application lock is taken, 0.5 s bound) -> `contract.message` (projection, truncation, ASCII JSON, 32 KiB bound; no lock) -> `/run/cue/status.json.tmp` -> `rename` over `status.json` (no lock). Four publications a second; the heartbeat is the publication itself. If the lock cannot be taken nothing is written. The lifecycle (`initialising`, `operational`, `shutting_down`) is set by `__main__` and is independent of the engine states. Consumers (`presentation.StatusLink`) read the file, never write it.
+
+**Failure domains**: the publisher thread, the filesystem and every consumer are outside the playback path; no failure in them raises into `CueApp`. Persistent state (`/var/lib/cue`) and volatile status (`/run/cue`) are separate directories with separate systemd lifecycles.
+
+**Diagnostics** reach the contract only through `contract.py` summaries and a path guard; originals stay in the journal. **Known limits**: the file is at most about 2 s behind a crash; progress is an estimate; a restart forgets the last import outcome; `XDG_RUNTIME_DIR` doubles as the status directory by default; no physical display transport is implemented.
 
 ## USB import and cache (M2)
 

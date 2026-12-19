@@ -1,0 +1,81 @@
+{
+  "schema": "cue.status",
+  "schema_version": 1,
+  "app": {
+    "version": "fixture",
+    "instance": "0123456789abcdef0123456789abcdef",
+    "lifecycle": "operational"
+  },
+  "seq": 42,
+  "mono": 1000.0,
+  "heartbeat_interval": 0.25,
+  "playback": {
+    "state": "ready",
+    "armed": true,
+    "position": 1,
+    "total": 3,
+    "filename": "01_Intro.wav",
+    "previous_filename": null,
+    "next_filename": "02_Song.flac",
+    "duration": 30.0,
+    "elapsed": null,
+    "remaining": null,
+    "progress": null,
+    "progress_is_estimate": true,
+    "session": null,
+    "error": null,
+    "go": {
+      "available": true,
+      "reason": null
+    }
+  },
+  "setlist": {
+    "id": "a3f1c2d4e5b6978801234567890abcdef0123456789abcdef0123456789abcd",
+    "cues": 3,
+    "valid": true,
+    "origin": "cache",
+    "previous_available": true,
+    "confirmed_this_session": false,
+    "warnings": []
+  },
+  "import": {
+    "state": "idle",
+    "phase": null,
+    "in_progress": false,
+    "progress": null,
+    "current": null,
+    "detail": null,
+    "pending": false,
+    "last_outcome": null,
+    "errors": [],
+    "warnings": []
+  },
+  "audio": {
+    "state": "ready",
+    "selection": "auto_usb",
+    "missing": false,
+    "ambiguous": false,
+    "null_output": false,
+    "interface": "iD4",
+    "interfaces": [
+      "iD4"
+    ],
+    "detail": "USB interface iD4"
+  },
+  "controller": {
+    "configured": true,
+    "state": "ready",
+    "available": true,
+    "device": "SEMICO USB Keyboard (04b3:3108)",
+    "detail": null,
+    "last_command": null,
+    "last_accepted": null
+  },
+  "storage": {
+    "known": true,
+    "cache_usage_bytes": 3221225472,
+    "cache_capacity_bytes": 21474836480,
+    "free_bytes": 85899345920,
+    "warnings": []
+  }
+}

@@ -1,0 +1,79 @@
+{
+  "schema": "cue.status",
+  "schema_version": 1,
+  "app": {
+    "version": "fixture",
+    "instance": "0123456789abcdef0123456789abcdef",
+    "lifecycle": "initialising"
+  },
+  "seq": 42,
+  "mono": 1000.0,
+  "heartbeat_interval": 0.25,
+  "playback": {
+    "state": "empty",
+    "armed": false,
+    "position": null,
+    "total": 0,
+    "filename": null,
+    "previous_filename": null,
+    "next_filename": null,
+    "duration": null,
+    "elapsed": null,
+    "remaining": null,
+    "progress": null,
+    "progress_is_estimate": true,
+    "session": null,
+    "error": null,
+    "go": {
+      "available": false,
+      "reason": "Cue is starting up"
+    }
+  },
+  "setlist": {
+    "id": null,
+    "cues": 0,
+    "valid": false,
+    "origin": "none",
+    "previous_available": false,
+    "confirmed_this_session": false,
+    "warnings": []
+  },
+  "import": {
+    "state": "idle",
+    "phase": null,
+    "in_progress": false,
+    "progress": null,
+    "current": null,
+    "detail": null,
+    "pending": false,
+    "last_outcome": null,
+    "errors": [],
+    "warnings": []
+  },
+  "audio": {
+    "state": "unknown",
+    "selection": null,
+    "missing": false,
+    "ambiguous": false,
+    "null_output": false,
+    "interface": null,
+    "interfaces": [],
+    "detail": null
+  },
+  "controller": {
+    "configured": false,
+    "state": "none",
+    "available": false,
+    "device": null,
+    "detail": null,
+    "last_command": null,
+    "last_accepted": null
+  },
+  "storage": {
+    "known": false,
+    "cache_usage_bytes": null,
+    "cache_capacity_bytes": null,
+    "free_bytes": null,
+    "warnings": []
+  }
+}

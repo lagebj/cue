@@ -18,7 +18,7 @@ A separate headless program or a TTY emulation (rejected: duplicates behaviour);
 
 ## Consequences
 
-Without a display the operator cannot see import failures (see `docs/QUICKSTART.md`); diagnostics are journal and `systemctl` based.
+Without a display the operator cannot see import failures (see `docs/QUICKSTART.md`); diagnostics are journal and `systemctl` based. *Amended by ADR 0015 (M5): Cue now publishes a read-only status file that `python3 -m cue.status_view` and a future display read; `RuntimeDirectoryMode` is 0755 so local readers can traverse `/run/cue`.*
 
 ## Validation
 

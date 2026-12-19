@@ -16,6 +16,7 @@ from .importer import Importer
 from .ingest import Ingest
 from .loader import load_candidate
 from .playback import MpvPlayer
+from .publisher import StatusPublisher, preflight
 from .status import ControllerStatus
 from .terminal import Terminal
 from .usb import DirectoryProvider, LsblkProvider
@@ -59,6 +60,12 @@ def main(argv=None) -> int:
     audio = AudioMonitor(app, resolver, player)
     validator = Validator()
     term = Terminal(app)
+    publisher = None
+    if cfg.status.file:   # every check of the destination runs on the publisher's worker, never here
+        publisher = StatusPublisher(app, cfg.status.file, _version(), cfg.status.interval,
+                                    preflight=lambda: preflight(cfg.status.file, cfg.status.allow_non_volatile))
+    else:
+        logs.event(logging.INFO, 'status_publication_off')
     ingest = None
     startup_notes: list[str] = []
 
@@ -125,6 +132,8 @@ def main(argv=None) -> int:
         signal.signal(signal.SIGINT, on_term)
     code = 0
     try:
+        if publisher:
+            publisher.start()   # initial snapshot (lifecycle initialising) before anything else is started
         msg = startup()
         if args.headless:
             logs.event(logging.INFO, 'startup_state', detail=msg)
@@ -135,6 +144,8 @@ def main(argv=None) -> int:
             ingest.start()
         if controller:
             controller.start()  # discovery runs in its own thread; a missing controller never blocks startup
+        if publisher:
+            publisher.set_lifecycle('operational')
         if args.headless:
             # never touches stdin: EOF/closed stdin/no TTY cannot end the process; only a signal does
             while not stop.wait(3600):
@@ -145,6 +156,8 @@ def main(argv=None) -> int:
     except (KeyboardInterrupt, SystemExit):
         pass
     finally:
+        if publisher:
+            publisher.set_lifecycle('shutting_down')   # from here on the status can never indicate readiness
         audio.stop()
         if controller:
             controller.stop()
@@ -152,6 +165,8 @@ def main(argv=None) -> int:
             ingest.stop()
             ingest.store.close()
         app.shutdown()
+        if publisher:
+            publisher.stop(1.0)   # bounded; a stalled status write must never hold up shutdown
         logs.event(logging.INFO, 'shutdown_complete')
     return code
 

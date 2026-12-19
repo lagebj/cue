@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from . import logs
 from .setlist import Cue, Discovery
 from .state import CueEngine, State
-from .status import AudioStatus, ControllerStatus, ImportStatus, StorageStatus
+from .status import AudioStatus, ControllerStatus, ImportOutcome, ImportStatus, StorageStatus
 
 COMMANDS = ('go', 'stop', 'next', 'previous', 'reset')
 
@@ -35,6 +35,9 @@ class Snapshot:
     storage: StorageStatus | None = None
     controller: ControllerStatus | None = None   # None: no controller configured
     audio: AudioStatus | None = None
+    previous_filename: str | None = None
+    import_outcome: ImportOutcome | None = None   # last import result this session (survives source removal)
+    setlist_confirmed: bool = False   # an import in this run activated or confirmed the active setlist
 
 
 @dataclass(frozen=True)
@@ -59,6 +62,8 @@ class CueApp:
         self._storage: StorageStatus | None = None
         self._controller: ControllerStatus | None = None
         self._audio: AudioStatus | None = None
+        self._outcome: ImportOutcome | None = None
+        self._confirmed = False
         self.audio_gate = None   # callable -> None | reason; GO is rejected, state unchanged, while it returns a reason
 
     def subscribe(self, listener) -> None:
@@ -71,17 +76,32 @@ class CueApp:
     # -- queries ---------------------------------------------------------------
     def snapshot(self) -> Snapshot:
         with self._lock:
-            e = self.engine
-            has = bool(e.cues) and e.state != State.EMPTY
-            cue = self._cues[e.index] if has else None
-            nxt = self._cues[e.index + 1] if has and e.index + 1 < len(self._cues) else None
-            progress = None
-            if e.state == State.PLAYING and self._started_at and cue and cue.duration:
-                progress = min(1.0, (time.monotonic() - self._started_at) / cue.duration)
-            return Snapshot(e.state, e.session, e.index + 1 if has else None, len(self._cues),
-                            cue.filename if cue else None, nxt.filename if nxt else None,
-                            cue.duration if cue else None, progress, e.error, self._source, self._warnings,
-                            self._setlist_id, self._import, self._storage, self._controller, self._audio)
+            return self._snapshot()
+
+    def try_snapshot(self, timeout: float) -> Snapshot | None:
+        """Like snapshot() but gives up after `timeout` seconds (None): lets a publisher notice a stalled
+        application instead of republishing an old state as fresh."""
+        if not self._lock.acquire(timeout=timeout):
+            return None
+        try:
+            return self._snapshot()
+        finally:
+            self._lock.release()
+
+    def _snapshot(self) -> Snapshot:
+        e = self.engine
+        has = bool(e.cues) and e.state != State.EMPTY
+        cue = self._cues[e.index] if has else None
+        nxt = self._cues[e.index + 1] if has and e.index + 1 < len(self._cues) else None
+        prv = self._cues[e.index - 1] if has and e.index > 0 else None
+        progress = None
+        if e.state == State.PLAYING and self._started_at and cue and cue.duration:
+            progress = min(1.0, (time.monotonic() - self._started_at) / cue.duration)
+        return Snapshot(e.state, e.session, e.index + 1 if has else None, len(self._cues),
+                        cue.filename if cue else None, nxt.filename if nxt else None,
+                        cue.duration if cue else None, progress, e.error, self._source, self._warnings,
+                        self._setlist_id, self._import, self._storage, self._controller, self._audio,
+                        prv.filename if prv else None, self._outcome, self._confirmed)
 
     # -- setlist ---------------------------------------------------------------
     def load_setlist(self, d: Discovery, setlist_id: str | None = None) -> bool:
@@ -124,6 +144,11 @@ class CueApp:
     def set_import_status(self, status: ImportStatus) -> None:
         with self._lock:
             self._import = status
+            if status.state in ('activated', 'unchanged'):
+                self._outcome = ImportOutcome(status.state, status.detail)
+                self._confirmed = True   # stays true if a later replacement fails: the active setlist was confirmed
+            elif status.state in ('failed', 'cancelled', 'ambiguous', 'empty'):
+                self._outcome = ImportOutcome(status.state, status.detail, retained=bool(self._cues))
             self._changed()
 
     def set_storage(self, status: StorageStatus) -> None:

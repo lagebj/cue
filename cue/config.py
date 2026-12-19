@@ -95,6 +95,21 @@ class ControllerConfig:
 
 
 @dataclass(frozen=True)
+class StatusConfig:
+    """Operational status publication (docs/DISPLAY.md). `file` None: publication is off."""
+    file: str | None = None
+    interval: float = 0.25
+    allow_non_volatile: bool = False   # development/test only: the file is rewritten ~4 times a second
+
+
+def default_status_file(environ=os.environ) -> str | None:
+    """Without a `status` section the file lives in the service runtime directory ($XDG_RUNTIME_DIR, which the
+    appliance unit sets to /run/cue), so existing configurations need no change. No runtime directory: off."""
+    d = environ.get('XDG_RUNTIME_DIR')
+    return os.path.join(d, 'status.json') if d and os.path.isabs(d) else None
+
+
+@dataclass(frozen=True)
 class Config:
     source_directory: str | None
     supported_formats: tuple[str, ...]
@@ -107,6 +122,7 @@ class Config:
     cache: CacheConfig | None = None
     usb: UsbConfig = UsbConfig()
     controller: ControllerConfig | None = None   # None: no controller section (terminal-only)
+    status: StatusConfig = StatusConfig()
 
 
 def load(path: str) -> Config:
@@ -149,7 +165,7 @@ def parse(data, base_dir: str = '.') -> Config:
     if not isinstance(data, dict):
         raise ConfigError(['configuration must be a YAML mapping'])
     for k in data:
-        if k not in ('setlist', 'audio', 'playback', 'logging', 'cache', 'usb', 'controller'):
+        if k not in ('setlist', 'audio', 'playback', 'logging', 'cache', 'usb', 'controller', 'status'):
             problems.append(f'unknown top-level property "{k}"')
     sl = _section(data, 'setlist', {'source_mode', 'source_directory', 'supported_formats'}, problems, True)
     ca = _section(data, 'cache', {'directory', 'max_total_bytes', 'max_setlist_bytes', 'min_free_bytes',
@@ -159,6 +175,9 @@ def parse(data, base_dir: str = '.') -> Config:
     au = _section(data, 'audio', {'backend', 'selection', 'device', 'sample_rate', 'channels'}, problems, True)
     pb = _section(data, 'playback', {'start_timeout_seconds', 'stop_timeout_seconds'}, problems)
     lg = _section(data, 'logging', {'level', 'format'}, problems)
+
+    stt = _section(data, 'status', {'enabled', 'file', 'interval_seconds', 'allow_non_volatile'}, problems)
+    status = _status(stt, problems)
 
     mode = sl.get('source_mode', 'directory')
     if mode not in SOURCE_MODES:
@@ -224,7 +243,29 @@ def parse(data, base_dir: str = '.') -> Config:
     return Config(src, tuple(f.lower() for f in fmts),
                   AudioConfig(backend, device.strip() if isinstance(device, str) and device.strip() else None, rate, chans,
                               selection if selection in ('explicit', 'auto_usb') else 'explicit'),
-                  float(start_t), float(stop_t), level, fmt, mode, cache, usb, controller)
+                  float(start_t), float(stop_t), level, fmt, mode, cache, usb, controller, status)
+
+
+def _status(sec: dict, problems: list[str]) -> StatusConfig:
+    enabled = sec.get('enabled', True)
+    if not isinstance(enabled, bool):
+        problems.append('"status.enabled" must be true or false')
+    interval = sec.get('interval_seconds', 0.25)
+    if not isinstance(interval, (int, float)) or isinstance(interval, bool) or not 0.1 <= interval <= 1.0:
+        problems.append('"status.interval_seconds" must be between 0.1 and 1.0 '
+                        '(consumers treat 2 s without a heartbeat as stale)')
+        interval = 0.25
+    allow = sec.get('allow_non_volatile', False)
+    if not isinstance(allow, bool):
+        problems.append('"status.allow_non_volatile" must be true or false (development and tests only)')
+        allow = False
+    path = sec.get('file')
+    if path is not None and (not isinstance(path, str) or not os.path.isabs(path)):
+        problems.append('"status.file" must be an absolute path (in volatile storage such as /run/cue)')
+        path = None
+    if enabled is not True:
+        return StatusConfig(None, float(interval), allow)
+    return StatusConfig(path or default_status_file(), float(interval), allow)
 
 
 def _int(sec, key, default, problems, minimum=0):

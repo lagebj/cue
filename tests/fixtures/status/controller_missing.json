@@ -60,14 +60,14 @@
     "interfaces": [
       "iD4"
     ],
-    "detail": "USB interface iD4 (2708:0002) -> alsa/hw:CARD=iD4"
+    "detail": "USB interface iD4"
   },
   "controller": {
     "configured": true,
     "state": "disconnected",
     "available": false,
     "device": null,
-    "detail": "no matching device",
+    "detail": "the configured controller is not connected",
     "last_command": null,
     "last_accepted": null
   },

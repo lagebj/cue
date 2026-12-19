@@ -61,7 +61,7 @@
       "iD4",
       "UMC1820"
     ],
-    "detail": "several USB audio interfaces connected (iD4, UMC1820)"
+    "detail": "several USB audio interfaces connected: iD4, UMC1820"
   },
   "controller": {
     "configured": true,

@@ -67,7 +67,7 @@
     "interfaces": [
       "iD4"
     ],
-    "detail": "USB interface iD4 (2708:0002) -> alsa/hw:CARD=iD4"
+    "detail": "USB interface iD4"
   },
   "controller": {
     "configured": true,

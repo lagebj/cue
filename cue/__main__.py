@@ -16,7 +16,7 @@ from .importer import Importer
 from .ingest import Ingest
 from .loader import load_candidate
 from .playback import MpvPlayer
-from .publisher import StatusPublisher, is_volatile
+from .publisher import StatusPublisher, is_volatile, target_problem
 from .status import ControllerStatus
 from .terminal import Terminal
 from .usb import DirectoryProvider, LsblkProvider
@@ -61,11 +61,17 @@ def main(argv=None) -> int:
     validator = Validator()
     term = Terminal(app)
     publisher = None
-    if cfg.status.file:
-        publisher = StatusPublisher(app, cfg.status.file, _version(), cfg.status.interval)
-        if is_volatile(cfg.status.file) is False:
-            logs.event(logging.WARNING, 'status_path_not_volatile', file=cfg.status.file,
-                       detail='status is rewritten several times a second; use tmpfs such as /run/cue')
+    status_file = cfg.status.file
+    if status_file:
+        problem = target_problem(status_file, cfg.status.allow_non_volatile)
+        if problem:   # optional feature: never prevents Cue from starting, playing or stopping
+            logs.event(logging.ERROR, 'status_publication_disabled', file=status_file, reason=problem)
+            status_file = None
+        elif is_volatile(status_file) is None and not cfg.status.allow_non_volatile:
+            logs.event(logging.WARNING, 'status_path_volatility_unknown', file=status_file,
+                       detail='cannot tell whether the filesystem is volatile; publishing anyway')
+    if status_file:
+        publisher = StatusPublisher(app, status_file, _version(), cfg.status.interval)
     else:
         logs.event(logging.INFO, 'status_publication_off')
     ingest = None
@@ -168,7 +174,7 @@ def main(argv=None) -> int:
             ingest.store.close()
         app.shutdown()
         if publisher:
-            publisher.stop()
+            publisher.stop(1.0)   # bounded; a stalled status write must never hold up shutdown
         logs.event(logging.INFO, 'shutdown_complete')
     return code
 

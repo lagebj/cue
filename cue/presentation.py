@@ -5,6 +5,7 @@ dashboard, tests and any future display adapter share ONE deterministic interpre
 Nothing here reads files, opens devices or knows about playback commands.
 """
 import json
+import math
 import time
 from dataclasses import dataclass
 
@@ -45,14 +46,112 @@ class View:
 
 
 # -- decoding ---------------------------------------------------------------------------------------
+ENGINE_STATES = ('empty', 'ready', 'starting', 'playing', 'stopping', 'complete', 'error')
+IMPORT_STATES = ('idle', 'detected', 'waiting', 'scanning', 'fingerprinting', 'reserving', 'copying', 'verifying',
+                 'validating', 'pending', 'activated', 'unchanged', 'empty', 'failed', 'cancelled', 'ambiguous', 'removed')
+OUTCOME_RESULTS = ('activated', 'unchanged', 'failed', 'cancelled', 'ambiguous', 'empty')
+AUDIO_STATES = ('ready', 'unavailable', 'ambiguous', 'null', 'unknown')
+CONTROLLER_STATES = ('none', 'disabled', 'searching', 'disconnected', 'connected', 'ready', 'permission_denied',
+                     'ambiguous', 'grab_failed', 'sync_lost', 'error')
+ORIGINS = ('cache', 'development_source', 'none')
+MAX_TEXT, MAX_ITEMS, MAX_COUNT, MAX_SECONDS, MAX_BYTES_VALUE = 1024, 64, 1_000_000, 1e7, 2 ** 62
+
+
+def _bool(none=False):
+    return lambda v: isinstance(v, bool) or (none and v is None)
+
+
+def _int(lo, hi, none=False):
+    return lambda v: (v is None and none) or (isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi)
+
+
+def _num(lo, hi, none=False):
+    return lambda v: (v is None and none) or (isinstance(v, (int, float)) and not isinstance(v, bool)
+                                              and math.isfinite(v) and lo <= v <= hi)
+
+
+def _text(none=False, empty=True, limit=MAX_TEXT):
+    return lambda v: (v is None and none) or (isinstance(v, str) and len(v) <= limit and (empty or v != ''))
+
+
+def _enum(values, none=False):
+    return lambda v: (v is None and none) or (isinstance(v, str) and v in values)
+
+
+def _list(item):
+    return lambda v: isinstance(v, list) and len(v) <= MAX_ITEMS and all(item(i) for i in v)
+
+
+# Every field a v1 message must carry; unknown additional fields are ignored (additive compatibility).
+_SPEC = {
+    'app': {'version': _text(), 'instance': _text(empty=False, limit=64), 'lifecycle': _enum(LIFECYCLES)},
+    'seq': _int(0, 2 ** 53), 'mono': _num(0, 1e10), 'heartbeat_interval': _num(0.01, 60),
+    'playback': {
+        'state': _enum(ENGINE_STATES), 'armed': _bool(), 'position': _int(1, MAX_COUNT, True), 'total': _int(0, MAX_COUNT),
+        'filename': _text(True), 'previous_filename': _text(True), 'next_filename': _text(True),
+        'duration': _num(0, MAX_SECONDS, True), 'elapsed': _num(0, MAX_SECONDS, True), 'remaining': _num(0, MAX_SECONDS, True),
+        'progress': _num(0, 1, True), 'progress_is_estimate': _bool(), 'session': _int(0, 2 ** 53, True), 'error': _text(True),
+        'go': {'available': _bool(), 'reason': _text(True)}},
+    'setlist': {'id': _text(True), 'cues': _int(0, MAX_COUNT), 'valid': _bool(), 'origin': _enum(ORIGINS),
+                'previous_available': _bool(), 'confirmed_this_session': _bool(), 'warnings': _list(_text())},
+    'import': {
+        'state': _enum(IMPORT_STATES), 'phase': _text(True), 'in_progress': _bool(), 'progress': _num(0, 1, True),
+        'current': _text(True), 'detail': _text(True), 'pending': _bool(),
+        'last_outcome': {'result': _enum(OUTCOME_RESULTS), 'ok': _bool(), 'detail': _text(True),
+                         'previous_setlist_retained': _bool(), '_nullable': True},
+        'errors': _list(_text()), 'warnings': _list(_text())},
+    'audio': {'state': _enum(AUDIO_STATES), 'selection': _text(True), 'missing': _bool(), 'ambiguous': _bool(),
+              'null_output': _bool(), 'interface': _text(True), 'interfaces': _list(_text()), 'detail': _text(True)},
+    'controller': {'configured': _bool(), 'state': _enum(CONTROLLER_STATES), 'available': _bool(), 'device': _text(True),
+                   'detail': _text(True), 'last_command': _text(True), 'last_accepted': _bool(True)},
+    'storage': {'known': _bool(), 'cache_usage_bytes': _int(0, MAX_BYTES_VALUE, True),
+                'cache_capacity_bytes': _int(0, MAX_BYTES_VALUE, True), 'free_bytes': _int(0, MAX_BYTES_VALUE, True),
+                'warnings': _list(_text())},
+}
+
+
+def _check(obj, spec, path: str) -> str | None:
+    if spec.get('_nullable') and obj is None:
+        return None
+    if not isinstance(obj, dict):
+        return f'{path} must be an object'
+    for key, rule in spec.items():
+        if key == '_nullable':
+            continue
+        if key not in obj:
+            return f'{path}.{key} missing'
+        if isinstance(rule, dict):
+            problem = _check(obj[key], rule, f'{path}.{key}')
+            if problem:
+                return problem
+        elif not rule(obj[key]):
+            return f'{path}.{key} invalid'
+    return None
+
+
+def _structure(p: dict) -> str | None:
+    problem = _check(p, _SPEC, 'status')
+    if problem:
+        return problem
+    pb = p['playback']
+    if pb['position'] is not None and pb['position'] > pb['total']:
+        return 'playback.position beyond total'
+    return None
+
+
+def _reject_constant(name):
+    raise ValueError(f'{name} is not valid JSON')
+
+
 def decode(raw: bytes) -> tuple[dict | None, str | None, str | None]:
-    """-> (payload, None, None) or (None, link, reason) with link INVALID or INCOMPATIBLE."""
+    """-> (payload, None, None) or (None, link, reason) with link INVALID or INCOMPATIBLE.
+    Everything the readiness model and the renderer consume is validated here."""
     if len(raw) > MAX_BYTES:
         return None, INVALID, f'payload larger than {MAX_BYTES} bytes'
     try:
-        p = json.loads(raw.decode('utf-8'))
-    except (UnicodeDecodeError, ValueError) as e:
-        return None, INVALID, f'not valid JSON: {e}'
+        p = json.loads(raw.decode('utf-8'), parse_constant=_reject_constant)
+    except (UnicodeDecodeError, ValueError, RecursionError) as e:
+        return None, INVALID, f'not valid JSON: {type(e).__name__}'
     if not isinstance(p, dict) or p.get('schema') != SCHEMA:
         return None, INVALID, 'not a cue.status message'
     v = p.get('schema_version')
@@ -64,25 +163,13 @@ def decode(raw: bytes) -> tuple[dict | None, str | None, str | None]:
     return (None, INVALID, problem) if problem else (p, None, None)
 
 
-def _structure(p: dict) -> str | None:
-    for k in ('app', 'playback', 'setlist', 'import', 'audio', 'controller', 'storage'):
-        if not isinstance(p.get(k), dict):
-            return f'section "{k}" missing'
-    app = p['app']
-    if not isinstance(app.get('instance'), str) or app.get('lifecycle') not in LIFECYCLES:
-        return 'invalid app section'
-    if isinstance(p.get('seq'), bool) or not isinstance(p.get('seq'), int):
-        return 'seq missing'
-    if isinstance(p.get('mono'), bool) or not isinstance(p.get('mono'), (int, float)):
-        return 'mono missing'
-    if not isinstance(p['playback'].get('state'), str):
-        return 'playback.state missing'
-    return None
-
-
 # -- freshness --------------------------------------------------------------------------------------
 class StatusLink:
     """Tracks one status source. Feed it each read (raw bytes, or None if there is no file) with update().
+
+    Four things are kept apart: the last ACCEPTED (instance, seq) and when it advanced (freshness history, never
+    erased by garbage), the payload currently fit to display, and the verdict for this read. A malformed read
+    invalidates the picture but cannot be used to make an old message look new.
 
     same_host=True (the local reference consumer) also compares the publisher's monotonic timestamp with its own
     clock. A remote display has no shared clock: it uses same_host=False and judges only by when, on ITS OWN
@@ -90,47 +177,50 @@ class StatusLink:
 
     def __init__(self, stale_after: float = STALE_AFTER, same_host: bool = True, clock=time.monotonic):
         self.stale_after, self.same_host, self.clock = stale_after, same_host, clock
-        self._payload: dict | None = None
+        self._instance: str | None = None
+        self._seq = -1
+        self._mono = 0.0
+        self._lifecycle: str | None = None
         self._advanced = 0.0
-        self._synced = False
+        self._payload: dict | None = None
 
     def update(self, raw: bytes | None, now: float | None = None) -> View:
         now = self.clock() if now is None else now
         if raw is None:
-            if self._payload is None:
+            if self._instance is None:
                 return _view(WAITING, None, 'no status from Cue yet')
             return self._judge(now, 'status file disappeared')
         payload, link, why = decode(raw)
         if payload is None:
-            self._payload = None      # an unreadable message must never leave the last state on display
+            self._payload = None
             return _view(link, None, why)
         note = None
-        old = self._payload
-        if old is None or old['app']['instance'] != payload['app']['instance']:
-            note = 'new application instance' if old is not None else None
-            self._payload, self._advanced = payload, now
-        elif payload['seq'] > old['seq']:
-            self._payload, self._advanced = payload, now
-        # equal or lower sequence: not an advance (a replayed or reordered message does not refresh the state)
+        instance, seq = payload['app']['instance'], payload['seq']
+        if instance != self._instance or seq > self._seq:
+            if self._instance is not None and instance != self._instance:
+                note = 'new application instance'
+            self._instance, self._seq, self._mono = instance, seq, payload['mono']
+            self._lifecycle, self._advanced = payload['app']['lifecycle'], now
+        # an equal or lower sequence of the same instance is a replay or reorder: shown, but never a refresh
+        self._payload = payload
         return self._judge(now, note)
 
     def unreadable(self, reason: str) -> View:
-        """The source exists but cannot be read (permissions, I/O error): invalid, and no old state stays on display."""
+        """The source exists but cannot be read (permissions, I/O error): invalid; history is kept."""
         self._payload = None
         return _view(INVALID, None, reason)
 
     def _judge(self, now: float, note: str | None) -> View:
-        p = self._payload
         age = now - self._advanced
-        if p['app']['lifecycle'] == 'shutting_down':
-            return _view(SHUTDOWN, p, note or 'Cue is shutting down', age)
-        stale = age > self.stale_after
+        if self._lifecycle == 'shutting_down':
+            return _view(SHUTDOWN, self._payload, note or 'Cue is shutting down', age)
+        stale = age > self.stale_after or self._payload is None
         if self.same_host:
-            behind = now - p['mono']
+            behind = now - self._mono
             stale = stale or behind > self.stale_after or behind < -self.stale_after
         if stale:
-            return _view(STALE, p, note or f'no fresh heartbeat for {max(age, 0):.1f} s', age)
-        return _view(LIVE, p, note, age)
+            return _view(STALE, self._payload, note or f'no fresh heartbeat for {max(age, 0):.1f} s', age)
+        return _view(LIVE, self._payload, note, age)
 
 
 def _view(link: str, payload: dict | None, note: str | None, age: float | None = None) -> View:
@@ -189,9 +279,9 @@ def _assess_live(p: dict) -> Assessment:
         kept = ('; the previous setlist is still active' if out.get('previous_setlist_retained') else '')
         add('warning', 'import', f"last import {out.get('result')}{kept}: " + str(out.get('detail') or 'see log'))
     if imp.get('pending'):
-        add('warning', 'import', 'validated setlist pending: activates automatically when playback is idle')
+        add('warning', 'import', 'a validated setlist is PENDING and not active yet; it activates automatically when playback is idle')
     if imp.get('in_progress'):
-        add('info', 'import', 'import in progress: ' + str(imp.get('phase')))
+        add('info', 'import', f"import in progress ({imp.get('phase')}); the current setlist stays in use until a new one is activated")
     for w in list(imp.get('warnings') or []) + list(sl.get('warnings') or []):
         add('warning', 'setlist', w)
     for e in imp.get('errors') or []:
@@ -220,3 +310,26 @@ def _assess_live(p: dict) -> Assessment:
     else:
         headline = {READY: 'READY', ATTENTION: 'READY: CHECK WARNINGS', NOT_READY: 'NOT READY'}[level]
     return Assessment(level, headline, tuple(unique))
+
+
+def setlist_status(p: dict) -> list[str]:
+    """What the operator can rely on about the setlist, one plain line per fact (shared by every consumer).
+    An import in progress, a pending candidate and a rejected replacement are never presented as an activation."""
+    sl, imp = p['setlist'], p['import']
+    if not sl['valid']:
+        lines = ['no active setlist']
+    elif sl['confirmed_this_session']:
+        lines = ['active setlist confirmed by an import in this run']
+    elif sl['origin'] == 'cache':
+        lines = ['active setlist restored from the cache at start; no import has confirmed it in this run']
+    else:
+        lines = ['active setlist from the development source (no cache)']
+    if imp['in_progress']:
+        lines.append(f"import in progress ({imp['phase']}); the {'current' if sl['valid'] else 'new'} setlist is not active until activation")
+    if imp['pending']:
+        lines.append('a validated setlist is PENDING; it is not active yet')
+    out = imp['last_outcome']
+    if out and not out['ok']:
+        lines.append(f"last import {out['result'].upper()}: "
+                     + ('the previous setlist is STILL ACTIVE' if out['previous_setlist_retained'] else 'no setlist is active'))
+    return lines

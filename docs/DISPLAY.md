@@ -20,18 +20,20 @@ Nothing flows back. There is no network, socket, callback, acknowledgement or co
 | Location | `$XDG_RUNTIME_DIR/status.json`; on the appliance `/run/cue/status.json` (`RuntimeDirectory=cue`, mode 0755, created and removed by systemd). Optional `status:` section: `enabled`, `file` (absolute), `interval_seconds` (0.1 to 1.0). No section needs no migration. |
 | Replacement | Written to `status.json.tmp` (fixed name, so a failure cannot accumulate files) and `rename(2)`d over `status.json`. A reader sees the old or the new complete message, never a mixture. File mode 0644. Readers must open the path each time (not keep one descriptor) to see updates. |
 | Rate | Every 0.25 s by default (four per second), changed or not. The publisher polls; it keeps no queue and no history. |
-| Volatility | Only tmpfs is intended. Cue logs `status_path_not_volatile` at start if the file is on another filesystem. Nothing is written to `/var/lib/cue`. |
+| Volatility | **Enforced.** At start Cue checks the destination's filesystem (`/proc/mounts`). Confirmed non-volatile storage (anything but tmpfs/ramfs) **disables publication** and logs `status_publication_disabled` once; Cue starts, plays and stops normally. A filesystem that cannot be determined does not disable it (publication is optional and the check is not evidence); Cue logs `status_path_volatility_unknown`. `status.allow_non_volatile: true` is a development and test override only; never set it on the appliance. Nothing is written to `/var/lib/cue`. |
+| Target safety | Publication is also disabled (same log) if the destination or its `.tmp` already exists and is a directory, a symlink, or a file that is not a Cue status message, so a misconfigured path cannot overwrite unrelated files. A previous Cue status file (or an empty or truncated leftover of ours) is replaced. |
 | Size | At most 32768 bytes (typically 2-3 KiB). Text is ASCII-only JSON (`\uXXXX` escapes); over-long names and details are truncated with `…`; lists are capped. |
 | Stalled application | The publisher waits at most 0.5 s for the application lock. If none is available it writes **nothing**, so the file goes stale rather than re-stamping an old state as fresh. |
 | Failures | A write failure (missing directory, permission, full tmpfs) is logged as `status_publication_failed` at most every 30 s, retried on every tick and logged as `status_publication_recovered` when it works again. Cue and playback are never affected. |
-| Lifecycle | `initialising` (first snapshot, before the setlist is restored), `operational`, `shutting_down` (set before teardown; final snapshot on exit). This is separate from the cue engine states. |
+| Lifecycle | `initialising` (first snapshot, before the setlist is restored), `operational`, `shutting_down` (set before teardown; final snapshot on exit). This is separate from the cue engine states. `shutting_down` is final: nothing is published after it that says `operational`. |
+| Isolation of the application lifecycle | All status I/O happens on the publisher's worker thread. `start()`, `set_lifecycle()` and `stop()` only set a flag and wake it, so none can wait for a stalled filesystem. Startup waits at most 0.5 s for the first message and continues regardless; shutdown stops playback and releases everything first, then asks the worker for a best-effort final `shutting_down` snapshot and waits at most 1 s. If that final write cannot be made, the last file simply goes stale and consumers detect it (see Freshness). |
 
 ## Contract (`schema` = `cue.status`, `schema_version` = 1)
 
 Top level: `schema`, `schema_version`, `app{version,instance,lifecycle}`, `seq`, `mono`, `heartbeat_interval`, `playback`, `setlist`, `import`, `audio`, `controller`, `storage`.
 
 * `app.instance`: random 128-bit hex string, new at every Cue start.
-* `seq`: integer, +1 per published message within an instance (a failed write consumes none).
+* `seq`: integer, +1 per published message within an instance (a failed write consumes none). Some messages may be skipped in the file (the worker publishes the newest state, not every one).
 * `mono`: the publisher's `time.monotonic()` in seconds. Only meaningful on the same host and boot; see [Freshness](#freshness).
 
 **playback** (the cue engine, unchanged semantics; STOP re-arms the same cue and there is **no paused state**)
@@ -56,11 +58,25 @@ Top level: `schema`, `schema_version`, `app{version,instance,lifecycle}`, `seq`,
 
 **audio**: `state` (`ready` `unavailable` `ambiguous` `null` `unknown`), `selection`, `missing`, `ambiguous`, `null_output`, `interface` (ALSA card id), `interfaces`, `detail`. `ready` means a USB playback interface was found; it does **not** prove that sound reaches a mixer, speaker or recording rig.
 
-**controller**: `configured`, `state` (`none` `disabled` `searching` `disconnected` `connected` `ready` `permission_denied` `ambiguous` `grab_failed` `sync_lost` `error`), `available`, `device` (name and USB ids, no serial number), `detail`, `last_command`, `last_accepted`. Independent of playback.
+**controller**: `configured`, `state` (`none` `disabled` `searching` `disconnected` `connected` `ready` `permission_denied` `ambiguous` `grab_failed` `sync_lost` `error`), `available`, `device` (name and USB ids, no serial number), `detail`, `last_command` (`GO` `STOP` `NEXT` `PREVIOUS` `RESET` or null), `last_accepted`. Independent of playback. **`available` is true only in `ready`**: `connected` is the transitional state before the exclusive grab, event drain and held-key initialisation have finished, and is not reported as operational. `detail` is a fixed summary chosen by `state` (for example "no permission to read the configured controller (install the udev rule)" or "several devices match the configured controller"), never the original exception text.
 
 **storage**: `known`, `cache_usage_bytes`, `cache_capacity_bytes` (configured ceiling, not an allocation), `free_bytes`, `warnings` (cleanup and recovery notices).
 
-Privacy: absolute paths, device paths, serial numbers, credentials and network information are never included; every field is an explicit allowlist entry in `cue/contract.py`.
+### What the contract exposes (privacy)
+
+Every field is an explicit allowlist entry in `cue/contract.py`; nothing is copied wholesale from a subsystem. File names (bare names of cues), the cue count, the cache fingerprint, card ids such as `iD4`, and controller/device descriptions of the form `"name" vid:pid` are exposed. Absolute paths, device nodes (`/dev/...`), serial numbers, credentials and network or maintenance information are not.
+
+Free text follows three rules, none of which relies on cleaning arbitrary strings:
+
+1. **Derived summaries** where the source has structure: `controller.detail` and `audio.detail` come from the state (and the card id), `playback.error` from a fixed table of known message families (anything unknown becomes "playback failed (see the journal)"), and storage notices from a table of cache-notice families (unknown: "cache notice (see the journal)").
+2. **Import failures** carry bare file names: a validation failure is published as "audio validation failed: 03_Outro.mp3 (details in the journal)"; the decoder's own text, which can name staging paths, is logged to the journal only (`audio_invalid` with the full detail).
+3. **Guard**: any remaining diagnostic text that contains `/` or `\\` (file names on Linux cannot) is replaced by "details withheld; see the journal" rather than published.
+
+The journal keeps the original diagnostics in every case (`playback_finished`, `state_transition`, `import_failed`, `audio_invalid`, controller status events).
+
+### Consumer validation
+
+A consumer must validate before use; `cue.presentation.decode()` is the reference. v1 requires every documented field with the documented type: enumerations (`playback.state`, `import.state`, `audio.state`, `controller.state`, `setlist.origin`, `app.lifecycle`, `last_outcome.result`), booleans that really are booleans, finite numbers within range (`progress` 0..1, durations 0..10^7 s, counts 0..10^6, `seq` and byte counts non-negative integers, `mono` 0..10^10; no NaN or Infinity), `position` between 1 and `total`, lists of at most 64 strings, text of at most 1024 characters, and a message of at most 32 KiB. Anything else is **INVALID STATUS**, never READY, and never leaves an earlier state on screen. Unknown additional fields are ignored.
 
 ### Compatibility
 
@@ -78,7 +94,7 @@ A consumer must never keep showing READY or PLAYING from its last message. Requi
 | `schema_version` not supported | **Incompatible status version** |
 | Not JSON, oversize, wrong schema or missing fields | **Invalid status**; any earlier state is discarded |
 | New `app.instance` | Adopt it at once, even with a lower `seq`; reset tracking |
-| Same instance, `seq` equal or lower | Not an advance (replay or reorder does not refresh) |
+| Same instance, `seq` equal or lower | Not an advance (replay or reorder does not refresh). This holds across invalid messages: the last accepted instance, sequence and the time it advanced are **history that garbage cannot erase**, so valid, stale, malformed, then the same valid message again is still stale. Only a newer `seq` (or a new instance) restores live. |
 | `app.lifecycle` = `shutting_down` | **Shutting down**; never an operational-ready indication |
 | `app.lifecycle` = `initialising` | **Starting up**, not ready |
 | Cue killed (SIGKILL, crash) leaving the file | Stale within 2 s (the heartbeat stops) |
@@ -95,12 +111,16 @@ The engine state is not operational readiness. `cue.presentation.assess()` is a 
 
 The headline is the engine state while a cue is active (`STARTING`, `PLAYING`, `STOPPING`), otherwise `READY`, `READY: CHECK WARNINGS`, `NOT READY`, `NO SETLIST`, `SET COMPLETE`, `ERROR`, or a link headline (`WAITING FOR CUE`, `CONNECTION LOST`, `INCOMPATIBLE STATUS VERSION`, `INVALID STATUS`, `CUE SHUTTING DOWN`, `STARTING UP`). Readiness never restricts GO; it only informs the operator.
 
+## Setlist and import: what the operator can rely on
+
+`cue.presentation.setlist_status()` gives one plain line per fact, so five situations are never confused: *active setlist confirmed by an import in this run* (it stays confirmed if a later replacement fails); *restored from the cache at start, not confirmed in this run* (also the whole story after a restart); *import in progress* (the older setlist stays in use; nothing is activated); *a validated setlist PENDING* (not active yet); and *last import REJECTED while the previous setlist is STILL ACTIVE*. None of them restricts GO.
+
 ## Consumer responsibilities
 
 * Read only. Never write, lock, delete or rename the status file; never send anything to Cue.
 * Sanitise before drawing: names may contain control characters, escape sequences, bidi marks or U+2028 (valid JSON, preserved losslessly). `status_view.clean()` is the reference.
 * Show the readiness headline, the engine state and every non-info issue; never infer "healthy" from the engine state alone.
-* Apply the freshness table; treat any parse or size problem as invalid and never as the previous state.
+* Apply the freshness table; validate as above; treat any parse or size problem as invalid and never as the previous state, and keep the freshness history across invalid messages.
 * Tolerate starting before or after Cue, restarts and a missing file.
 
 ## Terminal reference consumer
@@ -121,4 +141,4 @@ Still needed to integrate a Galaxy S10 (all outside this repository's current sc
 
 ## Fixtures
 
-`tests/fixtures/status/*.json` are real `contract.build()` output for scenarios driven through the real `CueApp`: `normal_operation`, `state_empty`, `state_ready`, `state_ready_middle_cue`, `state_starting`, `state_playing`, `state_stopping`, `state_complete`, `state_error`, `audio_missing`, `audio_ambiguous`, `controller_missing`, `import_in_progress`, `pending_setlist`, `failed_import_retained`, `failed_import_cleared`, `restored_after_restart`, `startup`, `shutdown`, `unicode_filenames`. They use `seq` 42 and `mono` 1000.0, so a consumer that compares `mono` with its own clock will rightly call them stale; replay them with `StatusLink(same_host=False)` or advance `seq` yourself. `tests/test_contract.py` fails if a fixture drifts from the live contract; regenerate deliberately with `CUE_UPDATE_FIXTURES=1 python3 -m unittest tests.test_contract`.
+`tests/fixtures/status/*.json` (the v1 contract as of M5; v1 was finalised before its first release, so the review corrections to `controller.available` and the diagnostic text are part of v1, not a version change) are real `contract.build()` output for scenarios driven through the real `CueApp`: `normal_operation`, `state_empty`, `state_ready`, `state_ready_middle_cue`, `state_starting`, `state_playing`, `state_stopping`, `state_complete`, `state_error`, `audio_missing`, `audio_ambiguous`, `controller_missing`, `import_in_progress`, `pending_setlist`, `failed_import_retained`, `failed_import_cleared`, `restored_after_restart`, `startup`, `shutdown`, `unicode_filenames`. They use `seq` 42 and `mono` 1000.0, so a consumer that compares `mono` with its own clock will rightly call them stale; replay them with `StatusLink(same_host=False)` or advance `seq` yourself. `tests/test_contract.py` fails if a fixture drifts from the live contract; regenerate deliberately with `CUE_UPDATE_FIXTURES=1 python3 -m unittest tests.test_contract`.

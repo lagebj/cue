@@ -894,3 +894,41 @@ Feature: Operational status publication (M5)
     Given an appliance configuration from before M5
     When the new version starts under the updated unit
     Then status is published to the runtime directory without any configuration change
+
+  @test:tests.test_publisher.LifecycleIsolationTests.test_startup_proceeds_when_the_first_write_never_completes @test:tests.test_publisher.LifecycleIsolationTests.test_stop_is_bounded_when_the_write_is_stalled_and_the_final_snapshot_follows_on_release @test:tests.test_publisher.LifecycleIsolationTests.test_application_shutdown_reaches_playback_cleanup_with_a_stalled_publisher @test:tests.test_publisher.LifecycleIsolationTests.test_an_operational_state_is_never_published_after_a_shutting_down_state
+  Scenario: A stalled status write never delays startup or shutdown
+    Given the publisher's filesystem write never returns
+    When Cue starts, runs and shuts down
+    Then lifecycle calls return at once, waits are bounded and playback cleanup is reached
+    And an operational state is never published after a shutting-down one
+
+  @test:tests.test_presentation.StrictValidationTests.test_reproduced_progress_string_is_invalid_not_a_render_crash @test:tests.test_presentation.StrictValidationTests.test_reproduced_bad_timestamp_and_missing_health_fields_are_invalid_not_ready @test:tests.test_presentation.StrictValidationTests.test_bad_types_and_ranges @test:tests.test_status_view.SafeRenderTests.test_once_exits_3_for_every_kind_of_invalid_file
+  Scenario: Malformed status is invalid, never ready and never a crash
+    Given messages with wrong types, ranges, enumerations, NaN or missing health fields
+    When a consumer decodes them
+    Then they are INVALID STATUS, --once exits 3 and the dashboard keeps running
+
+  @test:tests.test_presentation.FreshnessHistoryTests.test_replay_of_a_stale_snapshot_after_garbage_does_not_revive_it @test:tests.test_presentation.FreshnessHistoryTests.test_a_genuinely_newer_message_after_garbage_restores_live @test:tests.test_presentation.FreshnessHistoryTests.test_a_remote_consumer_with_an_unrelated_clock_follows_receipt_time_only
+  Scenario: Garbage between messages cannot revive a stale snapshot
+    Given a valid status that became stale, then an invalid message
+    When the old status is replayed
+    Then it stays stale until a newer sequence or a new instance arrives
+
+  @test:tests.test_contract.PrivacyTests.test_controller_permission_denied_and_ambiguous_are_summarised_not_copied @test:tests.test_contract.PrivacyTests.test_playback_errors_never_carry_paths_but_stay_meaningful @test:tests.test_contract.PrivacyTests.test_every_free_text_source_set_to_a_path_never_reaches_the_message @test:tests.test_ingest.PathLeakingValidationTests.test_status_names_the_file_not_the_path_and_the_journal_keeps_the_detail
+  Scenario: Published diagnostics contain no internal paths and the journal keeps the detail
+    Given controller, playback, import, cache and audio diagnostics that contain paths
+    When the status is published
+    Then it carries summaries and bare file names only
+    And the original text remains in the journal
+
+  @test:tests.test_publisher.TargetSafetyTests.test_persistent_storage_is_refused_with_a_clear_reason @test:tests.test_publisher.TargetSafetyTests.test_an_unrelated_file_is_never_overwritten @test:tests.test_status_view.HeadlessProcessTests.test_publication_can_be_disabled
+  Scenario: Status is confined to volatile storage and never overwrites foreign files
+    Given a status destination on persistent storage or naming an unrelated file
+    When Cue starts
+    Then publication is disabled with a logged reason and Cue is otherwise unaffected
+
+  @test:tests.test_presentation.SetlistStatusTests.test_import_in_progress_leaves_the_older_setlist_in_use_and_is_not_an_activation @test:tests.test_presentation.SetlistStatusTests.test_failed_replacement_after_a_confirmed_import_keeps_the_earlier_confirmation @test:tests.test_contract.PrivacyTests.test_the_connected_controller_state_is_not_yet_available
+  Scenario: Setlist and controller readiness are never overstated
+    Given an import in progress, a pending or failed replacement, or a controller that is only connected
+    When readiness is shown
+    Then no activation is implied and the controller is not available before ready

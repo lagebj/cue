@@ -7,6 +7,7 @@ a snapshot, nothing is written, so the file goes stale instead of showing an old
 """
 import logging
 import os
+import stat
 import threading
 import time
 import uuid
@@ -26,37 +27,59 @@ class StatusPublisher:
         self.failures = 0                         # consecutive failed publications
         self._tmp = path + '.tmp'                 # one fixed name: a failed write can never accumulate files
         self._gate = threading.Lock()
+        self._lifecycle_lock = threading.Lock()
+        self._wake = threading.Event()
+        self._first = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_log = float('-inf')
         self._suppressed = 0
 
     # -- lifecycle ------------------------------------------------------------------------
+    # Every filesystem operation happens on the worker thread. start(), set_lifecycle() and stop() only set flags
+    # and wake it, so none of them can wait for publisher I/O, and a stalled filesystem can delay neither the
+    # startup nor the shutdown of the appliance.
+    START_WAIT = 0.5       # start() waits at most this long for the first publication; it is never required
+
     def start(self) -> None:
-        """Publish the initial snapshot synchronously (so it exists as soon as startup begins), then heartbeat."""
-        self.publish_once()
+        """Start the worker; the initial snapshot (lifecycle initialising) is published at once. Startup
+        continues after START_WAIT even if nothing could be written."""
         self._thread = threading.Thread(target=self._run, name='status-publisher', daemon=True)
         self._thread.start()
+        self._first.wait(self.START_WAIT)
 
     def set_lifecycle(self, lifecycle: str) -> None:
+        """Non-blocking. shutting_down is final: nothing can follow it, so an operational state is never
+        published after a shutting-down one."""
         assert lifecycle in contract.LIFECYCLES
-        self.lifecycle = lifecycle
-        self.publish_once()   # a lifecycle change is visible at once, not at the next heartbeat
+        with self._lifecycle_lock:
+            if self.lifecycle != 'shutting_down':
+                self.lifecycle = lifecycle
+        self._wake.set()   # visible at the next worker turn, not at the next heartbeat
 
-    def stop(self) -> None:
-        """Final snapshot with lifecycle shutting_down (never operational), then stop the thread."""
+    def stop(self, timeout: float = 1.0) -> None:
+        """Ask the worker for a final shutting_down snapshot and wait at most `timeout` seconds. A stalled worker
+        is abandoned (it is a daemon thread); consumers then fall back on stale-state detection."""
+        self.set_lifecycle('shutting_down')
         self._stop.set()
+        self._wake.set()
         if self._thread:
-            self._thread.join(2)
-        self.lifecycle = 'shutting_down'
-        self.publish_once()
+            self._thread.join(timeout)
 
     def _run(self) -> None:
-        while not self._stop.wait(self.interval):
-            try:
-                self.publish_once()
-            except Exception:                      # nothing may end the heartbeat thread
-                logging.getLogger('cue').exception('status publication crashed')
+        while not self._stop.is_set():
+            self._turn()
+            self._first.set()
+            self._wake.wait(self.interval)
+            self._wake.clear()
+        if self.lifecycle == 'shutting_down':      # best effort; not published when only _stop was set (a crash)
+            self._turn()
+
+    def _turn(self) -> None:
+        try:
+            self.publish_once()
+        except Exception:                          # nothing may end the heartbeat thread
+            logging.getLogger('cue').exception('status publication crashed')
 
     # -- one publication ---------------------------------------------------------------------
     def publish_once(self) -> bool:
@@ -110,6 +133,38 @@ class StatusPublisher:
             self._last_log, self._suppressed = now, 0
         else:
             self._suppressed += 1
+
+
+_OWN_PREFIX = b'{"schema":"cue.status"'
+
+
+def _foreign(path: str) -> str | None:
+    """Why `path` must not be overwritten (anything but a missing file or one of our own status messages)."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        return f'cannot inspect {os.path.basename(path)}: {e.strerror or e}'
+    if not stat.S_ISREG(st.st_mode):
+        return f'{os.path.basename(path)} exists and is not a regular file'
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(len(_OWN_PREFIX))
+    except OSError as e:
+        return f'cannot read {os.path.basename(path)}: {e.strerror or e}'
+    if head and head != _OWN_PREFIX[:len(head)]:
+        return f'{os.path.basename(path)} exists and is not a Cue status file'
+    return None
+
+
+def target_problem(path: str, allow_non_volatile: bool = False, mounts: str = '/proc/mounts') -> str | None:
+    """Why publication to `path` must be disabled, or None. The status file is rewritten several times a second, so it
+    must be on volatile storage and must never replace an unrelated file. A filesystem that cannot be determined
+    is NOT a reason to disable: publication is optional, so it proceeds (the caller logs the uncertainty)."""
+    if not allow_non_volatile and is_volatile(path, mounts) is False:
+        return 'not on volatile storage (tmpfs); use /run/cue or set status.allow_non_volatile for development only'
+    return _foreign(path) or _foreign(path + '.tmp')
 
 
 def is_volatile(path: str, mounts: str = '/proc/mounts') -> bool | None:

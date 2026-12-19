@@ -99,6 +99,7 @@ class StatusConfig:
     """Operational status publication (docs/DISPLAY.md). `file` None: publication is off."""
     file: str | None = None
     interval: float = 0.25
+    allow_non_volatile: bool = False   # development/test only: the file is rewritten ~4 times a second
 
 
 def default_status_file(environ=os.environ) -> str | None:
@@ -175,7 +176,7 @@ def parse(data, base_dir: str = '.') -> Config:
     pb = _section(data, 'playback', {'start_timeout_seconds', 'stop_timeout_seconds'}, problems)
     lg = _section(data, 'logging', {'level', 'format'}, problems)
 
-    stt = _section(data, 'status', {'enabled', 'file', 'interval_seconds'}, problems)
+    stt = _section(data, 'status', {'enabled', 'file', 'interval_seconds', 'allow_non_volatile'}, problems)
     status = _status(stt, problems)
 
     mode = sl.get('source_mode', 'directory')
@@ -254,13 +255,17 @@ def _status(sec: dict, problems: list[str]) -> StatusConfig:
         problems.append('"status.interval_seconds" must be between 0.1 and 1.0 '
                         '(consumers treat 2 s without a heartbeat as stale)')
         interval = 0.25
+    allow = sec.get('allow_non_volatile', False)
+    if not isinstance(allow, bool):
+        problems.append('"status.allow_non_volatile" must be true or false (development and tests only)')
+        allow = False
     path = sec.get('file')
     if path is not None and (not isinstance(path, str) or not os.path.isabs(path)):
         problems.append('"status.file" must be an absolute path (in volatile storage such as /run/cue)')
         path = None
     if enabled is not True:
-        return StatusConfig(None, float(interval))
-    return StatusConfig(path or default_status_file(), float(interval))
+        return StatusConfig(None, float(interval), allow)
+    return StatusConfig(path or default_status_file(), float(interval), allow)
 
 
 def _int(sec, key, default, problems, minimum=0):

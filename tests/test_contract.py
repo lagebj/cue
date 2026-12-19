@@ -93,7 +93,7 @@ class PlaybackContractTests(unittest.TestCase):
     def test_error_reports_the_error_and_no_go(self):
         pb = build('state_error')['playback']
         self.assertEqual(pb['state'], 'error')
-        self.assertIn('mpv exited', pb['error'])
+        self.assertEqual(pb['error'], 'the player exited before it was ready')
         self.assertFalse(pb['go']['available'])
 
     def test_audio_missing_blocks_go_while_the_engine_stays_ready(self):
@@ -251,3 +251,134 @@ class BoundsAndPrivacyTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PrivacyTests(unittest.TestCase):
+    """P2 (PR #8 review): no internal path, device node or system detail in the published diagnostics.
+    The journal keeps the original text."""
+
+    PATHS = ('/dev/input/event5', '/var/lib/cue/setlists/staging/x', '/run/cue/cue-ab12/ipc.sock', '/usr/bin/mpv', '/etc/cue/config.yaml')
+
+    def payload_for(self, app):
+        return sc.payload(app.snapshot(), 'operational')
+
+    def assert_no_paths(self, payload, msg=''):
+        text = json.dumps(payload)
+        for p in self.PATHS:
+            self.assertNotIn(p, text, msg)
+        self.assertNotIn('/dev/', text, msg)
+        self.assertNotIn('/var/', text, msg)
+
+    def test_controller_permission_denied_and_ambiguous_are_summarised_not_copied(self):
+        from cue.status import ControllerStatus
+        cases = {'permission_denied': 'no permission to read /dev/input/event5; install the udev rule (docs/CONTROLLER.md)',
+                 'ambiguous': '2 devices match the configured identity (/dev/input/event5, /dev/input/event6); add device.interface',
+                 'grab_failed': 'cannot take exclusive access ([Errno 16] Device or resource busy); /dev/input/event5',
+                 'error': 'device discovery failed: [Errno 13] /sys/class/input'}
+        for state, raw in cases.items():
+            app = sc.make_app()
+            app.set_controller_status(ControllerStatus(state, raw, '04b3:3108', '"Pedal" 04b3:3108'))
+            c = self.payload_for(app)['controller']
+            self.assert_no_paths(c, state)
+            self.assertFalse(c['available'])
+            self.assertTrue(c['detail'] and len(c['detail']) > 20, 'still tells the operator what to do')
+        self.assertIn('udev rule', self.payload_for(self._with('permission_denied'))['controller']['detail'])
+        self.assertIn('several devices match', self.payload_for(self._with('ambiguous'))['controller']['detail'])
+
+    def _with(self, state):
+        from cue.status import ControllerStatus
+        app = sc.make_app()
+        app.set_controller_status(ControllerStatus(state, '/dev/input/event9', '1:2', 'd'))
+        return app
+
+    def test_playback_errors_never_carry_paths_but_stay_meaningful(self):
+        raws = {'cannot start playback: [Errno 2] No such file or directory: \'/usr/bin/mpv\'': 'cannot start playback',
+                'IPC connection lost: [Errno 32] /run/cue/cue-ab12/ipc.sock': 'connection to the player was lost',
+                'mpv exited before IPC was available (exit 1); mpv: cannot open /var/lib/cue/x.flac': 'exited before it was ready',
+                'audio interface iD4 lost': 'audio interface was lost',
+                'adapter failure: FileNotFoundError("/var/lib/cue/setlists/abc/01.wav")': 'playback failed',
+                'something nobody has seen before at /etc/shadow': 'playback failed'}
+        for raw, expect in raws.items():
+            app = sc.make_app()
+            sc.go(app)
+            app.on_playback_event('error', app.engine.generation, raw)
+            p = self.payload_for(app)
+            self.assert_no_paths(p, raw)
+            self.assertIn(expect, p['playback']['error'], raw)
+
+    def test_the_journal_keeps_the_original_playback_diagnostic(self):
+        app = sc.make_app()
+        sc.go(app)
+        with self.assertLogs('cue', 'ERROR') as logs:
+            app.on_playback_event('error', app.engine.generation, 'IPC connection lost: /run/cue/cue-ab12/ipc.sock')
+        self.assertIn('/run/cue/cue-ab12/ipc.sock', logs.records[0].fields['detail'])
+
+    def test_import_and_cache_errors_with_paths_are_withheld_but_filenames_survive(self):
+        for raw in ('storage error: cannot create /var/lib/cue/setlists/staging/abc', 'source not accessible: mount at /run/media/cue/X failed'):
+            app = sc.make_app()
+            app.set_import_status(ImportStatus('failed', raw))
+            p = self.payload_for(app)
+            self.assert_no_paths(p, raw)
+            self.assertEqual(p['import']['last_outcome']['detail'], contract.WITHHELD)
+            self.assertTrue(p['import']['last_outcome']['previous_setlist_retained'])
+        app = sc.make_app()
+        app.set_import_status(ImportStatus('failed', 'audio validation failed: 03_Outro.mp3, 04_Süß.wav (details in the journal)'))
+        self.assertIn('03_Outro.mp3, 04_Süß.wav', self.payload_for(app)['import']['errors'][0])
+        app.set_import_status(ImportStatus('failed', 'storage full while copying 02_Song.flac'))
+        self.assertIn('02_Song.flac', self.payload_for(app)['import']['errors'][0])
+
+    def test_storage_notices_are_summaries_and_unknown_ones_are_generic(self):
+        notes = ('committed cache state unusable (/var/lib/cue/setlists/state.json: bad); no setlist restored',
+                 'unexpected entry left in place: setlists/odd', 'cleanup /var/lib/cue/x failed: busy',
+                 'generation abcdef123456: /var/lib/cue/y missing', 'brand new notice mentioning /home/x')
+        app = sc.make_app()
+        app.set_storage(sc.storage(warnings=notes))
+        w = self.payload_for(app)['storage']['warnings']
+        self.assert_no_paths(w)
+        self.assertEqual(len(w), 5)
+        self.assertIn('cache state was unusable', w[0])
+        self.assertEqual(w[4], 'cache notice (see the journal)')
+
+    def test_audio_detail_is_built_from_state_not_resolver_text(self):
+        from cue.status import AudioStatus
+        for st in (AudioStatus('ready', 'explicit', 'explicit device plughw:CARD=iD4 /dev/snd/pcmC1D0p', 'alsa/plughw:CARD=iD4'),
+                   AudioStatus('ready', 'auto_usb', 'USB interface iD4 (2708:0002) -> alsa/hw:CARD=iD4', 'alsa/hw:CARD=iD4', 'iD4', ('iD4',)),
+                   AudioStatus('unavailable', 'auto_usb', 'none at /proc/asound'), AudioStatus('ambiguous', 'auto_usb', 'x /dev/snd', interfaces=('a', 'b'))):
+            app = sc.make_app(audio=None)
+            app.set_audio_status(st)
+            a = self.payload_for(app)['audio']
+            self.assertNotIn('alsa/', json.dumps(a))
+            self.assertNotIn('/', json.dumps(a))
+            self.assertTrue(a['detail'])
+        self.assertEqual(self.payload_for(sc.make_app())['audio']['detail'], 'USB interface iD4')
+
+    def test_every_free_text_source_set_to_a_path_never_reaches_the_message(self):
+        from cue.status import AudioStatus, ControllerStatus
+        bad = '/etc/shadow'
+        app = sc.make_app(warnings=[bad, 'a/b'])
+        app.set_import_status(ImportStatus('copying', bad, 1, 2, bad, bad))
+        app.set_import_status(ImportStatus('failed', bad))
+        app.set_controller_status(ControllerStatus('ready', bad, bad, bad, bad, True))
+        app.set_audio_status(AudioStatus('ready', bad, bad, bad, bad, (bad,)))
+        app.set_storage(sc.storage(warnings=(bad,)))
+        sc.go(app)
+        app.on_playback_event('error', app.engine.generation, bad)
+        data = contract.message(app.snapshot(), version='v', instance='i' * 32, lifecycle='operational', seq=1, mono=1.0, interval=0.25)
+        self.assertNotIn(b'/', data)
+
+    def test_legitimate_unicode_filenames_and_descriptions_are_kept(self):
+        from cue.status import ControllerStatus
+        app = sc.make_app(names=('01_Café ☃.wav', '02_日本語.flac'))
+        app.set_controller_status(ControllerStatus('ready', None, 'x', '"Pédale ünï" 04b3:3108'))
+        p = self.payload_for(app)
+        self.assertEqual((p['playback']['filename'], p['playback']['next_filename']), ('01_Café ☃.wav', '02_日本語.flac'))
+        self.assertEqual(p['controller']['device'], '"Pédale ünï" 04b3:3108')
+
+    def test_the_connected_controller_state_is_not_yet_available(self):
+        from cue.status import ControllerStatus
+        app = sc.make_app()
+        app.set_controller_status(ControllerStatus('connected', None, 'x', 'Pedal'))
+        c = self.payload_for(app)['controller']
+        self.assertEqual((c['state'], c['available'], c['configured']), ('connected', False, True))
+        app.set_controller_status(ControllerStatus('ready', None, 'x', 'Pedal'))
+        self.assertTrue(self.payload_for(app)['controller']['available'])

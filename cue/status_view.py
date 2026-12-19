@@ -13,7 +13,7 @@ import sys
 import time
 import unicodedata
 
-from .presentation import ACTIVE_STATES, ATTENTION, LIVE, MAX_BYTES, NOT_READY, READY, StatusLink, View
+from .presentation import ACTIVE_STATES, ATTENTION, LIVE, MAX_BYTES, NOT_READY, READY, StatusLink, View, setlist_status
 
 DEFAULT_FILE = '/run/cue/status.json'
 _COLORS = {READY: '32', ATTENTION: '33', NOT_READY: '31;1'}   # green, amber, red
@@ -87,8 +87,8 @@ def render(view: View, width: int = 80, color: bool = False) -> list[str]:
     lines.append(' GO: ' + ('available' if go.get('available') else f"not available ({clean(go.get('reason'))})"))
     lines.append('')
     lines.append(f" Setlist: {sl.get('cues')} cues, {clean(sl.get('origin'))}, id {clean((sl.get('id') or '-')[:12])}, "
-                 f"previous generation: {'yes' if sl.get('previous_available') else 'no'}, "
-                 f"confirmed by import this session: {'yes' if sl.get('confirmed_this_session') else 'no'}")
+                 f"previous generation: {'yes' if sl.get('previous_available') else 'no'}")
+    lines += [f'   {clean(t)}' for t in setlist_status(p)]
     istate = imp.get('state')
     line = f' Import: {clean(istate)}'
     if imp.get('progress') is not None:
@@ -123,6 +123,15 @@ def render(view: View, width: int = 80, color: bool = False) -> list[str]:
     return lines
 
 
+def safe_render(view: View, width: int = 80, color: bool = False) -> list[str]:
+    """render() that can never take the dashboard down: decoding already validates the message, and anything
+    that still fails to draw is shown as an invalid status instead of an exception."""
+    try:
+        return render(view, width, color)
+    except Exception as e:     # defence in depth; a drawing bug must not look like READY or end the process
+        return [' CUE  |  INVALID STATUS', '', f' cannot display this status ({type(e).__name__})']
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog='cue.status_view', description='Read-only terminal view of the Cue status file')
     ap.add_argument('--file', default=DEFAULT_FILE, help=f'status file (default {DEFAULT_FILE}, the appliance location)')
@@ -134,8 +143,9 @@ def main(argv=None) -> int:
     link = StatusLink()
     if args.once:
         view = poll(link, args.file)
-        print('\n'.join(render(view, 80, False)))
-        return 0 if view.link == LIVE else 3
+        lines = safe_render(view, 80, False)
+        print('\n'.join(lines))
+        return 0 if view.link == LIVE and not lines[0].endswith('INVALID STATUS') else 3
     tty = sys.stdout.isatty()
     color = tty and not args.no_color and 'NO_COLOR' not in os.environ
     last = None
@@ -145,7 +155,7 @@ def main(argv=None) -> int:
         while True:
             view = poll(link, args.file)
             width = os.get_terminal_size().columns if tty else 80
-            lines = render(view, width, color)
+            lines = safe_render(view, width, color)
             if tty:
                 sys.stdout.write('\x1b[H\x1b[J' + '\n'.join(lines) + '\n')
                 sys.stdout.flush()

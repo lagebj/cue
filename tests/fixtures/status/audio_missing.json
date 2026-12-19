@@ -58,7 +58,7 @@
     "null_output": false,
     "interface": null,
     "interfaces": [],
-    "detail": "no USB audio playback interface connected"
+    "detail": "no USB audio interface connected"
   },
   "controller": {
     "configured": true,

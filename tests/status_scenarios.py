@@ -76,7 +76,7 @@ def scenarios():
     s['state_stopping'] = (a.snapshot(), op)
     a = make_app(names=NAMES[:1]); playing(a); a.on_playback_event('ended', a.snapshot().session)
     s['state_complete'] = (a.snapshot(), op)
-    a = make_app(); go(a); a.on_playback_event('error', a.snapshot().session, 'mpv exited unexpectedly (code 2)')
+    a = make_app(); go(a); a.on_playback_event('error', a.snapshot().session, 'mpv exited before IPC was available (exit 2)')
     s['state_error'] = (a.snapshot(), op)
     s['audio_missing'] = (make_app(audio='unavailable').snapshot(), op)
     s['audio_ambiguous'] = (make_app(audio='ambiguous').snapshot(), op)

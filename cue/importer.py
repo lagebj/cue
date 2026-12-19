@@ -220,8 +220,11 @@ class Importer:
         gate = _GatedValidator(self.validator, control, lambda n, name: self._progress('validating', n, len(d.cues), name))
         valid, results = validate_discovery(staged, gate)
         if valid is None:
-            raise ImportFailure('audio validation failed: ' + '; '.join(
-                f'{r.filename}: {r.problem}' for r in results if not r.ok))
+            bad = [r for r in results if not r.ok]
+            for r in bad:   # the decoder's own text can name internal paths: it goes to the journal only
+                logs.event(logging.ERROR, 'audio_invalid', filename=r.filename, detail=r.problem)
+            shown = ', '.join(r.filename for r in bad[:3]) + (f' and {len(bad) - 3} more' if len(bad) > 3 else '')
+            raise ImportFailure(f'audio validation failed: {shown} (details in the journal)')
         self.fault('after_validation')
 
         final = self.store.audio_dir(fp)

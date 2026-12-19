@@ -23,7 +23,7 @@
     "progress": null,
     "progress_is_estimate": true,
     "session": null,
-    "error": "mpv exited unexpectedly (code 2)",
+    "error": "the player exited before it was ready",
     "go": {
       "available": false,
       "reason": "playback error: STOP acknowledges it; NEXT, PREVIOUS or RESET navigate"
@@ -60,7 +60,7 @@
     "interfaces": [
       "iD4"
     ],
-    "detail": "USB interface iD4 (2708:0002) -> alsa/hw:CARD=iD4"
+    "detail": "USB interface iD4"
   },
   "controller": {
     "configured": true,

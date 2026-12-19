@@ -37,6 +37,7 @@ class Snapshot:
     audio: AudioStatus | None = None
     previous_filename: str | None = None
     import_outcome: ImportOutcome | None = None   # last import result this session (survives source removal)
+    setlist_confirmed: bool = False   # an import in this run activated or confirmed the active setlist
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,7 @@ class CueApp:
         self._controller: ControllerStatus | None = None
         self._audio: AudioStatus | None = None
         self._outcome: ImportOutcome | None = None
+        self._confirmed = False
         self.audio_gate = None   # callable -> None | reason; GO is rejected, state unchanged, while it returns a reason
 
     def subscribe(self, listener) -> None:
@@ -99,7 +101,7 @@ class CueApp:
                         cue.filename if cue else None, nxt.filename if nxt else None,
                         cue.duration if cue else None, progress, e.error, self._source, self._warnings,
                         self._setlist_id, self._import, self._storage, self._controller, self._audio,
-                        prv.filename if prv else None, self._outcome)
+                        prv.filename if prv else None, self._outcome, self._confirmed)
 
     # -- setlist ---------------------------------------------------------------
     def load_setlist(self, d: Discovery, setlist_id: str | None = None) -> bool:
@@ -144,6 +146,7 @@ class CueApp:
             self._import = status
             if status.state in ('activated', 'unchanged'):
                 self._outcome = ImportOutcome(status.state, status.detail)
+                self._confirmed = True   # stays true if a later replacement fails: the active setlist was confirmed
             elif status.state in ('failed', 'cancelled', 'ambiguous', 'empty'):
                 self._outcome = ImportOutcome(status.state, status.detail, retained=bool(self._cues))
             self._changed()

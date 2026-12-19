@@ -4,13 +4,14 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
 
 from cue import presentation as pr
 from cue import status_view as sv
-from cue.publisher import StatusPublisher
+from cue.publisher import StatusPublisher, is_volatile
 from tests import status_scenarios as sc
 from tests.helpers import TempDirCase, needs_media, make_wav
 
@@ -253,7 +254,7 @@ class FollowerTests(TempDirCase):
 class HeadlessProcessTests(TempDirCase):
     """The real `python3 -m cue --headless` process with null audio (SIMULATED hardware)."""
 
-    def start(self, wavs=0, extra_cfg=''):
+    def start(self, wavs=0, extra_cfg=None, status=('allow_non_volatile: true',)):
         src = os.path.join(self.tmp, 'src')
         os.makedirs(src, exist_ok=True)
         for i in range(wavs):
@@ -264,7 +265,8 @@ class HeadlessProcessTests(TempDirCase):
         cfg = os.path.join(self.tmp, 'c.yaml')
         with open(cfg, 'w') as f:
             f.write(f'setlist:\n  source_directory: {src}\n  supported_formats: [wav]\n'
-                    f'audio:\n  backend: null_sink\n{extra_cfg}')
+                    f'audio:\n  backend: null_sink\n' + (extra_cfg if extra_cfg is not None else
+                                                          'status:\n' + ''.join(f'  {l}\n' for l in status)))
         env = dict(ENV, XDG_RUNTIME_DIR=self.run_dir)
         p = subprocess.Popen([sys.executable, '-m', 'cue', '--headless', '--config', cfg], cwd=self.tmp, env=env,
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -332,7 +334,7 @@ class HeadlessProcessTests(TempDirCase):
         self.assertIsNone(p2.poll())
 
     def test_a_publication_failure_is_logged_once_and_does_not_stop_cue(self):
-        p = self.start(extra_cfg=f'status:\n  file: {self.tmp}/missing-dir/status.json\n')
+        p = self.start(extra_cfg=f'status:\n  allow_non_volatile: true\n  file: {self.tmp}/missing-dir/status.json\n')
         time.sleep(2.0)
         self.assertIsNone(p.poll(), 'Cue must keep running')
         p.send_signal(signal.SIGTERM)
@@ -340,15 +342,27 @@ class HeadlessProcessTests(TempDirCase):
         self.assertEqual(p.returncode, 0)
         self.assertEqual(err.count('status_publication_failed'), 1, err)
 
+    @unittest.skipUnless(is_volatile(tempfile.gettempdir()) is False, 'the temporary directory is itself volatile here')
+    def test_a_status_file_on_persistent_storage_is_refused_and_cue_still_runs_and_stops(self):
+        p = self.start(status=())
+        time.sleep(1.5)
+        self.assertIsNone(p.poll(), 'an invalid status location must never stop Cue')
+        self.assertFalse(os.path.exists(self.status), 'nothing may be written to persistent storage')
+        p.send_signal(signal.SIGTERM)
+        _, err = p.communicate(timeout=10)
+        self.assertEqual(p.returncode, 0)
+        self.assertEqual(err.count('status_publication_disabled'), 1, err)
+        self.assertIn('volatile', err)
+
     def test_publication_can_be_disabled(self):
-        p = self.start(extra_cfg='status:\n  enabled: false\n')
+        p = self.start(status=('enabled: false',))
         time.sleep(1.0)
         self.assertFalse(os.path.exists(self.status))
         p.send_signal(signal.SIGTERM)
         p.communicate(timeout=10)
 
     def test_extended_run_does_not_grow_the_status_file_or_leave_files(self):
-        p = self.start(extra_cfg='status:\n  interval_seconds: 0.1\n')
+        p = self.start(status=('allow_non_volatile: true', 'interval_seconds: 0.1'))
         self.wait_state(lambda s: s['app']['lifecycle'] == 'operational')
         sizes, names = set(), set()
         seq0 = self.read()['seq']
@@ -368,3 +382,31 @@ class HeadlessProcessTests(TempDirCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SafeRenderTests(unittest.TestCase):
+    def test_a_drawing_failure_becomes_invalid_status_and_a_non_success_exit(self):
+        from unittest import mock
+        view = view_of('state_ready')
+        with mock.patch.object(sv, 'render', side_effect=TypeError('boom')):
+            lines = sv.safe_render(view)
+        self.assertIn('INVALID STATUS', lines[0])
+        self.assertNotIn('READY', lines[0])
+
+    def test_once_exits_3_for_every_kind_of_invalid_file(self):
+        d = TempDirCase()
+        d.setUp()
+        try:
+            path = os.path.join(d.tmp, 's.json')
+            snap, lifecycle = sc.scenarios()['state_playing']
+            p = sc.payload(snap, lifecycle, mono=1.0)
+            p['playback']['progress'] = 'x'
+            for data in (json.dumps(p), '{"schema":"cue.status","schema_version":1,"mono":NaN}', '[' * 20000):
+                with open(path, 'w') as f:
+                    f.write(data)
+                r = run_view('--once', '--file', path)
+                self.assertEqual(r.returncode, 3, data[:40])
+                self.assertIn('INVALID STATUS', r.stdout)
+                self.assertNotIn('Traceback', r.stderr)
+        finally:
+            d.doCleanups()

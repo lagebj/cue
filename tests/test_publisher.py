@@ -9,6 +9,7 @@ import time
 import unittest
 from unittest import mock
 
+from cue import presentation as pr
 from cue import publisher as pubmod
 from cue.app import CueApp
 from cue.publisher import StatusPublisher, is_volatile
@@ -73,7 +74,7 @@ class PublisherTests(TempDirCase):
     def test_lifecycle_change_is_immediate_and_stop_never_leaves_operational(self):
         self.pub.start()
         self.pub.set_lifecycle('operational')
-        self.assertEqual(read(self.path)['app']['lifecycle'], 'operational')
+        self.assertTrue(wait_for(lambda: read(self.path)['app']['lifecycle'] == 'operational'))
         self.pub.stop()
         self.assertEqual(read(self.path)['app']['lifecycle'], 'shutting_down')
         seq = read(self.path)['seq']
@@ -361,3 +362,194 @@ class RealPlaybackUnaffectedTests(TempDirCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class StalledWrite:
+    """Makes the publisher's filesystem write block until released; deterministic (events, no sleeps)."""
+    def __init__(self, test):
+        self.entered, self.release = threading.Event(), threading.Event()
+        self.writes = []
+        patcher = mock.patch.object(StatusPublisher, '_write', lambda publisher, data: self._write(publisher, data))
+        patcher.start()
+        test.addCleanup(patcher.stop)
+        test.addCleanup(self.release.set)
+
+    def _write(self, publisher, data):
+        self.writes.append(json.loads(data)['app']['lifecycle'])
+        self.entered.set()
+        self.release.wait(10)
+
+
+class LifecycleIsolationTests(TempDirCase):
+    """P1 (PR #8 review): lifecycle operations never wait for publisher I/O; the appliance never waits for status."""
+
+    def setUp(self):
+        super().setUp()
+        self.path = os.path.join(self.tmp, 'status.json')
+        self.app = sc.make_app()
+        self.pub = StatusPublisher(self.app, self.path, 'test', interval=0.01)
+        self.addCleanup(self.pub._stop.set)
+        self.addCleanup(lambda: self.pub._thread and self.pub._thread.join(3))
+
+    def timed(self, fn, *a, **k):
+        t = time.monotonic()
+        fn(*a, **k)
+        return time.monotonic() - t
+
+    def test_startup_proceeds_when_the_first_write_never_completes(self):
+        stall = StalledWrite(self)
+        self.pub.START_WAIT = 0.2
+        self.assertLess(self.timed(self.pub.start), 1.5)
+        self.assertTrue(stall.entered.wait(2))
+        self.assertTrue(self.app.execute('next').accepted, 'the application keeps working')
+        self.assertLess(self.timed(self.pub.set_lifecycle, 'operational'), 0.2)
+
+    def test_lifecycle_changes_return_immediately_while_a_write_is_stalled(self):
+        self.pub.start()
+        stall = StalledWrite(self)
+        self.assertTrue(stall.entered.wait(2))
+        for lc in ('operational', 'shutting_down'):
+            self.assertLess(self.timed(self.pub.set_lifecycle, lc), 0.2, lc)
+
+    def test_stop_is_bounded_when_the_write_is_stalled_and_the_final_snapshot_follows_on_release(self):
+        self.pub.start()
+        stall = StalledWrite(self)
+        self.assertTrue(stall.entered.wait(2))
+        took = self.timed(self.pub.stop, 0.3)
+        self.assertTrue(0.25 <= took < 1.5, took)
+        self.assertTrue(self.pub._thread.is_alive(), 'the stalled worker is abandoned, not waited for')
+        stall.release.set()
+        self.pub._thread.join(3)
+        self.assertFalse(self.pub._thread.is_alive())
+        self.assertEqual(stall.writes[-1], 'shutting_down')
+
+    def test_application_shutdown_reaches_playback_cleanup_with_a_stalled_publisher(self):
+        self.pub.start()
+        stall = StalledWrite(self)
+        self.assertTrue(stall.entered.wait(2))
+        took = self.timed(lambda: (self.pub.set_lifecycle('shutting_down'), self.app.shutdown(), self.pub.stop(0.2)))
+        self.assertLess(took, 1.5)
+        self.assertTrue(self.app.player.closed)
+
+    def test_a_failed_final_publication_leaves_the_last_file_to_go_stale(self):
+        self.pub.start()
+        self.pub.set_lifecycle('operational')
+        self.assertTrue(wait_for(lambda: read(self.path)['app']['lifecycle'] == 'operational'))
+        last = read(self.path)
+        with mock.patch.object(StatusPublisher, '_write', side_effect=OSError(errno.EIO, 'io')), self.assertLogs('cue', 'WARNING'):
+            self.pub.stop(1.0)
+            self.pub._thread.join(3)
+        with open(self.path, 'rb') as f:
+            raw = f.read()
+        link = pr.StatusLink(same_host=False)
+        self.assertEqual(link.update(raw, 0.0).link, pr.LIVE)
+        self.assertEqual(link.update(raw, 2.5).link, pr.STALE, 'the consumer must fall back on stale-state detection')
+        self.assertLessEqual(json.loads(raw)['seq'], last['seq'] + 3)
+
+    def test_an_operational_state_is_never_published_after_a_shutting_down_state(self):
+        seen = []
+        real = StatusPublisher._write
+
+        def spy(publisher, data):
+            seen.append(json.loads(data)['app']['lifecycle'])
+            real(publisher, data)
+        with mock.patch.object(StatusPublisher, '_write', spy):
+            self.pub.start()
+            self.pub.set_lifecycle('operational')
+            self.pub.set_lifecycle('shutting_down')
+            self.pub.set_lifecycle('operational')            # a late, racing caller
+            self.assertTrue(wait_for(lambda: seen and seen[-1] == 'shutting_down'))
+            self.pub.stop(1.0)
+        first = seen.index('shutting_down')
+        self.assertNotIn('operational', seen[first:])
+        self.assertEqual(read(self.path)['app']['lifecycle'], 'shutting_down')
+
+    def test_normal_startup_and_shutdown_publication_is_unchanged(self):
+        self.pub.start()
+        self.assertEqual(read(self.path)['app']['lifecycle'], 'initialising')     # present when start() returns
+        self.pub.set_lifecycle('operational')
+        self.assertTrue(wait_for(lambda: read(self.path)['app']['lifecycle'] == 'operational'))
+        self.pub.stop(1.0)
+        self.assertFalse(self.pub._thread.is_alive())
+        self.assertEqual(read(self.path)['app']['lifecycle'], 'shutting_down')
+        seq = read(self.path)['seq']
+        time.sleep(0.05)
+        self.assertEqual(read(self.path)['seq'], seq)
+
+    def test_stop_without_start_and_repeated_stop_are_harmless(self):
+        self.pub.stop(0.1)
+        self.pub.stop(0.1)
+
+    def test_main_stops_the_publisher_after_playback_cleanup_and_with_a_bound(self):
+        with open(os.path.join(ROOT, 'cue', '__main__.py'), encoding='utf-8') as f:
+            src = f.read()
+        self.assertLess(src.index('app.shutdown()'), src.index('publisher.stop('))
+        self.assertIn("publisher.set_lifecycle('shutting_down')", src.split('finally:')[1].split('audio.stop()')[0])
+
+
+class TargetSafetyTests(TempDirCase):
+    """P2 (PR #8 review): status goes to volatile storage only and never replaces an unrelated file."""
+
+    def mounts(self, text):
+        path = os.path.join(self.tmp, 'mounts')
+        with open(path, 'w') as f:
+            f.write(text)
+        return path
+
+    def test_persistent_storage_is_refused_with_a_clear_reason(self):
+        m = self.mounts('overlay / overlay rw 0 0\ntmpfs /run tmpfs rw 0 0\n/dev/sda2 /var/lib ext4 rw 0 0\n')
+        why = pubmod.target_problem('/var/lib/cue/status.json', mounts=m)
+        self.assertIn('volatile', why)
+        self.assertIsNone(pubmod.target_problem('/run/cue/status.json', mounts=m))
+
+    def test_ramfs_and_dev_shm_are_volatile(self):
+        m = self.mounts('tmpfs /dev/shm tmpfs rw 0 0\nramfs /mnt/r ramfs rw 0 0\n/dev/sda1 / ext4 rw 0 0\n')
+        for path in ('/dev/shm/cue/status.json', '/mnt/r/status.json'):
+            self.assertIsNone(pubmod.target_problem(path, mounts=m), path)
+
+    def test_the_development_override_allows_non_volatile_storage(self):
+        m = self.mounts('/dev/sda1 / ext4 rw 0 0\n')
+        self.assertIsNotNone(pubmod.target_problem('/tmp/x/status.json', mounts=m))
+        self.assertIsNone(pubmod.target_problem(os.path.join(self.tmp, 'status.json'), True, mounts=m))
+
+    def test_an_undeterminable_filesystem_does_not_disable_publication(self):
+        self.assertIsNone(pubmod.target_problem('/run/cue/status.json', mounts=os.path.join(self.tmp, 'absent')))
+        self.assertIsNone(pubmod.is_volatile('/run/cue/status.json', os.path.join(self.tmp, 'absent')))
+
+    def test_an_unrelated_file_is_never_overwritten(self):
+        victim = os.path.join(self.tmp, 'status.json')
+        with open(victim, 'w') as f:
+            f.write('precious configuration')
+        self.assertIn('not a Cue status file', pubmod.target_problem(victim, True))
+        os.unlink(victim)
+        with open(victim + '.tmp', 'w') as f:
+            f.write('something else entirely')
+        self.assertIn('status.json.tmp', pubmod.target_problem(victim, True))
+
+    def test_directories_and_symlinks_are_refused_but_our_own_files_are_fine(self):
+        d = os.path.join(self.tmp, 'status.json')
+        os.mkdir(d)
+        self.assertIn('not a regular file', pubmod.target_problem(d, True))
+        os.rmdir(d)
+        os.symlink('/etc/passwd', d)
+        self.assertIn('not a regular file', pubmod.target_problem(d, True))
+        os.unlink(d)
+        pub = StatusPublisher(sc.make_app(), d, 't')
+        pub.publish_once()
+        self.assertIsNone(pubmod.target_problem(d, True), 'a previous Cue status file may be replaced')
+        with open(d + '.tmp', 'wb') as f:
+            f.write(b'{"schema":"cue.st')                 # a partial leftover of ours from a crash
+        self.assertIsNone(pubmod.target_problem(d, True))
+        with open(d, 'wb') as f:
+            pass
+        self.assertIsNone(pubmod.target_problem(d, True), 'an empty file is harmless')
+
+
+class StatusConfigOverrideTests(unittest.TestCase):
+    def test_override_parses_and_defaults_to_off(self):
+        from cue import config
+        base = {'setlist': {'source_directory': '.'}, 'audio': {'backend': 'null_sink'}}
+        self.assertFalse(config.parse(dict(base, status={'file': '/run/cue/status.json'})).status.allow_non_volatile)
+        self.assertTrue(config.parse(dict(base, status={'file': '/x/s.json', 'allow_non_volatile': True})).status.allow_non_volatile)
+        with self.assertRaises(config.ConfigError):
+            config.parse(dict(base, status={'allow_non_volatile': 'yes'}))

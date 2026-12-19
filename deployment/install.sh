@@ -48,6 +48,7 @@ install -d -m 0700 -o cue -g cue /var/lib/cue/setlists
 chown -R cue:cue /var/lib/cue
 
 # udisks2 mount permission for the service account only (works without a login session).
+mkdir -p /etc/polkit-1/rules.d   # only creates it if missing; never changes an existing directory's mode/owner
 install -m 0644 "$SRC/deployment/polkit/50-cue-udisks.rules.example" /etc/polkit-1/rules.d/50-cue-udisks.rules
 
 # Narrow input permission for the ONE configured controller (ids come from the local config, not from Git).

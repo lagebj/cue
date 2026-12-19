@@ -1,4 +1,5 @@
-# Cue controller access (docs/CONTROLLER.md). Example, not installed automatically.
+# Cue controller access (docs/CONTROLLER.md). deployment/install.sh generates /etc/udev/rules.d/70-cue-controller.rules
+# from this file using the ids in the local config; the steps below are for installing it by hand.
 # Replace XXXX/YYYY with your controller's USB ids (lsusb; the same ids as controller.device in the Cue config)
 # and install as /etc/udev/rules.d/70-cue-controller.rules. Only event nodes of THAT USB device become readable
 # by the group "cue-input"; no other input device is touched and nothing becomes world-readable.

@@ -1,4 +1,4 @@
-// EXAMPLE, not installed automatically (full systemd/provisioning is milestone 5). Review before use.
+// Installed by deployment/install.sh as /etc/polkit-1/rules.d/50-cue-udisks.rules. Review before use.
 // Lets ONLY the unprivileged "cue" service account mount removable (non-system) filesystems through
 // udisks2 so Cue itself needs no root. Cue always requests ro,nosuid,nodev,noexec.
 // Unmounting a filesystem the same user mounted needs no extra rule.

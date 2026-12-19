@@ -235,7 +235,7 @@ Date, commit, kernel, `lsusb`/`hid_diag list` output (omit serials in committed 
 
 # M5 physical acceptance: operational status (operator-executed)
 
-**Status: NOT RUN.** M5 was verified only in the development container with simulated devices, a fake player, real mpv with null output and the real headless process writing to a temporary directory. None of that is evidence about the appliance's systemd runtime directory, real USB behaviour or a physical display. Cue never SSHes, deploys, restarts or plays by itself; run every command yourself, and do not do the upgrade during a performance. Restarting the service never starts playback, but it stops a cue that is playing.
+**Status: PARTIAL (see M7A below; rows 1-17 are individually marked there).** The original text follows unchanged. M5 was verified only in the development container with simulated devices, a fake player, real mpv with null output and the real headless process writing to a temporary directory. None of that is evidence about the appliance's systemd runtime directory, real USB behaviour or a physical display. Cue never SSHes, deploys, restarts or plays by itself; run every command yourself, and do not do the upgrade during a performance. Restarting the service never starts playback, but it stops a cue that is playing.
 
 ## Deploy or upgrade (operator)
 
@@ -270,3 +270,169 @@ Date, commit, kernel, `lsusb`/`hid_diag list` output (omit serials in committed 
 | 17 | `sudo systemctl stop cue.service` while a cue plays and a status reader is open (optional: `sudo chmod` is not needed) | The service stops within its normal time; playback ends; the reader shows shutting down, then waiting/lost | |
 
 Record date, commit, kernel and per-step Pass/Fail/Not run with log excerpts (omit serials). M5 operational acceptance stays **pending** until every step is recorded. The automated suite covers the publisher stalling at startup, in operation and at shutdown with deterministic fakes; it is not evidence about a real stalled or full runtime filesystem. A passing M5 says nothing about a USB display, which has no hardware and no transport yet.
+
+---
+
+# M7A appliance qualification (operator-assisted, revision a37908f)
+
+**Status: PARTIAL.** Everything below was executed on the real OptiPlex 9020 USFF with the Audient iD4, a spare USB keyboard as the controller, and disposable test content. The operator ran or approved every step that touches the appliance (deployment, restart, cold boots, USB sticks, key presses, listening); the agent read the journal and the status file over SSH. On 2026-12-19 the operator **chose to stop qualification here and accept the risk of the tests marked OPERATOR-ACCEPTED RISK**; these are not passes. A simulated test is never a physical PASS, and no earlier PARTIAL or NOT RUN row above was upgraded: where a row is repeated, its new result applies to revision `a37908f` only.
+
+## Test environment
+
+| Item | Value |
+|---|---|
+| Revision under test | `a37908f` (main after PR #9); previous deployed revision `7222b1d` (before M5) |
+| OS / kernel | Debian 13 (trixie), 7.3.4+deb13-amd64, UEFI boot |
+| Runtime dependencies | python3 3.13.5, python3-yaml 6.0.2, python3-evdev 1.9.1, mpv 0.40.0, ffmpeg 7.1.6, alsa-utils 1.2.14, udisks2 2.10.1, polkitd 126 (all unchanged by the upgrade) |
+| Hardware | Dell OptiPlex 9020 USFF, 128 GB SATA SSD, Audient iD4 (USB), spare USB keyboard (HID controller), SanDisk Cruzer Blade 29.8 GB FAT32 (disposable test stick, installer files untouched), exFAT rehearsal stick, USB Wi-Fi adapter (maintenance only), one DisplayPort monitor connected during the cold boots |
+| Date | 2026-12-19 |
+| Software gate | `/usr/bin/python3 -m unittest discover -s tests -v`: 565 tests OK, none skipped (dev container; simulated devices, real mpv with null output) |
+
+Local serial numbers, USB ids, network names and addresses are deliberately omitted.
+
+## Deployment, configuration and rollback
+
+| Scenario | Expected | Observed | Status |
+|---|---|---|---|
+| Upgrade `7222b1d` to `a37908f` with `deployment/install.sh` (operator-run, idle, restart afterwards) | Application replaced; config, cache and service enablement preserved; no playback | Installer exited 0 (apt no-ops, controller permission installed, "installed a37908f"); `/etc/cue/config.yaml` byte-identical to the pre-upgrade backup; cache generation `5eff45c7d2fd` unchanged across the restart; service enabled and active, `User=cue`, 0 restarts; clean shutdown and start in the journal; nothing played | **PASS** |
+| `--diagnose` after upgrade | Read-only summary | `cue a37908f`, audio and controller found, cache seq 1, 101.5 GiB free | **PASS** |
+| Pre-upgrade backup (config, udev/polkit/unit/logind files, previous `/opt/cue`) | All items saved | Config and previous application saved; two items were missed through errors in the *runbook commands* (sleep drop-in name collision, unprivileged redirect). Neither is needed for rollback because both files come from the repository | PARTIAL |
+| Managed udev rule installed on real udev | Rule for the configured controller | Installed for the configured ids (installer message); controller readable by `cue`, 1 matching device | **PASS** (install path); disable, change-identity and failed-reload paths are SIMULATED only (see PR #9 tests) |
+| Repeat installation of the same revision | Idempotent | Not run on the appliance (simulated only) | **NOT RUN** (OPERATOR-ACCEPTED RISK) |
+| Real rollback to `7222b1d` | Previous revision restored, config and cache intact | Not exercised. The procedure (check out the previous commit, `deployment/install.sh`, restart; no `status:` section exists in the appliance config, so the older revision accepts it) is documented but unproven. The installer keeps no copy of the previous version; a copy of the old `/opt/cue` exists under `/root` | **NOT RUN** (OPERATOR-ACCEPTED RISK) |
+| Installer places no development credentials on the appliance | None copied | Installer copies only `cue/`, one document and `VERSION` (code inspection); not inspected on the appliance | **NOT RUN** (code inspection only) |
+
+## M5 operational status (rows refer to the M5 table above)
+
+| Row | Observed on `a37908f` | Status |
+|---|---|---|
+| 1 Install, restart, inspect | `/run` is tmpfs; `/run/cue` is `drwxr-xr-x cue cue`, `status.json` is `-rw-r--r-- cue cue`; `--once` exit 0; heartbeat about 4 per second (seq 3155 after 791 s); 1.2 MB used in `/run` | **PASS** |
+| 2 Start with no interface and no controller | Audio absence while idle seen in the journal and status; dashboard wording and controller absence not captured | PARTIAL |
+| 3 Connect interface and keyboard | `ready` for both within about a second, nothing played (journal, status) | PARTIAL (dashboard not watched live) |
+| 4 PLAYING with progress, STOP re-arms | starting, playing, ready transitions and STOP to the same cue confirmed from the status file and journal; the progress bar was not captured | PARTIAL |
+| 5 SET COMPLETE | engine state `complete` confirmed; rendered text not captured | PARTIAL |
+| 6 Invalid stick, failure retained | state `failed` persisted after the stick was removed and the previous 6-cue setlist stayed active; the rendered "FAILED - previous setlist STILL ACTIVE" text was not captured | PARTIAL |
+| 7 Valid new, then identical stick | `activated` cleared the failure; identical reinsertion reported `unchanged` | **PASS** |
+| 8 Restart | new instance id, cached setlist restored silently, no failed import remembered, nothing played | **PASS** |
+| 9 Interface unplug idle / second interface mid-cue | idle unplug: unavailable then ready with nothing played (journal, status). Second interface mid-cue needs a second USB audio device | PARTIAL; second interface **BLOCKED BY HARDWARE** |
+| 10 Stop service, runtime directory | the status file disappeared at a restart and a new instance appeared. A deliberate `systemctl stop` with a reader open was not run | PARTIAL |
+| 11 `kill -9` | not run | **NOT RUN** (OPERATOR-ACCEPTED RISK) |
+| 12 One rehearsal hour of status publication | not run. Observation only: one `status.json`, no growth in `/run`, zero `status_publication` or volatility events in the journal since the deploy | **NOT RUN** (OPERATOR-ACCEPTED RISK) |
+| 13 Two dashboards, kill one | two simultaneous plain-mode readers followed the live status; they were terminated while idle with Cue unaffected (same process, 0 restarts). Not done during playback | PARTIAL |
+| 14 Volatility check | no `status_publication_disabled` or volatility messages | **PASS** |
+| 15 Keyboard unplug and reconnect | `controller_lost`, `released`, then `ready` in the journal; dashboard states not captured | PARTIAL |
+| 16 Controller permission error and rejected stick text | not run | **NOT RUN** (OPERATOR-ACCEPTED RISK) |
+| 17 Stop service while a cue plays | not run | **NOT RUN** (OPERATOR-ACCEPTED RISK) |
+
+No smartphone or display consumer was used or needed; the display is untested.
+
+## USB import and cache (M2 table rows)
+
+| Scenario | Observed | Status |
+|---|---|---|
+| Hot insertion, FAT32, 6 cues (mixed prefixes `01`, `002`, `0003`, `10`, two unnumbered), subdirectory and text file present | imported in about 3 s, silent; 27,648,468 bytes equals the sum of the six WAVs; order confirmed in the journal; subdirectory and `.txt` ignored | **PASS** |
+| Boot or restart with an exFAT stick connected | mounted `ro,nosuid,nodev,noexec`; identical content reported `import_duplicate_suppressed` / `unchanged` (also on cold boots) | **PASS** |
+| exFAT import of changed content | rehearsal setlist (10 cues, 95.9 MB) imported and activated | **PASS** |
+| Stick with no root-level audio | `import_empty`, stick unmounted | **PASS** (not a formatted-empty stick) |
+| Corrupt (truncated) WAV | `audio_invalid` names the file, `import_failed`; active setlist and cue position unchanged; failure persisted after the stick was pulled | **PASS** |
+| Changed setlist after a failure | activated (7 cues), failure cleared, cue 1 armed | **PASS** |
+| Identical reinsertion | duplicate suppressed, no new generation | **PASS** |
+| Import while a cue plays | `import_waiting_for_idle`: no copy, playback uninterrupted; the import ran and activated automatically after STOP; nothing played | **PASS** |
+| Two eligible sticks | `source_ambiguous count=2`, no import; after one was removed the other imported | **PASS** |
+| Several distinct setlists in turn | three distinct test setlists (6, 7 and 7 cues) plus the restore of the rehearsal setlist, four commits; two further imports were rejected as corrupt | **PASS** |
+| Cache bounds and reclamation | never more than two generations; "removed obsolete generation" on every commit; no `tx-*`, `.tmp` or staging leftovers; 118.6 MiB used, 101.5 GiB free, no manual cleanup | **PASS** |
+| Active cached setlist playable and restored without the stick | restart and cold boot with the stick removed loaded the 10 cues silently | **PASS** |
+| Identical content on a different stick | not run | NOT RUN |
+| Unsupported filesystem (ext4) | not run | NOT RUN (OPERATOR-ACCEPTED RISK) |
+| Source removal during import | not run | NOT RUN (OPERATOR-ACCEPTED RISK) |
+| Constrained-capacity scratch cache (insufficient space) | not run on the appliance; covered by simulated fault injection only | **NOT RUN** (OPERATOR-ACCEPTED RISK) |
+| Sudden power loss during a write | not run; needs a separate approval and recovery plan | **NOT RUN** (OPERATOR-ACCEPTED RISK) |
+
+A third distinct import reclaims the oldest generation by design. During testing the cached copy of the rehearsal setlist was evicted once and restored from the rehearsal stick. One test generation remains as the "previous" generation and is reclaimed by the next distinct import.
+
+## Spare-keyboard HID qualification (not pedal qualification)
+
+All results are for the spare USB keyboard (F1 GO, F2 STOP, F3 PREVIOUS, F4 NEXT, F5 RESET). They say nothing about the foot pedal's event codes, bounce, ergonomics or cable behaviour.
+
+| Scenario | Observed | Status |
+|---|---|---|
+| One press, one command; held F1 (about 3 s) | exactly one accepted GO, no repeats | **PASS** |
+| Unmapped key | `controller_key_unmapped`, no command, nothing played | **PASS** |
+| GO, PREVIOUS, NEXT, RESET while playing | each `command_ignored`; playback continued | **PASS** |
+| STOP re-arms the same cue; replay is a new player process | confirmed in the journal (a new player process starts); the audible start position of the replay was not independently checked or reported | **PASS** |
+| NEXT and PREVIOUS move exactly one cue, never start; no wrapping | confirmed; RESET from the last cue returns to cue 1 | **PASS** |
+| Natural completion arms the next cue without starting it | confirmed on every cue | **PASS** |
+| COMPLETE: GO, NEXT, STOP ignored; PREVIOUS re-arms the last cue; RESET to cue 1 | confirmed (previously NOT RUN for this row) | **PASS** |
+| Keyboard unplug during playback | audio uninterrupted; `controller_lost` and `released` | **PASS** |
+| Reconnect (idle and playing), including F1 held while reconnecting | no playback or stray command | **PASS** |
+| Keyboard present at boot | `controller_ready` about 0.35 s after Cue starts; nothing played | **PASS** |
+| An unrelated second keyboard used at the console | no `controller_command` or key event logged for it | **PASS** |
+| Controller handle released at shutdown | `controller_released` in every shutdown | **PASS** |
+| Key held while Cue starts | the held F1 stalled the bootloader instead (see Findings); Cue was not running while it was down | **NOT RUN** |
+| Controller permission failure shown visibly | not run | **NOT RUN** (OPERATOR-ACCEPTED RISK) |
+| Long-press gesture on a scratch configuration | not run | **NOT RUN** (OPERATOR-ACCEPTED RISK) |
+
+## USB audio interface qualification
+
+| Item | Observed | Status |
+|---|---|---|
+| Audient iD4 | recognised by ALSA as card "iD4"; the only USB playback interface; Cue resolves `plughw:CARD=iD4,DEV=0`; no configuration needed | **PASS** |
+| Stereo playback | left-only, right-only and stereo test cues were heard on the matching sides and on both (operator, 2026-12-19). The physical analog outputs used were not recorded | **PASS** (audible; outputs unrecorded) |
+| STOP, replay from the start, silent after natural completion | confirmed | **PASS** |
+| Idle disconnect and reconnect | unavailable then ready, nothing played | **PASS** |
+| Disconnect during playback | `audio_interface_lost`, ERROR, cue retained; replug restores availability only; STOP acknowledges | **PASS** (regression of PR #6 on `a37908f`) |
+| Distortion, noise, channel imbalance | none reported by the operator; not measured | PARTIAL |
+| Click or pop | a pop was heard on every power-off of the appliance; whether a USB unplug pops was not reported | observed hazard |
+| GO-to-audible latency | only the software-confirmed start (about 0.13 s after the command) is known | **NOT RUN** (audible latency not measured) |
+| Multiple interfaces (ambiguity, second interface mid-cue, removal) | needs a second USB audio interface | **BLOCKED BY HARDWARE** |
+| Behringer UMC1820 and the earlier rehearsal incident | not available | **BLOCKED BY HARDWARE** (the incident coincided with BIOS boot-mode problems; the interface is not excluded or blamed) |
+
+## Strict offline lifecycle
+
+Conditions: Wi-Fi adapter removed, Ethernet without carrier, iD4 and keyboard connected, **a monitor was connected**, no interactive login, cached setlist available, three cold boots (journal boots -4, -3, -2).
+
+| Scenario | Observed | Status |
+|---|---|---|
+| UEFI retained, boots to Debian without a BIOS prompt | all three boots | **PASS** |
+| Cue autostarts; cached setlist restored; iD4 and keyboard found | running about 4 s after kernel start, `controller_ready` within 0.4 s, 10 cues restored every time | **PASS** |
+| No audio starts by itself | no `GO` before the operator's first F1 in any boot | **PASS** |
+| Commands work offline | F1 and F2 worked in boots 1 and 3 | **PASS** |
+| Boot time | firmware 13.1 to 13.4 s + loader 6.9 to 8.3 s + kernel 1.5 to 1.7 s + userspace 2.5 s: **Cue ready about 25 to 26 s after power-on**; first accepted GO about 29 s after power-on (operator's stopwatch, first sound: 32 to 36 s, including reaction time and F1 cadence) | measured |
+| 30 s mains removal, then power-on | clock plausible (RTC-set system time consistent with the operator's notes; first NTP offset +4.7 ms afterwards); UEFI entries retained | **PASS** (drift not measured) |
+| Short power press | `Power key pressed short`, `shutdown_complete` about 0.3 s later, journal stopped cleanly within 0.6 to 1.0 s; 4 of 4 clean; machine powered off in 1 to 2 s | **PASS** |
+| No sleep or idle interference | `HandleSuspendKey`, hibernation and `IdleAction` disabled; machine ran for hours without sleeping | **PASS** |
+| Boot with the monitor disconnected | not run | **NOT RUN** |
+| Boot with automatic power-on after mains restore (BIOS AC recovery) | not recorded | NOT RUN |
+| Held key at application start | see HID table | **NOT RUN** |
+| Long-term (week, month) storage | needs elapsed time | **NOT RUN** (unverifiable without elapsed time) |
+
+## Extended rehearsal and resource growth
+
+**NOT RUN (OPERATOR-ACCEPTED RISK).** No sustained session was run, so there is no evidence about leaks or growth. The only observations are snapshots: the service at about 10 minutes of uptime used 30 MB resident memory and 6 threads with no leftover `mpv`; a previous process (`7222b1d`) had used 3 min 11 s CPU and 111 MB peak over roughly 8.8 hours; the journal grew from 58 MB to 66 MB over the session (it includes boot logs); the SSD had 102 GB free. None of this is a stability claim.
+
+## Findings and defects
+
+| Finding | Evidence and root cause | Disposition |
+|---|---|---|
+| Transient `/proc/asound` or sysfs read failure treated as interface removal | confirmed by code reading and fault injection; PR #9 | **Corrected** (software, simulated tests only; physical fault not reproduced) |
+| Installer left a stale controller udev rule | confirmed; PR #9 | **Corrected**; reload, trigger and invalid-id behaviour covered by simulated tests |
+| Holding a key during power-on stops GRUB at its menu | loader phase 43 s instead of 8 s with F1 held (`GRUB_TIMEOUT=5`; a key cancels the countdown). It is OS configuration, not Cue. A pedal that enumerates as a keyboard and is held or stuck at power-on could stall boot with no display to show it | OPERATOR-ACCEPTED RISK; revisit when the real pedal exists. Candidate fix: hidden, zero-timeout GRUB (operator-applied, cold-boot verified) |
+| USB Wi-Fi adapter after hot-plug (`rtw88_8812au` register write errors, no IPv4 for several minutes) | observed on the console after the offline phase; recovered with later authentication | Maintenance-only. Insert the adapter before boot; do not rely on hot-plug |
+| iD4 pops at power-off | operator observation | Hazard for the final rig: mute or power down downstream equipment first |
+| Transient `source_ineligible: sdX: no filesystem` about 2 s after insertion | kernel still enumerating partitions; self-recovering | Benign |
+
+Previously accepted risks closed by evidence: iD4 selection and audible stereo output on the current revision, keyboard HID behaviour on the spare keyboard, cache-restore on boot without a stick, import and cache scenarios listed as PASS above, clean power-button shutdown, strict offline boot with the keyboard (with monitor).
+
+## OPERATOR-ACCEPTED RISKS (2026-12-19)
+
+The operator elected to move on without the following tests. They remain unverified: repeat installation and real rollback; `kill -9`, `systemctl stop` during playback and controller-permission display; the one-hour status and rehearsal run; ext4, removal-during-import, capacity-limit and power-loss scenarios; long-press gesture; headless boot and held key at application start; the GRUB held-key stall; and the audible-latency measurement.
+
+## Remaining before V1 can be called stage-ready
+
+- **Software, no extra hardware:** none outstanding from M7A. Known residues: `ImportStatus` documents a `removed` state that is never emitted; ResourceWarnings in `test_headless`; the last import outcome is forgotten on restart by design.
+- **Smartphone or display:** provisioning, Android Open Accessory or USB serial adapter, display application, display lifecycle and charging, 30-day storage qualification. Until then a failed import cannot be seen on the headless appliance.
+- **Physical foot pedal:** event codes, bounce, ergonomics, boot-time enumeration (the GRUB stall), long cable.
+- **Specific USB audio interfaces:** second-interface behaviour, Behringer UMC1820.
+- **Long-distance cabling:** extended USB runs for pedal, display and interface.
+- **Final physical packaging:** suitcase, fixed power distribution, mounting, FOH and effects integration, shutdown-pop mitigation.
+- **Long-duration reliability:** one-hour and multi-day runs, week and month storage, sudden power loss.

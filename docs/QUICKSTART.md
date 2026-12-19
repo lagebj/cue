@@ -26,8 +26,8 @@ Repeat a cue: F2 then F1 (or F3 then F1 after it has ended). Return to the start
 ## Audio interface
 Cue uses the one USB audio interface that is connected; nothing is configured. Swapping interfaces while Cue is idle needs no restart. With two interfaces connected, or none, F1 does nothing: connect exactly one. A replacement must be USB class-compliant and expose a stereo playback output on Debian. Cue never changes the interface's level; set levels on the interface/mixer.
 
-## Shutdown
-Short-press the power button once and wait for the machine to power off.
+## Shutdown (and a warning)
+Short-press the power button once and wait for the machine to power off (it takes only a second or two). **Mute or power down the mixer or PA first**: the iD4 makes an audible pop when the appliance shuts down or loses power.
 
 ## Troubleshooting (no screen)
 - No sound after F1: check the interface is connected (only one), its outputs and mixer levels; press F2, wait a second, F1 again. If the interface was unplugged during a cue, F2 acknowledges it.
@@ -40,3 +40,15 @@ Short-press the power button once and wait for the machine to power off.
 
 ## Maintenance: install, upgrade, roll back (operator, over SSH, not during a performance)
 Install or upgrade: in a checkout, `sudo deployment/install.sh`, then `sudo systemctl restart cue.service` when idle (restart stops a playing cue and never starts one). Your `/etc/cue/config.yaml` and `/var/lib/cue` are kept. Check: `ls -l /run/cue/status.json` and `PYTHONPATH=/opt/cue python3 -m cue.status_view --once`. Roll back: check out the previous commit, run the installer, restart; remove any `status:` section you added to the configuration first because older versions reject it. Acceptance steps: `docs/ACCEPTANCE.md` (M5).
+
+## Operator checklist
+There is **no operator-position display yet**. A headless appliance cannot tell you that a new import failed, that the interface or keyboard is missing, or that Cue crashed. The only safe workaround is to check the setlist **before leaving**, with the maintenance network.
+
+1. **Prepare the stick (at home).** Audio files in the root of a FAT32 or exFAT stick, no folders you need; names `01_Intro.wav`, `002_Next.wav`, `10_Outro.wav` (numbers first, then other names alphabetically). Keep the original files; Cue never modifies the stick.
+2. **Confirm the import before departure.** With the appliance on the maintenance network and the stick inserted, run `PYTHONPATH=/opt/cue python3 -m cue.status_view --once` and read `Import: activated` (or `unchanged` for the same content), the cue count and the first cue name; run `cd /opt/cue && sudo -u cue python3 -m cue --config /etc/cue/config.yaml --diagnose` for the cache and the audio and keyboard. `FAILED - previous setlist STILL ACTIVE` means the stick was rejected and the old setlist is what will play. Do not rely on your memory of the stick.
+3. **Connect.** Plug the iD4 (the only USB audio interface) and the Cue keyboard before power. The Wi-Fi adapter is for maintenance only and is not needed; if you use it, insert it **before** booting (hot-plugging it was unreliable). **Release every key and pedal before pressing power**: a held key stops the bootloader at its menu and Cue never starts.
+4. **Start with no network or monitor.** Press power once and wait about 30 seconds (measured: 25 to 26 s to ready). Nothing plays until you press F1.
+5. **Rehearse.** F1 play, F2 stop and re-arm the same cue, F3 previous, F4 next, F5 first cue. Navigation and a second F1 are ignored while a cue plays. A finished cue arms the next one without starting it.
+6. **Shut down.** Mute the downstream equipment, short-press power once and wait for the machine to power off.
+7. **Troubleshoot.** No sound: only one USB audio interface connected, levels, F2 then F1. No response to keys: replug the keyboard, then restart with the power button. Wrong music: re-check the stick at home. Machine does not start Cue after power-on: a key was held or the BIOS stopped at a prompt; release everything and power cycle. More in the section above.
+8. **Return to a known working state.** Re-import the known-good stick (a different, valid setlist replaces the active one automatically at the next idle moment, the old generation stays as "previous" until the next distinct import). For software problems, follow the maintenance section below; a real rollback has not been exercised yet (M7A).

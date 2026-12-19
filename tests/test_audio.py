@@ -226,6 +226,32 @@ class Lifecycle(TempDirCase):
         self.wait(State.PLAYING)
         self.assertEqual(len(self.argv_text().splitlines()), 2)
 
+    def test_second_interface_during_playback_does_not_interrupt_the_cue(self):
+        self.fa.card(7, 'iD4', usbid='2708:0001')
+        self.mon.start()
+        self.app.execute('go')
+        self.wait(State.PLAYING)
+        self.fa.card(9, 'Headset', usbid='3:3')              # status becomes ambiguous; our interface is still there
+        time.sleep(0.4)
+        s = self.app.snapshot()
+        self.assertEqual((s.state, s.position, s.audio.state), (State.PLAYING, 1, 'ambiguous'))
+        self.fa.remove(9)
+        time.sleep(0.3)
+        self.assertEqual(self.app.snapshot().state, State.PLAYING)
+        self.fa.remove(7)                                    # losing our own interface still aborts
+        self.wait(State.ERROR)
+        self.assertIn('lost', self.app.snapshot().error)
+
+    def test_session_interface_replaced_by_another_aborts(self):
+        self.fa.card(7, 'iD4', usbid='2708:0001')
+        self.mon.start()
+        self.app.execute('go')
+        self.wait(State.PLAYING)
+        self.fa.remove(7)
+        self.fa.card(9, 'Other', usbid='3:3')                # a different interface is now the sole one
+        self.wait(State.ERROR)
+        self.assertEqual(self.app.snapshot().position, 1)
+
     def test_interface_lost_while_idle_is_only_reported(self):
         self.fa.card(7, 'iD4', usbid='2708:0001')
         self.mon.start()

@@ -92,12 +92,13 @@ class MpvPlayer:
 
     def audio_changed(self, status) -> None:
         """Called by the audio monitor. If the active session plays through an auto-selected interface that is
-        no longer the resolved output, stop it and report an error (the cue is retained; nothing resumes)."""
+        no longer connected, stop it and report an error (the cue is retained; nothing resumes). Another USB audio device
+        appearing does not interrupt a session whose own interface is still connected."""
         with self._lock:
             s = self._active
         if s is None or s.interface is None or s.failure:
             return
-        if status.state != 'ready' or status.interface != s.interface:
+        if s.interface not in status.interfaces:
             s.failure = f'audio interface {s.interface} lost'
             logs.event(logging.ERROR, 'audio_interface_lost', session=s.session, interface=s.interface)
             self._request_stop(s)

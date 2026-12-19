@@ -281,6 +281,10 @@ class CacheStore:
             raise CacheError('state.json lists the same generation as active and previous')
         return State(out[0], out[1], seq)
 
+    def peek_state(self) -> State:
+        """Read the committed state without locking, recovering or creating anything (diagnostics)."""
+        return self._read_state()
+
     def _commit(self, new: State) -> None:
         """Atomically replace state.json (write temp, fsync, rename, fsync directory)."""
         path = os.path.join(self.root, 'state.json')

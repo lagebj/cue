@@ -207,6 +207,22 @@ class PressTracker:
 
 
 # -- the adapter ----------------------------------------------------------------------------------------------
+def matches(i, d: DeviceInfo) -> bool:
+    """Does the configured identity `i` select the input node `d`?"""
+    return (d.vendor == i.vendor_id and d.product == i.product_id
+            and (i.name is None or d.name == i.name) and (i.serial is None or d.uniq == i.serial)
+            and (i.interface is None or _interface_of(d.phys) == i.interface))
+
+
+def _key_name(code: int) -> str:
+    try:
+        from evdev import ecodes
+        n = ecodes.KEY.get(code) or ecodes.BTN.get(code)
+        return (n[0] if isinstance(n, list) else n) or f'code {code}'
+    except Exception:
+        return f'code {code}'
+
+
 class Controller:
     def __init__(self, app: CueApp, cfg: ControllerConfig, source=None):
         assert cfg.enabled and cfg.device
@@ -273,10 +289,7 @@ class Controller:
         logs.event(logging.INFO, 'controller_stopped')
 
     def _matches(self, d: DeviceInfo) -> bool:
-        i = self.cfg.device
-        return (d.vendor == i.vendor_id and d.product == i.product_id
-                and (i.name is None or d.name == i.name) and (i.serial is None or d.uniq == i.serial)
-                and (i.interface is None or _interface_of(d.phys) == i.interface))
+        return matches(self.cfg.device, d)
 
     def _absent(self, detail: str | None = None) -> None:
         self._set('disconnected' if self._seen else 'searching', detail)
@@ -375,6 +388,9 @@ class Controller:
 
     def _key(self, code: int, value: int) -> None:
         logs.event(logging.DEBUG, 'controller_raw', code=code, value=value)
+        if value == 1 and code not in self.labels:
+            # Visible at INFO so "keyboard sends nothing" differs from "wrong key"; never issues a command.
+            logs.event(logging.INFO, 'controller_key_unmapped', code=code, key=_key_name(code))
         kind = self.tracker.press(code, value)
         if kind:
             self._issue(code, kind)

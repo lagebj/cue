@@ -35,12 +35,18 @@ def main(argv=None) -> int:
     ap.add_argument('--config', required=True, help='path to YAML configuration')
     ap.add_argument('--headless', action='store_true',
                     help='appliance mode: no terminal, stdin or TTY; runs until SIGTERM/SIGINT')
+    ap.add_argument('--diagnose', action='store_true',
+                    help='print a read-only summary of version, audio, controller and cache, then exit')
     args = ap.parse_args(argv)
     try:
         cfg = load(args.config)
     except ConfigError as e:
         print('Invalid configuration:', *e.problems, sep='\n  - ', file=sys.stderr)
         return 2
+    if args.diagnose:
+        from .diagnose import report
+        report(cfg, _version())
+        return 0
     logs.setup(cfg.log_level, cfg.log_format)
     logs.event(logging.INFO, 'startup', version=_version(), headless=args.headless, config=args.config,
                backend=cfg.audio.backend, selection=cfg.audio.selection, device=cfg.audio.device,

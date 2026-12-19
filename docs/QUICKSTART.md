@@ -33,4 +33,6 @@ Short-press the power button once and wait for the machine to power off.
 - No sound after F1: check the interface is connected (only one), its outputs and mixer levels; press F2, wait a second, F1 again. If the interface was unplugged during a cue, F2 acknowledges it.
 - Nothing responds to keys: unplug and replug the keyboard; if still nothing, restart with the power button.
 - Wrong or old music: a new stick that failed validation leaves the old setlist active. Re-import at home with the maintenance network and read `journalctl -u cue.service -b`.
+- Over SSH (maintenance network, never at rehearsal), `cd /opt/cue && sudo -u cue python3 -m cue --config /etc/cue/config.yaml --diagnose` prints version, audio selection, matching controller nodes and the cache state in one read-only summary; it never opens audio or the keyboard. The config is readable only by `root` and `cue`, hence `sudo -u cue`. `ready` for audio means discovery only, not that sound reaches the speakers.
+- Keys do nothing in the journal: `controller_key_unmapped key=... code=...` at INFO means the keyboard works but sent a key that is not mapped; no such line and no `controller_command` means no key events arrived (check `controller_ready`, the connection and `controller.device.interface`).
 - No status display or sounds exist by design; Cue never makes sounds of its own.

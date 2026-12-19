@@ -13,6 +13,7 @@ The USB audio interface is a replaceable component and will differ between devel
 - The target is `plughw:CARD=<card id>,DEV=<n>`: the stable ALSA card id, not the volatile card number, and `plughw` so ALSA converts rate, format and channels. Nothing is persisted. It is resolved when GO is accepted, when playback starts, and continuously by `AudioMonitor` (1 s poll).
 - None eligible -> `unavailable`; several -> `ambiguous` (no arbitrary choice). In both GO is rejected before any state change (the cue stays armed). Cue never falls back to onboard, HDMI, a sound server or any default.
 - If the selected interface disappears or changes while playing, the session is stopped and ends as an `error` (cue retained, no advance, no resume); the usual STOP acknowledges it. Reconnecting or replacing the interface restores availability only; nothing plays.
+- Amendment (M7A): a failure to *read* `/proc/asound` or a card entry other than absence (EIO, EMFILE, ENOMEM, EACCES, ...) is `indeterminate`: it is published as `unavailable` with detail "cannot inspect ALSA devices" and GO is refused, but it never aborts a running session, because it is not evidence of removal. ENOENT/ENOTDIR/ENODEV (the card or sound subsystem is really gone) is absence. No debounce or timer is used: a real loss is still detected by the next readable listing, or by the mpv process ending, so recovery is bounded by the 1 s poll.
 - Cue never touches ALSA mixers, gain or processing (ADR 0003).
 
 ## Alternatives

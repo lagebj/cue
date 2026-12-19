@@ -3,6 +3,7 @@ import configparser
 import os
 import shutil
 import subprocess
+import tempfile
 import unittest
 
 from cue import config
@@ -68,6 +69,89 @@ class InstallerTests(unittest.TestCase):
         commands = [l for l in text.splitlines() if not l.lstrip().startswith('#') and 'echo' not in l]
         for word in ('systemctl start', 'systemctl restart', 'systemctl enable', 'reboot', 'ssh ', 'scp '):
             self.assertFalse([l for l in commands if word in l], word)
+
+
+class ControllerRuleTests(unittest.TestCase):
+    """deployment/controller-rule.sh against a scratch directory and a recording fake udevadm (SIMULATED: no udev)."""
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.rule = os.path.join(self.tmp, '70-cue-controller.rules')
+        self.other = os.path.join(self.tmp, '99-operator.rules')
+        with open(self.other, 'w') as f:
+            f.write('# operator rule\n')
+        self.log = os.path.join(self.tmp, 'udevadm.log')
+        self.fake = os.path.join(self.tmp, 'udevadm')
+        with open(self.fake, 'w') as f:
+            f.write(f'#!/bin/sh\necho "$@" >> {self.log}\n')
+        os.chmod(self.fake, 0o755)
+
+    def config(self, enabled=True, vid='1a2b', pid='3c4d'):
+        path = os.path.join(self.tmp, 'config.yaml')
+        with open(path, 'w') as f:
+            f.write(f"controller:\n  enabled: {str(enabled).lower()}\n  device:\n    vendor_id: '{vid}'\n    product_id: '{pid}'\n")
+        return path
+
+    def run_rule(self, cfg):
+        r = subprocess.run(['sh', os.path.join(ROOT, 'deployment', 'controller-rule.sh'), cfg,
+                            os.path.join(ROOT, 'deployment', 'udev', '70-cue-controller.rules.example'), self.rule],
+                           capture_output=True, text=True, env={**os.environ, 'UDEVADM': self.fake})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def reloads(self):
+        if not os.path.exists(self.log):
+            return 0
+        with open(self.log) as f:
+            return f.read().count('control --reload')
+
+    def text(self):
+        with open(self.rule) as f:
+            return f.read()
+
+    def test_enable_installs_only_the_configured_ids_and_is_idempotent(self):
+        self.run_rule(self.config())
+        self.assertIn('idVendor}=="1a2b"', self.text())
+        self.assertIn('idProduct}=="3c4d"', self.text())
+        self.assertEqual(oct(os.stat(self.rule).st_mode & 0o777), '0o644')
+        self.assertEqual(self.reloads(), 1)
+        self.assertIn('already installed', self.run_rule(self.config()))
+        self.assertEqual(self.reloads(), 1)               # unchanged rule: no reload
+        self.assertFalse([n for n in os.listdir(self.tmp) if '.new.' in n])
+
+    def test_changing_controller_identity_replaces_the_rule(self):
+        self.run_rule(self.config())
+        self.run_rule(self.config(vid='dead', pid='beef'))
+        t = self.text()
+        self.assertIn('"dead"', t)
+        self.assertNotIn('1a2b', t)
+        self.assertEqual(self.reloads(), 2)
+
+    def test_disabling_the_controller_removes_the_stale_rule_and_keeps_unrelated_rules(self):
+        self.run_rule(self.config())
+        out = self.run_rule(self.config(enabled=False))
+        self.assertFalse(os.path.exists(self.rule))
+        self.assertIn('removed', out)
+        self.assertIn('reconnected', out)                 # operator is told the live node keeps its permissions
+        self.assertTrue(os.path.exists(self.other))
+        self.assertEqual(self.reloads(), 2)
+        self.run_rule(self.config(enabled=False))         # repeat: nothing to do, no further reload
+        self.assertEqual(self.reloads(), 2)
+
+    def test_placeholder_ids_remove_the_rule_too(self):
+        self.run_rule(self.config())
+        self.run_rule(self.config(vid='XXXX', pid='YYYY'))
+        self.assertFalse(os.path.exists(self.rule))
+
+    def test_never_reads_or_modifies_other_rule_files(self):
+        before = os.stat(self.other).st_mtime_ns
+        self.run_rule(self.config())
+        self.run_rule(self.config(enabled=False))
+        self.assertEqual(os.stat(self.other).st_mtime_ns, before)
+
+    def test_the_installer_delegates_to_the_managed_rule_script(self):
+        self.assertIn('controller-rule.sh', read('deployment', 'install.sh'))
+        self.assertEqual(subprocess.run(['sh', '-n', os.path.join(ROOT, 'deployment', 'controller-rule.sh')]).returncode, 0)
 
 
 class ExampleTests(unittest.TestCase):

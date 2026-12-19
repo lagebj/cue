@@ -69,3 +69,4 @@ class AudioStatus:
     device: str | None = None
     interface: str | None = None
     interfaces: tuple[str, ...] = ()   # every eligible USB interface found (card ids)
+    indeterminate: bool = False        # the ALSA tree could not be read: not evidence that anything was removed

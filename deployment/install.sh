@@ -52,26 +52,7 @@ mkdir -p /etc/polkit-1/rules.d   # only creates it if missing; never changes an 
 install -m 0644 "$SRC/deployment/polkit/50-cue-udisks.rules.example" /etc/polkit-1/rules.d/50-cue-udisks.rules
 
 # Narrow input permission for the ONE configured controller (ids come from the local config, not from Git).
-RULE=/etc/udev/rules.d/70-cue-controller.rules
-IDS=$(python3 - "$CFG" <<'PY'
-import sys, yaml
-c = (yaml.safe_load(open(sys.argv[1])) or {}).get('controller') or {}
-d = c.get('device') or {}
-v, p = str(d.get('vendor_id', '')).lower(), str(d.get('product_id', '')).lower()
-if c.get('enabled') and len(v) == 4 and len(p) == 4 and v != 'xxxx':
-    print(v, p)
-PY
-)
-if [ -n "$IDS" ]; then
-    set -- $IDS
-    sed -e "s/XXXX/$1/" -e "s/YYYY/$2/" "$SRC/deployment/udev/70-cue-controller.rules.example" | grep -v '^#' > "$RULE"
-    chmod 0644 "$RULE"
-    udevadm control --reload
-    udevadm trigger --subsystem-match=input --action=change
-    echo "controller permission installed for $1:$2"
-else
-    echo "controller disabled or ids unset in $CFG: no udev rule installed"
-fi
+sh "$SRC/deployment/controller-rule.sh" "$CFG" "$SRC/deployment/udev/70-cue-controller.rules.example" /etc/udev/rules.d/70-cue-controller.rules
 
 # Power button and sleep policy.
 install -d /etc/systemd/logind.conf.d /etc/systemd/sleep.conf.d

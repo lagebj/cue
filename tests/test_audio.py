@@ -1,10 +1,12 @@
 """USB audio selection and lifecycle (ADR 0013). The ALSA tree is a SIMULATED /proc/asound; no hardware evidence."""
+import errno
 import os
 import stat
 import sys
 import threading
 import time
 import unittest
+from unittest import mock
 
 from cue.app import CueApp
 from cue.audio import AudioMonitor, AudioResolver, discover_usb_interfaces
@@ -251,6 +253,70 @@ class Lifecycle(TempDirCase):
         self.fa.card(9, 'Other', usbid='3:3')                # a different interface is now the sole one
         self.wait(State.ERROR)
         self.assertEqual(self.app.snapshot().position, 1)
+
+    def _inject(self, err):
+        """Make reading the ALSA tree itself fail (not the cards): a transient kernel/proc fault."""
+        real = os.listdir
+        def listdir(path='.'):
+            if path == self.fa.proc and self.fault:
+                raise OSError(err, os.strerror(err))
+            return real(path)
+        self.fault = True
+        p = mock.patch('cue.audio.os.listdir', listdir)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_transient_inspection_failure_does_not_abort_playback(self):
+        self.fa.card(7, 'iD4', usbid='2708:0001')
+        self.mon.start()
+        self.app.execute('go')
+        self.wait(State.PLAYING)
+        self._inject(errno.EIO)
+        time.sleep(0.4)                                            # several polls see an unreadable tree
+        s = self.app.snapshot()
+        self.assertEqual((s.state, s.position), (State.PLAYING, 1))
+        self.assertEqual(s.audio.state, 'unavailable')             # truthfully unverifiable, never "ready"
+        self.assertIn('cannot inspect', s.audio.detail)
+        self.fault = False
+        time.sleep(0.3)
+        s = self.app.snapshot()
+        self.assertEqual((s.state, s.audio.state), (State.PLAYING, 'ready'))
+        self.fa.remove(7)                                          # a real loss afterwards is still detected
+        self.wait(State.ERROR)
+        self.assertIn('lost', self.app.snapshot().error)
+
+    def test_unreadable_tree_blocks_go_without_state_change(self):
+        self.fa.card(7, 'iD4', usbid='2708:0001')
+        self.mon.start()
+        self._inject(errno.EMFILE)
+        self.assertFalse(self.app.execute('go').accepted)
+        self.assertEqual((self.app.snapshot().state, self.app.snapshot().position), (State.READY, 1))
+        self.assertFalse(os.path.exists(self.argv))
+        self.fault = False
+        time.sleep(0.3)
+        self.assertEqual(self.app.snapshot().state, State.READY)   # recovery never starts playback
+        self.assertTrue(self.app.execute('go').accepted)
+
+    def test_missing_tree_is_real_absence_not_a_transient_fault(self):
+        self.fa.card(7, 'iD4', usbid='2708:0001')
+        self.mon.start()
+        self.app.execute('go')
+        self.wait(State.PLAYING)
+        import shutil
+        shutil.rmtree(self.fa.proc)                                # sound subsystem gone: ENOENT
+        self.wait(State.ERROR)
+        self.assertIn('lost', self.app.snapshot().error)
+
+    def test_unreadable_card_entry_is_indeterminate_not_absent(self):
+        self.fa.card(7, 'iD4', usbid='2708:0001')
+        real_open = open
+        def fake_open(path, *a, **k):
+            if str(path).endswith(os.path.join('card7', 'id')):
+                raise OSError(errno.EIO, 'io')
+            return real_open(path, *a, **k)
+        with mock.patch('builtins.open', fake_open):
+            st = self.resolver.resolve()
+        self.assertEqual((st.state, st.indeterminate), ('unavailable', True))
 
     def test_interface_lost_while_idle_is_only_reported(self):
         self.fa.card(7, 'iD4', usbid='2708:0001')

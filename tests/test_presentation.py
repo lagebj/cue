@@ -172,6 +172,30 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(a.headline, 'NOT READY')
         self.assertTrue(any('audio' in t for t in self.texts(a, 'blocking')))
 
+    def test_indeterminate_audio_is_reported_as_uncertain_not_as_disconnected(self):
+        a = self.assess('audio_indeterminate')
+        self.assertEqual((a.level, a.headline), (pr.NOT_READY, 'NOT READY'))
+        self.assertEqual(self.texts(a, 'blocking'), ['cannot inspect USB audio interfaces; GO is refused until they can be read'])
+        self.assertNotIn('no USB audio interface connected', ' '.join(self.texts(a)))
+
+    def test_indeterminate_audio_while_playing_does_not_imply_playback_stopped(self):
+        a = self.assess('audio_indeterminate_playing')
+        self.assertEqual((a.headline, a.level), ('PLAYING', pr.ATTENTION))
+        self.assertEqual(self.texts(a, 'blocking'), [])
+        self.assertTrue(any('cannot inspect' in t for t in self.texts(a, 'warning')))
+
+    def test_a_v1_message_without_the_optional_field_is_still_valid_and_conservative(self):
+        for name, level in (('audio_missing', pr.NOT_READY), ('audio_indeterminate', pr.NOT_READY), ('normal_operation', pr.READY)):
+            payload = json.loads(mutated(lambda p: p['audio'].pop('indeterminate'), name))
+            self.assertIsNone(pr.decode(json.dumps(payload).encode())[1], name)
+            self.assertEqual(pr.assess(pr.LIVE, payload).level, level, name)
+
+    def test_the_optional_field_is_validated_when_present(self):
+        for bad in ('yes', 1, None, []):
+            data, link, why = pr.decode(mutated(lambda p, b=bad: p['audio'].update(indeterminate=b)))
+            self.assertEqual((data, link), (None, pr.INVALID), repr(bad))
+            self.assertIn('audio.indeterminate', why)
+
     def test_ambiguous_audio_is_blocking(self):
         self.assertEqual(self.assess('audio_ambiguous').level, pr.NOT_READY)
 
@@ -303,6 +327,7 @@ class StrictValidationTests(unittest.TestCase):
         base = sc.payload(snap, lifecycle)
         paths = [(s, k) for s, v in base.items() if isinstance(v, dict) for k in v] + [(None, k) for k in ('seq', 'mono', 'schema_version', 'heartbeat_interval')]
         paths += [('import', 'last_outcome', k) for k in base['import']['last_outcome']] + [('playback', 'go', 'available')]
+        paths.remove(('audio', 'indeterminate'))     # additive after v1: its absence is tested separately
         for path in paths:
             p = copy.deepcopy(base)
             d = p

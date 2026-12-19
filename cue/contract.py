@@ -104,6 +104,8 @@ def go_availability(snap, lifecycle: str) -> tuple[bool, str | None]:
         return False, 'no setlist loaded'
     if st == State.READY:
         a = snap.audio
+        if a is not None and a.state == 'unavailable' and a.indeterminate:
+            return False, 'audio interfaces cannot be inspected'
         if a is not None and a.state in ('unavailable', 'ambiguous'):
             return False, f'audio output {a.state}'
         return True, None
@@ -125,7 +127,8 @@ def _audio_detail(a) -> str | None:
     if a.state == 'ready':
         return f'USB interface {interface}' if interface else 'configured ALSA device'
     if a.state == 'unavailable':
-        return 'no USB audio interface connected'
+        # the resolver's own text names /proc paths and kernel errors: only the fact is published
+        return 'cannot inspect USB audio interfaces' if a.indeterminate else 'no USB audio interface connected'
     if a.state == 'ambiguous':
         return 'several USB audio interfaces connected: ' + ', '.join(_diag(i, 40) for i in a.interfaces[:8])
     if a.state == 'null':
@@ -196,7 +199,10 @@ def build(snap, *, version: str, instance: str, lifecycle: str, seq: int, mono: 
     audio = {
         'state': a.state if a else 'unknown',
         'selection': a.selection if a and a.selection in ('explicit', 'auto_usb', 'null_sink') else None,
+        # "missing" stays true while indeterminate: v1 consumers that predate "indeterminate" must stay blocking
+        # (it means "no verified usable output"); "indeterminate" says why.
         'missing': bool(a and a.state == 'unavailable'),
+        'indeterminate': bool(a and a.state == 'unavailable' and a.indeterminate),
         'ambiguous': bool(a and a.state == 'ambiguous'),
         'null_output': bool(a and a.state == 'null'),
         'interface': _diag(a.interface, name) if a else None,

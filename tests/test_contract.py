@@ -19,6 +19,7 @@ EXPECTED = {   # fixture -> (headline, readiness level) as the shared presentati
     'state_empty': ('NO SETLIST', NOT_READY), 'state_starting': ('STARTING', READY), 'state_playing': ('PLAYING', READY),
     'state_stopping': ('STOPPING', READY), 'state_complete': ('SET COMPLETE', ATTENTION), 'state_error': ('ERROR', NOT_READY),
     'audio_missing': ('NOT READY', NOT_READY), 'audio_ambiguous': ('NOT READY', NOT_READY),
+    'audio_indeterminate': ('NOT READY', NOT_READY), 'audio_indeterminate_playing': ('PLAYING', ATTENTION),
     'controller_missing': ('READY: CHECK WARNINGS', ATTENTION), 'import_in_progress': ('READY', READY),
     'pending_setlist': ('PLAYING', ATTENTION), 'failed_import_retained': ('READY: CHECK WARNINGS', ATTENTION),
     'startup': ('STARTING UP', NOT_READY), 'shutdown': ('CUE SHUTTING DOWN', NOT_READY),
@@ -178,6 +179,35 @@ class SetlistAndImportContractTests(unittest.TestCase):
 
 
 class PeripheralContractTests(unittest.TestCase):
+    def test_indeterminate_audio_is_published_distinctly_from_absence(self):
+        gone, unsure = build('audio_missing'), build('audio_indeterminate')
+        self.assertEqual((gone['audio']['state'], gone['audio']['indeterminate'], gone['audio']['detail']),
+                         ('unavailable', False, 'no USB audio interface connected'))
+        a = unsure['audio']
+        self.assertEqual((a['state'], a['indeterminate'], a['detail']),
+                         ('unavailable', True, 'cannot inspect USB audio interfaces'))
+        # older v1 consumers only know "missing": it stays true so they remain blocking rather than "ready"
+        self.assertTrue(a['missing'])
+        self.assertFalse(a['ambiguous'])
+        self.assertEqual(unsure['playback']['go'], {'available': False, 'reason': 'audio interfaces cannot be inspected'})
+        text = json.dumps(unsure)
+        for leaked in ('/proc', 'asound', 'Input/output', 'EIO', 'cannot inspect ALSA'):
+            self.assertNotIn(leaked, text)
+
+    def test_indeterminate_audio_while_playing_keeps_the_playback_state(self):
+        p = build('audio_indeterminate_playing')
+        self.assertEqual((p['playback']['state'], p['audio']['indeterminate']), ('playing', True))
+        self.assertEqual(p['playback']['filename'], build('state_playing')['playback']['filename'])
+        self.assertEqual(p['playback']['progress'], build('state_playing')['playback']['progress'])
+
+    def test_audio_recovers_from_indeterminate_to_ready_or_ambiguous(self):
+        for after, expect in ((sc.make_app().snapshot().audio, 'ready'), (sc.make_app(audio='ambiguous').snapshot().audio, 'ambiguous')):
+            app = sc.make_app(audio='indeterminate')
+            self.assertTrue(sc.payload(app.snapshot(), 'operational')['audio']['indeterminate'])
+            app.set_audio_status(after)
+            a = sc.payload(app.snapshot(), 'operational')['audio']
+            self.assertEqual((a['state'], a['indeterminate']), (expect, False))
+
     def test_audio_states(self):
         self.assertEqual(build('normal_operation')['audio']['interface'], 'iD4')
         a = build('audio_ambiguous')['audio']

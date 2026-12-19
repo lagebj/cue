@@ -5,6 +5,7 @@ server, vendor SDK or interface-specific logic. The interface is a replaceable c
 identified by its stable ALSA card id and resolved to an explicit playback target each time, never by a
 volatile card number that is persisted. There is no fallback to onboard, HDMI or any default output.
 """
+import errno
 import logging
 import os
 import re
@@ -32,21 +33,45 @@ class UsbInterface:
         return f'plughw:CARD={self.card_id},DEV={self.device}'
 
 
+class InspectionError(OSError):
+    """The ALSA tree could not be read for a reason other than absence (e.g. EIO, EMFILE, ENOMEM, EACCES).
+    That is not evidence that any interface was removed."""
+
+
+def _absent(e: OSError) -> bool:
+    return e.errno in (errno.ENOENT, errno.ENOTDIR, errno.ENODEV)
+
+
 def _read(*parts: str) -> str | None:
+    """None only when the entry does not exist; any other failure raises InspectionError."""
     try:
         with open(os.path.join(*parts), encoding='utf-8', errors='replace') as f:
             return f.read().strip()
-    except OSError:
-        return None
+    except OSError as e:
+        if _absent(e):
+            return None
+        raise InspectionError(e.errno, f'{e.strerror}: {os.path.join(*parts)}') from e
 
 
 def discover_usb_interfaces(proc: str = '/proc/asound', sys_sound: str = '/sys/class/sound') -> list[UsbInterface]:
+    """Best-effort listing for diagnostics: an unreadable tree is reported as no interfaces.
+    Playback decisions use AudioResolver, which distinguishes 'absent' from 'cannot inspect'."""
+    try:
+        return _discover(proc, sys_sound)
+    except InspectionError:
+        return []
+
+
+def _discover(proc: str, sys_sound: str) -> list[UsbInterface]:
     """Eligible interfaces: USB-attached cards that expose at least one playback PCM.
-    One entry per physical card however many playback endpoints it has (primary = lowest device number)."""
+    One entry per physical card however many playback endpoints it has (primary = lowest device number).
+    Raises InspectionError when the tree cannot be read (as opposed to being empty or missing)."""
     try:
         names = os.listdir(proc)
-    except OSError:
-        return []
+    except OSError as e:
+        if _absent(e):
+            return []   # no sound subsystem: genuinely nothing connected
+        raise InspectionError(e.errno, f'{e.strerror}: {proc}') from e
     found = []
     for name in sorted(names):
         m = _CARD.match(name)
@@ -59,15 +84,20 @@ def discover_usb_interfaces(proc: str = '/proc/asound', sys_sound: str = '/sys/c
         usb_id = _read(base, 'usbid')
         if usb_id is None:  # not the USB-audio driver's proc entry: fall back to the sysfs device path
             try:
-                real = os.path.realpath(os.path.join(sys_sound, name, 'device'))
-            except OSError:
-                continue
+                # strict: the default realpath() swallows lstat/readlink errors and returns a guessed path
+                real = os.path.realpath(os.path.join(sys_sound, name, 'device'), strict=True)
+            except OSError as e:
+                if _absent(e):
+                    continue    # no sysfs device entry: not demonstrably a USB card
+                raise InspectionError(e.errno, f'{e.strerror}: {os.path.join(sys_sound, name)}') from e
             if '/usb' not in real:
                 continue
         try:
             pcms = sorted(int(x.group(1)) for x in (_PCM.match(e) for e in os.listdir(base)) if x)
-        except OSError:
-            continue
+        except OSError as e:
+            if _absent(e):
+                continue    # card removed while scanning
+            raise InspectionError(e.errno, f'{e.strerror}: {base}') from e
         if not pcms:
             continue  # capture-only or MIDI-only
         found.append(UsbInterface(card_id, int(m.group(1)), usb_id, pcms[0]))
@@ -91,7 +121,14 @@ class AudioResolver:
             dev = self.cfg.device
             return AudioStatus('ready', 'explicit', f'explicit device {dev}',
                                dev if dev.startswith('alsa/') else 'alsa/' + dev)
-        found = discover_usb_interfaces(self.proc, self.sys_sound)
+        try:
+            found = _discover(self.proc, self.sys_sound)
+        except InspectionError as e:
+            # Not proof of removal: GO stays refused (the output cannot be verified) but a running session is
+            # left alone; a genuinely lost interface still ends it through its own mpv process or a later
+            # successful reading that no longer lists it.
+            return AudioStatus('unavailable', 'auto_usb', f'cannot inspect ALSA devices ({e.strerror or e})',
+                               indeterminate=True)
         ids = tuple(i.card_id for i in found)
         if not found:
             return AudioStatus('unavailable', 'auto_usb', 'no USB audio playback interface connected')
@@ -122,14 +159,15 @@ class AudioMonitor:
 
     def poll(self) -> AudioStatus:
         st = self.resolver.resolve()
-        key = (st.state, st.device, st.interfaces)
+        key = (st.state, st.device, st.interfaces, st.indeterminate)
         if key != self._last:
             level = logging.INFO if st.state in ('ready', 'null') else logging.WARNING
             logs.event(level, 'audio_status', state=st.state, selection=st.selection, device=st.device,
                        interface=st.interface, interfaces=','.join(st.interfaces), detail=st.detail)
             self._last = key
             self.app.set_audio_status(st)
-        self.player.audio_changed(st)
+        if not st.indeterminate:
+            self.player.audio_changed(st)
         return st
 
     def start(self) -> None:

@@ -53,3 +53,7 @@ The v1 contract is finalised with these corrections; none changes the architectu
 ## Validation
 
 `tests/test_contract.py` (contract and golden fixtures), `test_publisher.py` (atomicity, bounds, failure and stall isolation, recovery, no growth), `test_presentation.py` (decoding, freshness, readiness), `test_status_view.py` (dashboard, real headless process, SIGTERM, SIGKILL, restart), `test_ingest.py` (failed import visibility), `test_config.py`, `test_deploy.py` (`systemd-analyze verify`). Physical acceptance: `docs/ACCEPTANCE.md` M5.
+
+## Amendment (M7A): indeterminate audio
+
+The v1 `audio` object gains the optional boolean `indeterminate` (additive; schema version stays 1). It is true when Cue could not read the ALSA tree and therefore does not know whether an interface is connected. `state` stays `unavailable` and `missing` stays `true` on purpose: a consumer written before this field only knows `missing`, so it remains blocking instead of reporting ready, and the only thing it cannot express is the reason. `audio.detail` is the fixed text "cannot inspect USB audio interfaces". A consumer that understands the field says so (blocking when idle) and, while a cue is starting, playing or stopping, shows the unchanged playback state with a warning only, because the uncertainty does not affect a session that is already running. A producer that does not send the field is valid (absent means false); a present non-boolean is invalid status.

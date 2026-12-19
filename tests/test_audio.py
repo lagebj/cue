@@ -1,10 +1,12 @@
 """USB audio selection and lifecycle (ADR 0013). The ALSA tree is a SIMULATED /proc/asound; no hardware evidence."""
+import errno
 import os
 import stat
 import sys
 import threading
 import time
 import unittest
+from unittest import mock
 
 from cue.app import CueApp
 from cue.audio import AudioMonitor, AudioResolver, discover_usb_interfaces
@@ -251,6 +253,182 @@ class Lifecycle(TempDirCase):
         self.fa.card(9, 'Other', usbid='3:3')                # a different interface is now the sole one
         self.wait(State.ERROR)
         self.assertEqual(self.app.snapshot().position, 1)
+
+    def _inject(self, err):
+        """Make reading the ALSA tree itself fail (not the cards): a transient kernel/proc fault."""
+        real = os.listdir
+        def listdir(path='.'):
+            if path == self.fa.proc and self.fault:
+                raise OSError(err, os.strerror(err))
+            return real(path)
+        self.fault = True
+        p = mock.patch('cue.audio.os.listdir', listdir)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_transient_inspection_failure_does_not_abort_playback(self):
+        self.fa.card(7, 'iD4', usbid='2708:0001')
+        self.mon.start()
+        self.app.execute('go')
+        self.wait(State.PLAYING)
+        self._inject(errno.EIO)
+        time.sleep(0.4)                                            # several polls see an unreadable tree
+        s = self.app.snapshot()
+        self.assertEqual((s.state, s.position), (State.PLAYING, 1))
+        self.assertEqual(s.audio.state, 'unavailable')             # truthfully unverifiable, never "ready"
+        self.assertIn('cannot inspect', s.audio.detail)
+        self.fault = False
+        time.sleep(0.3)
+        s = self.app.snapshot()
+        self.assertEqual((s.state, s.audio.state), (State.PLAYING, 'ready'))
+        self.fa.remove(7)                                          # a real loss afterwards is still detected
+        self.wait(State.ERROR)
+        self.assertIn('lost', self.app.snapshot().error)
+
+    def test_unreadable_tree_blocks_go_without_state_change(self):
+        self.fa.card(7, 'iD4', usbid='2708:0001')
+        self.mon.start()
+        self._inject(errno.EMFILE)
+        self.assertFalse(self.app.execute('go').accepted)
+        self.assertEqual((self.app.snapshot().state, self.app.snapshot().position), (State.READY, 1))
+        self.assertFalse(os.path.exists(self.argv))
+        self.fault = False
+        time.sleep(0.3)
+        self.assertEqual(self.app.snapshot().state, State.READY)   # recovery never starts playback
+        self.assertTrue(self.app.execute('go').accepted)
+
+    def test_missing_tree_is_real_absence_not_a_transient_fault(self):
+        self.fa.card(7, 'iD4', usbid='2708:0001')
+        self.mon.start()
+        self.app.execute('go')
+        self.wait(State.PLAYING)
+        import shutil
+        shutil.rmtree(self.fa.proc)                                # sound subsystem gone: ENOENT
+        self.wait(State.ERROR)
+        self.assertIn('lost', self.app.snapshot().error)
+
+    def test_unreadable_card_entry_is_indeterminate_not_absent(self):
+        self.fa.card(7, 'iD4', usbid='2708:0001')
+        real_open = open
+        def fake_open(path, *a, **k):
+            if str(path).endswith(os.path.join('card7', 'id')):
+                raise OSError(errno.EIO, 'io')
+            return real_open(path, *a, **k)
+        with mock.patch('builtins.open', fake_open):
+            st = self.resolver.resolve()
+        self.assertEqual((st.state, st.indeterminate), ('unavailable', True))
+
+    # -- review finding 1: the sysfs fallback must distinguish absence from an unreadable entry ---------------
+    def until(self, pred, t=5):
+        end = time.monotonic() + t
+        while time.monotonic() < end:
+            if pred():
+                return
+            time.sleep(0.01)
+        self.fail(f'condition not reached; snapshot {self.app.snapshot()}')
+
+    def fault_sysfs(self, card, err):
+        """Make resolving /sys/class/sound/cardN/device fail underneath realpath (lstat/readlink), not the result."""
+        self.sysfault = True
+        marker = os.path.join(self.fa.sys, f'card{card}')
+        real_lstat, real_readlink = os.lstat, os.readlink
+        def hit(path):
+            return self.sysfault and str(path).startswith(marker)
+        def lstat(path, *a, **k):
+            if hit(path):
+                raise OSError(err, os.strerror(err))
+            return real_lstat(path, *a, **k)
+        def readlink(path, *a, **k):
+            if hit(path):
+                raise OSError(err, os.strerror(err))
+            return real_readlink(path, *a, **k)
+        for name, fn in (('lstat', lstat), ('readlink', readlink)):
+            p = mock.patch(f'cue.audio.os.{name}', fn)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_sysfs_fallback_errors_are_indeterminate_never_absent(self):
+        for err in (errno.EIO, errno.EACCES, errno.EMFILE, errno.ENOMEM):
+            with self.subTest(err=errno.errorcode[err]):
+                fa = FakeAsound(os.path.join(self.tmp, f'sub{err}'))
+                fa.card(7, 'NoUsbId')                       # no usbid entry: the sysfs fallback decides
+                real = os.lstat
+                def lstat(path, *a, _m=os.path.join(fa.sys, 'card7'), _e=err, **k):
+                    if str(path).startswith(_m):
+                        raise OSError(_e, os.strerror(_e))
+                    return real(path, *a, **k)
+                with mock.patch('cue.audio.os.lstat', lstat):
+                    st = fa.resolver().resolve()
+                self.assertEqual((st.state, st.indeterminate), ('unavailable', True))
+                self.assertIn('cannot inspect', st.detail)
+                self.assertEqual(fa.resolver().resolve().state, 'ready')   # readable again
+
+    def test_sysfs_entry_really_gone_is_absence(self):
+        import shutil
+        self.fa.card(7, 'NoUsbId')
+        shutil.rmtree(os.path.join(self.fa.sys, 'card7'))          # ENOENT: not an interface we can call USB
+        st = self.resolver.resolve()
+        self.assertEqual((st.state, st.indeterminate), ('unavailable', False))
+
+    def test_playback_on_a_fallback_discovered_interface_survives_sysfs_eio(self):
+        self.fa.card(7, 'NoUsbId')
+        self.mon.start()
+        self.assertTrue(self.app.execute('go').accepted)
+        self.wait(State.PLAYING)
+        self.fault_sysfs(7, errno.EIO)
+        self.until(lambda: self.app.snapshot().audio.indeterminate)
+        s = self.app.snapshot()
+        self.assertEqual((s.state, s.position), (State.PLAYING, 1))
+        self.sysfault = False
+        self.until(lambda: self.app.snapshot().audio.state == 'ready')
+        self.assertEqual(self.app.snapshot().state, State.PLAYING)
+        self.fa.remove(7)                                          # real removal after recovery still ends it
+        self.wait(State.ERROR)
+        self.assertIn('lost', self.app.snapshot().error)
+
+    def test_one_unreadable_interface_never_selects_the_other(self):
+        self.fa.card(1, 'A', usbid='1:1')
+        self.fa.card(2, 'B')                                       # fallback-discovered
+        self.mon.start()
+        self.assertEqual(self.app.snapshot().audio.state, 'ambiguous')
+        self.fault_sysfs(2, errno.EIO)
+        self.until(lambda: self.app.snapshot().audio.indeterminate)
+        self.assertNotEqual(self.app.snapshot().audio.state, 'ready')
+        self.assertFalse(self.app.execute('go').accepted)           # GO refused during incomplete discovery
+        self.assertEqual((self.app.snapshot().state, self.app.snapshot().position), (State.READY, 1))
+        self.assertFalse(os.path.exists(self.argv))
+        self.sysfault = False
+        self.until(lambda: self.app.snapshot().audio.state == 'ambiguous')   # recovery: ambiguous, never ready
+        self.assertFalse(os.path.exists(self.argv))
+        self.fa.remove(2)
+        self.until(lambda: self.app.snapshot().audio.state == 'ready')
+        self.assertEqual(self.app.snapshot().state, State.READY)    # and still nothing played
+
+    def test_unreadable_second_interface_does_not_abort_playback_on_the_first(self):
+        self.fa.card(1, 'A', usbid='1:1')
+        self.mon.start()
+        self.app.execute('go')
+        self.wait(State.PLAYING)
+        self.fa.card(2, 'B')
+        self.fault_sysfs(2, errno.EIO)
+        self.until(lambda: self.app.snapshot().audio.indeterminate)
+        self.assertEqual(self.app.snapshot().state, State.PLAYING)
+
+    def test_non_usb_capture_only_and_midi_only_cards_are_still_ignored(self):
+        self.fa.card(0, 'PCH', pci=True)                           # onboard
+        self.fa.card(1, 'Mic', usbid='1:1', playback=(), capture=(0,))
+        self.fa.card(2, 'Midi', usbid='2:2', playback=())
+        st = self.resolver.resolve()
+        self.assertEqual((st.state, st.indeterminate, st.interfaces), ('unavailable', False, ()))
+
+    def test_explicit_and_null_selection_never_inspect_the_alsa_tree(self):
+        def boom(*a, **k):
+            raise OSError(errno.EIO, 'io')
+        with mock.patch('cue.audio.os.listdir', boom), mock.patch('cue.audio.os.lstat', boom):
+            for cfg, state in ((AudioConfig('alsa', 'hw:CARD=X', 48000, 2, 'explicit'), 'ready'),
+                               (AudioConfig('null', None, 48000, 2, 'explicit'), 'null')):
+                st = AudioResolver(cfg, self.fa.proc, self.fa.sys).resolve()
+                self.assertEqual((st.state, st.indeterminate), (state, False))
 
     def test_interface_lost_while_idle_is_only_reported(self):
         self.fa.card(7, 'iD4', usbid='2708:0001')

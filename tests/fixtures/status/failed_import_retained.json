@@ -61,6 +61,7 @@
     "state": "ready",
     "selection": "auto_usb",
     "missing": false,
+    "indeterminate": false,
     "ambiguous": false,
     "null_output": false,
     "interface": "iD4",

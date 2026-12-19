@@ -61,6 +61,12 @@ def _bool(none=False):
     return lambda v: isinstance(v, bool) or (none and v is None)
 
 
+def _optional(rule):
+    """A field added after v1 was published: absent is valid (older producers), present must validate."""
+    rule.optional = True
+    return rule
+
+
 def _int(lo, hi, none=False):
     return lambda v: (v is None and none) or (isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi)
 
@@ -110,7 +116,7 @@ _SPEC = {
                          'previous_setlist_retained': _bool(), '_nullable': True},
         'errors': _list(_text()), 'warnings': _list(_text())},
     'audio': {'state': _enum(AUDIO_STATES), 'selection': _text(True), 'missing': _bool(), 'ambiguous': _bool(),
-              'null_output': _bool(), 'interface': _text(True), 'interfaces': _list(_text()), 'detail': _text(True)},
+              'indeterminate': _optional(_bool()), 'null_output': _bool(), 'interface': _text(True), 'interfaces': _list(_text()), 'detail': _text(True)},
     'controller': {'configured': _bool(), 'state': _enum(CONTROLLER_STATES), 'available': _bool(), 'device': _text(True),
                    'detail': _text(True), 'last_command': _text(True), 'last_accepted': _bool(True)},
     'storage': {'known': _bool(), 'cache_usage_bytes': _int(0, MAX_BYTES_VALUE, True),
@@ -128,6 +134,8 @@ def _check(obj, spec, path: str) -> str | None:
         if key == '_nullable':
             continue
         if key not in obj:
+            if getattr(rule, 'optional', False):
+                continue
             return f'{path}.{key} missing'
         if isinstance(rule, dict):
             problem = _check(obj[key], rule, f'{path}.{key}')
@@ -282,7 +290,11 @@ def _assess_live(p: dict) -> Assessment:
     if state == 'complete':
         add('warning', 'engine', 'set complete: RESET or PREVIOUS arms a cue')
 
-    if au.get('missing'):
+    if au.get('indeterminate'):
+        # uncertainty is not "disconnected"; a running cue is not affected, so it is only a warning then
+        add('warning' if state in ACTIVE_STATES else 'blocking', 'audio',
+            'cannot inspect USB audio interfaces' + ('' if state in ACTIVE_STATES else '; GO is refused until they can be read'))
+    elif au.get('missing'):
         add('blocking', 'audio', 'no USB audio interface connected')
     elif au.get('ambiguous'):
         add('blocking', 'audio', 'several USB audio interfaces connected; GO is refused until one remains')

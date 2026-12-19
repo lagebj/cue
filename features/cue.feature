@@ -950,3 +950,42 @@ Feature: Operational status publication (M5)
     Given a stalled, failing or unsafe preflight
     When Cue starts, plays and shuts down
     Then startup, commands, playback and shutdown proceed and nothing is published unless preflight succeeded
+
+
+Feature: Audio inspection failures and appliance controller permissions (M7A)
+
+  @test:tests.test_audio.Lifecycle.test_transient_inspection_failure_does_not_abort_playback @test:tests.test_audio.Lifecycle.test_playback_on_a_fallback_discovered_interface_survives_sysfs_eio @test:tests.test_audio.Lifecycle.test_unreadable_second_interface_does_not_abort_playback_on_the_first
+  Scenario: Incomplete audio discovery does not interrupt active playback
+    Given a cue is playing through a USB interface
+    When the ALSA or sysfs tree cannot be read for a reason other than absence
+    Then the cue keeps playing and the audio status is "cannot inspect", never "disconnected"
+
+  @test:tests.test_audio.Lifecycle.test_one_unreadable_interface_never_selects_the_other @test:tests.test_audio.Lifecycle.test_unreadable_tree_blocks_go_without_state_change @test:tests.test_audio.Lifecycle.test_sysfs_fallback_errors_are_indeterminate_never_absent
+  Scenario: Incomplete discovery never selects another interface and refuses GO
+    Given two USB interfaces of which one cannot be inspected
+    When GO is pressed
+    Then GO is rejected before any state change and no audio starts, including after discovery recovers
+
+  @test:tests.test_audio.Lifecycle.test_interface_lost_during_playback_then_recovery @test:tests.test_audio.Lifecycle.test_missing_tree_is_real_absence_not_a_transient_fault @test:tests.test_audio.Lifecycle.test_sysfs_entry_really_gone_is_absence
+  Scenario: Actual interface loss still terminates the affected session
+    Given a cue is playing through a USB interface
+    When the interface really disappears, including after an earlier unreadable period
+    Then the session ends as an error, the cue stays selected and nothing resumes
+
+  @test:tests.test_contract.PeripheralContractTests.test_indeterminate_audio_is_published_distinctly_from_absence @test:tests.test_contract.PeripheralContractTests.test_indeterminate_audio_while_playing_keeps_the_playback_state @test:tests.test_presentation.ReadinessTests.test_indeterminate_audio_is_reported_as_uncertain_not_as_disconnected @test:tests.test_presentation.ReadinessTests.test_a_v1_message_without_the_optional_field_is_still_valid_and_conservative @test:tests.test_status_view.RenderTests.test_indeterminate_audio_is_shown_as_uncertain
+  Scenario: Indeterminate inspection is communicated accurately
+    Given the audio interfaces cannot be inspected
+    When the status is published and shown
+    Then it says Cue cannot inspect them, never that none is connected, the running cue stays PLAYING and older consumers stay blocking
+
+  @test:tests.test_deploy.ControllerRuleTests.test_failed_reload_is_reported_and_retried @test:tests.test_deploy.ControllerRuleTests.test_failed_trigger_is_reported_and_retried @test:tests.test_deploy.ControllerRuleTests.test_failed_removal_operations_are_retried @test:tests.test_deploy.ControllerRuleTests.test_interrupted_install_and_removal_converge_on_the_next_run
+  Scenario: Failed installer operations recover on the next execution
+    Given the managed udev rule was written or removed but reload or trigger failed or was interrupted
+    When the installer is run again
+    Then udev is reloaded and re-triggered, whatever the state of the rule file
+
+  @test:tests.test_deploy.ControllerRuleTests.test_valid_identifiers_are_normalised_exactly_as_the_application_reads_them @test:tests.test_deploy.ControllerRuleTests.test_disabled_absent_and_placeholder_controllers_remove_the_managed_rule @test:tests.test_deploy.ControllerRuleTests.test_invalid_configuration_never_masquerades_as_disabled @test:tests.test_deploy.ControllerRuleTests.test_unrelated_rule_files_are_never_modified
+  Scenario: Valid controller identifiers are interpreted consistently
+    Given controller ids in any form the application accepts
+    When the installer generates the managed rule
+    Then it grants exactly the normalised ids, removes the rule only for disabled, absent or placeholder configuration, and leaves it unchanged for an invalid one

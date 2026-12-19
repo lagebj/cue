@@ -54,6 +54,7 @@
     "state": "unknown",
     "selection": null,
     "missing": false,
+    "indeterminate": false,
     "ambiguous": false,
     "null_output": false,
     "interface": null,

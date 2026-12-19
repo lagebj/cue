@@ -320,14 +320,52 @@ def _usb(us: dict, mode: str, problems: list[str]) -> UsbConfig:
     return UsbConfig(tuple(fs), float(poll), float(mount), float(imp))
 
 
-def _hex_id(dev: dict, key: str, problems: list[str]) -> int | None:
-    v = dev.get(key)
-    label = f'controller.device.{key}'
-    # Must be a quoted string: unquoted YAML would turn 1234 into decimal and 0451 into octal.
-    if not isinstance(v, str) or not re.fullmatch(r'(0x)?[0-9a-fA-F]{1,4}', v.strip()):
-        problems.append(f'"{label}" is required: a quoted hexadecimal USB id such as "04b3" (see lsusb)')
+_USB_ID = re.compile(r'(0x)?[0-9a-fA-F]{1,4}')
+
+
+def usb_id_value(v) -> int | None:
+    """The one reading of a configured USB id (quoted string, optional 0x, 1-4 hex digits), or None if invalid.
+    Unquoted YAML would turn 1234 into decimal and 0451 into octal, so only strings are accepted."""
+    if not isinstance(v, str) or not _USB_ID.fullmatch(v.strip()):
         return None
     return int(v.strip(), 16)
+
+
+def _hex_id(dev: dict, key: str, problems: list[str]) -> int | None:
+    n = usb_id_value(dev.get(key))
+    if n is None:
+        problems.append(f'"controller.device.{key}" is required: a quoted hexadecimal USB id such as "04b3" (see lsusb)')
+    return n
+
+
+def controller_permission(data) -> tuple[str, str, str, str]:
+    """What the installer's udev rule should do for this (already YAML-decoded) configuration, using the same id
+    reading as the application but without validating anything unrelated to controller permissions.
+    -> (kind, vendor, product, problem); kind is 'grant' (vendor/product are normalised 4-digit lowercase hex),
+    'none' (no controller section, controller disabled, or the documented XXXX/YYYY placeholders) or 'invalid'."""
+    if not isinstance(data, dict):
+        return 'invalid', '', '', 'configuration must be a YAML mapping'
+    sec = data.get('controller')
+    if sec is None:
+        return 'none', '', '', ''
+    if not isinstance(sec, dict):
+        return 'invalid', '', '', '"controller" must be a mapping'
+    enabled = sec.get('enabled')
+    if not isinstance(enabled, bool):
+        return 'invalid', '', '', '"controller.enabled" is required and must be true or false'
+    if not enabled:
+        return 'none', '', '', ''
+    dev = sec.get('device')
+    if not isinstance(dev, dict):
+        return 'invalid', '', '', '"controller.device" is required when the controller is enabled'
+    raw = [dev.get('vendor_id'), dev.get('product_id')]
+    if all(isinstance(v, str) and v.strip().lower() == w for v, w in zip(raw, ('xxxx', 'yyyy'))):
+        return 'none', '', '', ''     # documented placeholders: not configured yet
+    problems: list[str] = []
+    vid, pid = _hex_id(dev, 'vendor_id', problems), _hex_id(dev, 'product_id', problems)
+    if problems:
+        return 'invalid', '', '', '; '.join(problems)
+    return 'grant', f'{vid:04x}', f'{pid:04x}', ''
 
 
 def _cmd(v) -> str | None:

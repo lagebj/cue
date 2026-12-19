@@ -1,0 +1,44 @@
+# Appliance configuration, installed as /etc/cue/config.yaml (by deployment/install.sh, only if absent).
+# Automatic USB audio selection: NO interface identity is configured, so the interface can be replaced.
+# The controller ids below are placeholders: set the real ids of the keyboard (lsusb) on the appliance only,
+# never in Git. With "enabled: false" no controller is used.
+setlist:
+  source_mode: usb
+  supported_formats: [wav, flac, mp3]
+audio:
+  backend: alsa
+  selection: auto_usb
+  sample_rate: 48000
+  channels: 2
+cache:
+  directory: /var/lib/cue/setlists
+  max_total_bytes: 21474836480      # 20 GiB
+  max_setlist_bytes: 8589934592     # 8 GiB
+  min_free_bytes: 16106127360       # 15 GiB left free (128 GB SSD)
+  retain_previous: 1
+  verify_on_start: sizes
+usb:
+  filesystems: [vfat, exfat]
+  poll_interval_seconds: 2
+  mount_timeout_seconds: 30
+  import_timeout_seconds: 3600
+playback:
+  start_timeout_seconds: 5
+  stop_timeout_seconds: 3
+logging:
+  level: INFO
+  format: text
+controller:
+  enabled: false                    # set true and the real ids to use the rehearsal keyboard
+  backend: evdev
+  device:
+    vendor_id: "XXXX"
+    product_id: "YYYY"
+  mappings:
+    KEY_F1: GO
+    KEY_F2: STOP
+    KEY_F3: PREVIOUS
+    KEY_F4: NEXT
+    KEY_F5: RESET
+  exclusive: true
+  reconnect_interval_seconds: 1

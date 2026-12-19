@@ -73,6 +73,14 @@ Real event codes, bounce, long-press feel and cable behaviour of the pedal are u
 
 Rehearsal is a primary use case and needs no terminal. GO plays the armed cue from its beginning; STOP re-arms the same cue; NEXT/PREVIOUS move exactly one cue while idle; RESET arms cue 1 while idle. Navigation never plays, never wraps (PREVIOUS at cue 1 and NEXT at the last cue do nothing) and is ignored during STARTING/PLAYING/STOPPING. Natural completion arms the next cue; completing the final cue enters COMPLETE, where GO, NEXT and STOP are ignored, **PREVIOUS arms the final cue** and RESET arms cue 1. Repeating a cue: STOP then GO, or PREVIOUS after it ended then GO; repeating a song: PREVIOUS back to its first cue. No song grouping or extra metadata.
 
+## Appliance operation (M4, ADR 0013-0014)
+
+1. **Headless**: `--headless` needs no stdin/TTY, survives stdin EOF and the absence of every peripheral, and stops only on SIGTERM/SIGINT with the normal clean shutdown. Interactive mode remains.
+2. **Service**: `cue.service` starts at boot as the unprivileged `cue` user without network, login or device dependencies, restarts on failure with delay and rate limit, logs to the journal and is enabled only by the operator. Boot and restart never play.
+3. **Audio selection**: `audio.selection: auto_usb` uses the sole eligible USB playback interface, resolved by stable ALSA card id to an explicit target; none or several reject GO with the cue still armed; never any fallback output. `explicit` and `null_sink` are unchanged. Loss during playback stops the session as an error (cue retained, no advance); reconnection or replacement restores availability only and never plays.
+4. **Offline**: no runtime dependency on network, DNS, NTP or remote services. **Power**: a short power-button press shuts down cleanly; sleep and idle actions are disabled.
+5. **No status display** in this milestone: import failures that leave an older cached setlist active are visible only in the journal.
+
 ## Output level (ADR 0003)
 
 Cue plays every file at fixed unity gain: no volume control, ReplayGain, normalisation or filters. Output level is managed on the analog side (interface control, ALSA mixer, FOH or recording rig). Files should be mastered to a consistent level, for example peaks at or below -1 dBFS. Cue never changes mixer state.

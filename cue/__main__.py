@@ -1,11 +1,14 @@
 """Entry point: python3 -m cue --config PATH"""
 import argparse
 import logging
+import os
 import signal
 import sys
+import threading
 
 from . import logs
 from .app import CueApp
+from .audio import AudioMonitor, AudioResolver
 from .cache import CacheError, CacheStore
 from .config import ConfigError, load
 from .hid import Controller
@@ -19,9 +22,19 @@ from .usb import DirectoryProvider, LsblkProvider
 from .validate import Validator
 
 
+def _version() -> str:
+    try:
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'VERSION')) as f:
+            return f.read().strip() or 'unknown'
+    except OSError:
+        return 'development'
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog='cue', description='Cue audio cue player (terminal controller)')
     ap.add_argument('--config', required=True, help='path to YAML configuration')
+    ap.add_argument('--headless', action='store_true',
+                    help='appliance mode: no terminal, stdin or TTY; runs until SIGTERM/SIGINT')
     args = ap.parse_args(argv)
     try:
         cfg = load(args.config)
@@ -29,10 +42,15 @@ def main(argv=None) -> int:
         print('Invalid configuration:', *e.problems, sep='\n  - ', file=sys.stderr)
         return 2
     logs.setup(cfg.log_level, cfg.log_format)
-    logs.event(logging.INFO, 'startup', config=args.config, backend=cfg.audio.backend,
-               device=cfg.audio.device, source=cfg.source_directory)
+    logs.event(logging.INFO, 'startup', version=_version(), headless=args.headless, config=args.config,
+               backend=cfg.audio.backend, selection=cfg.audio.selection, device=cfg.audio.device,
+               source=cfg.source_directory)
     app = CueApp()
-    app.attach_player(MpvPlayer(cfg.audio, app.on_playback_event, cfg.start_timeout, cfg.stop_timeout))
+    resolver = AudioResolver(cfg.audio)
+    player = MpvPlayer(cfg.audio, app.on_playback_event, cfg.start_timeout, cfg.stop_timeout, resolver=resolver)
+    app.attach_player(player)
+    app.audio_gate = resolver.gate
+    audio = AudioMonitor(app, resolver, player)
     validator = Validator()
     term = Terminal(app)
     ingest = None
@@ -89,20 +107,39 @@ def main(argv=None) -> int:
         else:
             app.set_controller_status(ControllerStatus('disabled'))
 
+    stop = threading.Event()
+
     def on_term(signum, frame):
-        raise SystemExit(0)
+        if args.headless:
+            stop.set()
+        else:
+            raise SystemExit(0)
     signal.signal(signal.SIGTERM, on_term)
+    if args.headless:
+        signal.signal(signal.SIGINT, on_term)
     code = 0
     try:
-        term.say(startup())
+        msg = startup()
+        if args.headless:
+            logs.event(logging.INFO, 'startup_state', detail=msg)
+        else:
+            term.say(msg)
+        audio.start()
         if ingest:
             ingest.start()
         if controller:
             controller.start()  # discovery runs in its own thread; a missing controller never blocks startup
-        term.run()
+        if args.headless:
+            # never touches stdin: EOF/closed stdin/no TTY cannot end the process; only a signal does
+            while not stop.wait(3600):
+                pass
+            logs.event(logging.INFO, 'shutdown_signal')
+        else:
+            term.run()
     except (KeyboardInterrupt, SystemExit):
         pass
     finally:
+        audio.stop()
         if controller:
             controller.stop()
         if ingest:

@@ -34,6 +34,9 @@ class _Session:
         self.sock: socket.socket | None = None
         self.lock = threading.Lock()
         self.stop_requested = False
+        self.failure: str | None = None     # set when playback is aborted because its output vanished
+        self.interface: str | None = None   # auto-selected USB interface this session plays through
+        self.device: str | None = None
         self.watchdog: threading.Timer | None = None
         self.thread: threading.Thread | None = None
 
@@ -44,8 +47,8 @@ def _msg(obj: dict) -> bytes:
 
 class MpvPlayer:
     def __init__(self, audio: AudioConfig, on_event, start_timeout: float = 5.0,
-                 stop_timeout: float = 3.0, mpv: str = 'mpv'):
-        self.audio, self.on_event, self.mpv = audio, on_event, mpv
+                 stop_timeout: float = 3.0, mpv: str = 'mpv', resolver=None):
+        self.audio, self.on_event, self.mpv, self.resolver = audio, on_event, mpv, resolver
         self.start_timeout, self.stop_timeout = start_timeout, stop_timeout
         self._lock = threading.Lock()
         self._active: _Session | None = None
@@ -60,15 +63,22 @@ class MpvPlayer:
                 raise PlaybackError('player is closed')
             if self._active is not None:
                 raise PlaybackError(f'session {self._active.session} still active')
+            device = interface = None
+            if self.resolver is not None and self.audio.backend == 'alsa':
+                st = self.resolver.resolve()   # resolved again at start: never a stale or default target
+                if st.state != 'ready':
+                    raise PlaybackError(f'audio output {st.state}: {st.detail}')
+                device, interface = st.device, st.interface
             sock_path = os.path.join(self._dir, f'mpv-{session}.sock')
             log_path = os.path.join(self._dir, f'mpv-{session}.log')
             try:
                 with open(log_path, 'wb') as log:
-                    proc = subprocess.Popen(self._argv(sock_path), stdin=subprocess.DEVNULL,
+                    proc = subprocess.Popen(self._argv(sock_path, device), stdin=subprocess.DEVNULL,
                                             stdout=subprocess.DEVNULL, stderr=log)
             except OSError as e:
                 raise PlaybackError(f'cannot start mpv: {e.strerror or e}')
             s = _Session(session, path, proc, sock_path, log_path)
+            s.interface, s.device = interface, device
             s.thread = threading.Thread(target=self._run, args=(s,), name=f'mpv-{session}', daemon=True)
             self._active = s
         logs.event(L, 'playback_process_started', session=session, pid=proc.pid, file=os.path.basename(path))
@@ -78,6 +88,18 @@ class MpvPlayer:
         with self._lock:
             s = self._active
         if s is not None and s.session == session:
+            self._request_stop(s)
+
+    def audio_changed(self, status) -> None:
+        """Called by the audio monitor. If the active session plays through an auto-selected interface that is
+        no longer the resolved output, stop it and report an error (the cue is retained; nothing resumes)."""
+        with self._lock:
+            s = self._active
+        if s is None or s.interface is None or s.failure:
+            return
+        if status.state != 'ready' or status.interface != s.interface:
+            s.failure = f'audio interface {s.interface} lost'
+            logs.event(logging.ERROR, 'audio_interface_lost', session=s.session, interface=s.interface)
             self._request_stop(s)
 
     def close(self) -> None:
@@ -92,7 +114,7 @@ class MpvPlayer:
         shutil.rmtree(self._dir, ignore_errors=True)  # directory created by and owned by this player
 
     # -- internals -----------------------------------------------------------------
-    def _argv(self, sock_path: str) -> list[str]:
+    def _argv(self, sock_path: str, device: str | None = None) -> list[str]:
         a = [self.mpv, '--no-config', '--idle=yes', '--no-video', '--no-terminal', '--msg-level=all=error',
              '--no-input-default-bindings', '--no-osc', '--audio-display=no', '--loop-file=no',
              '--loop-playlist=no', '--keep-open=no', '--pause=no', '--audio-fallback-to-null=no',
@@ -100,7 +122,7 @@ class MpvPlayer:
              '--volume=100', '--volume-max=100', '--mute=no', '--replaygain=no', '--audio-normalize-downmix=no',
              f'--input-ipc-server={sock_path}']
         if self.audio.backend == 'alsa':
-            dev = self.audio.device
+            dev = device or self.audio.device
             a += ['--ao=alsa', '--audio-device=' + (dev if dev.startswith('alsa/') else 'alsa/' + dev)]
         else:
             a += ['--ao=null']
@@ -142,7 +164,9 @@ class MpvPlayer:
         except Exception as e:  # defensive: the lifecycle must always terminate
             event, detail = 'error', f'adapter failure: {e!r}'
         dead, tail = self._reap(s)
-        if s.stop_requested and event in ('ended', 'error', 'stopped') and dead:
+        if s.failure and dead:
+            event, detail = 'error', s.failure
+        elif s.stop_requested and event in ('ended', 'error', 'stopped') and dead:
             event, detail = 'stopped', None
         elif not dead:
             event, detail = 'error', 'mpv could not be terminated'

@@ -204,3 +204,26 @@ If the pedal is unavailable use a dedicated spare keyboard (docs/CONTROLLER.md s
 ## D. Result template
 
 Date, commit, kernel, `lsusb`/`hid_diag list` output (omit serials in committed notes), per-step Pass/Fail/Not run with log excerpts. M3 operational acceptance stays **pending** until every step is recorded with the real controller.
+
+---
+
+# M4 physical acceptance: headless appliance (rehearsal prototype)
+
+**Status: see the results table below; anything NOT RUN is unverified.** Automated tests use simulated ALSA, evdev and mpv and are not hardware evidence. Never claim a step from simulation.
+
+| # | Step | Result | Evidence |
+|---|---|---|---|
+| 1 | `install.sh` completes; service runs as `cue`; enabled | PASS 2026-12-16 | Deployed commit `2e3cd08`; unit enabled and active, user `cue`, groups `audio` `cue-input`, 0 restarts. Rechecked 2026-12-18: deployed files identical to `2e3cd08`. |
+| 2 | Service stays running with no peripherals | PASS 2026-12-18 | Booted with no USB audio: `audio_status state="unavailable"`, `controller_searching`, service stayed active. |
+| 3 | Audient iD4 detected and selected automatically (`audio_status` in journal, no iD4 in config) | PASS 2026-12-16, 2026-12-18 | `audio_status state="ready" device="alsa/plughw:CARD=iD4,DEV=0"`, no interface in config. |
+| 4 | Audible stereo playback through the iD4 | PASS 2026-12-16, 2026-12-18 (operator heard it) | 2026-12-18 with service stopped, low monitor level: `aplay` to `plughw` (both tones heard, L lower), mpv with Cue's arguments (left-only then right-only heard; the first combined tone was heard as one tone, cause not established), mpv as user `cue` (left then right heard). Service path: F1 started cue 1 and F2 stopped it, journal clean. Raw `hw:` is 4 ch S32_LE 44.1-96 kHz only; Cue relies on `plughw`. |
+| 5 | iD4 unplug while idle / playing, replug: recovery, no playback | PARTIAL 2026-12-16 | Unplug while playing: `audio_interface_lost`, error, cue retained; replug restored `ready`, nothing played. Idle unplug NOT RUN. |
+| 6 | A different USB interface selected automatically and audible | NOT RUN | UMC1820 was planned for rehearsal and has not been tested. Not claimed compatible. |
+| 7 | Keyboard F1-F5, held key, hotplug, no stray command | PARTIAL 2026-12-16 | F1-F5 and ignore-while-playing worked; keyboard unplug/replug gave no stray command. Held key at connect NOT RUN. Needed `controller.device.interface` for the composite keyboard. |
+| 8 | USB stick import, silent; removal after import | PASS 2026-12-16 | Mounted read-only without a login session, 10 cues imported silently; duplicate suppressed on later restarts (2026-12-18). Removal after import NOT RUN. |
+| 9 | Natural completion, COMPLETE, PREVIOUS/RESET | PARTIAL 2026-12-16 | Natural completion armed the next cue without playing it. COMPLETE, PREVIOUS and RESET from COMPLETE NOT RUN. |
+| 10 | Service restart restores cache silently | PASS 2026-12-16, 2026-12-18 | `setlist_activated` from cache, no playback. |
+| 11 | Cold boot offline, keyboard only, time to ready | PARTIAL 2026-12-19 | 2026-12-16 rehearsal: the boot never reached Cue (no boot in journal or wtmp); the BIOS had reverted to Legacy boot on a UEFI-only disk (GPT, no BIOS-boot partition), suspected dead CMOS battery. Battery replaced and BIOS set to UEFI. 2026-12-19: shut down, AC pulled for over a minute, power button, no monitor: booted in UEFI to Cue unattended, `audio_status ready` (iD4), `controller_ready`, cached setlist restored, nothing played; clock correct; `systemd-analyze` 25.7 s to userspace (firmware 13.4, loader 8.3, kernel 1.5, userspace 2.5), Cue logged startup about 2 s into the boot. F1 then F2 played and stopped cue 1 (operator heard it). Not fully offline: the Wi-Fi adapter was attached during the boot. A strict no-network run, BIOS prompts without a monitor, and repeat cold boots are NOT RUN. |
+| 12 | Short power press shuts down gracefully | PASS 2026-12-16 (operator-reported) | Journal for the shutdown not reviewed. |
+
+**Limitations.** The UMC1820 and a second USB interface are untested. Audibility is operator-confirmed; software cannot prove analog output. `audio_status ready` means discovery only (USB card with a playback PCM), not that the device opens or sounds.

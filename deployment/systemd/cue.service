@@ -1,0 +1,46 @@
+[Unit]
+Description=Cue offline audio cue appliance
+Documentation=file:///opt/cue/docs/QUICKSTART.md
+# Local only: no network, login session or USB device is awaited. Peripherals are discovered whenever they appear.
+After=local-fs.target sound.target systemd-udevd.service udisks2.service dbus.service
+Wants=udisks2.service
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=cue
+Group=cue
+SupplementaryGroups=audio cue-input
+Environment=PYTHONPATH=/opt/cue PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/var/lib/cue
+Environment=XDG_RUNTIME_DIR=/run/cue
+RuntimeDirectory=cue
+RuntimeDirectoryMode=0700
+StateDirectory=cue
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/cue
+ExecStart=/usr/bin/python3 -m cue --headless --config /etc/cue/config.yaml
+Restart=on-failure
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=15
+StandardInput=null
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=cue
+# Hardening compatible with ALSA (/dev/snd), evdev (/dev/input), udisks2 over D-Bus, mpv and the local cache.
+# PrivateDevices, PrivateNetwork and a syscall filter are deliberately NOT set.
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

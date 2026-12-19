@@ -21,6 +21,7 @@ class AudioConfig:
     device: str | None = None
     sample_rate: int | None = None
     channels: int | None = None
+    selection: str = 'explicit'  # 'explicit' (audio.device) | 'auto_usb' (the sole eligible USB interface)
 
 
 SOURCE_MODES = ('directory', 'simulated_usb', 'usb')
@@ -62,6 +63,8 @@ class DeviceIdentity:
     product_id: int
     name: str | None = None      # exact input device name (optional narrowing)
     serial: str | None = None    # exact "uniq" value, where the device reports one (optional narrowing)
+    interface: int | None = None  # USB interface number (the "/inputN" end of phys): tells apart the several
+                                  # event nodes of one composite keyboard; independent of the USB port
 
     def describe(self) -> str:
         text = f'{self.vendor_id:04x}:{self.product_id:04x}'
@@ -69,6 +72,8 @@ class DeviceIdentity:
             text += f' name="{self.name}"'
         if self.serial:
             text += ' serial=*'  # never echo a serial number into logs or status
+        if self.interface is not None:
+            text += f' interface={self.interface}'
         return text
 
 
@@ -151,7 +156,7 @@ def parse(data, base_dir: str = '.') -> Config:
                                   'retain_previous', 'verify_on_start'}, problems)
     us = _section(data, 'usb', {'filesystems', 'poll_interval_seconds', 'mount_timeout_seconds',
                                 'import_timeout_seconds'}, problems)
-    au = _section(data, 'audio', {'backend', 'device', 'sample_rate', 'channels'}, problems, True)
+    au = _section(data, 'audio', {'backend', 'selection', 'device', 'sample_rate', 'channels'}, problems, True)
     pb = _section(data, 'playback', {'start_timeout_seconds', 'stop_timeout_seconds'}, problems)
     lg = _section(data, 'logging', {'level', 'format'}, problems)
 
@@ -181,12 +186,21 @@ def parse(data, base_dir: str = '.') -> Config:
     device = au.get('device')
     if backend not in ('null_sink', 'alsa'):
         problems.append('"audio.backend" is required and must be "null_sink" or "alsa"')
+    selection = au.get('selection', 'explicit')
+    if selection not in ('explicit', 'auto_usb'):
+        problems.append('"audio.selection" must be "explicit" or "auto_usb"')
+    elif backend == 'alsa' and selection == 'auto_usb':
+        if device is not None:
+            problems.append('"audio.device" must not be set with selection "auto_usb" '
+                            '(the USB interface is discovered; use selection "explicit" to name a device)')
     elif backend == 'alsa':
         if not isinstance(device, str) or not device.strip():
             problems.append('"audio.device" must name an ALSA device explicitly when backend is "alsa" '
-                            '(there is no default or fallback device)')
+                            'and selection is "explicit" (there is no default or fallback device)')
     elif device is not None:
         problems.append('"audio.device" is only valid with backend "alsa"')
+    elif selection == 'auto_usb':
+        problems.append('"audio.selection" "auto_usb" requires backend "alsa"')
     rate = au.get('sample_rate')
     chans = au.get('channels')
     if rate is not None:
@@ -208,7 +222,8 @@ def parse(data, base_dir: str = '.') -> Config:
     if problems:
         raise ConfigError(problems)
     return Config(src, tuple(f.lower() for f in fmts),
-                  AudioConfig(backend, device.strip() if device else None, rate, chans),
+                  AudioConfig(backend, device.strip() if isinstance(device, str) and device.strip() else None, rate, chans,
+                              selection if selection in ('explicit', 'auto_usb') else 'explicit'),
                   float(start_t), float(stop_t), level, fmt, mode, cache, usb, controller)
 
 
@@ -339,7 +354,7 @@ def _controller(sec, problems: list[str]) -> ControllerConfig | None:
                         '(vendor_id and product_id; a controller is never selected by "first keyboard")')
     else:
         for k in dev:
-            if k not in ('vendor_id', 'product_id', 'name', 'serial'):
+            if k not in ('vendor_id', 'product_id', 'name', 'serial', 'interface'):
                 problems.append(f'unknown property "controller.device.{k}"')
         vid, pid = _hex_id(dev, 'vendor_id', problems), _hex_id(dev, 'product_id', problems)
         extras = {}
@@ -349,8 +364,12 @@ def _controller(sec, problems: list[str]) -> ControllerConfig | None:
                 problems.append(f'"controller.device.{k}" must be a non-empty string')
             elif v is not None:
                 extras[k] = v
+        iface = dev.get('interface')
+        if iface is not None and (not isinstance(iface, int) or isinstance(iface, bool) or not 0 <= iface <= 255):
+            problems.append('"controller.device.interface" must be a small non-negative integer')
+            iface = None
         if vid is not None and pid is not None:
-            identity = DeviceIdentity(vid, pid, extras.get('name'), extras.get('serial'))
+            identity = DeviceIdentity(vid, pid, extras.get('name'), extras.get('serial'), iface)
 
     maps = sec.get('mappings')
     resolved: list[Mapping] = []

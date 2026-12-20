@@ -100,32 +100,41 @@ def _failure(e) -> UsbFailure:
 
 
 class _PyUsbEndpoint(Endpoint):
+    """OWNS the claimed accessory interface and the open device handle from the moment open_accessory() returns until
+    close(): nothing else may dispose of them in between. close() is idempotent, touches only the interface this object
+    claimed and never resets the device, detaches a driver or unbinds anything."""
     def __init__(self, usb_util, dev, interface_number: int, out):
         self._util, self._dev, self._intf, self._out = usb_util, dev, interface_number, out
+        self._closed = False
 
     def write(self, data: bytes, timeout_ms: int) -> int:
         import usb.core
+        if self._closed:
+            raise UsbFailure('gone', 'the accessory link is closed')
         try:
             return int(self._out.write(data, timeout=timeout_ms))
         except usb.core.USBError as e:
             raise _failure(e)
 
     def close(self) -> None:
-        try:
-            self._util.release_interface(self._dev, self._intf)
-        except Exception:
-            pass
-        try:
-            self._util.dispose_resources(self._dev)
-        except Exception:
-            pass
+        if self._closed:
+            return
+        self._closed = True
+        for step in (lambda: self._util.release_interface(self._dev, self._intf), lambda: self._util.dispose_resources(self._dev)):
+            try:
+                step()                  # each may fail after the device was unplugged; the other must still run
+            except Exception:
+                pass
 
 
 class _PyUsbDevice(DeviceRef):
+    """A discovered device. Until open_accessory() succeeds this object owns the handle (release() disposes of it);
+    after success the returned endpoint owns it and release() does nothing."""
     def __init__(self, dev):
         self._dev = dev
         self.vid, self.pid = dev.idVendor, dev.idProduct
         self.port_path = port_path(dev.bus, dev.port_numbers)
+        self._transferred = False
 
     def serial(self) -> str | None:
         import usb.core
@@ -153,6 +162,7 @@ class _PyUsbDevice(DeviceRef):
     def open_accessory(self) -> Endpoint:
         import usb.core
         import usb.util
+        claimed = None
         try:
             cfg = self._dev.get_active_configuration()
             choices = []
@@ -170,13 +180,26 @@ class _PyUsbDevice(DeviceRef):
             if self._dev.is_kernel_driver_active(intf.bInterfaceNumber):
                 raise UsbFailure('busy', 'a kernel driver owns the accessory interface; it is not detached')
             usb.util.claim_interface(self._dev, intf.bInterfaceNumber)
-            return _PyUsbEndpoint(usb.util, self._dev, intf.bInterfaceNumber, out)
+            claimed = intf.bInterfaceNumber
+            endpoint = _PyUsbEndpoint(usb.util, self._dev, claimed, out)
+            self._transferred = True            # from here on the endpoint owns the claim and the handle
+            return endpoint
         except usb.core.USBError as e:
-            raise _failure(e)
+            failure = _failure(e)
         except NotImplementedError:
-            raise UsbFailure('io', 'libusb cannot inspect kernel drivers on this platform')
+            failure = UsbFailure('io', 'libusb cannot inspect kernel drivers on this platform')
+        except UsbFailure as e:
+            failure = e
+        if claimed is not None:
+            try:
+                usb.util.release_interface(self._dev, claimed)
+            except Exception:
+                pass
+        raise failure
 
     def release(self) -> None:
+        if self._transferred:
+            return
         try:
             import usb.util
             usb.util.dispose_resources(self._dev)

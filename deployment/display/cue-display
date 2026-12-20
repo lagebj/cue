@@ -1,0 +1,16 @@
+#!/usr/bin/python3 -I
+"""Launcher of the optional display adapter. Installed root-owned as /opt/cue-display/cue-display.
+
+Python's isolated mode (-I) ignores PYTHONPATH and the working directory, so the trusted code location is inserted
+explicitly: the directory this launcher itself lives in, which holds the minimal `cue` package of the display
+deployment (never /opt/cue, never the current directory). Exit codes are those of cue.display (2 configuration,
+3 USB library); anything else, including an import failure, is a Python error with a traceback.
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
+from cue.display.__main__ import main  # noqa: E402
+
+sys.exit(main())

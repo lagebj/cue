@@ -9,9 +9,9 @@ import time
 import unittest
 
 from cue import presentation as pr
-from cue.config import ConfigError
 from cue.display import adapter as ad
 from cue.display import config as dcfg
+from cue.display.config import ConfigError
 from cue.display import protocol
 from cue.display.aoa import (ACCESSORY_PIDS, GOOGLE_VID, IDENTITY, REQ_GET_PROTOCOL, REQ_SEND_STRING, REQ_START, UsbFailure)
 from tests.displayrig import Clock, FakeBus, status
@@ -20,7 +20,7 @@ VID, PID = 0x1234, 0x5678
 
 
 def cfg(**kw):
-    base = dict(vendor_id=VID, product_id=PID, serial=None, usb_port=None, status_file='/unused', interval=0.1)
+    base = dict(vendor_id=VID, product_id=PID, serial=None, usb_port='1-2', status_file='/unused', interval=0.1)
     base.update(kw)
     return dcfg.DisplayConfig(**base)
 
@@ -74,7 +74,6 @@ class SelectionAndNegotiation(unittest.TestCase):
         self.assertEqual(strings, [(i, t.encode() + b'\0') for i, t in IDENTITY.items()])
         self.assertEqual(IDENTITY, {0: 'Cue', 1: 'Cue Display', 2: 'Cue Appliance Status Display', 3: '1.0'})
         self.assertIsNotNone(r.adapter.endpoint)
-        self.assertEqual(r.adapter.locked_port, '1-2')
 
     def test_only_configured_ids_and_accessory_ids_are_ever_looked_up(self):
         r = Rig()
@@ -91,24 +90,93 @@ class SelectionAndNegotiation(unittest.TestCase):
         self.assertEqual(r.bus.control_log, [])
         self.assertIsNone(r.adapter.endpoint)
 
-    def test_ambiguous_match_negotiates_with_nobody(self):
+    def test_a_matching_device_at_another_port_is_never_negotiated_with(self):
         r = Rig()
-        r.display('1-2', 'S1')
-        r.display('1-4', 'S2')
+        other = r.display('1-4', 'S2')
         r.publish()
         r.tick(n=5)
         self.assertEqual(r.bus.control_log, [])
         self.assertIsNone(r.adapter.endpoint)
+        mine = r.display('1-2', 'S1')
+        r.tick(0.5, 4)
+        self.assertEqual({n for n, _ in r.bus.requests()}, {mine.name})
+        self.assertNotIn(other.name, {n for n, _ in r.bus.requests()})
 
-    def test_serial_or_port_resolves_the_ambiguity(self):
-        for kw, port in (({'serial': 'S2'}, '1-4'), ({'usb_port': '1-4'}, '1-4')):
-            r = Rig(**kw)
-            r.display('1-2', 'S1')
-            chosen = r.display('1-4', 'S2')
-            r.publish()
-            r.tick()
-            self.assertEqual({n for n, _ in r.bus.requests()}, {chosen.name}, kw)
-            self.assertEqual(r.adapter.locked_port, port)
+    def test_the_serial_must_match_when_configured(self):
+        r = Rig(serial='S2')
+        r.display('1-2', 'S1')
+        r.tick(n=5)
+        self.assertEqual(r.bus.control_log, [])
+        ok = Rig(serial='S1')
+        ok.display('1-2', 'S1')
+        ok.publish()
+        ok.tick()
+        self.assertIsNotNone(ok.adapter.endpoint)
+
+    def test_a_replacement_device_at_the_port_with_another_serial_is_refused_in_both_modes(self):
+        r = Rig(serial='S1')
+        d = r.display('1-2', 'S1')
+        r.publish()
+        r.tick()
+        self.assertIsNotNone(r.adapter.endpoint)
+        r.bus.endpoints[0].fail = UsbFailure('gone')
+        r.bus.unplug_port('1-2')
+        r.publish(seq=2)
+        r.tick()
+        # another device, already in accessory mode, shows up at the same port: serial differs, never opened
+        r.bus.add(GOOGLE_VID, ACCESSORY_PIDS[0], '1-2', serial='OTHER', name='replacement')
+        r.tick(0.5, 20)
+        self.assertEqual(len(r.bus.endpoints), 1)
+        # a replacement in NORMAL mode with the wrong serial is not negotiated with either
+        r2 = Rig(serial='S1')
+        r2.display('1-2', 'WRONG')
+        r2.tick(0.5, 10)
+        self.assertEqual(r2.bus.control_log, [])
+
+    def test_a_configured_serial_that_the_accessory_cannot_present_fails_closed_unless_we_negotiated_it(self):
+        r = Rig(serial='S1')
+        r.bus.add(GOOGLE_VID, ACCESSORY_PIDS[0], '1-2', serial=None, name='unknown accessory')
+        r.publish()
+        r.tick(0.5, 10)
+        self.assertIsNone(r.adapter.endpoint)
+        self.assertEqual(r.bus.endpoints, [])
+        # the display we verified in normal mode re-enumerates without a readable serial: the port is the boundary
+        r2 = Rig(serial='S1')
+        r2.display('1-2', 'S1')
+        r2.bus.reenumerate_serial = None
+        r2.publish()
+        r2.tick()
+        self.assertIsNotNone(r2.adapter.endpoint)
+
+    def test_without_a_serial_the_port_is_the_pairing_boundary_and_a_changed_serial_is_noticed(self):
+        r = Rig()
+        r.display('1-2', 'S1')
+        r.publish()
+        r.tick()
+        self.assertIsNotNone(r.adapter.endpoint)
+        ep = r.bus.endpoints[0]
+        ep.fail = UsbFailure('timeout')              # the app stopped reading; the accessory device itself stays
+        r.publish(seq=2)
+        r.tick()
+        self.assertIsNone(r.adapter.endpoint)
+        for d in r.bus.devices:
+            d._serial = 'SWAPPED'                    # somebody swapped the hardware without our noticing the removal
+        r.tick(0.5, 20)
+        self.assertEqual(len(r.bus.endpoints), 1, 'a different serial than the one seen when we opened it is refused')
+
+    def test_replacement_after_removal_starts_over_with_the_normal_mode_checks(self):
+        r = Rig(serial='S1')
+        r.display('1-2', 'S1')
+        r.publish()
+        r.tick()
+        r.bus.endpoints[0].fail = UsbFailure('gone')
+        r.bus.unplug_port('1-2')
+        r.publish(seq=2)
+        r.tick(0.5, 3)
+        wrong = r.bus.add(VID, PID, '1-2', serial='S9', name='wrong')
+        r.tick(0.5, 10)
+        self.assertEqual([n for n, _ in r.bus.requests() if n == wrong.name], [], 'wrong serial never negotiated')
+        self.assertEqual(len(r.bus.endpoints), 1)
 
     def test_unreadable_serial_excludes_the_device(self):
         r = Rig(serial='S1')
@@ -124,7 +192,6 @@ class SelectionAndNegotiation(unittest.TestCase):
         r.tick()
         ep = r.bus.endpoints
         self.assertEqual(len(ep), 1)
-        self.assertEqual(r.adapter.locked_port, '1-2')
         self.assertTrue(all(n != 'someone elses phone' for n, _ in r.bus.requests()))
 
     def test_no_reenumeration_within_the_bound_fails_without_opening_anything(self):
@@ -137,25 +204,22 @@ class SelectionAndNegotiation(unittest.TestCase):
         self.assertGreaterEqual(r.clock() - 1000.0, ad.REENUMERATION_TIMEOUT)
         self.assertLess(r.clock() - 1000.0, ad.REENUMERATION_TIMEOUT + 1)
 
-    def test_a_display_already_in_accessory_mode_is_adopted_only_at_a_known_port(self):
+    def test_a_display_already_in_accessory_mode_at_the_configured_port_is_adopted_without_negotiation(self):
         r = Rig()
         r.bus.add(GOOGLE_VID, ACCESSORY_PIDS[1], '1-2', name='acc')
         r.publish()
-        r.tick(n=2)
-        self.assertIsNone(r.adapter.endpoint, 'without a configured or negotiated port it cannot be correlated')
-        self.assertEqual(r.bus.control_log, [])
-        r2 = Rig(usb_port='1-2')
-        r2.bus.add(GOOGLE_VID, ACCESSORY_PIDS[1], '1-2', name='acc')
-        r2.publish()
-        r2.tick()
-        self.assertIsNotNone(r2.adapter.endpoint)
-        self.assertEqual(r2.bus.control_log, [], 'adoption sends no AOA request')
+        r.tick()
+        self.assertIsNotNone(r.adapter.endpoint)
+        self.assertEqual(r.bus.control_log, [], 'adoption sends no AOA request')
 
-    def test_an_accessory_at_another_port_is_not_adopted(self):
-        r = Rig(usb_port='1-2')
-        r.bus.add(GOOGLE_VID, ACCESSORY_PIDS[0], '1-5', name='other')
-        r.tick(n=3)
+    def test_an_accessory_at_another_port_is_ignored_and_never_opened(self):
+        r = Rig()
+        other = r.bus.add(GOOGLE_VID, ACCESSORY_PIDS[0], '1-5', name='other')
+        r.tick(n=5)
         self.assertIsNone(r.adapter.endpoint)
+        self.assertEqual(r.bus.endpoints, [])
+        self.assertEqual(r.bus.control_log, [])
+        self.assertGreater(other.released, 0)
 
     def test_unsupported_aoa_protocol_is_a_failure_and_sends_no_strings(self):
         r = Rig()
@@ -532,7 +596,7 @@ class Cli(unittest.TestCase):
                 rc = m.main(['--config', p, *args])
         return rc, out.getvalue(), bus
 
-    CONFIG = 'display:\n  vendor_id: "1234"\n  product_id: "5678"\n'
+    CONFIG = 'display:\n  vendor_id: "1234"\n  product_id: "5678"\n  usb_port: "1-2"\n'
 
     def test_list_shows_the_selection_and_sends_nothing(self):
         rc, out, bus = self.run_main(self.CONFIG, '--list')
@@ -542,15 +606,14 @@ class Cli(unittest.TestCase):
         self.assertNotIn('046d', out)
         self.assertEqual(bus.control_log, [])
 
-    def test_list_reports_ambiguity(self):
+    def test_list_reports_a_display_at_the_wrong_port(self):
         from unittest import mock
         import contextlib
         import io
         from cue.display import __main__ as m
         clock = Clock()
         bus = FakeBus(clock)
-        bus.add(VID, PID, '1-2')
-        bus.add(VID, PID, '1-3')
+        bus.add(VID, PID, '1-3')              # present, but not at the configured port 1-2
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, 'c.yaml')
             with open(p, 'w') as f:
@@ -558,7 +621,7 @@ class Cli(unittest.TestCase):
             out = io.StringIO()
             with mock.patch.object(m, 'PyUsbSystem', return_value=bus), contextlib.redirect_stdout(out):
                 m.main(['--config', p, '--list'])
-        self.assertIn('AMBIGUOUS', out.getvalue())
+        self.assertIn('not at the configured port 1-2', out.getvalue())
         self.assertEqual(bus.control_log, [])
 
     def test_check_negotiates_once_opens_the_link_and_closes_it(self):
@@ -603,8 +666,8 @@ class StatusFileReader(unittest.TestCase):
 
 class Configuration(unittest.TestCase):
     def test_minimal_and_full(self):
-        c = dcfg.parse({'display': {'vendor_id': '0B05', 'product_id': '0x7781'}})
-        self.assertEqual((c.vendor_id, c.product_id, c.status_file, c.interval), (0x0b05, 0x7781, '/run/cue/status.json', 0.1))
+        c = dcfg.parse({'display': {'vendor_id': '0B05', 'product_id': '0x7781', 'usb_port': '1-4'}})
+        self.assertEqual((c.vendor_id, c.product_id, c.usb_port, c.status_file, c.interval), (0x0b05, 0x7781, '1-4', '/run/cue/status.json', 0.1))
         c = dcfg.parse({'display': {'vendor_id': 'a', 'product_id': 'b', 'serial': 'X', 'usb_port': '1-4.2',
                                     'status_file': '/tmp/s.json', 'interval_seconds': 0.5}})
         self.assertEqual((c.serial, c.usb_port, c.interval), ('X', '1-4.2', 0.5))

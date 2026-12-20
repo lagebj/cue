@@ -4,8 +4,9 @@
 display:
   vendor_id: "XXXX"            # the display device's USB ids from `lsusb` (quoted hexadecimal), NOT committed to Git
   product_id: "YYYY"
-  # serial: "..."              # needed only if two devices share the ids above (read with `python3 -m cue.display --list`)
-  # usb_port: "1-4.2"          # optional: pin the physical port (`lsusb -t`); lets the adapter re-adopt a display that is
-                               # still in accessory mode after the adapter alone was restarted
+  usb_port: "X-X"              # REQUIRED: the physical port reserved for the display (`lsusb -t`, e.g. "1-4.2"). It is the
+                               # local pairing boundary: only a device at this port is ever negotiated with or opened.
+  # serial: "..."              # optional, additionally required in normal mode (read it with `... --list`). Android may not
+                               # present the same serial in accessory mode; see docs/DISPLAY.md for what is and is not verified.
   # status_file: /run/cue/status.json
   # interval_seconds: 0.1      # sampling period (0.05 to 1.0); Cue itself publishes four times a second

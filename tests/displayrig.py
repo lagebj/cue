@@ -109,6 +109,7 @@ class FakeBus(UsbSystem):
         self.devices: list[FakeDevice] = []
         self.pending: list[tuple[float, FakeDevice]] = []
         self.control_log, self.find_log, self.endpoints = [], [], []
+        self.reenumerate_serial = 'same'     # what the accessory-mode device presents: the normal serial, or None / other
         self.reenumerate_after = 1.0       # None: the device never comes back
         self.resets = 0
 
@@ -120,7 +121,7 @@ class FakeBus(UsbSystem):
     def started(self, dev):
         self.devices.remove(dev)
         if self.reenumerate_after is not None:
-            acc = FakeDevice(self, GOOGLE_VID, ACCESSORY_PIDS[0], dev.port_path, serial=dev._serial, name=f'accessory@{dev.port_path}')
+            acc = FakeDevice(self, GOOGLE_VID, ACCESSORY_PIDS[0], dev.port_path, serial=dev._serial if self.reenumerate_serial == 'same' else self.reenumerate_serial, name=f'accessory@{dev.port_path}')
             self.pending.append((self.clock() + self.reenumerate_after, acc))
 
     def find(self, vid, pids):

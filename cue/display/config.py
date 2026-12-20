@@ -3,8 +3,8 @@
     display:
       vendor_id: "XXXX"          # required: the display device's USB ids as shown by lsusb (quoted hex)
       product_id: "YYYY"
-      serial: "..."              # optional: required to tell apart two devices with the same ids
-      usb_port: "1-4.2"          # optional: bus-port path (lsusb -t); pins the physical port
+      serial: "..."              # optional: also require this serial number (checked in every mode that exposes one)
+      usb_port: "1-4.2"          # required: the physical port reserved for the display (lsusb -t)
       status_file: /run/cue/status.json
       interval_seconds: 0.1      # sampling period, 0.05 .. 1.0
 """
@@ -14,10 +14,25 @@ from dataclasses import dataclass
 
 import yaml
 
-from ..config import ConfigError, usb_id_value
 
 DEFAULT_STATUS_FILE = '/run/cue/status.json'
 DEFAULT_CONFIG = '/etc/cue/display.yaml'
+class ConfigError(Exception):
+    def __init__(self, problems: list[str]):
+        self.problems = problems
+        super().__init__('; '.join(problems))
+
+
+_USB_ID = re.compile(r'(0x)?[0-9a-fA-F]{1,4}')
+
+
+def usb_id_value(v) -> int | None:
+    """A quoted hexadecimal USB id (optional 0x, 1-4 digits), or None. Unquoted YAML would turn 0451 into octal."""
+    if not isinstance(v, str) or not _USB_ID.fullmatch(v.strip()):
+        return None
+    return int(v.strip(), 16)
+
+
 _KEYS = {'vendor_id', 'product_id', 'serial', 'usb_port', 'status_file', 'interval_seconds'}
 _PORT = re.compile(r'[0-9]{1,3}-[0-9]{1,3}(\.[0-9]{1,3}){0,6}')
 _PLACEHOLDER = {'xxxx', 'yyyy'}
@@ -28,13 +43,13 @@ class DisplayConfig:
     vendor_id: int
     product_id: int
     serial: str | None = None
-    usb_port: str | None = None
+    usb_port: str = ''
     status_file: str = DEFAULT_STATUS_FILE
     interval: float = 0.1
 
     def describe(self) -> str:
         return f'{self.vendor_id:04x}:{self.product_id:04x}' + (f' serial {self.serial}' if self.serial else '') \
-            + (f' port {self.usb_port}' if self.usb_port else '')
+            + f' port {self.usb_port}'
 
 
 def load(path: str) -> DisplayConfig:
@@ -68,8 +83,9 @@ def parse(data) -> DisplayConfig:
     if serial is not None and not (isinstance(serial, str) and 0 < len(serial) <= 128 and serial.isprintable()):
         problems.append('"display.serial" must be a non-empty printable string')
     port = sec.get('usb_port')
-    if port is not None and not (isinstance(port, str) and _PORT.fullmatch(port)):
-        problems.append('"display.usb_port" must look like "1-4.2" (bus, then port numbers; see lsusb -t)')
+    if not (isinstance(port, str) and _PORT.fullmatch(port)):
+        problems.append('"display.usb_port" is required: the physical port reserved for the display, like "1-4.2" '
+                        '(bus, then port numbers; see lsusb -t). It is the local pairing boundary; no other port is ever used')
     status_file = sec.get('status_file', DEFAULT_STATUS_FILE)
     if not (isinstance(status_file, str) and os.path.isabs(status_file)):
         problems.append('"display.status_file" must be an absolute path')

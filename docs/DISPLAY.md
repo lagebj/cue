@@ -1,6 +1,6 @@
 # Operational status and display integration (M5, ADR 0015)
 
-Cue publishes a read-only, versioned JSON snapshot of its operational state. The terminal dashboard (`python3 -m cue.status_view`) and any future display (for example a USB-connected smartphone) consume the **same** contract. A display is never a prerequisite for playback and can neither control nor block Cue.
+Cue publishes a read-only, versioned JSON snapshot of its operational state. The terminal dashboard (`python3 -m cue.status_view`) and the optional wired Android display (below) consume the **same** contract. A display is never a prerequisite for playback and can neither control nor block Cue.
 
 ```
 Cue Core (CueApp, authoritative state)
@@ -8,7 +8,7 @@ Cue Core (CueApp, authoritative state)
 StatusPublisher  --->  /run/cue/status.json   (one atomically replaced file on tmpfs)
                               |
               +---------------+----------------------+
-        status_view (reference)         future USB display adapter  ->  dedicated display device
+        status_view (reference)         optional USB display adapter (cue.display, ADR 0030)  ->  display device
 ```
 
 Nothing flows back. There is no network, socket, callback, acknowledgement or command path. Fixtures for development without an appliance are in `tests/fixtures/status/` (see [Fixtures](#fixtures)).
@@ -131,13 +131,58 @@ python3 -m cue.status_view [--file /run/cue/status.json] [--once] [--interval 0.
 
 Full-screen on a TTY (alternate screen, restored on exit), otherwise plain blocks printed only when the picture changes. `--once` prints one plain-text snapshot and exits 0 if the status is fresh and compatible, 3 otherwise. It imports only `cue.presentation` and the standard library, so it never creates the application, opens audio or a controller, mounts media or takes the cache lock, and it has no key commands. It is independent of `python3 -m cue --diagnose`, which stays the on-demand hardware and cache check.
 
-## Prospective smartphone display (not implemented)
+## Wired display adapter and Android display (V1, ADR 0030)
 
-The first physical display is expected to be a dedicated USB-connected phone (for example a Samsung Galaxy S10) using Android Open Accessory; a custom Linux display speaking USB serial is the alternative. **Neither transport, nor any Android or Samsung code, is part of Cue Core or this milestone.** A future adapter is an independent process (own service, own failure domain) that reads `status.json` and forwards messages.
+Implemented in PR 12 and verified **only with simulated USB and the JVM**; nothing here has been run against the physical display. The V2 implementation hold is unchanged and this is V1 hardware-integration work.
 
-Transport requirements: no IP networking (no USB networking, Wi-Fi or Bluetooth); read-only delivery; versioned, bounded messages (the 32 KiB cap, or a smaller framed form of the same JSON); heartbeat with local freshness detection; automatic reconnection; **latest-state delivery** (a slow link drops intermediate states and sends the newest; no history is queued); no control commands from the display; the adapter's failure or absence must not affect Cue.
+```
+Cue Core -> /run/cue/status.json -> cue.display (adapter, own service) -> USB bulk (Android Open Accessory) -> Cue Display app
+ (owner)        read-only            validates, forwards latest only          host to display only               renders, never replies
+```
 
-Still needed to integrate a Galaxy S10 (all outside this repository's current scope): choosing and testing AOA versus serial on the real device; the host-side adapter service and its udev/permissions; an Android application that renders the contract with local-clock freshness; power and charging decisions; Knox/provisioning and kiosk behaviour; physical mounting and legibility under stage conditions; and acceptance on hardware.
+No network, Wi-Fi, Bluetooth, HTTP/WebSocket server or ADB in normal operation; nothing is sent from the display; Cue Core has no knowledge of the adapter and runs identically without it. The display is a consumer of state, never its owner.
+
+### Device compatibility
+
+The design is device-agnostic: any Android device with `android.hardware.usb.accessory` and API 21 or newer that can run the app. The **current candidate** is an ASUS ZenPad P01Z (Android 5.0.2, API 21, 32-bit x86, 1024 x 600, micro-USB), not a permanent requirement. The APK has no native code, so the CPU architecture does not matter. Operator-reported manual evidence for the candidate (enumeration, ADB, AOA protocol 2, `18d1:2d01`/`18d1:2d00` enumerations through PyUSB) is recorded in ACCEPTANCE M8; it is **not** evidence of application-level communication, sustained charging, cable reach, unattended start, recovery or kiosk operation, which stay unqualified. Provisioning, rooting, kiosk lock, launcher replacement and battery management are deliberately not part of this work.
+
+### Link protocol (version 1)
+
+Each frame: `"CD"`, link version `1`, type, payload length (4 bytes, big endian, 1 to 32768), payload, CRC-32 over version, type, length and payload. Types: **STATUS** (1), whose payload is the publisher's **unmodified** `status.json` bytes; **NOTICE** (2), a small JSON `{"link": "waiting|stale|invalid|incompatible", "detail": "..."}` (detail at most 200 characters, fixed text, never paths). A parser that finds damage drops one byte and scans for the next magic, reports the error and continues; a frame of an unknown type is skipped; an unknown link version is reported as incompatible. A reconnect starts a new parser. `cue/display/protocol.py` and `FrameParser.java` implement the same algorithm and are tested against `tests/fixtures/display/frames.json`.
+
+### What the adapter sends
+
+| Host situation (same-host `StatusLink`) | Sent |
+|---|---|
+| Live (or the final `shutting_down` message) and `(instance, seq)` is new | One STATUS frame with the file's bytes, exactly as published |
+| Live but nothing new (duplicate), or an equal, lower or reordered `seq` of the same instance | Nothing (a duplicate never refreshes freshness; a reordered message is never sent) |
+| New `app.instance`, even with a lower `seq` | STATUS at once |
+| No file yet | NOTICE `waiting` |
+| `seq` stopped advancing for 2 s, the file vanished, or an old file left by a dead Cue (its `mono` is far from the host clock) | NOTICE `stale`; the old state is **never** re-sent as fresh |
+| Malformed, oversize (over 32768 bytes), unreadable, symlink or non-regular file | NOTICE `invalid` (fixed text; the path is never sent) |
+| Unsupported `schema_version` | NOTICE `incompatible` |
+
+Notices are sent when the reason changes and then once a second; STATUS follows the publisher (four per second). After a USB reconnect the adapter starts again from the **current** state, so no history is replayed. The adapter samples every 0.1 s (configurable 0.05 to 1.0) and opens the file anew each time.
+
+### Failure, retry and bounds
+
+One frame per cycle, no queue. A frame must be fully written within 1 s (partial writes continue within that deadline); otherwise the connection is dropped and the half-sent frame is never continued. Connection attempts back off 0.5 s, 1, 2, 4, then every 5 s. After AOA START the accessory-mode device must appear at the same physical port within 8 s. A missing USB library is the only fatal condition (exit 3, visible in `systemctl status`). The same condition is logged at most every 30 s and the unit limits journal rate, memory (64 MiB), tasks and CPU. SIGTERM closes only the interface the adapter opened; nothing is reset, unbound or detached.
+
+### Device selection and isolation
+
+`/etc/cue/display.yaml` (example: `examples/display.yaml`; separate from the Cue configuration, which is not touched) names the display by `vendor_id` and `product_id` (placeholders are rejected), optionally `serial` and `usb_port` (bus-port path from `lsusb -t`, e.g. `1-4.2`). Only a device matching all configured values may receive AOA control requests; several matches mean **no request is sent** and the adapter logs `display_ambiguous` with the ports. Keyboards, the foot controller, audio interfaces and storage are never queried by id, probed or touched. After START the adapter finds the accessory-mode device (`18d1:2d00`/`2d01`) **at the same port**; an accessory-mode device elsewhere is ignored. Without `usb_port` an accessory-mode device left over from an earlier adapter run cannot be correlated (the adapter says so); a replug or host reboot returns the phone to normal mode. `python3 -m cue.display --list` shows what is selected without sending anything; `--check` negotiates once and opens the link. The ZenPad's serial number is never in the repository.
+
+### Service, permissions and rollback
+
+`deployment/display/cue-display.service` is optional and **disabled by default**; `install-display.sh` installs the unit, a generated narrow udev rule (`GROUP="cue-display", MODE="0660"` for the configured display and accessory-mode devices only) and the `cue-display` account, validates the configuration **before** changing anything, and never enables or starts anything or touches `cue.service`, `/etc/cue/config.yaml` or `/var/lib/cue`. The unit runs as `cue-display` with no capabilities, `AF_UNIX AF_NETLINK` only, `DevicePolicy=closed` with USB device nodes, and no ordering or dependency on `cue.service`. `remove-display.sh [--purge]` returns the host to its prior configuration; Cue keeps running throughout. Procedures: [DISPLAY-HARDWARE-VALIDATION](DISPLAY-HARDWARE-VALIDATION.md).
+
+### The Android application
+
+`android/` (package `local.cue.display`, API 21, no permissions, no network, no Google services, no WebView, no native code). It declares the accessory filter `Cue` / `Cue Display` / `1.0` (the strings the adapter sends), handles attach, permission and detach, reads on a background thread (16 KiB reads, bounded frame parser, only the newest event is handed to the UI thread) and renders a 7-inch landscape screen with large type: readiness headline, armed or playing cue, next and previous cue, position, engine state, progress and time (marked as an estimate), whether GO would be accepted (a separate fact from readiness, shown only while live), four tiles (audio, controller, setlist, import) each with a word (OK, CHECK, FAIL) in addition to its colour, and up to four ranked warnings with a count of the rest. Freshness uses `SystemClock.elapsedRealtime` since the last advancing `seq`, with the contract's 2 s threshold; duplicate, replayed or reordered messages never refresh it; a new `app.instance` is adopted at once; an unsupported `schema_version` is refused; USB detach marks the state not current immediately. A state that is not current is dimmed, labelled "LAST KNOWN STATE - NOT CURRENT", and shows no readiness tiles and no GO line. Status logic is a line-for-line counterpart of `cue.presentation`: `tests/fixtures/display/parity.json` records the Python reference's link, headline, level, note, age, issues and setlist lines for 171 scenarios (every fixture and its freshness steps, every contract field absent or mistyped, sizes, versions, reordering, instance changes, readiness cases) and the Java tests must reproduce all of them. Build and install: [android/README](../android/README.md). The screen stays awake while the app is in the foreground (this integration phase only). Not implemented, by design: any button, configuration, creative mode or other V2 capability.
+
+### Remaining physical qualification (not done)
+
+Real AOA negotiation and bulk transfer to the ZenPad; the accessory permission flow on Android 5.0.2; behaviour with the cable at the intended length and with ADB disabled; sustained charging and battery balance with the screen on; replug, host reboot and phone reboot recovery; unattended start; legibility at stage distance; mounting. Until ACCEPTANCE M8 rows have dated evidence the display milestone is **not** complete.
 
 ## Fixtures
 

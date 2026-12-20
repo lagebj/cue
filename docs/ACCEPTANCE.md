@@ -439,9 +439,9 @@ The operator elected to move on without the following tests. They remain unverif
 
 ---
 
-# M8 wired Android display (PR 12; physical validation NOT RUN)
+# M8 wired Android display (PR 12; physical validation PARTIAL, run 2026-12-20)
 
-**Status: software implemented and verified in the development container only. Physical validation: NOT RUN. The V1 display milestone is NOT complete.** Procedure: [DISPLAY-HARDWARE-VALIDATION](DISPLAY-HARDWARE-VALIDATION.md); design: [DISPLAY](DISPLAY.md), [ADR 0030](adr/0030-wired-android-accessory-status-display.md). The V2 implementation hold is unchanged and this work does not count towards lifting it: lifting needs the smartphone qualified for its V1 role with dated evidence (see ROADMAP), which these rows are meant to produce.
+**Status: software implemented (PR 12) and, on 2026-12-20, installed and exercised on the real OptiPlex and ZenPad. The core path works: the app runs on the tablet, AOA negotiation succeeds, the tablet renders the fixtures and the real Cue status, and it follows the HID controller. One application defect was found and reproduced on the hardware (D1 below: after some cable pulls the tablet cannot re-enter accessory mode until the app is force-stopped). Several rows remain NOT RUN. The V1 display milestone is NOT complete.** Procedure: [DISPLAY-HARDWARE-VALIDATION](DISPLAY-HARDWARE-VALIDATION.md); design: [DISPLAY](DISPLAY.md), [ADR 0030](adr/0030-wired-android-accessory-status-display.md). The V2 implementation hold is unchanged and this work does not count towards lifting it.
 
 ## Previously observed hardware evidence (operator-reported, before PR 12; not re-verified by an agent)
 
@@ -474,30 +474,54 @@ Environment: devcontainer Debian 13 arm64, Python 3.13.5, OpenJDK 21, Debian `aa
 
 Not verified by any of this: libusb and PyUSB behaviour on the real device, the accessory permission dialog, `UsbManager.openAccessory` and reader behaviour on Android 5.0.2, the layout and legibility on the panel, the systemd sandbox of `cue-display.service` on the appliance, and every timing under real USB.
 
-## Physical steps (operator)
+## Hardware evidence (2026-12-20)
 
-| # | Step (runbook section) | Expected | Result |
+Environment: source commit `5247df8` (PR 12 squash on main); APK SHA-256 `d53983d26f93613143aea90ea7cd5ff0bfc3ab1fccb655c189e4b56554ad2e53` (30,889 bytes, built on the development container with OpenJDK 21.0.13.1, byte-reproducible, 37 Java tests and 745 Python tests passing there); ASUS ZenPad P01Z, Android 5.0.2, API 21, x86; OptiPlex running Linux 7.3.4+deb13-amd64 with Cue `a37908f` (the M7A revision, `cue.status` schema 1), PID unchanged throughout; the tablet on a Micro-USB cable directly to the OptiPlex, on port `1-1.1` of its internal hub (cable length and type not recorded; port is not the `1-1.2` seen earlier, so it must always be read from `lsusb -t`). Every `sudo` command was run by the operator; the agent ran only non-root commands over SSH and `adb`. Serial numbers, host names and addresses are deliberately not recorded here.
+
+| # | Step (runbook section) | Result | Observed |
 |---|---|---|---|
-| 1 | Stage 0: baseline listing, checksums, named backup; note whether `python3-usb`/`libusb` pre-exist | Recorded; backup listable | NOT RUN |
-| 2 | Stage A: build on DEV, transfer, verify SHA-256, `adb install` on OPTI; app starts | `Success`; no permission; WAITING FOR CUE / NO USB LINK | NOT RUN |
-| 3 | Stage B: installer preflight (changes nothing), then install and replug the tablet; `--list` | `preflight OK`; only `/opt/cue-display`, unit, rule, account added; `/opt/cue`, config, `cue.service` MainPID and rules unchanged; only the tablet at its port selected; adapter disabled | NOT RUN |
-| 4 | Stage B: AOA negotiation and accessory permission dialog on the real tablet | `18d1:2d00` at the same port; dialog accepted; whether the app starts by itself recorded (not assumed) | NOT RUN |
-| 5 | Stage B: fixture replay of every state | Each fixture shown, stale within about 2 s, invalid and removed files never shown as ready | NOT RUN |
-| 6 | Stage C: real Cue status against `cue.status_view` | Same headline and warnings | NOT RUN |
-| 7 | Stage C: navigation, playback, controller and audio removal | Armed/next/position, PLAYING progress, STOP re-arms same cue, SET COMPLETE | NOT RUN |
-| 8 | Stage C: unplug and replug the tablet, idle and during playback | Not current, recovery without any command reaching Cue, playback uninterrupted; detection delay recorded (writes may be buffered) | NOT RUN |
-| 9 | Stage C: Cue without the display; adapter killed | Cue unaffected | NOT RUN |
-| 10 | Stage D: force-stop the app; adapter restart; tablet reboot; replug | Bounded retry; re-adoption at the configured port; behaviour of the app after tablet reboot recorded | NOT RUN |
-| 11 | Stage D: operation without ADB | `18d1:2d00` not `2d01`; launch behaviour and lock-screen behaviour recorded | NOT RUN |
-| 12 | Stage D: restart Cue (idle) and cold boot OPTI, with the adapter disabled by default and once enabled | New instance adopted; boot never starts audio | NOT RUN |
-| 13 | Removal and return to baseline | Checksums and listings equal the baseline; same Cue MainPID; no Cue rollback needed | NOT RUN |
-| 14 | Physical legibility of the 1024 x 600 layout with long names and several warnings | Headline, cue and GO state never displaced or clipped | NOT RUN |
+| 1 | Stage 0 baseline | PASS (one gap) | Cue `a37908f` active, publisher fresh, 102 GB free; `python3-usb`, `libusb-1.0-0`, `adb` pre-installed; named backup and listing made; `cue.service` and controller-rule checksums re-verified after the install. The `config.yaml` checksum was taken by the operator and not re-compared by the agent (needs root): its size and mtime were unchanged. |
+| 2 | Stage A install and launch | PASS | `adb install` Success; no permissions; launched without crash; landscape; header WAITING FOR CUE / NO USB LINK TO CUE, no READY; operator confirmed the screen stays on. A first-run Android "swipe down to exit full screen" tip overlays the app until OK is tapped. |
+| 3 | Stage B preflight, install, replug, `--list` | PASS | `preflight OK`; only the display additions differ from the baseline listing; udev rules pinned to the configured port; tablet node became `root:cue-display 0660` after replug, other USB nodes unchanged; `--list` selected only the tablet; service disabled. |
+| 4 | AOA negotiation, permission dialog | PASS | Protocol 2; re-enumerated as `18d1:2d01` (with ADB) at the same port; the dialog appeared and was accepted; Android then started the app itself (`USB_ACCESSORY_ATTACHED`). On later replugs no dialog reappeared and the app started itself (whether "use by default" was ticked was not recorded). While the dialog was unanswered the adapter logged bounded timeout retries (cap 5 s). |
+| 5 | Fixture replay of every state | PASS | Screenshots of a full cycle showed STARTING UP, READY, PLAYING with progress, STOPPING, SET COMPLETE, ERROR, NOT READY (audio missing, ambiguous, undetermined), READY: CHECK WARNINGS (controller missing, failed import), import in progress, CONNECTION LOST with "NOT CURRENT", INVALID STATUS with no old state, CUE SHUTTING DOWN, and a new instance adopted. The precise stale-detection delay was not measured. |
+| 6 | Real status against `cue.status_view` | PASS | Same cue, position, next, state and warnings; `seq` advancing on both. |
+| 7 | NEXT, PREVIOUS, GO, STOP, completion | PASS (partial scope) | The recorded states followed NEXT (2/10), NEXT (3/10), PREVIOUS (2/10), GO (starting, playing), STOP (ready, same cue); a later cue played to its natural end and the next was armed; the operator saw the tablet follow every press. Not run on hardware: SET COMPLETE with a real set, controller unplug, audio-interface unplug. |
+| 8 | Unplug and replug the tablet, idle and during playback | FAIL (D1) for display recovery; PASS for Cue | Detection of a pulled cable was immediate (`kind="gone"`). Cue was unaffected every time: playback ran to its natural end during a pull, no GO or STOP resulted, PID and restart count unchanged. Recovery of the display after the replug succeeded in 2 of 4 deliberate pulls and failed in the others (D1). Two unplanned cable bumps produced kernel `error -71` enumeration failures and automatic recovery. |
+| 9 | Cue without the display | PARTIAL | Adapter stopped: Cue unaffected and the tablet showed CONNECTION LOST. NOT RUN: GO and STOP with the adapter stopped, start with no tablet attached, SIGKILL of the adapter during playback. |
+| 10 | Force-stop the app, adapter restart, tablet reboot | PASS for the first two, tablet reboot NOT RUN | Force-stop was detected within about 1 s (timeout); the adapter then retried with at most about 2 log lines per 6 s (D2); relaunch showed the live state with no historical replay. `systemctl stop`, `start` and `restart` of the adapter each re-adopted the tablet already in accessory mode within about 0.1 s without renegotiation. |
+| 11 | Operation without ADB | NOT RUN | Needs the operator to disable USB debugging, with a documented way back. |
+| 12 | Restart Cue, cold boot | NOT RUN | Cue was never restarted and the OptiPlex never rebooted. |
+| 13 | Removal and return to baseline | NOT RUN | The adapter remains installed and disabled by decision. |
+| 14 | Physical legibility | PARTIAL | The operator judged the real states "sensible" and good at the normal viewing distance. Long file names are truncated with an ellipsis (seen live). Stage distance, glare and several simultaneous real warnings are NOT RUN. |
+
+## Preliminary power observation (2026-12-20; not a power qualification)
+
+One `adb shell dumpsys battery` sample per minute for 31 minutes (19:55 to 20:26), with the app in the foreground, the adapter connected and the link live, screen on at the tablet's manual brightness 35 of 255 (auto-brightness off, no sleep timeout), room temperature, the adapter and Cue idle apart from the HID tests made before. Android reported `USB powered: true` and `status: 2` (charging) throughout.
+
+| Time | Level | Voltage | Temperature |
+|---|---|---|---|
+| 19:55 | 79% | 4123 mV | 24.1 C |
+| 20:01 | 80% | 4131 mV | 24.1 C |
+| 20:07 | 81% | 4136 mV | 24.1 C |
+| 20:13 | 82% | 4146 mV | 24.1 C |
+| 20:19 | 82% | 4157 mV | 24.1 C |
+| 20:26 | 83% | 4170 mV | 24.1 C |
+
+Observed: the level rose about 4 points in 31 minutes (about 0.13% per minute) and the voltage rose steadily; the temperature did not move. So on this cable and port, wired operation at this brightness **charged** the battery slowly rather than discharging it. Not shown: behaviour at full battery (trickle charge and battery heating while permanently connected), at maximum brightness, with a longer or thinner cable, after hours or days, or while Cue plays; the charge current was not measured (`dumpsys battery` does not report it). Earlier `adb` readings the same evening were 80% (19:42) and 79% (19:55), so the level dipped by one point while the fixtures and the HID tests ran before the logger started: the dip is recorded, not explained. Power qualification stays open (section below).
+
+## Defects found on the hardware
+
+| # | Defect | Status |
+|---|---|---|
+| D1 | After a cable pull, the app's reader thread (`cue-accessory-reader`) can stay blocked in the kernel's `acc_read`; closing the descriptor does not wake it, so `/dev/usb_accessory` stays busy and Android logs `could not open /dev/usb_accessory` on every adapter attempt. The tablet then stays in normal mode and the display stays at CONNECTION LOST until the app is force-stopped. Reproduced twice (pull during playback and a 3 s replug while idle); not reproduced with 10 s and 20 s idle pulls. Observed directly: the thread was listed in `acc_read` through `/proc` while the link was down. | OPEN: fix to be made in a separate PR and re-tested on the tablet. Cue is never affected. |
+| D2 | While the app is not reading, the adapter cycles negotiate, `display_connected`, timeout and backoff (cap 5 s); `display_connected` is logged each time although nothing reads, and the volume is about 2 lines per 6 s. Bounded, but misleading and noisy. | OPEN, minor |
 
 ## Separate qualifications that remain open (not closed by the rows above)
 
 | Item | Status |
 |---|---|
-| Sustained charging with the screen on (I12) | NOT RUN |
+| Sustained charging with the screen on (I12) | PARTIAL: 31 minutes charged slowly at low brightness (above); long-term, full-battery and heat behaviour NOT RUN |
 | Cable length and hub or extension reliability (I12) | NOT RUN |
 | Unattended start, tablet reboot, battery depletion and storage (I13), lock-screen behaviour | NOT RUN |
 | Kiosk mode, launcher replacement, device-owner provisioning, hiding system apps, battery management | Deliberately deferred to a later hardware PR |

@@ -133,7 +133,7 @@ Full-screen on a TTY (alternate screen, restored on exit), otherwise plain block
 
 ## Wired display adapter and Android display (V1, ADR 0030)
 
-Implemented in PR 12 and verified **only with simulated USB and the JVM**; nothing here has been run against the physical display. The V2 implementation hold is unchanged and this is V1 hardware-integration work.
+Implemented in PR 12 and verified with simulated USB and the JVM; on 2026-12-20 it was also run against the physical display (results and the open defect D1 in ACCEPTANCE M8). The V2 implementation hold is unchanged and this is V1 hardware-integration work.
 
 ```
 Cue Core -> /run/cue/status.json -> cue.display (adapter, own service) -> USB bulk (Android Open Accessory) -> Cue Display app
@@ -144,7 +144,7 @@ No network, Wi-Fi, Bluetooth, HTTP/WebSocket server or ADB in normal operation; 
 
 ### Device compatibility
 
-The design is device-agnostic: any Android device with `android.hardware.usb.accessory` and API 21 or newer that can run the app. The **current candidate** is an ASUS ZenPad P01Z (Android 5.0.2, API 21, 32-bit x86, 1024 x 600, micro-USB), not a permanent requirement. The APK has no native code, so the CPU architecture does not matter. Operator-reported manual evidence for the candidate (enumeration, ADB, AOA protocol 2, `18d1:2d01`/`18d1:2d00` enumerations through PyUSB) is recorded in ACCEPTANCE M8; it is **not** evidence of application-level communication, sustained charging, cable reach, unattended start, recovery or kiosk operation, which stay unqualified. Provisioning, rooting, kiosk lock, launcher replacement and battery management are deliberately not part of this work.
+The design is device-agnostic: any Android device with `android.hardware.usb.accessory` and API 21 or newer that can run the app. The **current candidate** is an ASUS ZenPad P01Z (Android 5.0.2, API 21, 32-bit x86, 1024 x 600, micro-USB), not a permanent requirement. The APK has no native code, so the CPU architecture does not matter. Operator-reported manual evidence for the candidate (enumeration, ADB, AOA protocol 2, `18d1:2d01`/`18d1:2d00` enumerations through PyUSB) is recorded in ACCEPTANCE M8; it was not itself evidence of application-level communication. Application-level communication was shown on 2026-12-20 (ACCEPTANCE M8); sustained charging beyond a 31-minute preliminary observation, cable reach, unattended start, reliable recovery after a cable pull (defect D1) and kiosk operation stay unqualified. Provisioning, rooting, kiosk lock, launcher replacement and battery management are deliberately not part of this work.
 
 ### Link protocol (version 1)
 

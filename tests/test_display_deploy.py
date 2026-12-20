@@ -251,7 +251,7 @@ class Preflight(unittest.TestCase):
 
     def test_a_broken_code_tree_is_reported_as_such_not_as_bad_configuration(self):
         with tempfile.TemporaryDirectory() as fake:
-            shutil.copytree(ROOT, os.path.join(fake, 'repo'), ignore=shutil.ignore_patterns('.git', 'android', 'tests', '.cue-work', '__pycache__', 'docs'))
+            shutil.copytree(ROOT, os.path.join(fake, 'repo'), ignore=shutil.ignore_patterns('.git', 'android', '.cue-work', '__pycache__', 'docs', 'test_*.py', 'display_parity.py', 'displayrig.py', 'fixtures_display'))
             with open(os.path.join(fake, 'repo', 'cue', 'presentation.py'), 'w') as f:
                 f.write('raise ImportError("broken")\n')
             with open(self.cfg, 'w') as f:

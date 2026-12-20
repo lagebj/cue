@@ -30,6 +30,9 @@ trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/tree/cue/display"
 for f in __init__.py logs.py presentation.py; do install -m 0644 "$SRC/cue/$f" "$STAGE/tree/cue/$f"; done
 for f in "$SRC"/cue/display/*.py; do install -m 0644 "$f" "$STAGE/tree/cue/display/"; done
+ls "$SRC"/tests/fixtures/status/*.json >/dev/null 2>&1 || fail "the checkout is incomplete (tests/fixtures/status is missing)."
+mkdir -p "$STAGE/tree/tests/fixtures/status"      # the controlled fixtures for bring-up (cue-display replay); data only
+for f in "$SRC"/tests/fixtures/status/*.json; do install -m 0644 "$f" "$STAGE/tree/tests/fixtures/status/"; done
 install -m 0755 "$SRC/deployment/display/cue-display" "$STAGE/tree/cue-display"
 RUN="$PY -I $STAGE/tree/cue-display"       # the very invocation the service uses, from the staged tree
 # Python needs PyYAML for the configuration (a core dependency, already present on an installed appliance).

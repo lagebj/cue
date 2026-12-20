@@ -463,12 +463,12 @@ Environment: devcontainer Debian 13 arm64, Python 3.13.5, OpenJDK 21, Debian `aa
 
 | What | Command | Result |
 |---|---|---|
-| Existing regression suite plus the new Python tests | `/usr/bin/python3 -m unittest discover -s tests` | 693 tests OK (baseline before this PR: 605) |
+| Existing regression suite plus the new Python tests | `/usr/bin/python3 -m unittest discover -s tests` | 725 tests OK (baseline before this PR: 605; one earlier full run showed a single error that did not reproduce in three further full runs or in six repeated runs of every display test module, cause not identified) |
 | Host adapter: selection, ambiguity, negotiation, partial writes, stalls, disconnects, reconnect, permission failure, retry bounds, log bounds, shutdown | `tests/test_display_adapter.py` | pass (simulated USB) |
 | Link framing vectors, replay tool, Cue Core isolation | `tests/test_display_protocol.py` | pass |
 | Unit, udev rule, installer and remover (static; `systemd-analyze verify`, `udevadm verify`) | `tests/test_display_deploy.py` | pass |
 | Python reference decisions vs the Android implementation (171 scenarios), manifest and filter identity, no network APIs | `tests/test_display_parity.py` and `android/build.sh test` | pass |
-| Java unit tests (JSON, frames, parity, receiver, freshness, presentation) | `android/build.sh test` | 30 passed, 0 failed |
+| Java unit tests (JSON, frames, parity, receiver, freshness, presentation) | `android/build.sh test` | 37 passed, 0 failed |
 | Python adapter stream through the Java receiver (random read sizes) | `tests/test_android.py` | pass |
 | API 21 APK builds, `apksigner verify`, no `uses-permission`, no native code, byte-reproducible | `android/build.sh reproduce`, `tests/test_android.py` | identical SHA-256 for two builds |
 
@@ -478,19 +478,20 @@ Not verified by any of this: libusb and PyUSB behaviour on the real device, the 
 
 | # | Step (runbook section) | Expected | Result |
 |---|---|---|---|
-| 1 | Record baseline and verify the backup (1, 2) | Revision, versions and a listable backup recorded | NOT RUN |
-| 2 | Build and install the APK with ADB (3, 4) | `Success`; no granted permission; WAITING FOR CUE / NO USB LINK | NOT RUN |
-| 3 | `install-display.sh`; `--list` (5) | Only the tablet selected; device node group `cue-display` 0660; other USB nodes unchanged; adapter disabled | NOT RUN |
-| 4 | AOA negotiation and accessory permission dialog on the real tablet (6) | `display_aoa_started`, `18d1:2d00` at the same port, app opens the accessory, "use by default" accepted | NOT RUN |
-| 5 | Fixture replay of every state (6) | Each fixture shown as listed, stale after 2 s without advance, invalid and removed files never shown as ready | NOT RUN |
-| 6 | Real Cue status (7) | Same headline and warnings as `python3 -m cue.status_view` | NOT RUN |
-| 7 | Navigation and playback with the keyboard or pedal (8) | Armed/next/position, PLAYING progress, STOP re-arms same cue, SET COMPLETE | NOT RUN |
-| 8 | Unplug and replug the tablet, idle and during playback (9) | Immediate "not current", recovery without any command reaching Cue, playback uninterrupted | NOT RUN |
-| 9 | Force-stop the app; restart the adapter with and without `usb_port` (9) | Bounded retry; re-adoption only with `usb_port` | NOT RUN |
-| 10 | Restart Cue; cold boot the OptiPlex (9) | New instance adopted; boot never starts audio | NOT RUN |
-| 11 | Cue with the display absent, adapter killed (10) | Cue unaffected | NOT RUN |
-| 12 | Operation with USB debugging off, tablet rebooted (11) | App starts from the accessory attach; `18d1:2d00` not `2d01` | NOT RUN |
-| 13 | Remove the integration and compare with the baseline (12, 13) | `cue.service` untouched; udev and unit listings equal the baseline | NOT RUN |
+| 1 | Stage 0: baseline listing, checksums, named backup; note whether `python3-usb`/`libusb` pre-exist | Recorded; backup listable | NOT RUN |
+| 2 | Stage A: build on DEV, transfer, verify SHA-256, `adb install` on OPTI; app starts | `Success`; no permission; WAITING FOR CUE / NO USB LINK | NOT RUN |
+| 3 | Stage B: installer preflight (changes nothing), then install; `--list` | `preflight OK`; only `/opt/cue-display`, unit, rule, account added; `/opt/cue`, config, `cue.service` MainPID and rules unchanged; only the tablet at its port selected; adapter disabled | NOT RUN |
+| 4 | Stage B: AOA negotiation and accessory permission dialog on the real tablet | `18d1:2d00` at the same port; dialog accepted; whether the app starts by itself recorded (not assumed) | NOT RUN |
+| 5 | Stage B: fixture replay of every state | Each fixture shown, stale within about 2 s, invalid and removed files never shown as ready | NOT RUN |
+| 6 | Stage C: real Cue status against `cue.status_view` | Same headline and warnings | NOT RUN |
+| 7 | Stage C: navigation, playback, controller and audio removal | Armed/next/position, PLAYING progress, STOP re-arms same cue, SET COMPLETE | NOT RUN |
+| 8 | Stage C: unplug and replug the tablet, idle and during playback | Not current, recovery without any command reaching Cue, playback uninterrupted; detection delay recorded (writes may be buffered) | NOT RUN |
+| 9 | Stage C: Cue without the display; adapter killed | Cue unaffected | NOT RUN |
+| 10 | Stage D: force-stop the app; adapter restart; tablet reboot; replug | Bounded retry; re-adoption at the configured port; behaviour of the app after tablet reboot recorded | NOT RUN |
+| 11 | Stage D: operation without ADB | `18d1:2d00` not `2d01`; launch behaviour and lock-screen behaviour recorded | NOT RUN |
+| 12 | Stage D: restart Cue (idle) and cold boot OPTI, with the adapter disabled by default and once enabled | New instance adopted; boot never starts audio | NOT RUN |
+| 13 | Removal and return to baseline | Checksums and listings equal the baseline; same Cue MainPID; no Cue rollback needed | NOT RUN |
+| 14 | Physical legibility of the 1024 x 600 layout with long names and several warnings | Headline, cue and GO state never displaced or clipped | NOT RUN |
 
 ## Separate qualifications that remain open (not closed by the rows above)
 

@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * The status screen for a 7 inch landscape display. It only reads: a USB accessory carries Cue's status from the
  * adapter to this device; nothing is ever sent back and no control exists on screen. All reading happens on a
- * background thread; the UI thread only applies the newest received event and re-judges freshness on a timer with
+ * background thread into one ordered state machine (Receiver); the UI thread only draws its latest view and re-judges freshness on a timer with
  * SystemClock.elapsedRealtime (never the appliance's clock).
  */
 public class MainActivity extends Activity {

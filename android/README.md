@@ -34,10 +34,10 @@ Class files, dex, resources and the zip layout are deterministic (the zip is rew
 
 ## Install
 
-With the tablet attached to the development machine and USB debugging on (installation only; normal operation needs no ADB):
+Build here (DEV), copy the APK to the appliance and install it there with the `adb` that is on the appliance, with the tablet on its USB cable and USB debugging on (installation only; normal operation needs no ADB). The exact steps, with checksum verification, are runbook stage A:
 
 ```sh
-adb install -r android/build/cue-display.apk
+adb install -r ~/cue-display.apk
 adb shell am start -n local.cue.display/.MainActivity
 ```
 
@@ -47,7 +47,7 @@ Then follow the runbook. Uninstall: `adb uninstall local.cue.display`.
 
 | Path | Contents |
 |---|---|
-| `app/src/main/java/local/cue/display/` | `Json`, `Contract` (decode and validation), `StatusLink` (freshness), `Readiness` (assessment), `FrameParser`, `Inbox` (bytes to the newest event), `Notice`, `Presenter` (text), `MainActivity` (USB, thread, screen) |
+| `app/src/main/java/local/cue/display/` | `Json`, `Contract` (decode and validation), `StatusLink` (freshness), `Readiness` (assessment), `FrameParser`, `Receiver` (the ordered receive pipeline and connection generations), `Notice`, `Presenter` (text), `MainActivity` (USB, thread, screen) |
 | `app/src/main/res/xml/accessory_filter.xml` | The accessory identity; must equal `cue/display/aoa.py` `IDENTITY` (a Python test checks it) |
 | `app/src/test/java/` | `TestMain` (the tests, no framework), `StreamCheck` (stream replay) |
 | `../tests/fixtures/status/`, `../tests/fixtures/display/` | The shared contract fixtures, the Python reference's parity decisions and the frame vectors |

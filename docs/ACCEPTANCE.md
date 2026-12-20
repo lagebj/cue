@@ -436,3 +436,70 @@ The operator elected to move on without the following tests. They remain unverif
 - **Long-distance cabling:** extended USB runs for pedal, display and interface.
 - **Final physical packaging:** suitcase, fixed power distribution, mounting, FOH and effects integration, shutdown-pop mitigation.
 - **Long-duration reliability:** one-hour and multi-day runs, week and month storage, sudden power loss.
+
+---
+
+# M8 wired Android display (PR 12; physical validation NOT RUN)
+
+**Status: software implemented and verified in the development container only. Physical validation: NOT RUN. The V1 display milestone is NOT complete.** Procedure: [DISPLAY-HARDWARE-VALIDATION](DISPLAY-HARDWARE-VALIDATION.md); design: [DISPLAY](DISPLAY.md), [ADR 0030](adr/0030-wired-android-accessory-status-display.md). The V2 implementation hold is unchanged and this work does not count towards lifting it: lifting needs the smartphone qualified for its V1 role with dated evidence (see ROADMAP), which these rows are meant to produce.
+
+## Previously observed hardware evidence (operator-reported, before PR 12; not re-verified by an agent)
+
+Candidate display: ASUS ZenPad P01Z, Android 5.0.2 (API 21), 32-bit x86, about 7 inch, 1024 x 600, micro-USB. Date and raw logs of these manual checks were not part of the PR request.
+
+| Observation | What it does and does not show |
+|---|---|
+| Enumerates normally as USB `0b05:7781`; ADB works with USB debugging enabled | The device is reachable by a host |
+| Advertises `android.hardware.usb.accessory`; AOA `GET_PROTOCOL` returned version 2 | AOA is offered by this device |
+| Manual negotiation from Python/PyUSB produced both `18d1:2d01` and `18d1:2d00` enumerations (identity `Cue` / `Cue Display` / `Cue Appliance Status Display` / `1.0`) | The device **enumerates** in accessory mode. It is **not** proof that an application opened the accessory or that any application-level data was exchanged |
+| USB power is available in normal USB mode | Not a charging qualification: sustained charge balance with the screen on is untested |
+| No active device administrator or device owner observed; shell-based package disabling and hiding failed for lack of permission | Kiosk, hiding system apps and provisioning are unavailable by shell and deliberately deferred |
+
+Unqualified: sustained charging, cable-distance reliability, unattended start, automatic recovery, kiosk operation, lock-screen behaviour, boot-time behaviour of the tablet.
+
+## Automated evidence (development container, 2026-12-20; not hardware evidence)
+
+Environment: devcontainer Debian 13 arm64, Python 3.13.5, OpenJDK 21, Debian `aapt` 14 beta, `zipalign`, `apksigner` 35, PyUSB 1.2.1 installed but never used by a test (all USB is simulated), no USB devices, no Android device or emulator.
+
+| What | Command | Result |
+|---|---|---|
+| Existing regression suite plus the new Python tests | `/usr/bin/python3 -m unittest discover -s tests` | 725 tests OK (baseline before this PR: 605; one earlier full run showed a single error that did not reproduce in three further full runs or in six repeated runs of every display test module, cause not identified) |
+| Host adapter: selection, ambiguity, negotiation, partial writes, stalls, disconnects, reconnect, permission failure, retry bounds, log bounds, shutdown | `tests/test_display_adapter.py` | pass (simulated USB) |
+| Link framing vectors, replay tool, Cue Core isolation | `tests/test_display_protocol.py` | pass |
+| Unit, udev rule, installer and remover (static; `systemd-analyze verify`, `udevadm verify`) | `tests/test_display_deploy.py` | pass |
+| Python reference decisions vs the Android implementation (171 scenarios), manifest and filter identity, no network APIs | `tests/test_display_parity.py` and `android/build.sh test` | pass |
+| Java unit tests (JSON, frames, parity, receiver, freshness, presentation) | `android/build.sh test` | 37 passed, 0 failed |
+| Python adapter stream through the Java receiver (random read sizes) | `tests/test_android.py` | pass |
+| API 21 APK builds, `apksigner verify`, no `uses-permission`, no native code, byte-reproducible | `android/build.sh reproduce`, `tests/test_android.py` | identical SHA-256 for two builds |
+
+Not verified by any of this: libusb and PyUSB behaviour on the real device, the accessory permission dialog, `UsbManager.openAccessory` and reader behaviour on Android 5.0.2, the layout and legibility on the panel, the systemd sandbox of `cue-display.service` on the appliance, and every timing under real USB.
+
+## Physical steps (operator)
+
+| # | Step (runbook section) | Expected | Result |
+|---|---|---|---|
+| 1 | Stage 0: baseline listing, checksums, named backup; note whether `python3-usb`/`libusb` pre-exist | Recorded; backup listable | NOT RUN |
+| 2 | Stage A: build on DEV, transfer, verify SHA-256, `adb install` on OPTI; app starts | `Success`; no permission; WAITING FOR CUE / NO USB LINK | NOT RUN |
+| 3 | Stage B: installer preflight (changes nothing), then install and replug the tablet; `--list` | `preflight OK`; only `/opt/cue-display`, unit, rule, account added; `/opt/cue`, config, `cue.service` MainPID and rules unchanged; only the tablet at its port selected; adapter disabled | NOT RUN |
+| 4 | Stage B: AOA negotiation and accessory permission dialog on the real tablet | `18d1:2d00` at the same port; dialog accepted; whether the app starts by itself recorded (not assumed) | NOT RUN |
+| 5 | Stage B: fixture replay of every state | Each fixture shown, stale within about 2 s, invalid and removed files never shown as ready | NOT RUN |
+| 6 | Stage C: real Cue status against `cue.status_view` | Same headline and warnings | NOT RUN |
+| 7 | Stage C: navigation, playback, controller and audio removal | Armed/next/position, PLAYING progress, STOP re-arms same cue, SET COMPLETE | NOT RUN |
+| 8 | Stage C: unplug and replug the tablet, idle and during playback | Not current, recovery without any command reaching Cue, playback uninterrupted; detection delay recorded (writes may be buffered) | NOT RUN |
+| 9 | Stage C: Cue without the display; adapter killed | Cue unaffected | NOT RUN |
+| 10 | Stage D: force-stop the app; adapter restart; tablet reboot; replug | Bounded retry; re-adoption at the configured port; behaviour of the app after tablet reboot recorded | NOT RUN |
+| 11 | Stage D: operation without ADB | `18d1:2d00` not `2d01`; launch behaviour and lock-screen behaviour recorded | NOT RUN |
+| 12 | Stage D: restart Cue (idle) and cold boot OPTI, with the adapter disabled by default and once enabled | New instance adopted; boot never starts audio | NOT RUN |
+| 13 | Removal and return to baseline | Checksums and listings equal the baseline; same Cue MainPID; no Cue rollback needed | NOT RUN |
+| 14 | Physical legibility of the 1024 x 600 layout with long names and several warnings | Headline, cue and GO state never displaced or clipped | NOT RUN |
+
+## Separate qualifications that remain open (not closed by the rows above)
+
+| Item | Status |
+|---|---|
+| Sustained charging with the screen on (I12) | NOT RUN |
+| Cable length and hub or extension reliability (I12) | NOT RUN |
+| Unattended start, tablet reboot, battery depletion and storage (I13), lock-screen behaviour | NOT RUN |
+| Kiosk mode, launcher replacement, device-owner provisioning, hiding system apps, battery management | Deliberately deferred to a later hardware PR |
+| Legibility at stage distance, mounting, glare | NOT RUN |
+| One-hour and multi-day soak of adapter and app | NOT RUN |

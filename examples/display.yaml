@@ -1,0 +1,12 @@
+# Optional wired status display adapter (docs/DISPLAY.md, docs/DISPLAY-HARDWARE-VALIDATION.md).
+# Install as /etc/cue/display.yaml. This file is NOT part of the Cue configuration (/etc/cue/config.yaml) and
+# Cue does not read it. The placeholders below are rejected on purpose: the display is never "the first USB device".
+display:
+  vendor_id: "XXXX"            # the display device's USB ids from `lsusb` (quoted hexadecimal), NOT committed to Git
+  product_id: "YYYY"
+  usb_port: "X-X"              # REQUIRED: the physical port reserved for the display (`lsusb -t`, e.g. "1-4.2"). It is the
+                               # local pairing boundary: only a device at this port is ever negotiated with or opened.
+  # serial: "..."              # optional, additionally required in normal mode (read it with `... --list`). Android may not
+                               # present the same serial in accessory mode; see docs/DISPLAY.md for what is and is not verified.
+  # status_file: /run/cue/status.json
+  # interval_seconds: 0.1      # sampling period (0.05 to 1.0); Cue itself publishes four times a second

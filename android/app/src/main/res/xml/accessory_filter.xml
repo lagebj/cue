@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Must match the identity strings the host adapter sends (cue/display/aoa.py IDENTITY). -->
+<resources>
+    <usb-accessory manufacturer="Cue" model="Cue Display" version="1.0" />
+</resources>

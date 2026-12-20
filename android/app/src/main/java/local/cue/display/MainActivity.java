@@ -72,8 +72,14 @@ public class MainActivity extends Activity {
     private final Runnable tick = new Runnable() {
         public void run() {
             view = receiver.evaluate(SystemClock.elapsedRealtime());
-            if (!connected && ++ticks % 8 == 0) {
+            ticks++;
+            if (!connected && ticks % 8 == 0) {
                 scanForAccessory();          // no broadcast needed to notice an accessory that appeared meanwhile
+            }
+            if (ticks % 8 == 4) {
+                // startLockTask is refused ("Invalid task, not in foreground", seen at boot and behind the USB dialog on the
+                // ZenPad) while another window is in front; retrying every two seconds also restores the lock after anything else
+                dedicated.applyLock();
             }
             render();
             ui.postDelayed(this, TICK_MS);

@@ -82,9 +82,7 @@ final class Provisioning {
             if (!port.isLockTaskPermitted()) {
                 port.setLockTaskAuthorized(true);
             }
-            if (!port.isPersistentHome()) {
-                port.setPersistentHome(true);
-            }
+            port.setPersistentHome(true);        // always: Android forgets the persistent HOME registration when the APK is replaced
             return Result.ok("dedicated configuration complete");
         } catch (RuntimeException e) {
             return Result.fail("reconcile: " + e.getMessage());     // the app then runs as the ordinary display (Mode.DEGRADED)

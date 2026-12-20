@@ -58,6 +58,7 @@ final class AndroidPolicy implements PolicyPort {
     public void setPersistentHome(boolean on) {
         try {
             if (on) {
+                dpm.clearPackagePersistentPreferredActivities(admin, context.getPackageName());   // never a duplicate registration
                 pm.setComponentEnabledSetting(home, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
                 IntentFilter filter = new IntentFilter(Intent.ACTION_MAIN);
                 filter.addCategory(Intent.CATEGORY_HOME);

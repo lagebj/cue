@@ -391,7 +391,8 @@ final class DedicatedTests {
                 Provisioning.enable(p, m, st, 2000);
                 p.calls.clear();
                 yes(Provisioning.reconcile(p, st).ok, "consistent");
-                yes(p.calls.isEmpty(), "unchanged: " + p.calls);
+                eq(Arrays.asList("home=true"), p.calls, "only the idempotent HOME re-registration (Android drops it when the APK is replaced)");
+                yes(p.lockTaskAuthorized && p.persistentHome, "still dedicated");
                 p.owner = false;                         // ownership lost by other means
                 yes(Provisioning.reconcile(p, st).ok, "no exception, ordinary display");
             }

@@ -60,6 +60,92 @@ class Rig:
         return [(f[1], json.loads(f[2])['link'] if f[1] == protocol.T_NOTICE else json.loads(f[2])['seq']) for f in self.frames(i)]
 
 
+class SnapshotConsistency(unittest.TestCase):
+    """What is forwarded is the bytes of a snapshot the status link ACCEPTED, never another file with equal identifiers."""
+    def sent_seqs(self, r, i=-1):
+        return [json.loads(f[2])['seq'] for f in r.frames(i) if f[1] == protocol.T_STATUS]
+
+    def test_a_duplicate_identifier_with_different_content_is_never_forwarded(self):
+        r = Rig()
+        r.display()
+        first = r.publish(seq=5)
+        r.tick()
+        r.raw = status('state_playing', seq=5, mono=r.clock())        # same instance and seq, different content
+        r.tick(n=3)
+        statuses = [f[2] for f in r.frames() if f[1] == protocol.T_STATUS]
+        self.assertEqual(statuses, [first], 'only the accepted bytes, once')
+
+    def test_an_accepted_snapshot_that_was_not_transmitted_is_sent_after_connecting_if_still_fresh(self):
+        r = Rig()
+        accepted = r.publish(seq=7)
+        r.tick(n=3)                                  # no display yet: the link accepts seq 7, nothing can be sent
+        r.display()
+        r.tick(0.1, 3)
+        self.assertEqual([f[2] for f in r.frames() if f[1] == protocol.T_STATUS], [accepted])
+
+    def test_an_accepted_snapshot_goes_stale_unsent_if_the_connection_comes_too_late(self):
+        r = Rig()
+        r.publish(seq=7)
+        r.tick()
+        r.clock.t += 3                               # not republished: older than the freshness window
+        r.display()
+        r.tick(0.1, 3)
+        self.assertEqual(self.sent_seqs(r), [], 'a stale snapshot is never presented as live')
+        self.assertIn('stale', [json.loads(f[2])['link'] for f in r.frames() if f[1] == protocol.T_NOTICE])
+
+    def test_after_invalid_status_only_an_advancing_sequence_is_forwarded_again(self):
+        r = Rig()
+        r.display()
+        r.publish(seq=10)
+        r.tick()
+        r.raw = b'{"broken'
+        r.tick()
+        replay = status(seq=10, mono=r.clock())      # the same sequence again after the invalid message
+        r.raw = replay
+        r.tick(n=2)
+        self.assertEqual(self.sent_seqs(r), [10], 'a replay does not recover the link')
+        r.publish(seq=11)
+        r.tick()
+        self.assertEqual(self.sent_seqs(r), [10, 11])
+
+    def test_a_slow_usb_consumer_sees_only_current_snapshots_never_a_backlog(self):
+        r = Rig()
+        r.display()
+        r.publish(seq=1)
+        r.tick()
+        r.bus.endpoints[-1].max_chunk = 7            # a very slow consumer: every write is partial
+        for seq in range(2, 30):
+            r.publish(seq=seq)
+            r.tick()
+        sent = self.sent_seqs(r)
+        self.assertEqual(sent, sorted(set(sent)), 'strictly increasing, no duplicates, no replays')
+        self.assertLessEqual(r.adapter.stats['status'], 29)
+        r.bus.endpoints[-1].max_chunk = None
+        r.publish(seq=30)
+        r.tick()
+        self.assertEqual(self.sent_seqs(r)[-1], 30)
+
+    def test_reconnection_sends_the_accepted_snapshot_exactly_once(self):
+        r = Rig()
+        r.display()
+        r.publish(seq=3)
+        r.tick()
+        r.bus.endpoints[0].fail = UsbFailure('gone')
+        r.bus.unplug_port('1-2')
+        r.publish(seq=4)
+        r.tick()
+        r.bus.add(GOOGLE_VID, ACCESSORY_PIDS[1], '1-2', serial=None, name='again')
+        for seq in range(5, 12):                    # backoff before reconnecting; Cue keeps publishing
+            r.publish(seq=seq)
+            r.tick(0.25)
+        self.assertEqual(len(r.bus.endpoints), 2)
+        sent = self.sent_seqs(r, 1)
+        self.assertEqual(sent, sorted(set(sent)), 'once each, in order')
+        self.assertNotIn(3, sent, 'nothing replayed from the old link')
+        self.assertEqual(sent[-1], 11)
+        self.assertEqual(self.sent_seqs(r, 0), [3])
+
+
 class SelectionAndNegotiation(unittest.TestCase):
     def test_negotiates_exactly_the_selected_device_with_the_documented_identity(self):
         r = Rig()

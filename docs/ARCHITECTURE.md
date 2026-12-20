@@ -10,7 +10,7 @@ USB HID pedal -> evdev adapter -> cue commands -> cue engine. Operational state 
 
 ## V2 direction
 
-Proposed (not accepted, not implemented): [V2 specification](specs/creative-performance-appliance.md) and ADRs 0016-0024 ([register](V2-DECISIONS.md)). The sections below describe the shipped appliance.
+Proposed (not accepted, not implemented): [V2 specification](specs/creative-performance-appliance.md) and the Proposed V2 ADRs ([register](V2-DECISIONS.md)). The sections below describe the shipped appliance.
 
 ## Boundaries
 

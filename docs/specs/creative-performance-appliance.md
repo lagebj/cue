@@ -343,7 +343,7 @@ Goal: reduce unintended volume jumps in prepared USB samples, without altering o
 
 ### 7.4 Creative stereo spatialization
 
-Stereo is an additional dimension of musical expression, not merely an output format. The atmosphere bus (Bus B) is a stereo field in which generated layers have position, width, depth and movement. Centred, narrow and static sounds remain valid and are the default; the engine must not force every layer to move or to occupy the full image. This section states requirements and bounds on behaviour. **Parameter names, panning law, algorithms, effect framework and numeric bounds are implementation decisions** that follow investigations I08–I11 and an accepted ADR (proposed ADR 0021).
+Stereo is an additional dimension of musical expression, not merely an output format. The atmosphere bus (Bus B) is a stereo field in which generated layers have position, width, depth and movement. Centred, narrow and static sounds remain valid and are the default; the engine must not force every layer to move or to occupy the full image. This section states requirements and bounds on behaviour. **Parameter names, panning law, algorithms, effect framework and numeric bounds are implementation decisions** that follow investigations I08–I11 and accepted ADRs (proposed ADR 0021 for basic placement and ADR 0028 for advanced processing; they are separable).
 
 #### 7.4.1 Spatial capabilities
 

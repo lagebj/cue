@@ -1,11 +1,13 @@
 # Cue V2 behavioural scenarios: modes, offline operation, USB-only preservation
 # NOT executed by a BDD framework. Status tags (exactly one per scenario):
-#   @status:implemented  behaviour exists; @test tags name the verifying unittest tests (checked by tests/test_v2_features.py)
-#   @status:planned      agreed direction; no implementation, no @test tags allowed
-#   @status:proposed     depends on an owner decision (@decision:NNNN names the Proposed ADR); not agreed behaviour
-#   @status:experimental capability that may be dropped after qualification; never required for playback
-#   @status:hardware     qualification on physical hardware (docs/V2-QUALIFICATION.md); a simulated test never satisfies it
-# @spec:<ID> links to docs/specs/creative-performance-appliance.md (acceptance row Axx or requirement SP-/AI- IDs).
+#   @status:implemented  behaviour exists and is backed by existing automated tests (@test tags); governed only by Accepted ADRs
+#   @status:planned      agreed behaviour awaiting implementation; no @test, no unresolved @decision
+#   @status:proposed     awaits an owner decision; @decision:NNNN names the unresolved (Proposed) ADR; not agreed behaviour
+#   @status:experimental capability that may be dropped after qualification; never a dependency of performance playback
+#   @status:hardware     physical qualification procedure (docs/V2-QUALIFICATION.md); satisfied only by a dated acceptance record, never by a test
+# Independent dimensions: @requires-hardware marks a software scenario whose physical behaviour is still unqualified;
+# @adr:NNNN names the governing ADR (any status for planned/hardware/experimental, Accepted for implemented).
+# @spec:<ID> links to docs/specs/creative-performance-appliance.md (acceptance row Axx, requirement SP-/AI-, or section).
 # Planned, proposed, experimental and hardware scenarios are NOT passing tests and must not be described as such.
 
 Feature: Appliance modes and preservation of the USB-only workflow
@@ -44,7 +46,7 @@ Feature: Appliance modes and preservation of the USB-only workflow
     When events are replayed or the press repeats
     Then no extra command is issued
 
-  @status:implemented @spec:A03 @test:tests.test_m2_config_cli.SimulatedUsbCliTests.test_import_activates_then_restarts_from_cache_without_source_and_never_plays @test:tests.test_terminal.OfflineTests.test_runtime_imports_no_network_modules
+  @status:implemented @requires-hardware @spec:A03 @test:tests.test_m2_config_cli.SimulatedUsbCliTests.test_import_activates_then_restarts_from_cache_without_source_and_never_plays @test:tests.test_terminal.OfflineTests.test_runtime_imports_no_network_modules
   Scenario: The appliance restores its cached set silently without a stick, network or phone
     Given a committed cache and no USB stick
     When the service restarts
@@ -57,26 +59,26 @@ Feature: Appliance modes and preservation of the USB-only workflow
     When the appliance is cold booted three times
     Then it reaches READY within the recorded time or an explicit NOT READY and never plays
 
-  @status:planned @spec:A25 @decision:0016
+  @status:proposed @spec:A25 @decision:0016
   Scenario: Mode changes are explicit, idle-only and never start audio
     Given the appliance is idle in PERFORMANCE
     When the operator enters CREATIVE then returns to PERFORMANCE
     Then no audio starts, creative jobs are stopped before PERFORMANCE and a held pedal sends no command across the transition
     And a mode change while any audio is active is refused
 
-  @status:planned @spec:A25 @decision:0016
+  @status:planned @spec:A25 @adr:0025
   Scenario: A creative worker cannot enter or affect PERFORMANCE
     Given a creative job is running
     When the operator requests PERFORMANCE
     Then the job is cancelled and joined before PERFORMANCE is armed, or the transition is refused with a reason
 
-  @status:planned @spec:A28 @decision:0016
+  @status:planned @spec:A28 @adr:0025
   Scenario: Playback is unaffected when every creative and AI worker is absent or crashed
     Given a published show and no creative or AI process installed or running
     When the operator presses GO and STOP
     Then the show plays and stops normally
 
-  @status:planned @spec:A24 @decision:0017
+  @status:proposed @spec:A24 @decision:0017
   Scenario: Profile selection between USB-only and prepared show is explicit and idle-only
     Given a prepared show is selected
     When another USB stick is inserted

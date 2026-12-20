@@ -1,102 +1,69 @@
-"""Traceability for the V2 behavioural scenarios in features/v2.
+"""Traceability of the real V2 documents: ADRs, decision register, roadmap, investigations and scenarios.
 
-Documentation contract only: it does not execute scenarios. It keeps planned, proposed, experimental and
-hardware scenarios from being mistaken for implemented behaviour, and links scenarios to the specification
-and to Proposed ADRs.
+Documentation contract only: it does not execute scenarios, and a pass says nothing about planned behaviour or
+hardware. It is lifecycle-aware (see tests/v2_governance.py and tests/test_v2_governance.py): accepting an ADR,
+adding one or promoting a scenario never needs a change to this file.
 """
-import glob
 import os
-import re
 import unittest
 
-from tests.test_features import resolve
+from tests import gherkin, v2_governance as g
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SPEC = os.path.join(ROOT, 'docs', 'specs', 'creative-performance-appliance.md')
-STATUSES = {'implemented', 'planned', 'proposed', 'experimental', 'hardware'}
 
 
-def read(path):
-    with open(path, encoding='utf-8') as f:
-        return f.read()
+class V2RepositoryTraceabilityTests(unittest.TestCase):
+    def assertClean(self, problems):
+        self.assertEqual(problems, [], '\n' + '\n'.join(problems))
 
+    def test_adr_set_is_consistent(self):
+        self.assertClean(g.check_adrs(ROOT))
 
-def v2_scenarios():
-    out = []
-    for path in sorted(glob.glob(os.path.join(ROOT, 'features', 'v2', '*.feature'))):
-        tags = []
-        for line in read(path).splitlines():
-            line = line.strip()
-            if line.startswith('@'):
-                tags += line.split()
-            elif line.startswith('Scenario:'):
-                out.append((os.path.basename(path), line, tags))
-                tags = []
-    return out
+    def test_decision_register_matches_the_adrs_and_investigation_classes(self):
+        self.assertClean(g.check_register(ROOT))
 
+    def test_roadmap_dependencies_and_gates_are_consistent(self):
+        self.assertClean(g.check_roadmap(ROOT))
 
-def tagged(tags, prefix):
-    return [t[len(prefix):] for t in tags if t.startswith(prefix)]
+    def test_scenarios_are_classified_and_traceable(self):
+        scenarios = g.v2_scenarios(ROOT)
+        self.assertGreater(len(scenarios), 40)
+        self.assertClean(g.check_scenarios(ROOT, scenarios))
 
+    def test_every_scenario_keyword_line_is_parsed(self):
+        import glob
+        import re
+        for path in glob.glob(os.path.join(ROOT, 'features', '**', '*.feature'), recursive=True):
+            text = g.read(path)
+            keywords = re.findall(r'(?m)^\s*(?:Scenario Outline|Scenario Template|Scenario|Example)\s*:', text)
+            self.assertEqual(len(keywords), len(gherkin.parse(text, path)), path)
 
-class V2FeatureTraceabilityTests(unittest.TestCase):
-    def setUp(self):
-        self.scenarios = v2_scenarios()
-        self.spec = read(SPEC)
+    def test_mandatory_dependency_constraints(self):
+        ms = g.milestones(ROOT)
+        names = {k: v['milestone'].lower() for k, v in ms.items()}
 
-    def test_scenarios_exist(self):
-        self.assertGreater(len(self.scenarios), 40)
-
-    def test_exactly_one_known_status_per_scenario(self):
-        for f, name, tags in self.scenarios:
-            st = tagged(tags, '@status:')
-            self.assertEqual(len(st), 1, f'{f}: {name}')
-            self.assertIn(st[0], STATUSES, f'{f}: {name}')
-
-    def test_only_implemented_scenarios_name_tests_and_they_exist(self):
-        for f, name, tags in self.scenarios:
-            tests = tagged(tags, '@test:')
-            if tagged(tags, '@status:') == ['implemented']:
-                self.assertTrue(tests, f'{f}: {name} is implemented without a test')
-                for t in tests:
-                    self.assertTrue(callable(resolve(t)), f'{f}: {name}: {t} does not exist')
-            else:
-                self.assertFalse(tests, f'{f}: {name} claims tests but is not implemented')
-
-    def test_every_scenario_links_to_the_specification(self):
-        for f, name, tags in self.scenarios:
-            specs = tagged(tags, '@spec:')
-            self.assertTrue(specs, f'{f}: {name} has no @spec tag')
-            for s in specs:
-                if re.fullmatch(r'A\d\d', s):
-                    self.assertRegex(self.spec, rf'\| {s} \|', f'{name}: {s}')
-                elif re.fullmatch(r'(SP|AI)-\d\d', s):
-                    self.assertIn(f'| {s} |', self.spec, f'{name}: {s}')
-                elif s.startswith('§'):
-                    self.assertTrue(re.search(rf'^#+ {re.escape(s[1:])}\b', self.spec, re.M), f'{name}: {s}')
-                elif re.fullmatch(r'ADR\d{4}', s):
-                    self.assertTrue(glob.glob(os.path.join(ROOT, 'docs', 'adr', s[3:] + '-*.md')), f'{name}: {s}')
-                else:
-                    self.fail(f'{name}: unknown @spec {s}')
-
-    def test_decision_tags_name_proposed_adrs(self):
-        for f, name, tags in self.scenarios:
-            for d in tagged(tags, '@decision:'):
-                found = glob.glob(os.path.join(ROOT, 'docs', 'adr', d + '-*.md'))
-                self.assertEqual(len(found), 1, f'{name}: ADR {d}')
-                self.assertRegex(read(found[0]), r'(?m)^Status: Proposed', f'{name}: ADR {d} is not Proposed')
-
-    def test_every_acceptance_row_has_a_scenario(self):
-        rows = set(re.findall(r'(?m)^\| (A\d\d) \|', self.spec))
-        covered = {s for _, _, tags in self.scenarios for s in tagged(tags, '@spec:')}
-        self.assertEqual(sorted(rows - covered), [])
-
-    def test_proposed_adrs_are_marked_proposed(self):
-        paths = [p for p in glob.glob(os.path.join(ROOT, 'docs', 'adr', '*.md'))
-                 if int(os.path.basename(p)[:4]) >= 16]
-        self.assertEqual(len(paths), 9)
-        for path in paths:
-            self.assertRegex(read(path), r'(?m)^Status: Proposed', path)
+        def find(word):
+            hits = [k for k, n in names.items() if word in n]
+            self.assertEqual(len(hits), 1, word)
+            return hits[0]
+        domain, ctrl, loud = find('domain model'), find('controller protocol'), find('loudness')
+        storage, composite = find('asset management'), find('composite cue')
+        physical, capture = find('physical multichannel'), find('audio input capture')
+        basic, advanced = find('basic instruments'), find('expanded recipes')
+        ai, phone, final = find('local ai'), find('dedicated smartphone'), find('integrated rehearsal')
+        self.assertEqual(len(ms), 13)  # V0..V12
+        closure = lambda m: g.closure(ms, m)
+        for m in (domain, ctrl, loud, storage, composite, capture, basic, advanced, ai):
+            self.assertNotIn(phone, closure(m), f'{m} must not depend on the smartphone')
+        for m in (composite, capture, basic, advanced, storage):
+            self.assertNotIn(physical, closure(m), f'{m} must not depend on physical multichannel integration')
+        for m in (capture, basic, advanced):
+            self.assertNotIn(ai, closure(m), f'{m} must not depend on AI')
+        self.assertNotIn(advanced, closure(basic))
+        self.assertIn(storage, closure(capture))
+        for m in (domain, ctrl, loud, storage, composite, capture, basic, advanced):
+            self.assertTrue(ms[m]['hardware to progress'].lower().startswith('none'), m)
+        self.assertTrue({phone, physical, ai} <= closure(final))
 
 
 if __name__ == '__main__':

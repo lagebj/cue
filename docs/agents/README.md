@@ -7,7 +7,7 @@ Read only what is relevant to the current task.
 - Operational status contract and display integration: [DISPLAY](../DISPLAY.md)
 - Scope and milestones: [ROADMAP](../ROADMAP.md) (M1-M9 shipped appliance, V0-V12 proposed V2 sequence)
 - V2 specification, traceability and conflicts: [specs/README](../specs/README.md), [specification](../specs/creative-performance-appliance.md), [reconciliation](../specs/reconciliation.md)
-- V2 decisions (Proposed ADRs 0016-0024), investigations and hardware gates: [V2-DECISIONS](../V2-DECISIONS.md), [INVESTIGATIONS](../INVESTIGATIONS.md), [V2-QUALIFICATION](../V2-QUALIFICATION.md)
+- V2 decisions (Proposed V2 ADRs), investigations and hardware gates: [V2-DECISIONS](../V2-DECISIONS.md), [INVESTIGATIONS](../INVESTIGATIONS.md), [V2-QUALIFICATION](../V2-QUALIFICATION.md)
 - V2 behaviour scenarios and their status tags: `features/v2/` (implemented behaviour stays in `features/cue.feature`)
 - Local development, authentication, skills and test workflow: [devcontainer guide](../../.devcontainer/README.md)
 

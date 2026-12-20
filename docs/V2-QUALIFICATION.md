@@ -14,9 +14,20 @@ Simulated tests (fake adapters, null audio) show correctness, never hardware cap
 | Measurement rig (loopback, meter) | A07, A10, A14, GO/STOP latency targets | Not available | Method recorded with results |
 | Power-loss and long-duration tests | A21, A31, soak | Operator-accepted risk for V1 | Operator-run |
 
+## Layers of evidence
+
+| Layer | Satisfied by | Example |
+|---|---|---|
+| Contract | Accepted ADR plus automated tests on fixtures and simulated adapters | Composite scheduling on a simulated engine (V5) |
+| Technology choice | Investigation evidence and an ADR | Backend selection after I01–I05 (ADR 0029) |
+| Physical qualification | Dated acceptance record on the exact hardware | A07 on a four-output interface |
+| Operational readiness | Owner declaration after qualification | "Supported configuration" (V12) |
+
+A passing simulated test never implies the corresponding hardware row. A contract that is implemented ahead of hardware is *not* thereby qualified, and no hardware row blocks a contract (enforced for the roadmap and register by `tests/test_v2_features.py`).
+
 ## Evidence rules
 
-1. A feature scenario tagged `@status:hardware` is satisfied only by a dated acceptance record, never by `unittest`.
+1. A feature scenario tagged `@status:hardware` is satisfied only by a dated acceptance record, never by `unittest`; `@requires-hardware` marks software scenarios whose physical behaviour is still open.
 2. Discovery is not proof of sound: report "discovered", "channel mapping verified" and "output proven" separately (spec §7.1).
 3. Record revision, kernel, device identity, cable, configuration and setlist with each result; keep unverified rows as NOT RUN.
 4. No real audio, deployment or reboot without operator authorisation; test signals on an interface are operator-authorised.

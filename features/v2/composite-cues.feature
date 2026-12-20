@@ -1,41 +1,43 @@
 # Cue V2 behavioural scenarios: logical cues with several layers and their termination
 # NOT executed by a BDD framework. Status tags (exactly one per scenario):
-#   @status:implemented  behaviour exists; @test tags name the verifying unittest tests (checked by tests/test_v2_features.py)
-#   @status:planned      agreed direction; no implementation, no @test tags allowed
-#   @status:proposed     depends on an owner decision (@decision:NNNN names the Proposed ADR); not agreed behaviour
-#   @status:experimental capability that may be dropped after qualification; never required for playback
-#   @status:hardware     qualification on physical hardware (docs/V2-QUALIFICATION.md); a simulated test never satisfies it
-# @spec:<ID> links to docs/specs/creative-performance-appliance.md (acceptance row Axx or requirement SP-/AI- IDs).
+#   @status:implemented  behaviour exists and is backed by existing automated tests (@test tags); governed only by Accepted ADRs
+#   @status:planned      agreed behaviour awaiting implementation; no @test, no unresolved @decision
+#   @status:proposed     awaits an owner decision; @decision:NNNN names the unresolved (Proposed) ADR; not agreed behaviour
+#   @status:experimental capability that may be dropped after qualification; never a dependency of performance playback
+#   @status:hardware     physical qualification procedure (docs/V2-QUALIFICATION.md); satisfied only by a dated acceptance record, never by a test
+# Independent dimensions: @requires-hardware marks a software scenario whose physical behaviour is still unqualified;
+# @adr:NNNN names the governing ADR (any status for planned/hardware/experimental, Accepted for implemented).
+# @spec:<ID> links to docs/specs/creative-performance-appliance.md (acceptance row Axx, requirement SP-/AI-, or section).
 # Planned, proposed, experimental and hardware scenarios are NOT passing tests and must not be described as such.
 
 Feature: Composite cues, layers, silence and termination
 
-  @status:planned @spec:A06 @decision:0017
+  @status:planned @spec:A06 @adr:0017 @adr:0020
   Scenario: A published show survives removal of the USB stick and cache eviction
     Given a published show that uses imported audio
     When the stick is removed and the USB cache is evicted
     Then the show still plays all required audio
 
-  @status:planned @spec:A07 @decision:0019
+  @status:planned @spec:A07 @adr:0019
   Scenario: One GO starts every layer of a composite cue on the shared clock
     Given a cue with an imported sample on Bus A and a generated texture on Bus B
     When the operator presses GO
     Then one logical cue is started and each layer starts at its offset on one timeline
 
-  @status:hardware @spec:A07 @decision:0019
+  @status:hardware @spec:A07 @adr:0029
   Scenario: Physical outputs carry the right buses without bleed and with the piano offset
     Given a qualified four-output interface and a composite cue
     When GO is pressed with the audio loopback attached
     Then Bus A appears only on its jacks and Bus B only on its jacks
     And the delayed layer starts at its authored offset
 
-  @status:planned @spec:A10 @spec:§6.4 @decision:0019
+  @status:planned @spec:A10 @spec:§6.4 @adr:0019
   Scenario: Layers support one-shot, loop, intro-loop-outro and fixed-offset behaviour
     Given manually prepared fixtures for each layer type
     When the cue is played in the engine under test
     Then each layer starts, loops and releases per its manifest
 
-  @status:hardware @spec:A10 @decision:0019
+  @status:hardware @spec:A10 @adr:0029
   Scenario: Repeated seam playback, stop mid-intro and stop near the seam are clean
     Given loop assets on the qualified interface
     When the cue loops for 60 minutes and STOP is pressed at varied moments
@@ -66,20 +68,32 @@ Feature: Composite cues, layers, silence and termination
     When STOP is pressed again
     Then all in-appliance audio stops at once, delayed starts never occur and the interrupted cue is armed
 
-  @status:planned @spec:A09
+  @status:planned @spec:A09 @adr:0018
   Scenario: GO is ignored while a cue is PLAYING or STOPPING
     Given a composite cue is playing or releasing
     When GO is pressed
     Then nothing starts and nothing is queued
 
-  @status:planned @spec:A08 @spec:§6.4
+  @status:planned @spec:A08 @spec:§6.4 @adr:0019
   Scenario: A failed required layer aborts the whole cue visibly
     Given a composite cue
     When a required layer fails to start
     Then every layer is stopped, the error is shown, nothing advances and no automatic restart occurs
 
-  @status:planned @spec:A12 @spec:A11 @decision:0019
-  Scenario: Layer offsets and loops use one sample clock without drift
-    Given a long loop and a delayed layer
-    When the cue runs for the soak duration
-    Then alignment of simultaneous stems does not drift beyond the qualified bound
+  @status:planned @spec:A07 @spec:A10 @spec:§6.4 @adr:0019
+  Scenario: Layer offsets and loops are scheduled on one sample-frame timeline
+    Given a simulated engine, immutable fixtures, a long loop and a delayed layer
+    When the cue is run for a long simulated duration
+    Then every start, loop restart and release lands on its exact frame with no accumulating drift
+
+  @status:hardware @spec:A10 @spec:A07 @adr:0029
+  Scenario: Layer alignment does not drift on the real interface clock
+    Given the qualified four-output interface and a long loop with a delayed layer
+    When the cue runs for 60 minutes with loopback measurement
+    Then simultaneous stems stay within the qualified alignment bound
+
+  @status:planned @spec:A07 @spec:§5.2 @adr:0019
+  Scenario: Simulated composite playback never activates a persistent show
+    Given a composite cue built from immutable test fixtures
+    When it is played on the simulated engine
+    Then no prepared show is persisted or selected and the USB-only profile is unaffected

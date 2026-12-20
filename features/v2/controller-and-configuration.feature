@@ -1,40 +1,42 @@
 # Cue V2 behavioural scenarios: typed controller protocol, link loss and staged YAML configuration
 # NOT executed by a BDD framework. Status tags (exactly one per scenario):
-#   @status:implemented  behaviour exists; @test tags name the verifying unittest tests (checked by tests/test_v2_features.py)
-#   @status:planned      agreed direction; no implementation, no @test tags allowed
-#   @status:proposed     depends on an owner decision (@decision:NNNN names the Proposed ADR); not agreed behaviour
-#   @status:experimental capability that may be dropped after qualification; never required for playback
-#   @status:hardware     qualification on physical hardware (docs/V2-QUALIFICATION.md); a simulated test never satisfies it
-# @spec:<ID> links to docs/specs/creative-performance-appliance.md (acceptance row Axx or requirement SP-/AI- IDs).
+#   @status:implemented  behaviour exists and is backed by existing automated tests (@test tags); governed only by Accepted ADRs
+#   @status:planned      agreed behaviour awaiting implementation; no @test, no unresolved @decision
+#   @status:proposed     awaits an owner decision; @decision:NNNN names the unresolved (Proposed) ADR; not agreed behaviour
+#   @status:experimental capability that may be dropped after qualification; never a dependency of performance playback
+#   @status:hardware     physical qualification procedure (docs/V2-QUALIFICATION.md); satisfied only by a dated acceptance record, never by a test
+# Independent dimensions: @requires-hardware marks a software scenario whose physical behaviour is still unqualified;
+# @adr:NNNN names the governing ADR (any status for planned/hardware/experimental, Accepted for implemented).
+# @spec:<ID> links to docs/specs/creative-performance-appliance.md (acceptance row Axx, requirement SP-/AI-, or section).
 # Planned, proposed, experimental and hardware scenarios are NOT passing tests and must not be described as such.
 
 Feature: Dedicated controller lifecycle and validated configuration
 
-  @status:planned @spec:A26 @decision:0023
+  @status:planned @spec:A26 @adr:0023
   Scenario: Phone disconnection never changes playback
-    Given a cue is playing and the phone is connected
-    When the phone disconnects or the transport stalls
+    Given a cue is playing and a controller (simulated, or the real phone) is connected
+    When the controller link disconnects or stalls
     Then playback and pedal STOP continue and status is UNKNOWN until a fresh snapshot arrives
 
-  @status:planned @spec:A26 @decision:0023
+  @status:planned @spec:A26 @adr:0023
   Scenario: Stale, duplicated, reordered and malformed controller messages are rejected
     Given a controller session
     When messages are replayed, reordered, oversized or malformed
     Then they are rejected with stable codes and no command executes
 
-  @status:planned @spec:A26 @decision:0023
+  @status:planned @spec:A26 @adr:0023
   Scenario: Reconnect creates a new session and no queued command runs
     Given commands queued before a disconnect
     When the phone reconnects
     Then old commands are invalid, authoritative state is read fresh and no GO is retried
 
-  @status:implemented @spec:A26 @spec:§10.3 @test:tests.test_presentation.FreshnessTests.test_incompatible_version @test:tests.test_presentation.DecodeTests.test_invalid_payloads
-  Scenario: The v1 read-only status contract remains compatible and fails safe
+  @status:implemented @spec:A26 @spec:§10.3 @test:tests.test_presentation.FreshnessTests.test_stale_state_never_presents_ready_or_playing @test:tests.test_presentation.FreshnessTests.test_replayed_or_reordered_messages_do_not_refresh @test:tests.test_presentation.AcceptedStateOrderingTests.test_reordered_older_message_never_replaces_the_newest_accepted_state @test:tests.test_presentation.FreshnessHistoryTests.test_replay_of_a_stale_snapshot_after_garbage_does_not_revive_it @test:tests.test_presentation.DecodeTests.test_invalid_payloads @test:tests.test_presentation.DecodeTests.test_unsupported_schema_version_is_incompatible_not_invalid @test:tests.test_presentation.FreshnessTests.test_incompatible_version
+  Scenario: The v1 read-only status contract is compatible and fails safe
     Given a consumer of the v1 status file
-    When the file is stale, replayed or malformed
-    Then readiness is never shown as live or ready
+    When the file is stale, replayed or reordered, malformed or of an unsupported schema version
+    Then stale status is never live or ready, replayed or reordered messages do not refresh it, malformed payloads are invalid and unsupported versions are incompatible
 
-  @status:hardware @spec:A27 @decision:0023
+  @status:hardware @spec:A27 @adr:0026
   Scenario: The dedicated S10 survives startup, reconnect and sustained charging at 2 m and 10 m
     Given the qualified phone and cable
     When the rehearsal-length workload runs and the phone is reconnected

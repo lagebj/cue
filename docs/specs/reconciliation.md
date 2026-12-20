@@ -1,6 +1,6 @@
 # V2 specification reconciled with the repository
 
-Companion to [creative-performance-appliance.md](creative-performance-appliance.md) (the specification, v0.2). Baseline: main `5efe83d` (PRs #9 and #10 merged). This file records what the repository already does, what must change, what must be preserved and where the specification conflicts with accepted decisions. **It settles nothing**: every conflict needs an owner decision recorded as an ADR (proposals: `docs/adr/0016`–`0024`, register: [V2-DECISIONS](../V2-DECISIONS.md)).
+Companion to [creative-performance-appliance.md](creative-performance-appliance.md) (the specification, v0.2). Baseline: main `5efe83d` (PRs #9 and #10 merged). This file records what the repository already does, what must change, what must be preserved and where the specification conflicts with accepted decisions. **It settles nothing**: every conflict needs an owner decision recorded as an ADR (proposals: the Proposed V2 ADRs numbered after 0015; register: [V2-DECISIONS](../V2-DECISIONS.md), which also explains the contract, technology, investigation, qualification and readiness layers).
 
 Evidence level: documentation and code inspection, and the automated suite. No V2 behaviour exists. Hardware statements cite `docs/ACCEPTANCE.md` (M7A, partial).
 
@@ -12,7 +12,7 @@ Evidence level: documentation and code inspection, and the automated suite. No V
 | Root-only USB setlist, numeric-prefix ordering, validation, transactional cache, idle-only activation (§5.1, A01/A02) | ADR 0002, 0004–0008 | Feature files; M7A FAT32 and exFAT import PASS |
 | One GO plays one cue; no automatic playback; no wrap; navigation ignored while playing (§6.1, A04/A05) | `cue/state.py`, REQUIREMENTS M1/M3 | `cue.feature`; M7A keyboard rows |
 | HID commands share one boundary with the terminal (§10.3 arbitration) | ADR 0012 | `tests/test_hid*.py` |
-| Interface never silently substituted; ambiguity refuses GO; extra device mid-cue does not abort; indeterminate read is not loss (§7.1, A11 partly) | ADR 0013 incl. M7A amendment (PR #9) | `tests/test_audio.py`; M7A iD4 rows (second interface NOT RUN) |
+| Interface never silently substituted (§7.1, A11 partly). Four distinct discovery outcomes: **ambiguous** before GO refuses GO; **indeterminate** reads (unreadable ALSA/sysfs) refuse GO but never abort a running session or select another interface; **another device appearing** during playback does not interrupt the session; **confirmed removal** of the bound device ends the session as an error (cue retained, nothing resumes) | ADR 0013 incl. M7A amendment (PR #9) | `tests/test_audio.py` (`Lifecycle`); `features/cue.feature` M7A audio scenarios; M7A iD4 rows (physical second-interface behaviour NOT RUN) |
 | Read-only status, 4 Hz, 2 s staleness, privacy-by-construction (§10.3, §3) | ADR 0015, `docs/DISPLAY.md` | `tests/test_status_view.py`, fixtures |
 | Failure isolation of optional consumers (§3) | ADR 0015 §3 | `tests/test_publisher.py` |
 | Read-only diagnose (§12) | REQUIREMENTS M4.5 | `tests/test_diagnose.py` |
@@ -52,16 +52,16 @@ These are not changed by this PR and may change later only through an accepted A
 
 | ID | Specification | Existing decision | Why it matters | Proposal |
 |---|---|---|---|---|
-| C01 | §7.3 attenuation-only loudness normalisation, measurement and pinned gain | ADR 0003: fixed unity gain; "loudness normalisation: audio processing, out of scope"; mpv flags `--replaygain=no`, no filters | The V2 normalisation is a deliberate exception to an accepted ADR | ADR 0022 would amend/supersede ADR 0003 only for opt-in policy; default stays unity |
-| C02 | §7.1 one coherent multichannel stream/synchronised start | ADR 0001: one mpv process per playback session over JSON IPC | Two mpv processes cannot be assumed synchronous; mixer is a different adapter | ADR 0019 after investigation I01–I04; ADR 0001 stays valid for USB-only until superseded |
-| C03 | §7.1/SP-23 no silent channel reduction, explicit verified channel map | ADR 0013 targets `plughw:CARD=...`, "so ALSA converts rate, format and channels" | `plughw` can silently down- or up-mix; a four-channel cue must not rely on it. Also REQUIREMENTS "Deferred: multichannel routing" | ADR 0019 (qualified device profile; `hw:` or explicit conversion rules). Today's USB-only stereo behaviour unchanged |
-| C04 | §6.1 second STOP during STOPPING hard-aborts | REQUIREMENTS M1 #5: STOP while STOPPING is ignored | Changes an accepted STOP contract | Part of ADR 0018 (P01, owner decision); not changed for USB-only |
+| C01 | §7.3 attenuation-only loudness normalisation, measurement and pinned gain | ADR 0003: fixed unity gain; "loudness normalisation: audio processing, out of scope"; mpv flags `--replaygain=no`, no filters | The V2 normalisation is a deliberate exception to an accepted ADR | ADR 0022 would amend or supersede ADR 0003 for the opt-in policy only; default stays unity |
+| C02 | §7.1 deterministic synchronised playback of two independent stereo buses with verified routing | ADR 0001: one mpv process per playback session over JSON IPC | The current path satisfies the requirement only for one stereo stream. Which technology meets it for composite cues is an investigation outcome and is neither selected nor excluded here | ADR 0019 (technology-neutral contract, simulated scheduling) and ADR 0029 (backend, after I01–I05 on hardware); ADR 0001 stays valid for USB-only until superseded |
+| C03 | §7.1/SP-23 no silent channel reduction, explicit verified channel map | ADR 0013 targets `plughw:CARD=...`, "so ALSA converts rate, format and channels" | `plughw` can silently down- or up-mix; a four-channel cue must not rely on it. Also REQUIREMENTS "Deferred: multichannel routing" | ADR 0019 (device profile and verified bus map; no channel conversion relied on) and ADR 0029. Today's USB-only stereo behaviour unchanged |
+| C04 | §6.1 second STOP during STOPPING hard-aborts | REQUIREMENTS M1 #5: STOP while STOPPING is ignored | Changes an accepted STOP contract | ADR 0018 (owner decision A, B or C); not changed for USB-only |
 | C05 | §6.2/P01 STOP on an operator-ended prepared cue completes it and arms next | REQUIREMENTS: STOP re-arms same cue; ARCHITECTURE safety invariants | Different advancement semantics for prepared cues. Alternative: re-arm after every STOP | ADR 0018 (**owner decision required**). Existing USB-only semantics are fixed |
 | C06 | §5.2/P04 prepared show persists across USB insertion | ADR 0008: inserted setlist activates automatically when idle | Needs a profile switch; USB-only stays default | ADR 0017 |
-| C07 | §11.1 shared storage budgets (creative 8, durable 12, models 8 GiB) | ADR 0007: only the USB cache is budgeted; `cache.*` keys | New categories, shared accounting, no double count; sum of ceilings (48 GiB + 15 GiB reserve) must be checked on the real SSD | ADR 0020 |
-| C08 | §10.3 bidirectional command protocol | ADR 0015 / REQUIREMENTS M5.1: read-only projection that "accepts nothing back"; no socket or USB networking | New authority boundary; must be additive and separately versioned | ADR 0023 (transport-independent first) |
-| C09 | §3/§8 creative generation, synthesis and effects inside the appliance | AGENTS.md "Keep audio processing external"; ARCHITECTURE "No database"; deferred speculative scope | Direct scope change; AGENTS.md is amended in this PR to say V2 scope is governed by the specification and proposals, not enabled | ADR 0016, 0021, 0024 |
-| C10 | §4 modes (PERFORMANCE/CREATIVE/MANAGEMENT) | No mode concept; import and activation happen in the one mode | Existing behaviour is "PERFORMANCE plus bounded import"; mode transitions need an authoritative state owner | ADR 0016 |
+| C07 | §11.1 shared storage budgets (creative 8, durable 12, models 8 GiB) | ADR 0007: only the USB cache is budgeted; `cache.*` keys | New categories, shared accounting, no double count; sum of ceilings (48 GiB + 15 GiB reserve) must be checked on the real SSD | ADR 0020 (the USB cache becomes one category of the shared policy; existing keys keep their meaning) |
+| C08 | §10.3 bidirectional command protocol | ADR 0015 / REQUIREMENTS M5.1: read-only projection that "accepts nothing back"; no socket or USB networking | New authority boundary; must be additive and separately versioned | ADR 0023 (transport-independent contract, no network transport) and ADR 0026 (phone transport and lifecycle, hardware) |
+| C09 | §3/§8 creative generation, synthesis and effects inside the appliance | AGENTS.md "Keep audio processing external"; ARCHITECTURE "No database"; deferred speculative scope | Direct scope change; AGENTS.md is amended in this PR to say V2 scope is governed by the specification and proposals, not enabled | ADR 0021, 0024, 0027, 0028 |
+| C10 | §4 modes (PERFORMANCE/CREATIVE/MANAGEMENT) | No mode concept; import and activation happen in the one mode | Existing behaviour is "PERFORMANCE plus bounded import"; mode transitions need an authoritative state owner | ADR 0016 (state and modes) and ADR 0025 (isolation requirements) |
 | C11 | §6.1 state table lists NOT_READY, READY, PLAYING, STOPPING, COMPLETE, ERROR | Code has EMPTY and STARTING also; ERROR recovery (STOP acknowledges; NEXT/PREVIOUS/RESET re-arm) | Map onto existing states, do not create a parallel machine | ADR 0016/0018 |
 | C12 | §5.1 "numeric prefixes" generally | ADR 0002: `<digits>_<name>`; no underscore means unnumbered | Preserve exact rule; spec text is descriptive only | none (spec wording defers to ADR 0002) |
 | C13 | §14 Wave numbering | `docs/ROADMAP.md` uses M1–M9 including M7A; no M6 | Avoid two numbering systems | Roadmap uses V0–V12 (see [ROADMAP](../ROADMAP.md)) |
@@ -69,7 +69,7 @@ These are not changed by this PR and may change later only through an accepted A
 
 ## 5. Decisions requiring owner approval
 
-P01 STOP/advance semantics (C04, C05) · P02 GO ignored while PLAYING · P03 pedal count and navigation · P04 USB-only vs prepared-show profile · P05 routing/engine · P07 loudness policy (C01) · P08 storage and protection · P10 phone lifecycle · P13 spatial defaults. Also: whether AGENTS.md "keep audio processing external" is formally lifted for V2 (C09). Full register: [V2-DECISIONS](../V2-DECISIONS.md).
+P01 STOP/advance semantics (C04, C05; choose A, B or C in ADR 0018) · P02 GO ignored while PLAYING · P04 USB-only vs prepared-show profile · P05 bus and device-profile contract (backend selection is separate) · P07 loudness policy (C01) · P08 storage and protection · P13 spatial defaults. Qualification concerns rather than contract decisions: P03 pedal count and navigation, P10 phone lifecycle. Also: whether AGENTS.md "keep audio processing external" is lifted per capability for V2 (C09). Full register: [V2-DECISIONS](../V2-DECISIONS.md).
 
 ## 6. Hardware-dependent assumptions
 
@@ -85,7 +85,7 @@ P01 STOP/advance semantics (C04, C05) · P02 GO ignored while PLAYING · P03 ped
 
 ## 7. Technical investigations before choosing solutions
 
-See [INVESTIGATIONS](../INVESTIGATIONS.md) (I01–I16). Audio engine, synthesis engine, plugin hosting, panning law, ML runtime, phone OS, USB accessory transport and storage technology are deliberately unchosen.
+See [INVESTIGATIONS](../INVESTIGATIONS.md) (I01–I16, each classed `software` or `hardware`; only software ones gate a contract). Audio engine, synthesis engine, plugin hosting, panning law, ML runtime, phone OS, USB accessory transport and storage technology are deliberately unchosen.
 
 ## 8. Defects noticed while reconciling
 

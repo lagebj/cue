@@ -134,7 +134,7 @@ public final class TestMain {
         jsonTests();
         frameVectorTests();
         parityTests();
-        inboxTests();
+        receiverTests();
         linkTests();
         presenterTests();
         System.out.println((run - failed) + " passed, " + failed + " failed of " + run);
@@ -318,6 +318,8 @@ public final class TestMain {
         throw new IllegalArgumentException(in.toString());
     }
 
+    static final int[] CHUNKS = {100000, 1, 7, 64, 1000};
+
     static void parityTests() {
         test("the Android decisions equal the Python reference on every golden scenario", new Body() {
             public void run() throws Exception {
@@ -329,6 +331,8 @@ public final class TestMain {
                 for (Object sc : scenarios) {
                     Map<String, Object> scenario = obj(sc);
                     StatusLink link = new StatusLink();
+                    Receiver rx = new Receiver(0);                   // the same scenario through the real receive pipeline
+                    int gen = rx.connect();
                     byte[] last = null;
                     for (Object st : arr(scenario.get("steps"))) {
                         Map<String, Object> step = obj(st);
@@ -344,6 +348,14 @@ public final class TestMain {
                         steps++;
                         String where = scenario.get("name") + " @" + step.get("at");
                         compare(obj(step.get("expect")), v, where, problems);
+                        StatusLink.View piped;
+                        if (raw == null || raw.length == 0 || raw.length > 32768) {
+                            piped = rx.linkForTest().update(raw, now);   // no wire form: file vanished, empty, oversize (the adapter never frames these)
+                        } else {
+                            feed(rx, gen, frame(1, raw), CHUNKS[(steps) % CHUNKS.length], now);
+                            piped = rx.view();
+                        }
+                        compare(obj(step.get("expect")), piped, where + " [receiver pipeline]", problems);
                         if (dup && judged != null && !judged.link.equals(v.link)) {
                             problems.add(where + ": evaluate() disagrees with update(duplicate): " + judged.link + " vs " + v.link);
                         }
@@ -410,79 +422,226 @@ public final class TestMain {
         }
     }
 
-    // -- inbox: bytes to events --------------------------------------------------------------------
-    static void inboxTests() {
-        test("multiple frames in one read: only the newest state is applied", new Body() {
+    // -- receiver: bytes to presentation, the whole pipeline ---------------------------------------------
+    static byte[] cat(byte[]... parts) {
+        int n = 0;
+        for (byte[] p : parts) {
+            n += p.length;
+        }
+        byte[] out = new byte[n];
+        int at = 0;
+        for (byte[] p : parts) {
+            System.arraycopy(p, 0, out, at, p.length);
+            at += p.length;
+        }
+        return out;
+    }
+
+    /** Feed bytes in reads of at most `chunk` bytes, all at time `at`. True if anything was applied. */
+    static boolean feed(Receiver rx, int gen, byte[] data, int chunk, long at) {
+        boolean applied = false;
+        for (int i = 0; i < data.length; i += chunk) {
+            int n = Math.min(chunk, data.length - i);
+            byte[] part = new byte[n];
+            System.arraycopy(data, i, part, 0, n);
+            applied |= rx.onBytes(gen, part, n, at);
+        }
+        return applied;
+    }
+
+    static String sig(StatusLink.View v) {
+        return v.link + "|" + v.assessment.headline + "|" + v.note + "|" + (v.payload == null ? "-" : String.valueOf(v.payload.get("seq")));
+    }
+
+    static void receiverTests() {
+        test("sequence 12 then 11 in ONE read: 12 stays accepted, 11 is not adopted", new Body() {
             public void run() throws Exception {
-                Inbox in = new Inbox();
-                byte[] a = frame(1, message("state_ready", 10, null)), b = frame(1, message("state_playing", 11, null));
-                byte[] both = new byte[a.length + b.length];
-                System.arraycopy(a, 0, both, 0, a.length);
-                System.arraycopy(b, 0, both, a.length, b.length);
-                Inbox.Event e = in.onBytes(both, both.length, 1000);
-                StatusLink link = new StatusLink();
-                StatusLink.View v = e.applyTo(link);
-                eq("playing", obj(v.payload.get("playback")).get("state"), "newest wins");
-                eq(BigInteger.valueOf(11), v.payload.get("seq"), "seq");
+                Receiver rx = new Receiver(0);
+                int g = rx.connect();
+                feed(rx, g, frame(1, message("state_ready", 10, null)), 100000, 1000);
+                byte[] both = cat(frame(1, message("state_playing", 12, null)), frame(1, message("state_ready", 11, null)));
+                yes(rx.onBytes(g, both, both.length, 1100), "applied");
+                StatusLink.View v = rx.view();
+                eq(BigInteger.valueOf(12), v.payload.get("seq"), "12 kept");
+                eq("playing", obj(v.payload.get("playback")).get("state"), "PLAYING kept");
             }
         });
-        test("a frame split over many small reads", new Body() {
+        test("an invalid notice between 12 and an older 11 is honoured; only a newer sequence recovers", new Body() {
             public void run() throws Exception {
-                Inbox in = new Inbox();
-                byte[] f = frame(1, message("state_ready", 3, null));
-                Inbox.Event got = null;
-                for (int i = 0; i < f.length; i += 7) {
-                    int n = Math.min(7, f.length - i);
-                    byte[] part = new byte[n];
-                    System.arraycopy(f, i, part, 0, n);
-                    Inbox.Event e = in.onBytes(part, n, 5);
-                    if (e != null) {
-                        yes(got == null && i + n == f.length, "event only when complete");
-                        got = e;
+                Receiver rx = new Receiver(0);
+                int g = rx.connect();
+                feed(rx, g, frame(1, message("state_ready", 10, null)), 100000, 1000);
+                byte[] mix = cat(frame(1, message("state_playing", 12, null)), notice("invalid", "bad"), frame(1, message("state_ready", 11, null)));
+                rx.onBytes(g, mix, mix.length, 1100);
+                eq(StatusLink.INVALID, rx.view().link, "the older message does not undo the invalid state");
+                byte[] same = frame(1, message("state_playing", 12, null));
+                rx.onBytes(g, same, same.length, 1200);
+                eq(StatusLink.INVALID, rx.view().link, "a repeated 12 does not recover either");
+                byte[] newer = frame(1, message("state_ready", 13, null));
+                rx.onBytes(g, newer, newer.length, 1300);
+                eq(StatusLink.LIVE, rx.view().link, "an advancing sequence recovers");
+                eq(BigInteger.valueOf(13), rx.view().payload.get("seq"), "13");
+            }
+        });
+        test("several messages and an application-instance change in one read are applied in order", new Body() {
+            public void run() throws Exception {
+                Receiver rx = new Receiver(0);
+                int g = rx.connect();
+                byte[] mix = cat(frame(1, message("state_ready", 50, "inst-a")), frame(1, message("state_playing", 51, "inst-a")),
+                        frame(1, message("state_ready", 3, "inst-b")), frame(1, message("state_playing", 2, "inst-b")));
+                rx.onBytes(g, mix, mix.length, 500);
+                StatusLink.View v = rx.view();
+                eq(BigInteger.valueOf(3), v.payload.get("seq"), "the new instance wins with its own lower sequence");
+                eq("inst-b", obj(v.payload.get("app")).get("instance"), "instance");
+            }
+        });
+        test("the final state does not depend on the USB read boundaries", new Body() {
+            public void run() throws Exception {
+                byte[] stream = cat(frame(1, message("state_ready", 10, "a")), frame(1, message("state_playing", 12, "a")),
+                        notice("stale", "x"), frame(1, message("state_ready", 11, "a")), garbage(), frame(2, bytes("{}")),
+                        frame(1, message("state_ready", 1, "b")), notice("invalid", "bad"), frame(1, message("state_playing", 2, "b")),
+                        frame(1, message("state_playing", 2, "b")), frame(1, message("state_ready", 1, "b")));
+                String want = null;
+                int[] sizes = {1, 2, 3, 5, 7, 13, 64, 255, 1000, 100000};
+                for (int size : sizes) {
+                    Receiver rx = new Receiver(0);
+                    int g = rx.connect();
+                    feed(rx, g, stream, size, 1000);
+                    String got = sig(rx.view()) + "|" + rx.unsupportedFrames + "|" + rx.ignoredNotices;   // (resync error counts depend on the boundaries)
+                    if (want == null) {
+                        want = got;
+                    }
+                    eq(want, got, "read size " + size);
+                }
+                yes(want.startsWith("live|"), "ended live on the last accepted message: " + want);
+            }
+        });
+        test("a duplicate never refreshes freshness; a reordered message never replaces newer state", new Body() {
+            public void run() throws Exception {
+                Receiver rx = new Receiver(0);
+                int g = rx.connect();
+                byte[] m = frame(1, message("state_ready", 5, null));
+                rx.onBytes(g, m, m.length, 1000);
+                for (int t = 1200; t <= 3200; t += 400) {   // the duplicate keeps arriving; the age keeps growing
+                    rx.onBytes(g, m, m.length, t);
+                }
+                eq(StatusLink.STALE, rx.view().link, "duplicates cannot keep the state alive");
+                byte[] older = frame(1, message("state_playing", 4, null));
+                rx.onBytes(g, older, older.length, 3300);
+                eq(BigInteger.valueOf(5), rx.view().payload.get("seq"), "older message ignored");
+                eq(StatusLink.STALE, rx.view().link, "and not refreshed by it either");
+            }
+        });
+        test("a fast producer and a slow screen: the screen sees the latest view, nothing queues, the state is exact", new Body() {
+            public void run() throws Exception {
+                Receiver rx = new Receiver(0);
+                int g = rx.connect();
+                long at = 0;
+                for (int seq = 1; seq <= 2000; seq++) {      // the UI thread never runs in between
+                    byte[] f = frame(1, message(seq % 2 == 0 ? "state_ready" : "state_playing", seq, null));
+                    at += 1;
+                    rx.onBytes(g, f, f.length, at);
+                    if (seq % 7 == 0) {                      // reordered and duplicated traffic mixed in
+                        byte[] old = frame(1, message("state_ready", seq - 3, null));
+                        rx.onBytes(g, old, old.length, at);
+                        rx.onBytes(g, f, f.length, at);
                     }
                 }
-                yes(got != null && got.status != null, "status delivered");
+                eq(BigInteger.valueOf(2000), rx.view().payload.get("seq"), "latest");
+                eq(StatusLink.LIVE, rx.view().link, "live");
+                yes(rx.framingErrors == 0, "no framing errors");
+            }
+        });
+        test("an obsolete reader can neither deliver data nor end the current connection", new Body() {
+            public void run() throws Exception {
+                Receiver rx = new Receiver(0);
+                int old = rx.connect();
+                feed(rx, old, frame(1, message("state_ready", 1, null)), 100000, 100);
+                int now = rx.connect();                       // replugged: a new connection delivers valid state
+                feed(rx, now, frame(1, message("state_playing", 7, null)), 100000, 200);
+                eq(BigInteger.valueOf(7), rx.view().payload.get("seq"), "current state");
+                yes(!feed(rx, old, frame(1, message("state_ready", 99, null)), 100000, 300), "the old reader's data is ignored");
+                yes(!rx.readerEnded(old, 400), "the old reader's end is ignored");
+                eq(BigInteger.valueOf(7), rx.view().payload.get("seq"), "still the current state");
+                yes(rx.isOpen(), "the current connection is untouched");
+                yes(rx.readerEnded(now, 500), "the current reader's end is honoured");
+                yes(!rx.view().assessment.headline.equals("READY"), "after the end nothing is READY");
+            }
+        });
+        test("detach and reattach: a previous READY is not current, and old reader data cannot revive it", new Body() {
+            public void run() throws Exception {
+                Receiver rx = new Receiver(0);
+                int g = rx.connect();
+                feed(rx, g, frame(1, message("state_ready", 1, null)), 100000, 100);
+                eq("READY", rx.view().assessment.headline, "ready");
+                rx.end(200);
+                eq(StatusLink.STALE, rx.view().link, "stale at once");
+                feed(rx, g, frame(1, message("state_ready", 2, null)), 100000, 250);
+                eq(StatusLink.STALE, rx.view().link, "late data from the closed connection is ignored");
+                rx.end(300);
+                rx.end(310);                                  // idempotent
+                for (int i = 0; i < 50; i++) {                // repeated attach / detach cycles
+                    int h = rx.connect();
+                    rx.end(400 + i);
+                    feed(rx, h, frame(1, message("state_ready", 100 + i, null)), 100000, 500 + i);
+                }
+                yes(!rx.view().assessment.headline.equals("READY"), "never READY across empty cycles");
+                int fresh = rx.connect();
+                feed(rx, fresh, frame(1, message("state_ready", 200, null)), 100000, 1000);
+                eq("READY", rx.view().assessment.headline, "a real new connection works");
             }
         });
         test("damaged, unsupported and malformed input never reaches the screen as state", new Body() {
             public void run() throws Exception {
-                Inbox in = new Inbox();
+                Receiver rx = new Receiver(0);
+                int g = rx.connect();
                 byte[] f = frame(1, message("state_ready", 3, null));
                 f[40] ^= 0x55;
-                eq(null, in.onBytes(f, f.length, 1), "crc failure produces no event");
-                yes(in.framingErrors > 0, "counted");
+                yes(!rx.onBytes(g, f, f.length, 1), "crc failure applies nothing");
+                yes(rx.framingErrors > 0, "counted");
                 byte[] unknown = frame(9, bytes("abc"));
-                eq(null, in.onBytes(unknown, unknown.length, 2), "unknown type");
-                eq(1, in.unsupportedFrames, "unsupported counted");
+                yes(!rx.onBytes(g, unknown, unknown.length, 2), "unknown type");
+                eq(1, rx.unsupportedFrames, "unsupported counted");
                 byte[] badNotice = frame(2, bytes("{\"link\":\"live\",\"detail\":\"x\"}"));
-                eq(null, in.onBytes(badNotice, badNotice.length, 3), "notice with an unknown link is ignored");
-                eq(1, in.ignoredNotices, "ignored notice counted");
-                byte[] garbage = frame(1, bytes("not json at all"));
-                Inbox.Event e = in.onBytes(garbage, garbage.length, 4);
-                StatusLink.View v = e.applyTo(new StatusLink());
-                eq(StatusLink.INVALID, v.link, "malformed status is INVALID");
-                yes(v.payload == null, "nothing to show");
+                yes(!rx.onBytes(g, badNotice, badNotice.length, 3), "notice with an unknown link is ignored");
+                eq(1, rx.ignoredNotices, "ignored notice counted");
+                byte[] malformed = frame(1, bytes("not json at all"));
+                yes(rx.onBytes(g, malformed, malformed.length, 4), "a CRC-valid but malformed status is applied as INVALID");
+                eq(StatusLink.INVALID, rx.view().link, "malformed status is INVALID");
+                yes(rx.view().payload == null, "nothing to show");
             }
         });
         test("a host speaking another link version is reported as incompatible", new Body() {
             public void run() throws Exception {
-                Inbox in = new Inbox();
+                Receiver rx = new Receiver(0);
+                int g = rx.connect();
                 byte[] f = frame(1, message("state_ready", 3, null));
                 f[2] = 2;
-                Inbox.Event e = in.onBytes(f, f.length, 1);
-                eq(StatusLink.INCOMPATIBLE, e.applyTo(new StatusLink()).link, "version");
+                rx.onBytes(g, f, f.length, 1);
+                eq(StatusLink.INCOMPATIBLE, rx.view().link, "version");
             }
         });
         test("notices carry the host verdict", new Body() {
             public void run() throws Exception {
-                StatusLink link = new StatusLink();
-                Inbox in = new Inbox();
+                Receiver rx = new Receiver(0);
+                int g = rx.connect();
                 byte[] f = notice("invalid", "not valid JSON: JSONDecodeError");
-                StatusLink.View v = in.onBytes(f, f.length, 100).applyTo(link);
-                eq(StatusLink.INVALID, v.link, "invalid notice");
-                eq("INVALID STATUS", v.assessment.headline, "headline");
+                rx.onBytes(g, f, f.length, 100);
+                eq(StatusLink.INVALID, rx.view().link, "invalid notice");
+                eq("INVALID STATUS", rx.view().assessment.headline, "headline");
             }
         });
+    }
+
+    static byte[] garbage() {
+        byte[] g = new byte[300];
+        new java.util.Random(7).nextBytes(g);
+        for (int i = 0; i < g.length; i++) {
+            if (g[i] == 'C') {
+                g[i] = 'x';                                   // no accidental magic: the resync result stays deterministic
+            }
+        }
+        return g;
     }
 
     // -- the receiver's own freshness and disconnect behaviour ----------------------------------------
@@ -688,6 +847,26 @@ public final class TestMain {
                 yes(s.issues.get(0).startsWith("FAIL no USB audio"), s.issues.get(0));
                 eq(Presenter.MAX_ISSUES, s.issues.size(), "bounded");
                 yes(s.moreIssues > 0, "remainder counted");
+            }
+        });
+        test("the issue area is bounded: the worst lines first, the rest counted, never more than the room", new Body() {
+            public void run() throws Exception {
+                Presenter.Screen s = new Presenter.Screen();
+                for (int i = 0; i < 4; i++) {
+                    s.issues.add("issue " + i);
+                }
+                s.moreIssues = 5;
+                java.util.List<String> lines = s.issueLines();
+                eq(Presenter.MAX_ISSUE_LINES, lines.size(), "bounded");
+                eq("issue 0", lines.get(0), "worst first");
+                eq("+ 7 more", lines.get(Presenter.MAX_ISSUE_LINES - 1), "the rest counted, not hidden silently");
+                Presenter.Screen t = new Presenter.Screen();
+                t.issues.add("a");
+                t.issues.add("b");
+                t.issues.add("c");
+                eq(3, t.issueLines().size(), "exactly the room: all shown");
+                t.issues.add("d");
+                eq("+ 2 more", t.issueLines().get(2), "one over the room");
             }
         });
         test("file names are made safe to draw", new Body() {

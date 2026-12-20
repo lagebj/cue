@@ -38,9 +38,26 @@ final class Presenter {
         int moreIssues;
         String footer = "";
         final List<String> setlistLines = new ArrayList<String>();
+
+        /** At most MAX_ISSUE_LINES lines: the worst issues, then one "+ N more" line standing for everything left over. */
+        List<String> issueLines() {
+            List<String> out = new ArrayList<String>();
+            int total = issues.size() + moreIssues;
+            if (total <= MAX_ISSUE_LINES) {
+                out.addAll(issues);
+                return out;
+            }
+            for (int i = 0; i < MAX_ISSUE_LINES - 1; i++) {
+                out.add(issues.get(i));
+            }
+            out.add("+ " + (total - (MAX_ISSUE_LINES - 1)) + " more");
+            return out;
+        }
     }
 
     static final int MAX_ISSUES = 4;
+    /** Lines the screen has room for beneath the tiles; the most severe come first, the rest are counted, never clipped. */
+    static final int MAX_ISSUE_LINES = 3;
 
     private Presenter() {
     }

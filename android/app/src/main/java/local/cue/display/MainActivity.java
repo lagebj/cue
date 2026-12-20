@@ -16,6 +16,7 @@ import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -28,7 +29,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * The status screen for a 7 inch landscape display. It only reads: a USB accessory carries Cue's status from the
@@ -42,37 +43,27 @@ public class MainActivity extends Activity {
     private static final long TICK_MS = 250;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final AtomicReference<Pending> pending = new AtomicReference<Pending>();
-    /** The newest event from the reader thread of one connection (generation); only the newest is kept. */
-    private static final class Pending {
-        final int generation;
-        final Inbox.Event event;
-
-        Pending(int generation, Inbox.Event event) {
-            this.generation = generation;
-            this.event = event;
-        }
-    }
-
-    private final StatusLink link = new StatusLink();
+    /** Coalesces "the receiver has a newer view" into at most one posted refresh; never carries data or queues. */
+    private final AtomicBoolean dirty = new AtomicBoolean();
+    private final Receiver receiver = new Receiver(SystemClock.elapsedRealtime());
     private UsbManager usb;
-    private ParcelFileDescriptor fd;
-    private FileInputStream in;
+    private ParcelFileDescriptor fd;       // the ONLY owner of the descriptor: closing it ends the reader's read
     private Thread reader;
-    private int generation;
     private boolean connected, permissionAsked;
     private String usbNote = "";
     private int ticks;
     private StatusLink.View view;
 
-    private TextView headline, linkLine, nowTitle, nowName, position, engine, goLine, time, next, previous, issues, footer, banner;
+    private TextView headline, linkLine, nowTitle, nowName, position, engine, goLine, time, next, previous, footer, banner;
     private ProgressBar progress;
     private LinearLayout header, stateBox, tileRow;
-    private final List<TextView> tileViews = new ArrayList<TextView>();
+    private final List<LinearLayout> tileCells = new ArrayList<LinearLayout>();
+    private final List<TextView> issueRows = new ArrayList<TextView>();
+    private LinearLayout issueBox;
 
     private final Runnable tick = new Runnable() {
         public void run() {
-            view = link.evaluate(SystemClock.elapsedRealtime());
+            view = receiver.evaluate(SystemClock.elapsedRealtime());
             if (!connected && ++ticks % 8 == 0) {
                 scanForAccessory();          // no broadcast needed to notice an accessory that appeared meanwhile
             }
@@ -82,16 +73,16 @@ public class MainActivity extends Activity {
     };
     private final Runnable drain = new Runnable() {
         public void run() {
-            Pending p = pending.getAndSet(null);
-            if (p == null || p.generation != generation) {
-                return;
-            }
-            if (p.event.disconnected) {
-                closeAccessory();            // releases the descriptor; the periodic scan reconnects
-                return;
-            }
-            view = p.event.applyTo(link);
+            dirty.set(false);                // before reading the view: an update arriving now posts another refresh
+            view = receiver.view();
             render();
+        }
+    };
+    private final Runnable lost = new Runnable() {
+        public void run() {
+            if (connected && !receiver.isOpen()) {
+                closeAccessory();            // the current reader ended by itself: release the descriptor
+            }
         }
     };
 
@@ -123,7 +114,7 @@ public class MainActivity extends Activity {
         usb = (UsbManager) getSystemService(Context.USB_SERVICE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
         buildUi();
-        view = link.evaluate(SystemClock.elapsedRealtime());
+        view = receiver.evaluate(SystemClock.elapsedRealtime());
         render();
     }
 
@@ -188,6 +179,10 @@ public class MainActivity extends Activity {
 
     private void open(UsbAccessory accessory) {
         closeAccessory();
+        if (reader != null && reader.isAlive()) {
+            usbNote = "previous USB reader still closing";   // bounded: never more than one old reader beside a new one
+            return;
+        }
         ParcelFileDescriptor p;
         try {
             p = usb.openAccessory(accessory);
@@ -197,11 +192,11 @@ public class MainActivity extends Activity {
         if (p == null) {
             return;
         }
+        usbNote = "";
         fd = p;
-        in = new FileInputStream(p.getFileDescriptor());
         connected = true;
-        final int gen = ++generation;
-        final FileInputStream stream = in;
+        final int gen = receiver.connect();
+        final FileInputStream stream = new FileInputStream(p.getFileDescriptor());
         reader = new Thread(new Runnable() {
             public void run() {
                 readLoop(gen, stream);
@@ -211,9 +206,8 @@ public class MainActivity extends Activity {
         reader.start();
     }
 
-    /** Background thread: bytes in, frames out. Never touches the UI; hands over only the newest event. */
+    /** Background thread: bytes in, state machine updated in arrival order. Never touches the UI. */
     private void readLoop(int gen, FileInputStream stream) {
-        Inbox inbox = new Inbox();                 // parsing state is private to this connection
         byte[] buf = new byte[16384];              // the accessory driver's maximum transfer
         try {
             while (true) {
@@ -221,46 +215,42 @@ public class MainActivity extends Activity {
                 if (n < 0) {
                     break;
                 }
-                Inbox.Event e = inbox.onBytes(buf, n, SystemClock.elapsedRealtime());
-                if (e != null) {
-                    hand(gen, e);
+                if (receiver.onBytes(gen, buf, n, SystemClock.elapsedRealtime())) {
+                    refresh();
                 }
             }
         } catch (IOException e) {
             // the accessory went away or was closed
         }
-        hand(gen, Inbox.disconnected(SystemClock.elapsedRealtime()));
+        if (receiver.readerEnded(gen, SystemClock.elapsedRealtime())) {   // false when this reader was already obsolete
+            refresh();
+            ui.post(lost);
+        }
     }
 
-    private void hand(int gen, Inbox.Event e) {
-        if (pending.getAndSet(new Pending(gen, e)) == null) {
+    private void refresh() {
+        if (dirty.compareAndSet(false, true)) {
             ui.post(drain);
         }
     }
 
     private void closeAccessory() {
-        generation++;                              // anything the old reader still hands over is ignored
-        if (in != null) {
-            try {
-                in.close();
-            } catch (IOException ignored) {
-                // nothing to do
-            }
-            in = null;
-        }
+        receiver.end(SystemClock.elapsedRealtime());     // obsoletes the reader first: nothing it does can matter again
         if (fd != null) {
             try {
-                fd.close();
+                fd.close();                              // closes the one descriptor; the blocked read then fails
             } catch (IOException ignored) {
                 // nothing to do
             }
             fd = null;
         }
+        if (reader != null) {
+            reader.interrupt();
+        }
         boolean was = connected;
         connected = false;
-        pending.set(null);
         if (was) {
-            view = link.disconnected(SystemClock.elapsedRealtime());   // nothing received before is current any more
+            view = receiver.view();
             render();
         }
     }
@@ -268,7 +258,9 @@ public class MainActivity extends Activity {
     // -- screen -------------------------------------------------------------------------------------
     private TextView text(float sp, boolean bold) {
         TextView t = new TextView(this);
-        t.setTextSize(sp);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_DIP, sp);   // dip, not sp: a changed system font size must not push the layout around
+        t.setMaxLines(1);
+        t.setEllipsize(TextUtils.TruncateAt.END);
         t.setTextColor(Color.WHITE);
         if (bold) {
             t.setTypeface(Typeface.DEFAULT_BOLD);
@@ -294,7 +286,7 @@ public class MainActivity extends Activity {
 
         header = box(LinearLayout.VERTICAL);
         header.setPadding(pad, pad / 2, pad, pad / 2);
-        headline = text(52, true);
+        headline = text(48, true);
         linkLine = text(20, false);
         header.addView(headline);
         header.addView(linkLine);
@@ -305,15 +297,15 @@ public class MainActivity extends Activity {
         stateBox.setPadding(pad, pad, pad, 0);
         banner = text(22, true);
         nowTitle = text(22, false);
-        nowName = text(44, true);
+        nowName = text(38, true);
         nowName.setMaxLines(2);
-        nowName.setEllipsize(TextUtils.TruncateAt.END);
-        position = text(28, true);
-        engine = text(26, false);
+        position = text(26, true);
+        engine = text(22, false);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(1000);
-        time = text(24, false);
-        goLine = text(26, true);
+        time = text(22, false);
+        goLine = text(24, true);
+        goLine.setMaxLines(2);
         for (View v : new View[] {banner, nowTitle, nowName, position, engine, progress, time, goLine}) {
             stateBox.addView(v);
         }
@@ -321,14 +313,12 @@ public class MainActivity extends Activity {
         right.setPadding(pad, pad, pad, 0);
         TextView nextTitle = text(22, false);
         nextTitle.setText("NEXT");
-        next = text(34, true);
+        next = text(32, true);
         next.setMaxLines(3);
-        next.setEllipsize(TextUtils.TruncateAt.END);
         TextView prevTitle = text(18, false);
         prevTitle.setText("PREVIOUS");
-        previous = text(22, false);
+        previous = text(20, false);
         previous.setMaxLines(2);
-        previous.setEllipsize(TextUtils.TruncateAt.END);
         for (View v : new View[] {nextTitle, next, prevTitle, previous}) {
             right.addView(v);
         }
@@ -338,18 +328,26 @@ public class MainActivity extends Activity {
 
         tileRow = box(LinearLayout.HORIZONTAL);
         for (int k = 0; k < 4; k++) {
-            TextView t = text(20, true);
-            t.setPadding(pad, pad / 2, pad, pad / 2);
-            t.setGravity(Gravity.LEFT);
-            tileViews.add(t);
+            LinearLayout cell = box(LinearLayout.VERTICAL);
+            cell.setPadding(pad / 2, pad / 3, pad / 2, pad / 3);
+            TextView title = text(16, false), value = text(18, true), word = text(18, true);   // the word line is never clipped
+            cell.addView(title);
+            cell.addView(value);
+            cell.addView(word);
+            tileCells.add(cell);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.setMargins(pad / 4, pad / 2, pad / 4, pad / 2);
-            tileRow.addView(t, lp);
+            lp.setMargins(pad / 4, pad / 3, pad / 4, pad / 3);
+            tileRow.addView(cell, lp);
         }
         root.addView(tileRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        issues = text(22, false);
-        issues.setPadding(pad, 0, pad, 0);
-        root.addView(issues, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        issueBox = box(LinearLayout.VERTICAL);                    // fixed number of single-line rows: cannot grow with the warnings
+        issueBox.setPadding(pad, 0, pad, 0);
+        for (int k = 0; k < Presenter.MAX_ISSUE_LINES; k++) {
+            TextView row = text(18, false);
+            issueRows.add(row);
+            issueBox.addView(row);
+        }
+        root.addView(issueBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         footer = text(14, false);
         footer.setTextColor(Color.LTGRAY);
         footer.setPadding(pad, pad / 2, pad, 0);
@@ -384,27 +382,26 @@ public class MainActivity extends Activity {
         goLine.setText(s.goLine);
         next.setText(s.next);
         previous.setText(s.previous);
-        for (int k = 0; k < tileViews.size(); k++) {
-            TextView t = tileViews.get(k);
+        for (int k = 0; k < tileCells.size(); k++) {
+            LinearLayout cell = tileCells.get(k);
             if (k < s.tiles.size()) {
                 Presenter.Tile tile = s.tiles.get(k);
-                t.setText(tile.title + "\n" + tile.value + "\n[" + tile.word() + "]");
-                t.setBackgroundColor(Color.parseColor("ok".equals(tile.state) ? "#1B5E20" : "warn".equals(tile.state) ? "#E65100"
+                ((TextView) cell.getChildAt(0)).setText(tile.title);
+                ((TextView) cell.getChildAt(1)).setText(tile.value);
+                ((TextView) cell.getChildAt(2)).setText("[" + tile.word() + "]");
+                cell.setBackgroundColor(Color.parseColor("ok".equals(tile.state) ? "#1B5E20" : "warn".equals(tile.state) ? "#E65100"
                         : "bad".equals(tile.state) ? "#B71C1C" : "#37474F"));
-                t.setVisibility(View.VISIBLE);
             } else {
-                t.setText("");
-                t.setBackgroundColor(Color.parseColor("#212121"));
+                for (int c = 0; c < 3; c++) {
+                    ((TextView) cell.getChildAt(c)).setText("");
+                }
+                cell.setBackgroundColor(Color.parseColor("#212121"));
             }
         }
-        StringBuilder b = new StringBuilder();
-        for (String line : s.issues) {
-            b.append(line).append('\n');
+        List<String> lines = s.issueLines();
+        for (int k = 0; k < issueRows.size(); k++) {
+            issueRows.get(k).setText(k < lines.size() ? lines.get(k) : "");
         }
-        if (s.moreIssues > 0) {
-            b.append("+ ").append(s.moreIssues).append(" more");
-        }
-        issues.setText(b.toString().trim());
         footer.setText(s.footer);
     }
 }

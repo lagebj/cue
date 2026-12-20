@@ -11,8 +11,8 @@ public final class StreamCheck {
     public static void main(String[] args) throws Exception {
         byte[] stream = TestMain.read(new File(args[0]));
         Random random = new Random(Long.parseLong(args[1]));
-        Inbox inbox = new Inbox();
-        StatusLink link = new StatusLink();
+        Receiver rx = new Receiver(0);
+        int gen = rx.connect();
         long now = 0;
         for (int i = 0; i < stream.length; ) {
             int n = Math.min(1 + random.nextInt(args.length > 2 ? Integer.parseInt(args[2]) : 300), stream.length - i);
@@ -20,12 +20,11 @@ public final class StreamCheck {
             System.arraycopy(stream, i, chunk, 0, n);
             i += n;
             now += 10;
-            Inbox.Event e = inbox.onBytes(chunk, n, now);
-            if (e != null) {
-                StatusLink.View v = e.applyTo(link);
+            if (rx.onBytes(gen, chunk, n, now)) {
+                StatusLink.View v = rx.view();
                 System.out.println(v.assessment.headline + "|" + v.link);
             }
         }
-        System.out.println("errors=" + inbox.framingErrors + " unsupported=" + inbox.unsupportedFrames + " ignored=" + inbox.ignoredNotices);
+        System.out.println("errors=" + rx.framingErrors + " unsupported=" + rx.unsupportedFrames + " ignored=" + rx.ignoredNotices);
     }
 }

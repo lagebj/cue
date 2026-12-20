@@ -66,10 +66,11 @@ These are not changed by this PR and may change later only through an accepted A
 | C12 | §5.1 "numeric prefixes" generally | ADR 0002: `<digits>_<name>`; no underscore means unnumbered | Preserve exact rule; spec text is descriptive only | none (spec wording defers to ADR 0002) |
 | C13 | §14 Wave numbering | `docs/ROADMAP.md` uses M1–M9 including M7A; no M6 | Avoid two numbering systems | Roadmap uses V0–V12 (see [ROADMAP](../ROADMAP.md)) |
 | C14 | §6.3 Left/Center/Right pedal mapping | Mappings are configuration; pedal event codes unqualified; GRUB held-key finding | Mapping stays provisional | none |
+| C15 | §11.4 and §1.2.15: export, archival and restoration as a first-class capability, with backup evidence bound to immutable revisions | Earlier §11.4 text described a generic export; ADR 0017 says created audio is never written to the stick; ADR 0020 has no export, archival or backup-evidence contract | Generic wording is replaced by one definition; the stick stays read-only and a separate writable backup device is added; retention classes refine ADR 0020 without amending it | ADR 0031 (Proposed; extends ADR 0017 and 0020, amends none) |
 
 ## 5. Decisions requiring owner approval
 
-**Decided 2026-12-20 (ADR 0016, 0017, 0018 Accepted):** P01 option A (C04, C05), P02 GO ignored while PLAYING, P04 USB-only and prepared-show profiles (C06), modes and import (C10, C11). **Still open:** P05 bus and device-profile contract (backend selection is separate) · P07 loudness policy (C01) · P08 storage and protection · P13 spatial defaults. Qualification concerns rather than contract decisions: P03 pedal count and navigation, P10 phone lifecycle. Also: whether AGENTS.md "keep audio processing external" is lifted per capability for V2 (C09). Full register: [V2-DECISIONS](../V2-DECISIONS.md).
+**Decided 2026-12-20 (ADR 0016, 0017, 0018 Accepted):** P01 option A (C04, C05), P02 GO ignored while PLAYING, P04 USB-only and prepared-show profiles (C06), modes and import (C10, C11). **Still open:** P05 bus and device-profile contract (backend selection is separate) · P07 loudness policy (C01) · P08 storage and protection · P14 export, archival and restoration (C15) · P13 spatial defaults. Qualification concerns rather than contract decisions: P03 pedal count and navigation, P10 phone lifecycle. Also: whether AGENTS.md "keep audio processing external" is lifted per capability for V2 (C09). Full register: [V2-DECISIONS](../V2-DECISIONS.md).
 
 ## 6. Hardware-dependent assumptions
 
@@ -85,7 +86,7 @@ These are not changed by this PR and may change later only through an accepted A
 
 ## 7. Technical investigations before choosing solutions
 
-See [INVESTIGATIONS](../INVESTIGATIONS.md) (I01–I16, each classed `software` or `hardware`; only software ones gate a contract). Audio engine, synthesis engine, plugin hosting, panning law, ML runtime, phone OS, USB accessory transport and storage technology are deliberately unchosen.
+See [INVESTIGATIONS](../INVESTIGATIONS.md) (I01–I17, each classed `software` or `hardware`; only software ones gate a contract). Audio engine, synthesis engine, plugin hosting, panning law, ML runtime, phone OS, USB accessory transport and storage technology are deliberately unchosen.
 
 ## 8. Defects noticed while reconciling
 

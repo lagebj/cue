@@ -28,6 +28,7 @@ A contract may be accepted and implemented before the hardware exists. That does
 | P05 | Logical buses, device profiles, composite scheduling | [0019](adr/0019-logical-buses-device-profiles-and-composite-scheduling.md) | Proposed | owner decision | none; physical rows via ADR 0029 | ADR 0001, 0013 (for composite cues only) |
 | P05 | Physical multichannel backend | [0029](adr/0029-physical-multichannel-playback-backend.md) | Proposed | none (technology ADR) | I01–I05, A07, A11, A12, A35 | ADR 0001, 0013 |
 | P08, P11 | Shared storage policy, protection, transactional publication, activation preconditions | [0020](adr/0020-storage-policy-and-transactional-publication.md) | Proposed | owner decision; I15 | mechanism after I15; power-loss on OptiPlex (A21) | ADR 0007 scope |
+| P14 | Setlist export, archival and restoration; backup evidence | [0031](adr/0031-setlist-export-archival-and-restoration.md) | Proposed | owner decision; I17 | archive container after I17; removable-media and clean-instance qualification (A42, A46) | none (extends ADR 0017, 0020; amends none) |
 | P07 | Opt-in attenuation-only normalisation | [0022](adr/0022-attenuation-only-loudness-normalisation.md) | Proposed | owner decision and values; I11 | listening with FOH (A13) | ADR 0003 |
 | P03, P10 | Transport-independent controller protocol | [0023](adr/0023-controller-protocol.md) | Proposed | owner decision | none | ADR 0015 read-only boundary |
 | P10 | Smartphone transport, power and lifecycle | [0026](adr/0026-smartphone-transport-and-lifecycle.md) | Proposed | owner decision | I12, I13, A27 | none |
@@ -46,7 +47,7 @@ A contract may be accepted and implemented before the hardware exists. That does
 
 ## Choices deliberately not made
 
-Audio engine or framework · synthesis engine · effect/plugin hosting · panning law and stereo algorithms · ML runtime and model · smartphone OS or ROM · USB accessory transport implementation · database or metadata store. Each follows an investigation and, where applicable, qualification, and then its own ADR.
+Audio engine or framework · synthesis engine · effect/plugin hosting · panning law and stereo algorithms · ML runtime and model · smartphone OS or ROM · USB accessory transport implementation · database or metadata store · archive container and serialization. Each follows an investigation and, where applicable, qualification, and then its own ADR.
 
 ## Handling
 

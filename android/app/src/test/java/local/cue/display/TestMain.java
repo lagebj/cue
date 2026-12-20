@@ -135,10 +135,82 @@ public final class TestMain {
         frameVectorTests();
         parityTests();
         receiverTests();
+        watchdogTests();
         linkTests();
         presenterTests();
         System.out.println((run - failed) + " passed, " + failed + " failed of " + run);
         System.exit(failed == 0 ? 0 : 1);
+    }
+
+    // -- stuck accessory reader (hardware defect D1) ---------------------------------------------------
+    /** A reader whose liveness the test controls: the real one is a thread blocked in the kernel's acc_read. */
+    static final class FakeReader implements ReaderWatchdog.Alive {
+        boolean alive = true;
+
+        public boolean isAlive() {
+            return alive;
+        }
+    }
+
+    static void watchdogTests() {
+        test("watchdog: nothing was closed, nothing to recover", new Body() {
+            public void run() {
+                ReaderWatchdog w = new ReaderWatchdog();
+                yes(!w.overdue(0), "fresh");
+                yes(!w.overdue(1000000), "fresh, much later");
+                w.closing(null, 5);
+                yes(!w.overdue(1000000), "no reader at all");
+            }
+        });
+        test("watchdog: a reader that has already ended is never a problem", new Body() {
+            public void run() {
+                ReaderWatchdog w = new ReaderWatchdog();
+                FakeReader r = new FakeReader();
+                r.alive = false;
+                w.closing(r, 100);
+                yes(!w.overdue(100 + ReaderWatchdog.GRACE_MS * 10), "dead reader");
+            }
+        });
+        test("watchdog: a closed reader gets the whole grace period, then the process must restart", new Body() {
+            public void run() {
+                ReaderWatchdog w = new ReaderWatchdog();
+                FakeReader r = new FakeReader();
+                w.closing(r, 1000);
+                yes(!w.overdue(1000), "just closed");
+                yes(!w.overdue(1000 + ReaderWatchdog.GRACE_MS - 1), "one millisecond early");
+                yes(w.overdue(1000 + ReaderWatchdog.GRACE_MS), "grace elapsed, the reader is still blocked");
+                yes(w.overdue(1000 + ReaderWatchdog.GRACE_MS * 5), "and stays overdue");
+            }
+        });
+        test("watchdog: a reader that ends inside the grace period cancels the restart for good", new Body() {
+            public void run() {
+                ReaderWatchdog w = new ReaderWatchdog();
+                FakeReader r = new FakeReader();
+                w.closing(r, 0);
+                r.alive = false;
+                yes(!w.overdue(ReaderWatchdog.GRACE_MS + 1), "it ended");
+                r.alive = true;                     // a thread object never revives; the state must not either
+                yes(!w.overdue(ReaderWatchdog.GRACE_MS * 3), "cleared");
+            }
+        });
+        test("watchdog: repeated close events do not extend the deadline", new Body() {
+            public void run() {
+                ReaderWatchdog w = new ReaderWatchdog();
+                FakeReader r = new FakeReader();
+                w.closing(r, 0);
+                w.closing(r, ReaderWatchdog.GRACE_MS - 10);     // detach broadcast, then the reader-ended path, then open()
+                yes(w.overdue(ReaderWatchdog.GRACE_MS), "measured from the first close");
+            }
+        });
+        test("watchdog: clear forgets the reader", new Body() {
+            public void run() {
+                ReaderWatchdog w = new ReaderWatchdog();
+                FakeReader r = new FakeReader();
+                w.closing(r, 0);
+                w.clear();
+                yes(!w.overdue(ReaderWatchdog.GRACE_MS * 4), "cleared");
+            }
+        });
     }
 
     // -- JSON -----------------------------------------------------------------------------------------

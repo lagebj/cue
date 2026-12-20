@@ -1,0 +1,58 @@
+[Unit]
+Description=Cue optional wired status display adapter (read-only; independent of Cue)
+Documentation=file:///opt/cue/docs/DISPLAY.md
+# Optional and disabled by default: deployment/display/install-display.sh installs this unit but never enables or
+# starts it. It has NO Requires=, Wants=, BindsTo= or After= on cue.service: neither service can start, stop, delay or
+# fail the other, and the adapter simply waits for /run/cue/status.json. No network and no ADB are involved.
+After=local-fs.target systemd-udevd.service
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=cue-display
+Group=cue-display
+Environment=PYTHONPATH=/opt/cue PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -m cue.display --config /etc/cue/display.yaml
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=10
+StandardInput=null
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=cue-display
+# Bounded logging (the adapter itself also logs a repeated condition at most every 30 s) and bounded resources.
+LogRateLimitIntervalSec=30
+LogRateLimitBurst=50
+MemoryMax=64M
+TasksMax=8
+CPUQuota=25%
+LimitNOFILE=64
+LimitCORE=0
+# Minimal privileges: it reads one file and talks to one USB device through a /dev/bus/usb node that a narrow udev rule
+# made group-accessible to cue-display (deployment/display/70-cue-display.rules.example). No capabilities, no IP sockets
+# (AF_NETLINK is only libusb's own device-event socket), no other devices.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+DevicePolicy=closed
+DeviceAllow=char-usb_device rw
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

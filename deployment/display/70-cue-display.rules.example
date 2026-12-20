@@ -1,0 +1,11 @@
+# Cue display adapter access (docs/DISPLAY.md). deployment/display/install-display.sh generates
+# /etc/udev/rules.d/71-cue-display.rules from /etc/cue/display.yaml with `python3 -m cue.display --udev-rule`; this file
+# only shows the shape, with placeholders, for installing it by hand. Nothing here is world-writable: the nodes get
+# GROUP="cue-display", MODE="0660", and only for
+#   1. the ONE configured display in its normal mode (ids from the local config, not from Git), and
+#   2. any device that has re-enumerated as an Android accessory (Google ids 18d1:2d00 / 18d1:2d01), which is what the
+#      display becomes after negotiation. The adapter additionally correlates that device by its physical port.
+# Keyboards, the foot controller, audio interfaces and storage are never matched.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="XXXX", ATTR{idProduct}=="YYYY", GROUP="cue-display", MODE="0660"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="18d1", ATTR{idProduct}=="2d00", GROUP="cue-display", MODE="0660"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="18d1", ATTR{idProduct}=="2d01", GROUP="cue-display", MODE="0660"

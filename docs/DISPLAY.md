@@ -133,7 +133,7 @@ Full-screen on a TTY (alternate screen, restored on exit), otherwise plain block
 
 ## Wired display adapter and Android display (V1, ADR 0030)
 
-Implemented in PR 12 and verified with simulated USB and the JVM; on 2026-12-20 it was also run against the physical display (results and the open defect D1 in ACCEPTANCE M8). The V2 implementation hold is unchanged and this is V1 hardware-integration work.
+Implemented in PR 12 and verified with simulated USB and the JVM; on 2026-12-20 it was also run against the physical display (results in ACCEPTANCE M8; defect D1, a reader blocked after some cable pulls, is contained by `ReaderWatchdog` and was retested). The V2 implementation hold is unchanged and this is V1 hardware-integration work.
 
 ```
 Cue Core -> /run/cue/status.json -> cue.display (adapter, own service) -> USB bulk (Android Open Accessory) -> Cue Display app
@@ -141,6 +141,10 @@ Cue Core -> /run/cue/status.json -> cue.display (adapter, own service) -> USB bu
 ```
 
 No network, Wi-Fi, Bluetooth, HTTP/WebSocket server or ADB in normal operation; nothing is sent from the display; Cue Core has no knowledge of the adapter and runs identically without it. The display is a consumer of state, never its owner.
+
+### Dedicated tablet operation (V1, ADR 0032)
+
+Optionally the tablet can be made a sole-purpose part of the appliance: Device Owner, a lock-task kiosk entered only when dedicated mode is deliberately enabled, a PIN-protected local maintenance mode and reversible hiding of listed packages. It is entirely on the Android side: it adds no message to the link, no control path to Cue and no dependency of Cue on the display. An unmanaged tablet behaves as described here. Procedure and recovery: [DISPLAY-PROVISIONING](DISPLAY-PROVISIONING.md); physical status NOT RUN (ACCEPTANCE M8b).
 
 ### Device compatibility
 

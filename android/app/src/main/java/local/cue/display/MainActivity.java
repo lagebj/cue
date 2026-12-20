@@ -59,6 +59,8 @@ public class MainActivity extends Activity {
     private String usbNote = "";
     private int ticks;
     private StatusLink.View view;
+    private DedicatedController dedicated;                             // dedicated-device mode; everything optional, see Dedicated
+    private final TapSequence taps = new TapSequence();                // the concealed first step of maintenance entry (the PIN is the second)
 
     private TextView headline, linkLine, nowTitle, nowName, position, engine, goLine, time, next, previous, footer, banner;
     private ProgressBar progress;
@@ -127,7 +129,21 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         usb = (UsbManager) getSystemService(Context.USB_SERVICE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        dedicated = new DedicatedController(this);
+        dedicated.reconcile();
+        if (Provisioning.enabled(dedicated.store)) {
+            // dedicated operation only: show over a non-secure lock screen and wake the panel; an ordinary install does not
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
+                    | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+        }
         buildUi();
+        header.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (taps.tap(SystemClock.elapsedRealtime())) {
+                    startActivity(new Intent(MainActivity.this, MaintenanceActivity.class));
+                }
+            }
+        });
         view = receiver.evaluate(SystemClock.elapsedRealtime());
         render();
     }
@@ -143,6 +159,12 @@ public class MainActivity extends Activity {
         registerReceiver(usbEvents, f);
         scanForAccessory();
         ui.post(tick);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        dedicated.applyLock();            // enter or leave lock-task mode as Dedicated decides; never throws
     }
 
     @Override
@@ -287,7 +309,15 @@ public class MainActivity extends Activity {
      */
     private void restartProcess() {
         Log.w("CueDisplay", "accessory reader still blocked after close; ending the process to release the accessory");
-        if (started) {
+        boolean relaunch;
+        try {
+            boolean maintenance = dedicated.maintenanceActive();
+            boolean guard = started && !maintenance && RestartGuard.allow(dedicated.store, SystemClock.elapsedRealtime());
+            relaunch = Dedicated.shouldRelaunch(started, maintenance, guard);
+        } catch (RuntimeException e) {
+            relaunch = started;               // the recovery of PR 14 must never depend on the new bookkeeping
+        }
+        if (relaunch) {
             try {
                 AlarmManager alarms = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
                 Intent again = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

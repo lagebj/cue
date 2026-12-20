@@ -990,3 +990,75 @@ Feature: Audio inspection failures and appliance controller permissions (M7A)
     Given controller ids in any form the application accepts
     When the installer generates the managed rule
     Then it grants exactly the normalised ids, removes the rule only for disabled, absent or placeholder configuration, and leaves it unchanged for an invalid one
+
+
+Feature: Dedicated Android display device (V1, PR 15, ADR 0032)
+
+  The JVM scenarios are decisions over a fake device-policy port: they are not evidence about the ZenPad. Physical results
+  are the M8b rows in docs/ACCEPTANCE.md, which stay NOT RUN until the operator records them.
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: An unmanaged display stays an ordinary read-only display
+    Given Cue Display is installed on a device where it is not the device owner
+    When the screen becomes visible
+    Then no lock-task session is started and the status presentation is unchanged
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: Device ownership alone never locks the screen
+    Given Cue Display is the device owner and dedicated mode was never enabled
+    When the screen becomes visible
+    Then the screen is not locked to the application
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: Dedicated mode needs a configured and tested maintenance escape
+    Given no maintenance PIN, an untested one, or no authorised maintenance session
+    When dedicated mode is requested
+    Then it is refused and no policy is applied
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: A policy that fails half way never leaves a half applied kiosk
+    Given Android refuses the persistent HOME activity or the lock-task authorisation
+    When dedicated mode is enabled
+    Then every applied policy is rolled back and the display stays ordinary
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: Maintenance needs a local PIN, is rate limited and ends with the boot
+    Given a PIN chosen on the device, wrong attempts and a reboot
+    When the operator tries to enter maintenance
+    Then wrong PINs are refused with a growing bounded delay and a session from another boot is void
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: An authorised maintenance session leaves lock task and is not locked over
+    Given dedicated mode is enabled and an authorised maintenance session is active
+    When the screen becomes visible or the reader recovery ends the process
+    Then lock-task mode is left, no relaunch is scheduled over the session and no loop is possible
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: Reader recovery restores the dedicated lock and shows no cached state
+    Given dedicated mode is enabled and the accessory reader could not be stopped
+    When the process ends and starts again
+    Then lock-task mode is re-entered and the new process shows no cached READY
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: Hiding is allowlisted, batched, journalled and fully reversible
+    Given an allowlist containing ordinary, absent, protected and already hidden packages
+    When a batch is applied and later restored
+    Then only listed ordinary packages are hidden, a failure restores the batch and restoration returns exactly what Cue hid
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: Deprovisioning restores everything before ownership is relinquished
+    Given hidden packages, dedicated policies and device ownership
+    When the operator removes the device owner
+    Then ownership is relinquished last and only when every earlier step succeeded
+
+  @test:tests.test_android_provisioning.PreflightIsReadOnly.test_it_runs_and_sends_only_inspection_commands @test:tests.test_android_provisioning.PreflightIsReadOnly.test_the_script_has_no_mutating_adb_verb_and_refuses_unknown_commands
+  Scenario: The provisioning preflight changes nothing on the tablet
+    Given a tablet attached over ADB
+    When the preflight runs
+    Then only inspection commands are sent and nothing is installed, changed or restarted
+
+  @test:tests.test_display_parity.AndroidIdentity.test_dedicated_mode_components_are_inert_and_least_privilege @test:tests.test_android_provisioning.GovernanceDoesNotMove.test_the_host_adapter_and_core_are_not_touched_by_dedicated_mode
+  Scenario: Dedicated mode adds no permission, no command interface and no path to Cue
+    Given the application manifest and sources
+    When they are reviewed
+    Then there are no permissions, one device-admin receiver without logic, an unexported maintenance screen and no write path to the host

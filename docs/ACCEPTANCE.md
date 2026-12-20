@@ -441,7 +441,7 @@ The operator elected to move on without the following tests. They remain unverif
 
 # M8 wired Android display (PR 12; physical validation PARTIAL, run 2026-12-20)
 
-**Status: software implemented (PR 12) and, on 2026-12-20, installed and exercised on the real OptiPlex and ZenPad. The core path works: the app runs on the tablet, AOA negotiation succeeds, the tablet renders the fixtures and the real Cue status, and it follows the HID controller. One application defect was found and reproduced on the hardware (D1 below: after some cable pulls the tablet cannot re-enter accessory mode until the app is force-stopped). Several rows remain NOT RUN. The V1 display milestone is NOT complete.** Procedure: [DISPLAY-HARDWARE-VALIDATION](DISPLAY-HARDWARE-VALIDATION.md); design: [DISPLAY](DISPLAY.md), [ADR 0030](adr/0030-wired-android-accessory-status-display.md). The V2 implementation hold is unchanged and this work does not count towards lifting it.
+**Status: software implemented (PR 12) and, on 2026-12-20, installed and exercised on the real OptiPlex and ZenPad. The core path works: the app runs on the tablet, AOA negotiation succeeds, the tablet renders the fixtures and the real Cue status, and it follows the HID controller. One application defect was found and reproduced on the hardware (D1 below: after some cable pulls the tablet could not re-enter accessory mode until the app was force-stopped); it is contained by `ReaderWatchdog` (PR 14) and retested on the tablet (6 of 6 recoveries). Several rows remain NOT RUN. The V1 display milestone is NOT complete.** Procedure: [DISPLAY-HARDWARE-VALIDATION](DISPLAY-HARDWARE-VALIDATION.md); design: [DISPLAY](DISPLAY.md), [ADR 0030](adr/0030-wired-android-accessory-status-display.md). The V2 implementation hold is unchanged and this work does not count towards lifting it.
 
 ## Previously observed hardware evidence (operator-reported, before PR 12; not re-verified by an agent)
 
@@ -509,6 +509,25 @@ Fixed APK SHA-256 `e73012abeac45ac128291023f7ebdea855fb7730018f06de9dfbda08827a1
 
 Not shown: the Home-button path (the app is left while a reader is stuck: it ends without a relaunch), behaviour over days, other tablets or ROMs, and what happens if the kernel stays stuck even after the process ends (it did not here). The cause inside the tablet's kernel is not fixed, only contained: the display is blank for about two seconds when it happens (not measured precisely).
 
+## M8b dedicated device provisioning (PR 15; software only, physical rows NOT RUN)
+
+**Status: NOT RUN on the ZenPad.** Implemented and tested on the JVM with a fake policy port and with a fake `adb` for the preflight ([ADR 0032](adr/0032-dedicated-android-display-device.md), [DISPLAY-PROVISIONING](DISPLAY-PROVISIONING.md)). Automated tests are not evidence about Device Owner, lock-task or package hiding on Android 5.0.2. No row below may be marked Pass without a dated entry from the operator or an authorised hardware session.
+
+| # | Row (runbook stage) | Status | Evidence |
+|---|---|---|---|
+| 1 | A: baseline, installed APK identity and signing compatibility, admin and package inventory recorded | NOT RUN | |
+| 2 | B: updated APK installs over the existing one, unmanaged display and AOA unchanged | NOT RUN | |
+| 3 | C: `dpm set-device-owner` accepted on this ROM without a reset | NOT RUN | May be refused on a provisioned API 21 device; unknown until tried |
+| 4 | D1: PIN setup, maintenance entry and exit, wrong-PIN delay | NOT RUN | |
+| 5 | D2: deprovisioning path restores policies and relinquishes ownership; re-provisioning afterwards | NOT RUN | |
+| 6 | E: lock-task blocks Home, recents and notifications; own `stopLockTask` leaves it on API 21 | NOT RUN | |
+| 7 | E: PR 14 reader recovery in dedicated mode (locked again, fresh status, no loop, none over maintenance) | NOT RUN | |
+| 8 | E: tablet reboot starts Cue Display as HOME, locked | NOT RUN | |
+| 9 | F: package hiding in small batches and restoration | NOT RUN | No hiding allowlist exists yet |
+| 10 | G: operation without ADB, Cue absent, reconnect; Cue Core unaffected | NOT RUN | |
+
+Automated (not physical): `android/build.sh test` runs 83 JVM tests (43 earlier, 40 for dedicated operation); `tests/test_android_provisioning.py` and the manifest test in `tests/test_display_parity.py`; the APK builds for API 21 with no permissions and is byte-reproducible (commands and checksum in the PR description).
+
 ## Preliminary power observation (2026-12-20; not a power qualification)
 
 One `adb shell dumpsys battery` sample per minute for 31 minutes (19:55 to 20:26), with the app in the foreground, the adapter connected and the link live, screen on at the tablet's manual brightness 35 of 255 (auto-brightness off, no sleep timeout), room temperature, the adapter and Cue idle apart from the HID tests made before. Android reported `USB powered: true` and `status: 2` (charging) throughout.
@@ -538,6 +557,6 @@ Observed: the level rose about 4 points in 31 minutes (about 0.13% per minute) a
 | Sustained charging with the screen on (I12) | PARTIAL: 31 minutes charged slowly at low brightness (above); long-term, full-battery and heat behaviour NOT RUN |
 | Cable length and hub or extension reliability (I12) | NOT RUN |
 | Unattended start, tablet reboot, battery depletion and storage (I13), lock-screen behaviour | NOT RUN |
-| Kiosk mode, launcher replacement, device-owner provisioning, hiding system apps, battery management | Deliberately deferred to a later hardware PR |
+| Kiosk mode, device-owner provisioning, selective hiding | Implemented in PR 15, physical rows NOT RUN (M8b above). Launcher replacement and battery management stay out of scope |
 | Legibility at stage distance, mounting, glare | NOT RUN |
 | One-hour and multi-day soak of adapter and app | NOT RUN |

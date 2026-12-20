@@ -4,7 +4,7 @@ Read only what is relevant to the current task.
 
 - Product behavior and safety: [REQUIREMENTS](../REQUIREMENTS.md)
 - Architecture, hardware boundaries and platform: [ARCHITECTURE](../ARCHITECTURE.md)
-- Operational status contract and display integration: [DISPLAY](../DISPLAY.md); wired display runbook: [DISPLAY-HARDWARE-VALIDATION](../DISPLAY-HARDWARE-VALIDATION.md); Android build: [android/README](../../android/README.md)
+- Operational status contract and display integration: [DISPLAY](../DISPLAY.md); wired display runbook: [DISPLAY-HARDWARE-VALIDATION](../DISPLAY-HARDWARE-VALIDATION.md); dedicated tablet provisioning: [DISPLAY-PROVISIONING](../DISPLAY-PROVISIONING.md), [ADR 0032](../adr/0032-dedicated-android-display-device.md); Android build: [android/README](../../android/README.md)
 - Scope and milestones: [ROADMAP](../ROADMAP.md) (M1-M9 shipped appliance, V0-V12 proposed V2 sequence)
 - V2 specification, traceability and conflicts: [specs/README](../specs/README.md), [specification](../specs/creative-performance-appliance.md), [reconciliation](../specs/reconciliation.md)
 - V2 decisions (Proposed V2 ADRs), investigations and hardware gates: [V2-DECISIONS](../V2-DECISIONS.md), [INVESTIGATIONS](../INVESTIGATIONS.md), [V2-QUALIFICATION](../V2-QUALIFICATION.md)

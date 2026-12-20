@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Cue wired status display. Read-only, offline: no permissions are requested (no INTERNET, no storage, no
      location). The only hardware it needs is a USB accessory port. minSdk and targetSdk are 21 on purpose: the
-     candidate device runs Android 5.0.x and the app is a kiosk-style viewer without runtime permissions. -->
+     candidate device runs Android 5.0.x and the app is a kiosk-style viewer without runtime permissions. Dedicated-device mode (Device Owner, lock-task) is
+     optional and inert until deliberately enabled on a device where this app is the owner. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="local.cue.display"
     android:versionCode="1"
@@ -31,5 +32,39 @@
                 android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED"
                 android:resource="@xml/accessory_filter" />
         </activity>
+
+        <!-- Local maintenance (PIN protected); not exported, opened only from the app itself. -->
+        <activity
+            android:name=".MaintenanceActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:screenOrientation="landscape"
+            android:theme="@android:style/Theme.Black.NoTitleBar"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- The HOME role for dedicated operation. Disabled until dedicated mode is enabled (and again when it is
+             disabled), so an ordinary install never offers Cue Display as a launcher. -->
+        <activity-alias
+            android:name=".Home"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Device Owner receiver: no logic, no commands, no policies declared. -->
+        <receiver
+            android:name=".DeviceAdmin"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data android:name="android.app.device_admin" android:resource="@xml/device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

@@ -53,6 +53,21 @@ class AndroidIdentity(unittest.TestCase):
         self.assertIn('android:allowBackup="false"', m)
         self.assertNotIn('android:debuggable', m)
 
+    def test_dedicated_mode_components_are_inert_and_least_privilege(self):
+        """Device Owner support adds no permission and no exported control path: the HOME alias is disabled by default, the
+        maintenance screen is not exported, and the admin receiver is protected by the system's bind permission."""
+        m = self.read('AndroidManifest.xml')
+        self.assertNotIn('uses-permission', m)
+        self.assertRegex(m, r'(?s)<activity-alias[^>]*android:name="\.Home"[^>]*android:enabled="false"')
+        self.assertRegex(m, r'(?s)<activity\s+android:name="\.MaintenanceActivity"[^>]*android:exported="false"')
+        self.assertRegex(m, r'(?s)<receiver[^>]*android:name="\.DeviceAdmin"[^>]*android:permission="android.permission.BIND_DEVICE_ADMIN"')
+        self.assertEqual(m.count('<receiver'), 1, 'one receiver only: no command interface')
+        self.assertNotIn('android.intent.category.HOME', m.split('<activity-alias')[0], 'the always-on activity is never a launcher')
+        admin = self.read(os.path.join('res', 'xml', 'device_admin.xml'))
+        self.assertNotIn('<force-lock', admin)
+        self.assertNotIn('<wipe-data', admin)
+        self.assertNotIn('<reset-password', admin)
+
     def test_no_network_or_forbidden_apis_in_the_sources(self):
         src = os.path.join(ANDROID, 'java')
         text = ''

@@ -1,0 +1,5 @@
+# Packages Cue Display may hide (DevicePolicyManager.setApplicationHidden) on a dedicated device.
+# One package name per line. Empty on purpose: it is filled only from an inventory of the actual device, reviewed and
+# approved by the operator (docs/DISPLAY-PROVISIONING.md, stage F). Hiding is reversible and never deletes data.
+# Nothing the system, maintenance, USB, input or power management needs may ever be listed (PackagePolicy refuses
+# the known ones and the app refuses the launcher, keyboard, settings and installer it finds at run time).

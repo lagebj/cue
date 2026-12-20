@@ -521,6 +521,7 @@ Not shown: the Home-button path (the app is left while a reader is stuck: it end
 | 4 | D1: PIN setup, maintenance entry and exit, wrong-PIN delay | PARTIAL (2026-12-20, operator) | Operator set a PIN on the tablet (value not shared), entered it and reached the authorised menu; "Open Android settings" and returning worked; "End maintenance and return to Cue" worked. **Not yet tried:** a wrong PIN and the delay after five, behaviour after reboot, Developer options |
 | 5 | D2: deprovisioning path restores policies and relinquishes ownership; re-provisioning afterwards | NOT RUN (deliberately last, owner order decision 2026-12-20) | |
 | 6 | E: lock-task blocks Home, recents and notifications; own `stopLockTask` leaves it on API 21 | NOT RUN | |
+| 6a | E finding (2026-12-20, ZenPad, first lock): after a cable replug in dedicated mode the display stayed CONNECTION LOST. Cause from the tablet log: `Attempted Lock Task Mode violation ... com.android.systemui/.usb.UsbPermissionActivity`: the USB permission dialog cannot start inside lock-task, and no accessory permission was stored. Fix: lock-task list also admits `com.android.systemui` (new APK, JVM test); effect on the tablet NOT YET VERIFIED | FIX PENDING | |
 | 7 | E: PR 14 reader recovery in dedicated mode (locked again, fresh status, no loop, none over maintenance) | NOT RUN | |
 | 8 | E: tablet reboot starts Cue Display as HOME, locked | NOT RUN | |
 | 9 | F: package hiding in small batches and restoration | NOT RUN | No hiding allowlist exists yet |

@@ -179,6 +179,12 @@ final class DedicatedTests {
                 eq(Dedicated.Action.ENTER_LOCK_TASK, Dedicated.onVisible(state(true, true, true, false, false)), "restored");
             }
         });
+        test("dedicated: lock-task also admits the system UI so the USB permission dialog can show (found on the ZenPad)", new TestMain.Body() {
+            public void run() {
+                eq(Arrays.asList("local.cue.display", "com.android.systemui"), Arrays.asList(Dedicated.lockTaskPackages("local.cue.display")), "own package first, then the one system package");
+                eq(2, Dedicated.lockTaskPackages("x.y").length, "nothing else is ever admitted");
+            }
+        });
         test("dedicated: reader recovery relaunches only a visible app, never over a maintenance session, never in a loop", new TestMain.Body() {
             public void run() {
                 yes(Dedicated.shouldRelaunch(true, false, true), "visible, allowed");

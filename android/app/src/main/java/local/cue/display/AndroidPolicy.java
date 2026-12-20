@@ -45,7 +45,7 @@ final class AndroidPolicy implements PolicyPort {
 
     public void setLockTaskAuthorized(boolean on) {
         try {
-            dpm.setLockTaskPackages(admin, on ? new String[] {context.getPackageName()} : new String[0]);
+            dpm.setLockTaskPackages(admin, on ? Dedicated.lockTaskPackages(context.getPackageName()) : new String[0]);
         } catch (SecurityException e) {
             throw new PolicyException("lock-task list refused: " + e.getMessage(), e);
         }

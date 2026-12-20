@@ -35,6 +35,16 @@ final class Dedicated {
         return s.deviceOwner && s.lockTaskPermitted ? Mode.DEDICATED : Mode.DEGRADED;
     }
 
+    /**
+     * The lock-task allowlist. Besides this app it holds com.android.systemui, because on Android 5.0 the USB permission and
+     * "use by default" dialog is a SystemUI activity and a locked task may not start activities of other packages
+     * ("Attempted Lock Task Mode violation", observed on the ZenPad on 2026-12-20): without it a replugged accessory could
+     * never be authorised while the display is locked. It admits no other package.
+     */
+    static String[] lockTaskPackages(String own) {
+        return new String[] {own, "com.android.systemui"};
+    }
+
     /** What to do with the lock-task session whenever the screen becomes visible. */
     static Action onVisible(State s) {
         if (mode(s) == Mode.DEDICATED) {

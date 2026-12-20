@@ -1,0 +1,45 @@
+# ADR 0025: Require creative workloads to be isolated from Performance Mode and verified before they run on an appliance
+
+Status: Proposed (V2; owner approval required). Nothing implemented.
+
+Proposal reference: P-isolation (spec §3, §4.1, §13.1). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md).
+
+Depends on: ADR 0016
+
+## Decision scope
+
+Contract: the isolation requirements. The concrete mechanism (process model, resource limits, priorities) is a later technology decision after I14; the OptiPlex benchmark is qualification of that mechanism.
+
+## Context
+
+Creative, analysis and AI work must not disturb playback or STOP. Splitting this from ADR 0016 lets the domain model proceed without OptiPlex worker-load benchmarks.
+
+## Proposal
+
+- Creative workers run outside the playback process; a worker crash, stall or memory exhaustion cannot interrupt playback, STOP, status publication or the control plane.
+- Workers are bounded in time, memory, CPU, bytes and lifetime, and are cancellable; at most one heavyweight job initially.
+- PERFORMANCE has no dependency on any worker being installed.
+- **Before a resource-intensive workload is enabled on an operational appliance, the isolation is verified on the OptiPlex** (playback xruns and STOP latency under worker load and worker crash). Until then such workloads stay disabled by default.
+- Software milestones may use fake workers and simulated load to test the contract.
+
+## Acceptance gates
+
+- **Contract gate (no hardware):** Owner decision on the requirements.
+- **Technology gate:** Mechanism selection after I14.
+- **Qualification (separate, never a contract gate):** OptiPlex worker-load and crash tests (A28) before enabling heavy workloads.
+
+## Alternatives
+
+- Threads inside the playback process (rejected: no fault containment)
+
+## Consequences
+
+More process management and IPC; mechanism choice is deferred.
+
+## Validation
+
+Fault-injection tests with fake workers (A28); hardware measurement is qualification.
+
+## Explicitly not decided
+
+Process model, IPC mechanism, cgroup or priority settings.

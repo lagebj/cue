@@ -29,7 +29,7 @@ Tests (stdlib `unittest`; real mpv/ffmpeg with null output, no network or hardwa
 /usr/bin/python3 -m unittest discover -s tests -v
 ```
 
-See [architecture](docs/ARCHITECTURE.md), [ADRs](docs/adr/), [requirements](docs/REQUIREMENTS.md), [roadmap](docs/ROADMAP.md) and [agent guidance](AGENTS.md).
+V2 direction (proposed, not implemented): [specification](docs/specs/creative-performance-appliance.md), [decision register](docs/V2-DECISIONS.md), [roadmap](docs/ROADMAP.md). See [architecture](docs/ARCHITECTURE.md), [ADRs](docs/adr/), [requirements](docs/REQUIREMENTS.md), [roadmap](docs/ROADMAP.md) and [agent guidance](AGENTS.md).
 
 ## Development environment
 

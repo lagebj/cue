@@ -1,0 +1,57 @@
+# V2 decision register
+
+Index of decisions for the V2 direction ([specification](specs/creative-performance-appliance.md), [reconciliation](specs/reconciliation.md)). **The ADR files are the authoritative record**; this table is a pointer and is checked against them by `tests/test_v2_features.py`. Accepted ADRs 0001–0015 govern the current appliance. ADRs numbered after 0015 start **Proposed** and are not authoritative until the owner accepts them. Accepted on 2026-12-20: 0016, 0017, 0018. All others are still Proposed.
+
+## Decision layers
+
+A decision is kept small enough that it can be accepted on its own evidence. Each ADR states its scope and its gates:
+
+| Layer | Meaning | Needs hardware? |
+|---|---|---|
+| Contract | Functional and architectural behaviour, testable with fixtures, simulated adapters and reference implementations | Never |
+| Technology | Choice of an engine, library, mechanism or transport | Sometimes; recorded as a technology gate |
+| Investigation | Bounded experiment ([INVESTIGATIONS](INVESTIGATIONS.md), class `software` or `hardware`) | By class |
+| Qualification | Physical evidence that a configuration works ([V2-QUALIFICATION](V2-QUALIFICATION.md)) | Always |
+| Implementation authorisation | Owner's explicit lifting of the V2 implementation hold ([ROADMAP](ROADMAP.md)); independent of every layer above | n/a |
+| Operational readiness | Owner declaration that a qualified configuration is fit for rehearsal or performance | Always |
+
+A contract may be accepted and implemented before the hardware exists. That does not make the physical integration qualified. A contract gate may name only `software` investigations (enforced by the test); `hardware` investigations gate technology choices and qualification.
+
+## ADR register
+
+| Proposal | Question | ADR | Status | Contract gate | Technology and qualification gate | Conflicts with |
+|---|---|---|---|---|---|---|
+| P-state | Authoritative state, modes, command admission; import in any mode | [0016](adr/0016-appliance-state-and-mode-contract.md) | Accepted | accepted 2026-12-20 | none | none (extends ADR 0012) |
+| P-isolation | Workload isolation requirements | [0025](adr/0025-workload-isolation-requirements.md) | Proposed | owner decision | mechanism after I14; OptiPlex verification before heavy workloads (A28) | none |
+| P04, P11 | Song, setlist and library model; appliance authority; import source; USB-only vs prepared show (accepted, including the activation-time build) | [0017](adr/0017-domain-model-and-activation-profiles.md) | Accepted | accepted 2026-12-20 | none | ADR 0008 (profile-scoped) |
+| P01, P02 | STOP, completion and advancement for prepared cues | [0018](adr/0018-cue-termination-and-advancement-semantics.md) | Accepted (option A) | accepted 2026-12-20 | none; pedal ergonomics is P03 qualification | REQUIREMENTS M1 #5, ARCHITECTURE invariants |
+| P05 | Logical buses, device profiles, composite scheduling | [0019](adr/0019-logical-buses-device-profiles-and-composite-scheduling.md) | Proposed | owner decision | none; physical rows via ADR 0029 | ADR 0001, 0013 (for composite cues only) |
+| P05 | Physical multichannel backend | [0029](adr/0029-physical-multichannel-playback-backend.md) | Proposed | none (technology ADR) | I01–I05, A07, A11, A12, A35 | ADR 0001, 0013 |
+| P08, P11 | Shared storage policy, protection, transactional publication, activation preconditions | [0020](adr/0020-storage-policy-and-transactional-publication.md) | Proposed | owner decision; I15 | mechanism after I15; power-loss on OptiPlex (A21) | ADR 0007 scope |
+| P07 | Opt-in attenuation-only normalisation | [0022](adr/0022-attenuation-only-loudness-normalisation.md) | Proposed | owner decision and values; I11 | listening with FOH (A13) | ADR 0003 |
+| P03, P10 | Transport-independent controller protocol | [0023](adr/0023-controller-protocol.md) | Proposed | owner decision | none | ADR 0015 read-only boundary |
+| P10 | Smartphone transport, power and lifecycle | [0026](adr/0026-smartphone-transport-and-lifecycle.md) | Proposed | owner decision | I12, I13, A27 | none |
+| P06 | Capture, offline analysis, manual recipes, deterministic generation | [0024](adr/0024-creative-capture-analysis-and-offline-generation.md) | Proposed | owner decision; I06 | engine and library after I07; capture on isolated sends (A15) | AGENTS.md audio-external rule |
+| P09 | Optional local AI intent interpreter | [0027](adr/0027-optional-local-ai-intent-interpreter.md) | Proposed | owner decision | model and runtime after I16 | AGENTS.md audio-external rule |
+| P13 | Basic stereo placement, balance, width | [0021](adr/0021-basic-stereo-placement-and-rendering.md) | Proposed | owner decision; I08 | listening on the PA (A35, A38) | AGENTS.md audio-external rule |
+| P13 | Advanced spatial processing | [0028](adr/0028-advanced-spatial-processing.md) | Proposed | owner decision; I09, I10, I11 | listening in the room (A38) | none |
+
+## Items not carried by an ADR
+
+| Item | Why | Where |
+|---|---|---|
+| P03 pedal count, mapping, navigation without a screen | Physical qualification of a controller, not a software contract | [V2-QUALIFICATION](V2-QUALIFICATION.md) |
+| P12 quality targets and bounds | Provisional; set by measurement on the OptiPlex | spec §13.1 |
+| AGENTS.md "keep audio processing external" for V2 (C09) | Repository rule; lifted per capability by accepting ADR 0021, 0024, 0027 or 0028 | owner decision |
+
+## Choices deliberately not made
+
+Audio engine or framework · synthesis engine · effect/plugin hosting · panning law and stereo algorithms · ML runtime and model · smartphone OS or ROM · USB accessory transport implementation · database or metadata store. Each follows an investigation and, where applicable, qualification, and then its own ADR.
+
+## Handling
+
+0. **Acceptance is not authorisation.** While the V2 implementation hold is in force (ROADMAP), an Accepted ADR authorises no implementation, investigation, release or deployment.
+1. A proposal becomes Accepted only by owner approval, recorded by changing the ADR status. In the same PR, scenarios that waited on it move from `proposed` to `planned` (or are removed if it is rejected), and the register row is updated. The tests accept this; they never name specific ADR numbers.
+2. A decision that changes an accepted ADR supersedes it with bidirectional links (`Supersedes: ADR N` / `Superseded by ADR N`); ADRs 0001, 0003 and 0013 are not edited to hide history.
+3. An Accepted ADR may depend (`Depends on:`) only on Accepted ADRs. An implemented scenario may be governed only by Accepted ADRs.
+4. Implementation prompts start from an Accepted contract ADR and planned scenarios; if neither exists the first task is to obtain the decision.

@@ -2,6 +2,7 @@
 # M4 appliance, M5 operational status).
 # Not executed by a BDD framework. Each scenario carries @test:<module.Class.method> tags naming the
 # unittest tests that verify it; tests/test_features.py checks that every tag resolves.
+# V2 scenarios (planned, proposed, hardware) live in features/v2/ and are status-tagged; see docs/specs/README.md.
 
 Feature: Setlist discovery
 

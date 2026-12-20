@@ -1,0 +1,34 @@
+# V2 hardware and qualification dependencies
+
+Simulated tests (fake adapters, null audio) show correctness, never hardware capability. Nothing below is qualified. "Supported" means documented evidence on the exact revision, device, cable and setlist, recorded in `docs/ACCEPTANCE.md` (or a successor record) by the operator. Agents never deploy to, reboot or play audio on the OptiPlex without operator action.
+
+| Item | Needed by | Current state | Gate to call it supported |
+|---|---|---|---|
+| **Dedicated smartphone** (Galaxy S10 candidate), cables | **First mandatory dependency for lifting the V2 hold** (V1 status display role); also V11, A26, A27 | Not qualified; no display exists | USB data and power, lifecycle and recovery recorded in ACCEPTANCE, then the owner's explicit approval |
+| OptiPlex 9020 (Debian 13, 16 GB, 128 GB SSD) | all physical rows | M7A partial on `a37908f`: playback with iD4, spare-keyboard HID, USB import/cache, status, three offline cold boots (monitor connected) | Remaining V0 rows; per-milestone physical rows |
+| USB audio interface, stereo (iD4) | USB-only workflow | Audible stereo confirmed by operator; second-interface behaviour NOT RUN | V0 rows |
+| Four-output USB interface (UMC1820 retest or other); prerequisite of physical multichannel playback, not of lifting the hold | V6, composite/stereo-bus rows (A07, A11, A12, A35) | Unqualified; the earlier UMC1820 rehearsal failure is not evidence of incompatibility | I01–I04 evidence and a device profile |
+| Foot pedal (three or more controls); prerequisite of pedal-dependent operation, not of lifting the hold | V0, V7, A04, A15 | Not qualified; spare keyboard only; held key at boot stalls GRUB (accepted risk) | Event codes, bounce, boot enumeration, ergonomics (P03) |
+| (same hardware as the first row) Galaxy S10, cables, optional powered hub | V11, A26, A27 | Not qualified; HTC One M8 fallback experiment only | I12, I13 |
+| Isolated DI sends and analog returns in the rehearsal rig | V7, A15 | Rig routing unverified | Operator verifies levels and feedback safety |
+| Band, FOH, external FX on Bus B | V9, V12, A30, A31, A38 | Not available | Musician approval; sound engineer verifies levels and routing |
+| Measurement rig (loopback, meter) | A07, A10, A14, GO/STOP latency targets | Not available | Method recorded with results |
+| Power-loss and long-duration tests | A21, A31, soak | Operator-accepted risk for V1 | Operator-run |
+
+## Layers of evidence
+
+| Layer | Satisfied by | Example |
+|---|---|---|
+| Contract | Accepted ADR plus automated tests on fixtures and simulated adapters | Composite scheduling on a simulated engine (V5) |
+| Technology choice | Investigation evidence and an ADR | Backend selection after I01–I05 (ADR 0029) |
+| Physical qualification | Dated acceptance record on the exact hardware | A07 on a four-output interface |
+| Operational readiness | Owner declaration after qualification | "Supported configuration" (V12) |
+
+A passing simulated test never implies the corresponding hardware row. A contract that is implemented ahead of hardware is *not* thereby qualified, and no hardware row blocks a contract (enforced for the roadmap and register by `tests/test_v2_features.py`).
+
+## Evidence rules
+
+1. A feature scenario tagged `@status:hardware` is satisfied only by a dated acceptance record, never by `unittest`; `@requires-hardware` marks software scenarios whose physical behaviour is still open.
+2. Discovery is not proof of sound: report "discovered", "channel mapping verified" and "output proven" separately (spec §7.1).
+3. Record revision, kernel, device identity, cable, configuration and setlist with each result; keep unverified rows as NOT RUN.
+4. No real audio, deployment or reboot without operator authorisation; test signals on an interface are operator-authorised.

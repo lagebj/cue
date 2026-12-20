@@ -1,24 +1,16 @@
 """Traceability: every scenario in features/cue.feature names tests that exist."""
 import importlib
 import os
-import re
 import unittest
+
+from tests import gherkin
 
 FEATURE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'features', 'cue.feature')
 
 
 def scenarios():
-    tags, out = [], []
-    with open(FEATURE, encoding='utf-8') as f:
-        lines = f.read().splitlines()
-    for line in lines:
-        line = line.strip()
-        if line.startswith('@'):
-            tags += [t[len('@test:'):] for t in line.split() if t.startswith('@test:')]
-        elif line.startswith('Scenario:'):
-            out.append((line, tags))
-            tags = []
-    return out
+    """(header, [dotted test names]) for every scenario, including outlines (no scenario is skipped)."""
+    return [(f'{s.kind}: {s.name}', s.tagged('@test:')) for s in gherkin.parse_file(FEATURE)]
 
 
 def resolve(dotted):

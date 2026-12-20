@@ -3,8 +3,8 @@
 
 | Field | Value |
 |---|---|
-| Version | 0.2 — repository draft (owner review pending) |
-| Date | 19 December 2026 |
+| Version | 0.3 — repository draft (owner review pending); adds setlist export, archival and restoration (§11.4) |
+| Date | 20 December 2026 |
 | Project | [lagebj/cue](https://github.com/lagebj/cue) |
 | Target | Dell OptiPlex 9020 USFF, Debian 13, 16 GB RAM, 128 GB SSD |
 | Audience | Band/operator, technical owner, coding agent |
@@ -49,6 +49,7 @@ This document is a product and architectural contract, not a commitment to one l
 12. Experimental capabilities must not compromise the original playback appliance.
 13. Stereo is a creative dimension prepared in rehearsal (§7.4): all spatial behaviour is rendered into approved stereo assets before publication, and performance reproduces it without AI, random modulation, live analysis, generation or a phone. Imported finished material on Bus A keeps its original stereo image.
 14. Original imported audio files are never modified; storage is automatic, bounded and recoverable; YAML remains the appliance configuration format.
+15. Cue is never the only place where the band's creative and performance material exists. From MANAGEMENT, using only the dedicated display, the operator can save a published setlist or selected songs to a separate writable USB device, verify the result, reclaim local space deliberately and restore the material later, without a network, keyboard, console or manual filesystem work (§11.4). Export, restore and archival never play audio, never run during PERFORMANCE and never weaken the protection of published builds.
 
 ## 2. Current baseline and outstanding qualification
 
@@ -100,6 +101,7 @@ flowchart TD
       Status --> Link
     end
     USB["USB setlist stick (read-only)"] --> Assets
+    Backup["Backup USB (separate, writable, explicitly selected)"] <-->|MANAGEMENT only, operator-confirmed| Assets
     Rig["Selected isolated analog rehearsal sends"] --> Interface["USB audio interface"]
     Interface -->|Selected inputs in Creative Mode only| Creative
     Creative -->|Audition, controlled output| Interface
@@ -114,6 +116,7 @@ Principles:
 - Performance engine is logically isolated from creative workers. Prefer process isolation and enforce resource limits if practical. An optional feature can fail independently.
 - Audio engine owns the physical playback stream. Creative audition and performance cannot independently contend for the same device.
 - Asset/manifest store is local, durable and authoritative; smartphone stores at most UI preferences and bounded temporary state.
+- Export, restore and archival are appliance-owned storage transactions (§11.4). The display sends semantic commands (for example "save setlist to the selected backup device"); it never mounts media, writes files or deletes paths.
 - Status publication remains non-blocking, bounded and independent of consumers.
 - USB data/control must not create a network dependency; temporary maintenance Wi-Fi may be used only during explicit service work.
 - Physical FX units are outside the software safety envelope. Cue controls its own signal and stopping, not tails, volume changes or feedback created downstream.
@@ -124,7 +127,7 @@ Principles:
 |---|---|---|---|
 | PERFORMANCE | Concert and rehearsal playback | GO, STOP, navigation, status, safe shutdown; read-only inspection | Capture, generate, audition draft, change settings, publish/delete, AI |
 | CREATIVE | Rehearsal preparation | Capture, analysis, intent, render/live experimentation where qualified, audition, edit and approve drafts | Automatic performance playback, uncontrolled live source monitoring, modifying published versions |
-| MANAGEMENT | Idle maintenance | Settings, diagnostics, storage, import/export, profile/select/publish management | Sound generation or performance GO unless explicit return to PERFORMANCE |
+| MANAGEMENT | Idle maintenance | Settings, diagnostics, storage, import, **export, restore and archival (§11.4)**, profile/select/publish management | Sound generation or performance GO unless explicit return to PERFORMANCE |
 | BOOT / SHUTDOWN / RECOVERY | System lifecycle | Recover and validate transactions; initialize silently; stop/release resources | Trigger playback, restore a running session, resume recording |
 
 ### 4.1 Mode rules
@@ -136,6 +139,7 @@ Principles:
 - A mode transition increments a control epoch, clears pending mode-specific commands and requires fresh physical edges after release.
 - Disconnecting the phone does not pause or stop a performance, change mode, or trigger anything. Creative capture has duration and storage bounds and can still be stopped by pedal; do not leave indefinite unattended generation. On disconnection, prohibit new phone-dependent operations until a valid session returns; provide a documented local cancel/recovery path. Reboot returns to silent PERFORMANCE.
 - A keyboard can emulate HID commands for qualification, but the final appliance must not depend on a keyboard.
+- Export, restore, archival and every destructive storage operation are admitted only in MANAGEMENT while the appliance is idle (no cue STARTING, PLAYING or STOPPING, no pending transaction that conflicts). They are refused, with a stable reason code, in PERFORMANCE and while a cue is active; they never start audio, never arm or advance a cue and are never a side effect of a mode change. An export or restore in progress blocks the transition to PERFORMANCE until it is finished or safely cancelled; if it cannot be quiesced, entering PERFORMANCE fails rather than arming uncertain playback. Cancellation and USB removal leave the previous state intact (§11.4.4).
 - Management or creative activities cannot consume resources while PERFORMANCE is active, except existing bounded USB/cache operations and bounded health/status functions. New import behavior must obey the established noninterference contract. Bounded import validation/loudness metadata calculation while silent is not creative generation; defer added heavyweight analysis when playback is active.
 
 ## 5. Domain model and identity
@@ -153,6 +157,9 @@ Principles:
 | Arrangement revision | Editable cue/layer relationship and behavior | Cannot mutate published revision |
 | Published performance build | Immutable resolved manifest plus required audio | All required files present, protected, offline-playable |
 | Device profile | Observed device identity, physical-channel mapping, supported rates/capabilities | Explicitly qualified; stable identity, not volatile ALSA card number |
+| Export profile | Selection of what a setlist export preserves: **Full project backup** or **Performance backup** (§11.4.2) | Defined by the appliance; never inferred from the target media |
+| Backup archive | Versioned, portable, self-describing container written to a separate backup device (§11.4.3) | Integrity-checked; never an automatic import source; never confused with a root-only setlist stick |
+| Export receipt | Appliance-held evidence that one immutable revision and asset closure was written and verified, with profile, time and result (§11.4.5) | Bound to the exported revision; never inherited by a later revision; evidence of a past verification, not of the medium's present state |
 | Appliance config | System policy and defaults (YAML) | Validated, revisioned, safe to roll back |
 
 ### 5.1 Identity and USB compatibility
@@ -164,6 +171,7 @@ Principles:
 - When re-importing a USB set with renamed/replaced files, show proposed associations, ambiguous matches and missing references in MANAGEMENT; require explicit resolution for authored compositions. Never infer a match from title alone.
 - Publication owns/protects every required imported asset even if its original USB cache is later evicted. Implement a shared content store or separately accounted immutable copies/references; there must be no dangling references or double-counted space.
 - A song may contain zero cues, one cue, or many. Silence between and within cues is valid; no need for a file covering an entire song.
+- The root-only import workflow is unchanged by export and restore. An ordinary import stick is read-only to Cue, needs no manifest and no display interaction, and Cue never writes back to it. A backup device is a different, explicitly selected, writable medium holding a versioned Cue archive; an archive is never treated as a setlist stick and a setlist stick is never offered as a backup target (§11.4.3, A55).
 - A setlist may mix USB-derived, creative-only and composite cues. Publishing is not required for the legacy simple USB workflow; successful verified import already creates its playable snapshot.
 
 ### 5.2 Activation policy (proposed explicit distinction)
@@ -177,7 +185,7 @@ Profile switching is an idle management action and persists atomically. Active p
 
 ### 5.3 Songs, setlists and authority (ADR 0017 Accepted 2026-12-20; ADR 0020 Proposed)
 
-- The appliance is authoritative. A show owns copies of all of its audio and needs no stick on stage. The setlist stick is only an import source and is never written; created audio is not exported to it. Backup goes to a separate, explicitly confirmed device (§11.4).
+- The appliance is authoritative. A show owns copies of all of its audio and needs no stick on stage. The setlist stick is only an import source and is never written; created audio is not exported to it. Backup goes to a separate, explicitly confirmed device (§11.4); restoring from it brings songs back into the library and never activates a show by itself.
 - A stick imports as one-cue songs named after its files; grouping files into songs is done in MANAGEMENT. Created layers are anchored to imported audio by content digest: an identical stick re-attaches them automatically; any renamed, replaced, added or removed file is staged and needs an explicit reconcile. Import is allowed in every mode (bounded, silent, never interrupting a cue); in the prepared-show profile a staged setlist goes live only by explicit apply while idle.
 - Rehearsal and creation work on one song (the same engine plays a temporary setlist of it); live shows and practice work on a setlist.
 - Setlists follow the latest published song revision. The played show is an immutable build resolved when the setlist is activated, so a published song change reaches it only through explicit activation while idle.
@@ -569,7 +577,7 @@ Storage for one week and occasional month unpowered: test shutdown/standby behav
 | Idle navigation | Select next/previous/reset or jump to song/cue when permitted; never initiates playback |
 | Creative | Choose song/cue/source, input meters, capture/analysis/render state, AI conversation, recipe/layers, audition/stop, edit, approve |
 | Arrangement | Assign imported/creative assets, inspect and adjust per-layer stereo position, width, movement, spatial effects and wet/dry (SP-40), offsets, loops/release/gain, buses, cue completion and stop policy; intuitive preview of one GO |
-| Assets/Storage | Usage by category, protected space, reclaimable bytes, source/candidate identity, references and revisions, audition from CREATIVE, explicit deletion/export |
+| Assets/Storage | Usage by category, protected space, reclaimable bytes (what removal would actually free, §11.4.6), source/candidate identity, references and revisions, audition from CREATIVE, explicit deletion; **Backup and archive** screen (§11.4.7): save setlist to USB, restore, export or archive selected songs, backup freshness |
 | Settings | Configured device profile/routing, gain/LUFS, storage limits, creative bounds, controller, diagnostics; stage/validate/apply/revert only while idle with appropriate mode |
 | Diagnostics | Deterministic actionable reason (e.g. "Atmosphere outputs not available", "Setlist rejected; previous retained", "Status link lost"); no raw sensitive paths by default |
 
@@ -600,7 +608,7 @@ Proposed starting budgets (validate physical available capacity and model requir
 | Creative working set | 8 | Capture, analysis, drafts, temp render; bounded, LRU eligible cleanup |
 | Durable/pinned creative and published audio | 12 | No auto-deletion of required active/previous published or explicitly pinned assets |
 | Models and instruments | 8 | Explicit provisioning and replacement; no background download |
-| Logs/other temporary | Bounded by configured system and application limits | Rotated journal/logs, limited crash/temp/export files |
+| Logs/other temporary | Bounded by configured system and application limits | Rotated journal/logs, limited crash/temp/export files; export staging is bounded and counted (§11.4.4) |
 | Minimum free reserve | 15 | Global hard floor for Cue-managed writes; must cover OS and non-Cue growth margin |
 
 The category budgets are ceilings, not allocations or a promise that all can simultaneously be filled. Deduplicate physical bytes by reference/content where practical; never count shared bytes both as free and protected or miscount actual copies. A new job requires category space **and** global space including staging/write amplification and bytes reserved by concurrent jobs. The global reserve takes precedence. If free space cannot be guaranteed (another process writes, disk error), abort/finalize safely, do not corrupt committed state. Performance audio reads should continue, and STOP commands still accepted.
@@ -614,7 +622,10 @@ Data sizes: 48 kHz, 24-bit stereo uncompressed PCM ≈ 1.04 decimal GB/hour (0.9
 - **Retained source:** explicitly pin/retain captures needed for future reinterpretation. Source deletion may make future re-render impossible but must not break an approved render; confirm consequence. Protected against automatic cleanup when pinned.
 - **Approved asset:** candidate musically accepted; protected unless explicitly unapproved/deleted as permitted. Approval does not itself change active set.
 - **Published build:** immutable content closure. Active and previous valid published builds must retain every required dependency, including imported audio; referenced or playing bytes cannot be deleted.
-- **Archived:** old unreferenced versions may be reclaimed under an explicit retention policy if not pinned/protected; do not implicitly delete any approved material under pressure. Owner decides archive/unapprove/delete/export. Keep metadata small and bounded; avoid infinite revision/tombstone growth.
+- **Exported:** material covered by a verified export receipt (§11.4.5). Export is evidence, not a retention class: an exported asset keeps every protection it already had (active, previous published, pinned, approved) and is never deleted merely because it was exported.
+- **Archived:** old unreferenced versions may be reclaimed under an explicit retention policy if not pinned/protected; do not implicitly delete any approved material under pressure. Owner decides archive/unapprove/delete/export. Archival is an explicit operator action (§11.4.6) that removes local bytes only for material that is unreferenced by any protected revision, not required by a pending transaction and, where the policy requires it, covered by a verified export. Keep metadata small and bounded; avoid infinite revision/tombstone growth.
+
+Retention classes, strongest protection first (a bytes object takes the strongest class that applies and is reclaimable only when no class above *disposable* applies): **active** (playing, selected, in a pending transaction, or an export's active asset closure) → **protected by published revisions** (active and previous) → **approved or pinned** → **exported with verified backup evidence** → **archived-eligible** (explicitly selectable for local removal) → **disposable** (automatic cleanup).
 
 Eviction order: abandoned staging and eligible temp → oldest eligible unpinned disposable analysis/candidates → obsolete unreferenced cache/archives according to explicit retention. Never evict active, pending transaction, playing asset, approved/pinned, current/previous published build or protected source. If no safe candidates remain, refuse new import/capture/render/publish and display required/reclaimable space. Keep current performance intact. Eviction happens at safe points outside audio hot path; transactional import compatibility remains.
 
@@ -627,17 +638,120 @@ Eviction order: abandoned staging and eligible temp → oldest eligible unpinned
 - Avoid destructive cleanup of existing cache when introducing asset DB. Migration must be idempotent and rollback compatible or have tested backup/restore. Select storage technology after examining repo; prefer minimal dependency and reliable local transaction mechanism over distributable database.
 - Track source digest, recipe/instrument/engine/model versions, timestamps if available, approval and publication metadata; retain only necessary prompts and diagnostic data.
 
-### 11.4 Backup, restore and storage UI
+### 11.4 Setlist export, archival, restoration and storage UI
 
-User can export an explicitly selected project/setlist with sources (optional), rendered assets, recipes, manifest, configuration subset and checksums to a separate writable backup USB device from MANAGEMENT. Normal root-only import USB remains read-only; never automatically write to it. Require explicit target confirmation, free-space check, removable-media identity and safe eject. Export is staged or clearly marked incomplete until verified. Restore is validated, rejects traversal/oversize/unsupported version, cannot overwrite existing published assets or active selection silently; stage then activate manually. Export/restore must work offline and preserve repeatable performance without needing original model. A backup is not claimed until verification completes.
+The appliance has about 128 GB of SSD. Over time the band will create, approve, publish and retain generated audio, imported samples, source recordings and arrangements. That material must be preservable outside the appliance, local space must be reclaimable deliberately, and a song or setlist must be restorable without being recreated. This section is the single definition of that capability; earlier generic "export" and "backup" wording elsewhere refers to it. It is a V2 specification only: **nothing here is implemented or authorised while the V2 implementation hold is in force**, and mechanism choices are deliberately open (ADR 0031, Proposed).
 
-Display category usage, reserved/free bytes, protected and reclaimable portions; when space is low show why deletion is blocked and what can safely be reclaimed. Confirm destructive actions, present references and consequences, support batch removal of eligible drafts. No delete button for active/published-required objects. UI is optional; automatic retention and admission still operate without phone. User may export archives and explicitly remove obsolete approved material when desired, but routine cleanup should be automatic.
+Scope boundaries:
+
+- The operator interface is the dedicated management display (§10); the display issues semantic commands and the appliance owns storage, validation, transactions and persistent state (§10.3). The V1 wired status display (ADR 0030) is read-only and is not a management surface.
+- Everything works offline: no network, keyboard, console or manual filesystem operation.
+- Every operation runs in MANAGEMENT while idle (§4.1). None may interrupt or follow a performance, start audio, or arm, advance or change a cue.
+
+#### 11.4.1 Operator capabilities
+
+| Capability | Meaning |
+|---|---|
+| **Save setlist to USB** (principal action) | Export the selected setlist at its published revision to a selected backup device, using the chosen profile |
+| Restore setlist from USB | Validate an archive and bring its setlist and songs into the library; activation stays a separate explicit action |
+| Export selected songs | Write chosen songs, independent of any setlist, to a backup device |
+| Restore selected songs | Bring chosen songs from an archive into the library, usable in any setlist, without restoring unrelated songs |
+| Archive local songs or setlists | Explicitly remove local bytes of material that is verified safe to remove (§11.4.6); distinct from export |
+| Inspect export and backup status | Per setlist and song: freshness (§11.4.5), last verified export, profile, result |
+| Inspect reclaimable storage | The bytes that removal would actually free, with the reasons the rest cannot be freed |
+
+Saving a setlist to USB never deletes anything locally. Destructive operations (archive, remove) are separate actions on a separate screen area with their own confirmation and consequence summary; they are never a toggle on, or a follow-up default of, an export.
+
+#### 11.4.2 What an export is and the two profiles
+
+An export is a **portable representation of an authored performance**, not a recording of the live output. It preserves what is needed to reproduce the selected published revision, where applicable:
+
+- setlist identity and revision; song identities and order; logical cue identities and order;
+- original imported audio assets (never modified; the digest of each is preserved) and approved generated and rendered audio assets;
+- the independent Bus A (sample) and Bus B (atmosphere) stereo buses and the logical output capabilities the cue requires;
+- layer offsets and synchronisation, loop regions and crossfades, intro/sustain/outro behaviour, cue completion and STOP behaviour;
+- effective gains and normalisation decisions (ADR 0022 pinned gains), and authored stereo placement and movement (§7.4) as the approved rendered assets plus their parameters;
+- relevant creative recipes and provenance (Full profile), required audio formats and an archive format version, and integrity checksums.
+
+Indefinite layers (sustains, loops) are preserved as the **finite approved asset plus deterministic playback instructions**, never rendered into an arbitrarily long recording. Exported performance material must be playable on a compatible, qualified appliance without the original stick, the original appliance, an AI model, a synthesis or rendering engine, an internet connection or the original instrument input. Playback on another appliance remains subject to compatible and qualified audio hardware; the device-capability requirements are exported so a mismatch is refused rather than approximated (§7.1). External effects downstream of Cue's physical outputs are outside the export boundary unless a separately approved future capability captures them.
+
+| Profile | Preserves | Omits |
+|---|---|---|
+| **Full project backup** (recommended default for long-term archival) | Everything in the Performance backup, plus editable arrangement information, creative recipes, approved and retained source recordings, analysis and metadata needed to continue creative editing, and version and provenance information | Disposable render candidates, temporary files and abandoned drafts, unless the operator explicitly selects them |
+| **Performance backup** | All required approved audio, song and cue structure, logical output routing, effective playback parameters, looping, timing and stop behaviour, and anything else needed to reproduce the prepared performance | Source recordings and creative working data that playback does not need |
+
+Both profiles support deterministic restoration and playback of the exported published revision. The display must say plainly, in operator terms, the difference between *preserving playable content* and *preserving the ability to recreate or continue creative work*, and must show the estimated size of each profile before the operator chooses. It must not expose archive formats, content-addressed storage, internal manifests or database relationships.
+
+#### 11.4.3 Media and archive compatibility
+
+- **Import sticks are unchanged.** Root-level supported audio files, filename ordering and numeric prefixes (ADR 0002), read-only to Cue, no manifest, no display interaction, never written, never an export target, never written back to automatically. A stick that carries an archive is still a read-only stick; whether and how archives on a stick are offered to Restore is the operator's explicit action, never an automatic import (A55).
+- **Backup media** are explicitly selected, writable USB storage. Cue writes to one only after an explicit operator confirmation that names the device (label, capacity, removable-media identity) and the action. A backup device never triggers import, activation, or any change of the active setlist when inserted, restored from or removed (A55). The appliance must refuse a device it cannot positively identify as removable and writable, and must never offer the device holding the active setlist's import source as an implicit target.
+- **Archive.** A versioned, portable, self-describing Cue archive, preferably manageable as ordinary files on Windows, macOS and Linux. An illustrative name is `BRONN_Winter_2026_v004.cuebackup`; the extension, container and internal layout are **not decisions**. The eventual format must account for: large audio assets; filesystem file-size limits of common backup media (for example FAT32's 4 GiB); format-version compatibility in both directions; integrity validation (per-asset and whole-archive); interrupted writes; portable restoration; and efficient export without unnecessary duplication (identical bytes stored once). No archive library or serialization technology is selected here; that follows investigation I17 and ADR 0031.
+
+#### 11.4.4 Transactional export
+
+Export is a bounded, recoverable storage transaction.
+
+*Before starting*, the appliance: identifies the setlist or song revision (always a published, immutable revision, never a draft); resolves the **complete required asset closure** for the chosen profile; confirms the selected writable device; calculates required target space including format overhead; checks the appliance's own storage and resource limits (§11.1) including that the minimum free-space reserve is not violated; and obtains operator confirmation showing setlist and revision, song and cue counts, profile, estimated size and target capacity. Insufficient target or local capacity refuses the export before anything is written, stating required and available bytes (A45, A54).
+
+*During export*: source material is only read; referenced assets are protected from cleanup for the life of the transaction and counted as a reservation in admission; the appliance does **not** build a large temporary copy of the archive on the local SSD (it streams or chunk-stages within a small bounded scratch allowance counted against the shared policy); progress and cancellation state are reported; writes go to a staged or visibly incomplete archive representation that no restore or backup listing treats as valid; media removal, write errors, disk exhaustion, power loss, mode-change requests and cancellation are handled so that local content, published builds and previous valid receipts are untouched and the partial archive remains marked incomplete (A46). Boot and recovery never resume, start audio or silently continue an interrupted export.
+
+*After export*: the written archive is **read back and verified** (structure, per-asset checksums, required dependencies present) before the transaction completes. Only then does the appliance record an export receipt (§11.4.5) and report success. The operator sees a clear success or failure status and a safe-removal indication. An incomplete, interrupted or corrupt export is never presented as a valid backup.
+
+#### 11.4.5 Backup freshness and evidence
+
+Backup evidence belongs to the **immutable revision and asset closure that was actually exported**. Per setlist and per song the appliance can tell:
+
+| State | Meaning |
+|---|---|
+| Never exported | No verified receipt for any revision |
+| Exported and verified | A verified receipt exists for this exact revision and closure |
+| Modified since last verified export | The current revision differs from the last verified one; a later edit or republish never inherits an older revision's status |
+| Export interrupted or failed | The last attempt did not verify; any earlier verified receipt remains |
+| Archived (locally removed) | Local bytes were removed while a verified export of that revision existed; restorable from the archive |
+| Removed without backup | Local bytes were removed after the operator accepted the double confirmation of §11.4.6 with no verified export of that revision; not restorable unless an older archive holds it |
+| Restored from archive | The revision exists locally because of a restore, with its source receipt |
+
+The display can summarise, for example, "2 songs have changes that are not included in the last verified backup." A receipt is evidence that an archive was written and verified **at that time**; it is not proof that the external USB copy is still present or undamaged, and the display must not word it as such. There is no alerting framework: freshness is information shown on the backup screen and in status, never a prompt that interrupts the operator and never a condition that blocks performance. Receipts are small and bounded in number (§11.2).
+
+#### 11.4.6 Retention, archival and reclaimable storage
+
+The retention classes are defined in §11.2. Rules specific to export and archival:
+
+- Saving to USB never deletes local content. A verified export does **not** weaken any protection of active, previous published, pinned, approved or pending-transaction material, and nothing valuable is deleted automatically because it was exported. Routine disposable-content cleanup stays automatic and unchanged.
+- The operator may explicitly **archive** (or remove) an obsolete song or setlist locally after the appliance has verified that: it is not referenced by an active or previous published revision or any setlist that must keep it (ADR 0017: remove it from setlists first, as a separate deliberate step); it is not pinned or required by a pending transaction; the consequences are understood (removing retained sources can make future re-rendering impossible, though never an already approved render; the display states this); and, **when no verified export of the song's current revision exists, the operator has passed a doubled confirmation** (below). A verified export is *not* a precondition: the operator owns the decision to discard (owner decision 2026-12-20).
+- **Doubled confirmation without a backup.** For a song with created or approved content (including a retained source) that has no verified export receipt for its current revision, archive and delete require two separate, deliberate commands: first the consequence summary of the previous bullet, then a distinct warning stating that no verified backup of this version exists and that the removal cannot be undone ("Are you sure? You have not created a backup."). Neither confirmation is a default, a pre-selected button or a repeat of the first; the appliance validates both against a fresh revision and rejects the removal if the revision changed in between. The display offers **Save setlist to USB** from the warning. Imported-only songs, whose original files remain on the import stick, need only the single confirmation. The doubled confirmation never overrides protection: active, previous published, pinned and pending-transaction material is refused regardless (A48).
+- **Input recordings.** Raw input captures (for example a clean guitar DI) are working material that the band also holds in its DAW. They need not be retained: Cue never requires them, an approved render never depends on them, and removing them is allowed under the same confirmations. Approved renders and published assets are always protected and always exported. Full project backup includes only the sources the operator chose to retain.
+- Shared assets are physically reclaimed **only when no remaining protected reference needs them**. The display shows the **actual reclaimable bytes** (what would be freed now), never assuming that removing a song frees everything it uses, and lists what keeps the rest.
+- No deletion, archival or restore may run while a cue is active or in PERFORMANCE (A52).
+
+#### 11.4.7 Display and operator interaction
+
+The backup and storage area shows: selected setlist and revision; song and cue counts; local storage usage by category (§11.1); estimated export size per profile; the selected USB target and its capacity; the profile choice with its plain-language explanation; export progress and result; backup freshness (§11.4.5); reclaimable storage; and explicit archive and restore controls. Primary action: **Save setlist to USB**. Supporting actions: Restore from USB, Export selected songs, Archive selected songs. Controls whose commands are not admitted in the current state are disabled with the reason; on stale or lost status the display shows UNKNOWN and disables mutating actions (§10.2). Destructive actions are visually and procedurally distinct from save and export, show references and consequences, and use fresh-revision confirmation (§10.3). Operator-facing wording avoids archive formats, internal manifests and storage internals.
+
+General storage display is unchanged from the earlier contract: category usage, reserved and free bytes, protected and reclaimable portions; when space is low, why deletion is blocked and what can safely be reclaimed; confirmation of destructive actions with references and consequences; batch removal of eligible drafts; no delete control for active or published-required objects. The display is optional: automatic retention and admission operate without it, and routine cleanup stays automatic.
+
+#### 11.4.8 Restoration
+
+Restore supports whole-setlist and single-song restoration. It remains silent throughout. The appliance must:
+
+1. Identify and validate the selected archive, and verify archive-schema compatibility; reject malformed, incomplete or unsupported (older than the supported window or newer than the appliance understands) archives (A47, A51).
+2. Verify asset integrity and that every required dependency is present; never substitute missing audio and never regenerate approved assets.
+3. Prevent path traversal and arbitrary file writes; parse the archive as untrusted input with bounded sizes (§12).
+4. Enforce the storage budgets and free-space reserve (§11.1) and protect existing published revisions; stage the import transactionally and commit only when complete.
+5. Handle duplicate content efficiently: bytes already present by digest are referenced, not duplicated.
+6. Resolve identity and revision conflicts **explicitly with the operator**; never overwrite a newer local revision, never replace an existing published revision, never change the active selection (A53).
+7. Preserve original cue order and playback semantics (A41, A53). A restored song is reusable in a different setlist without restoring unrelated songs (A44).
+8. Leave activation to the operator: restore adds to the library; a prepared show goes live only by the explicit idle activation of §5.3 and ADR 0020.
+
+A Performance backup restores to a playable revision on a compatible appliance with no AI or rendering component (A42); a Full project backup also restores recipes, retained sources and editable arrangements so creative work can continue as a new revision (A43).
 
 ## 12. Configuration, security and diagnostics
 
 - Retain YAML as human-readable appliance configuration. Introduce schema/version migration, typed ranges and validation with backward-compatible defaults. UI presents understandable settings rather than raw YAML editor.
 - Separate global policy (storage, mode, preferred device profiles, defaults) from immutable setlist revision settings and device qualification metadata. Config changes require MANAGEMENT and idle, expected revision, explicit validation preview then atomic apply. Preserve prior known-good config and rollback; invalid candidate cannot replace current config.
 - Settings affecting audio (normalization, gain, routing, formats, playback behavior) require revalidation of affected builds. Show if pending activation/re-publish/restart is needed; no changes to a playing cue. Settings cannot disable essential safeguards such as minimum reserve, command validation or safe boot.
+- Backup media and archives are untrusted input on restore and privileged output on export: only the managed, narrowly scoped storage-operation boundary (ADR 0005 pattern) mounts or writes them, never the display or a shell; archive paths are validated against traversal, absolute paths, symlinks, device nodes and case or Unicode collisions; decoded and declared sizes are bounded; an unsupported archive version is refused, never best-effort read; an archive carries no secrets, no appliance identity beyond what restore needs, no network settings and no credentials (§11.4.3, A53, A54).
 - Local service uses least privilege; only managed udev permission scope, read-only mounts for ordinary input media, not root shell or arbitrary file browsing. Treat USB media, filenames, codecs, backups, config, phone messages and AI output as untrusted. Bound parser/decode/render processes; protect against path traversal, symlinks, malformed content, oversized inputs and command injection.
 - Pin or verify artifact versions and licensing. Maintenance/install/update explicitly allowed by owner when idle; no background package/model update, network login or cloud service requirement. Offline deployment bundle must include chosen dependencies or installed verified versions. No automatic SSH/deploy/reboot/real playback by coding agent without explicit operational authorization.
 - Logs structured, rate-limited, rotated; distinguish discovery, verified mapping, session failure, command rejection, mode transition, publication, storage refusal, link loss and AI failure. Avoid uncontrolled full payload or raw audio in logs. Existing --diagnose remains read-only and must not open audio, grab HID or modify persistent store.
@@ -670,7 +784,7 @@ Targets are proposed and need measurement before being elevated to contractual h
 
 ### 13.2 Acceptance matrix
 
-All rows below are **NOT RUN for this specification**. Existing M1–M5 acceptance remains mandatory; this matrix supplements it. Evidence must include test IDs/logs, observed audio/loopback where appropriate, configuration and build hashes, actual outcomes, and blockers. Each development milestone provides automated positive/negative/fault-injection tests plus matching docs; no indefinite "will test later" stage-ready claim.
+A23 is the baseline backup and restore check; A39–A55 refine it for export, archival and restoration (§11.4). All rows below are **NOT RUN for this specification**. Existing M1–M5 acceptance remains mandatory; this matrix supplements it. Evidence must include test IDs/logs, observed audio/loopback where appropriate, configuration and build hashes, actual outcomes, and blockers. Each development milestone provides automated positive/negative/fault-injection tests plus matching docs; no indefinite "will test later" stage-ready claim.
 
 | ID | Scenario / expected result | Evidence |
 |---|---|---|
@@ -712,6 +826,23 @@ All rows below are **NOT RUN for this specification**. Existing M1–M5 acceptan
 | A36 | Stereo-required cue refused when routing is unavailable or only mono/shared; no mono or alternative output chosen; explicit verified mono routing or separately prepared version is the only way to play on mono FOH | Simulated + physical interface profiles |
 | A37 | Stereo loop and release continuity: both channels validated, discontinuities, per-channel and combined peaks and phase cancellation identified; tails end on both channels | Fixture tests + 60-min soak listening |
 | A38 | Mono audition in CREATIVE does not alter stored asset or performance routing; musicians confirm the contribution survives from different positions | Operator/band acceptance |
+| A39 | Export a USB-only setlist to a backup device: the original import stick is not written or modified, the archive verifies and a restore reproduces the same cues in the same order | Integration + removable media |
+| A40 | Export a composite setlist of imported and generated stereo audio; the archive holds the finite approved assets, the cue and layer structure and the playback instructions, and the receipt names the exported revision | Integration with fixtures |
+| A41 | Independent Bus A and Bus B, layer offsets, loop regions and crossfades, intro/sustain/outro behaviour, STOP behaviour, effective gains and authored stereo placement survive export and restore bit-identically as playback instructions | Digest and manifest comparison + simulated playback equivalence |
+| A42 | Restore a Performance backup into a clean compatible Cue instance with no AI, synthesis or rendering component, no network and no original stick; it plays the approved revision after explicit activation | Clean-instance integration + physical when a clean appliance is available |
+| A43 | Restore a Full project backup and continue creative editing: recipes, retained sources and editable arrangement are present and a new revision can be authored without altering the restored published one | Integration with fixtures |
+| A44 | Export one song, restore it into a different setlist without restoring unrelated songs; identity, cues and playback semantics are preserved and no other song is touched | Integration with fixtures |
+| A45 | Export is refused before writing when the target capacity cannot hold the calculated asset closure plus overhead, or when local staging or the free-space reserve would be violated; nothing is written and the reason is shown | Simulated capacity + removable media |
+| A46 | USB removal, write error or disk exhaustion during export leaves the local library, published builds and previous valid receipts intact; the partial archive is marked incomplete and never reported as a valid backup | Deterministic fault injection + physical removal |
+| A47 | Corrupt, truncated, incomplete or checksum-failing archives, and archives missing a required dependency, are rejected on restore with nothing staged into the library and no silent substitution of audio | Corpus of damaged archives |
+| A48 | Deletion or archival of assets referenced by an active or previous published revision, a pinned asset or a pending transaction is refused, including when a verified export exists | Automated + fault injection |
+| A49 | Archive an obsolete song: only bytes with no remaining protected reference are reclaimed, shared bytes stay, the displayed reclaimable figure equals the bytes actually freed, and, for created or approved content with no verified export of the current revision, removal needs the doubled confirmation and is refused without it | Accounting tests with shared-asset fixtures |
+| A50 | Editing or republishing a song marks it modified since its last verified export; backup evidence is bound to the exported revision and closure and the summary counts such songs correctly | Automated |
+| A51 | An archive with an unsafe path (traversal, absolute, symlink, device node, name collision) or an unsupported or newer archive version is refused before any write outside the staging area | Adversarial archive corpus |
+| A52 | Export, restore, archival and every destructive storage operation are refused while a cue is STARTING, PLAYING or STOPPING and in PERFORMANCE; none starts audio or changes the armed cue; the mode transition into PERFORMANCE is blocked while one is in progress | Deterministic state tests + HID |
+| A53 | Restore a previously archived song after its local assets were removed: it reproduces the approved playback behaviour, restoring never overwrites a newer local revision and identity or revision conflicts are resolved by explicit operator choice | Integration round trip |
+| A54 | An export completes under local SSD pressure without violating the minimum free-space reserve and without large temporary local copies of the archive; an export that cannot is refused | Storage stress with simulated capacity |
+| A55 | A backup device never replaces the active setlist: inserting it, restoring from it or removing it changes no active selection and starts no audio; a setlist stick is never offered as a backup target and an archive is never imported as a stick | Simulated media + removable media |
 
 ### 13.3 Creative acceptance is more than software tests
 
@@ -738,14 +869,14 @@ Musical approval is an operator/band decision, not an AI score or a model confid
 | 2 — controller/config foundation | Bidirectional typed local protocol with fake transport, validated YAML settings/loudness measurement and revisioning, deterministic diagnostics | No raw file/shell access; mode isolation; no phone required to test |
 | 3 — playback engine spike | Prove one coherent multichannel stream, physical channel profile, sample-clock alignment, two buses, failure/STOP | Actual four-output USB interface required for qualification; preserve original path until parity proven |
 | 4 — composite cue playback | Finite/loop/intro-loop-release, offsets, combined headroom, authored stop policy, prepared manifest activation | A05–A14, A20/21 representative cases; no creative engine necessary; manually prepared fixtures |
-| 5 — asset lifecycle + publication | Shared quota/reservation, reference protection, draft/approval/publish/rollback, import reconciliation, export/restore, storage settings/API | Power-loss/fault-injection and storage stress; approved version reproducible offline |
+| 5 — asset lifecycle + publication | Shared quota/reservation, reference protection, draft/approval/publish/rollback, import reconciliation, **setlist and song export, verification, archival and restoration with revision-aware backup evidence (§11.4)**, storage settings/API | Power-loss/fault-injection and storage stress; approved version reproducible offline; A39–A55 on fixtures and simulated media; round trip into a clean instance |
 | 6 — creative input and render MVP | Bounded capture from one selected clean DI or existing asset, offline notes/onsets, one basic synth + sparse piano, basic FX, manual recipe; render and audition/publish | A15–A17/20/22; demonstrate musically distinct results on target hardware |
 | 7 — richer creative behaviors | More instruments, layered recipes, note motifs, harmonic/drum/dynamic analysis, loop preparation; optionally qualified real-time creative processing | Musical approval, CPU/latency/storage budget; live creative capability remains optional |
 | 8 — local AI interpreter | Constrained intent → validated recipe/diff with manual fallback, local runtime benchmark, license/model artifacts, diagnostics explanation outside performance | A18/28; test prompt corpus, disable model and perform identical show |
 | P — dedicated smartphone (parallel once hardware available) | USB power/data transport + native dedicated UI using tested contracts; exact S10 model/kiosk/boot/cable qualification | A23–A27, A30/31. Can prototype app/transport simulator before device; physical guarantee cannot be made without phone |
 | F — integrated rehearsal/production | Complete hardware rig, real controller assignments and FOH buses; repeatable end-to-end creative and performance workflow | A30–A32 and all relevant inherited requirements pass; owner approves supported configuration |
 
-Dependencies: Wave 1 decisions precede schema changes. Wave 4 needs proven backend path; Wave 5 should be designed early and implemented before retaining creative assets; Waves 6–8 depend on initial storage guard; phone UI can advance against fake/local protocol without hardware but cannot be qualified until real S10/cable. Creative and AI work is not a prerequisite for composite playback. Do not order a major backend rewrite before the actual interface spike.
+Dependencies: Wave 1 decisions precede schema changes. Wave 4 needs proven backend path; Wave 5 should be designed early and implemented before retaining creative assets, and its export, archival and restoration capability is part of that milestone, not a later addition: the appliance must not begin accumulating substantial durable creative material (waves 6–8) before the operator can preserve and reclaim it; Waves 6–8 depend on initial storage guard; phone UI can advance against fake/local protocol without hardware but cannot be qualified until real S10/cable. Creative and AI work is not a prerequisite for composite playback. Do not order a major backend rewrite before the actual interface spike.
 
 Scope intentionally deferred: fully autonomous performance recognition/triggering, real-time AI composition at concerts, live adaptation against input in PERFORMANCE, cross-cue overlapping GO, mandatory click/tempo maps, cloud/network control, arbitrary plugin marketplace, DAW-style editing, native GPU requirement, external effects MIDI automation. Each would need a separate decision and must not be introduced incidentally.
 
@@ -765,6 +896,7 @@ Scope intentionally deferred: fully autonomous performance recognition/triggerin
 | D08 | Attenuation-only normalization option; no destructive amplification. |
 | D09 | Automatic storage bounds on small SSD; protect approved material. |
 | D10 | Cue complements band, does not become focus; configuration and complexity are built into preparation/appliance. |
+| D12 | Cue must not be the sole holder of the band's material: a published setlist or selected songs can be saved to a separate writable USB device from MANAGEMENT, verified, restored later and, deliberately, archived locally (§11.4). The root-only import stick stays read-only and unchanged. Export is a portable representation of the authored performance, never a recording of the output. |
 | D11 | Stereo is a creative dimension: layers have independent placement, width, bounded movement and spatial effects, all rendered in rehearsal; imported Bus A material keeps its original image (§7.4). Centred, narrow and static sounds stay valid. |
 
 ### 15.2 Proposed decisions needing confirmation / qualification
@@ -783,6 +915,7 @@ Scope intentionally deferred: fully autonomous performance recognition/triggerin
 | P10 | S10 dedicated mode, AOA or alternative wired transport, 2–10 m power/data; no promise of automatic wake from depleted battery until proven. | Need real device; possibly require a simple explicit phone startup or alternate hardware if lifecycle fails. |
 | P11 | Keep original asset bytes and content-address identity; migration/storage implementation to be decided after repo inspection, export to separate confirmed USB. | Prevents cache cleanup or USB renaming from breaking published show. |
 | P13 | Spatial parameters, panning law, stereo processing and rendering algorithms, movement and mono-compatibility bounds are chosen after investigations I08–I11; recommended: static per-layer placement first, movement and stereo effects later (V8 then V9). | Avoids committing to an effect framework early; mono-compatible default width bounds must be measured. |
+| P14 | Setlist export, archival and restoration as one coherent capability with two profiles (Full project backup, recommended; Performance backup), transactional export with verification, revision-aware backup evidence, explicit archival that never weakens published-revision protection, and silent, explicit, non-overwriting restore (§11.4). Mechanism-level choices (archive container, serialization, chunking, where evidence lives) are deliberately not made. | ADR 0031 (Proposed). Alternative: a file copy without receipts or verification (rejected: cannot prove a backup is valid or current). |
 | P12 | Technical quality targets, job bounds, release max and stop metrics in §§6/8/11/13 are provisional. | Benchmarks on actual OptiPlex, physical devices and band audition decide acceptance thresholds. |
 
 ### 15.3 Open implementation questions
@@ -792,7 +925,9 @@ Scope intentionally deferred: fully autonomous performance recognition/triggerin
 - Actual S10 variant, OS and battery condition, kiosk provisioning, host accessory permission/boot behavior, active cable and charging solution at 10 m.
 - Exact three-pedal device and whether GO, STOP and both directions can be comfortably supported with available controls.
 - Timing tolerance of generated melodic elements without a click. Are specific songs suitable for short phrases versus free-running textures?
-- Preferred durable asset backup policy (e.g. rehearsal-end export, periodic manual backup) and whether approved source captures must always be retained.
+- The operator's preferred backup rhythm (for example export at the end of each rehearsal). The product shows backup freshness (§11.4.5) but imposes no schedule.
+- Archive container: working direction (not yet a decision) is a directory named like `BRONN_Winter_2026_v004.cuebackup/` holding a JSON manifest, content-addressed asset files (one file per asset, so no FAT32 4 GiB limit and identical bytes stored once) and a completion marker written last, using only standard-library JSON and SHA-256. Investigation I17 confirms or rejects it. The name is illustrative.
+- **Decided (owner, 2026-12-20; recorded in ADR 0031):** receipts are small appliance-side files written with the ADR 0006 stage-and-rename pattern (the I15 store may absorb them later), keeping the latest verified receipt per revision and profile plus the five most recent failed attempts, and a copy sits in the archive manifest; the archive carries an integer format version, every release restores all earlier versions and a newer version is refused with an "update Cue" message; restore offers exactly **restore as a copy** and **skip** in the first release (a "new revision of the existing song" option is deferred); archival and deletion do not require a verified export but need the doubled confirmation of §11.4.6; raw input captures need not be retained.
 - What is the minimum acceptable creative palette for BRØNN's first working demo? Proposed: sparse piano, dark/warm evolving synth, optional combination; clean input from one guitar.
 - Which spatial defaults and bounds (width, movement depth/rate, mono-sum loss) suit the band, and is a mono FOH or mono external FX chain ever in use?
 - Does the owner want one common STOP termination policy for all authored cues, or explicit policy by cue type as recommended?
@@ -807,7 +942,7 @@ A usable release is not defined by having an AI model, a beautiful screen or a l
 4. Create an arrangement combining an existing USB sample and one or more generated layers, with a loop or prepared release where helpful. Approve and publish it, without changing the original USB sample.
 5. Return to PERFORMANCE without leaving creative tasks active. One pedal GO plays the composite material through two separately controllable stereo outputs, aligned to the prepared event. STOP ends it correctly; gap lengths and subsequent GO are controlled by the musician, not a song-length track. A rehearsal repeat is easy.
 6. Reboot without internet or original USB; the selected approved show remains available and silent until GO. Unplug the phone during a performance test; pedal playback and STOP remain functional. Disable AI and play the same approved show.
-7. Inspect storage and config on the dedicated controller. Routine abandoned take and cache cleanup occurs automatically within policy; approved show cannot be deleted by cleanup. Demonstrate export, restore, rollback and disk pressure behavior.
+7. Inspect storage and config on the dedicated controller. Routine abandoned take and cache cleanup occurs automatically within policy; approved show cannot be deleted by cleanup. Demonstrate, from the dedicated display only, saving the setlist to a backup USB with verified success, restoring it (and a single song) into a clean or another instance without AI, rendering or a network, archiving an obsolete song with an honest reclaimable figure, rollback and disk pressure behavior.
 8. All relevant automated, hardware and musician acceptance criteria pass on the exact qualified configuration, and outstanding limits are documented.
 
 Only then call the supported configuration stage-ready. Optional future sounds and richer interpretations can grow without changing the live pedal contract.

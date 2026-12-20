@@ -13,6 +13,7 @@ Simulated tests (fake adapters, null audio) show correctness, never hardware cap
 | Isolated DI sends and analog returns in the rehearsal rig | V7, A15 | Rig routing unverified | Operator verifies levels and feedback safety |
 | Band, FOH, external FX on Bus B | V9, V12, A30, A31, A38 | Not available | Musician approval; sound engineer verifies levels and routing |
 | Measurement rig (loopback, meter) | A07, A10, A14, GO/STOP latency targets | Not available | Method recorded with results |
+| Writable USB backup device (FAT32, exFAT and ext4 targets) and a second, clean appliance or clean OptiPlex installation | V4, A42, A46, A55 | Not available; export and restore are specified only | Operator-run removal during export, capacity and file-size limit checks, and restore into a clean instance, recorded in ACCEPTANCE |
 | Power-loss and long-duration tests | A21, A31, soak | Operator-accepted risk for V1 | Operator-run |
 
 ## Layers of evidence

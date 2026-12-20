@@ -1,0 +1,4 @@
+# Pinned build inputs that Debian does not package (SHA-256). android.jar is the API 21 platform stub library the app is
+# compiled against; r8 contains D8, the dex compiler. Everything else comes from Debian packages (see README.md).
+android-21_r02.zip  https://dl.google.com/android/repository/android-21_r02.zip  a76cd7ad3080ac6ce9f037cb935b399a1bad396c0605d4ff42f693695f1dcefe
+r8-8.13.25.jar      https://dl.google.com/android/maven2/com/android/tools/r8/8.13.25/r8-8.13.25.jar  0d4f2f68c4fcbc9434eff122f41feb6fb1d98efd2faa530cec1abacab1cea03d

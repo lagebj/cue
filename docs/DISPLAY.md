@@ -144,7 +144,7 @@ No network, Wi-Fi, Bluetooth, HTTP/WebSocket server or ADB in normal operation; 
 
 ### Dedicated tablet operation (V1, ADR 0032)
 
-Optionally the tablet can be made a sole-purpose part of the appliance: Device Owner, a lock-task kiosk entered only when dedicated mode is deliberately enabled, a PIN-protected local maintenance mode and reversible hiding of listed packages. It is entirely on the Android side: it adds no message to the link, no control path to Cue and no dependency of Cue on the display. An unmanaged tablet behaves as described here. Procedure and recovery: [DISPLAY-PROVISIONING](DISPLAY-PROVISIONING.md); physical status NOT RUN (ACCEPTANCE M8b).
+Optionally the tablet can be made a sole-purpose part of the appliance: Device Owner, a lock-task kiosk entered only when dedicated mode is deliberately enabled, a PIN-protected local maintenance mode and reversible hiding of listed packages. It is entirely on the Android side: it adds no message to the link, no control path to Cue and no dependency of Cue on the display. An unmanaged tablet behaves as described here. Procedure and recovery: [DISPLAY-PROVISIONING](DISPLAY-PROVISIONING.md); run on the ZenPad on 2026-12-20 except ownership removal and operation without ADB (ACCEPTANCE M8b).
 
 ### Device compatibility
 

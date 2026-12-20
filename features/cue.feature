@@ -995,7 +995,7 @@ Feature: Audio inspection failures and appliance controller permissions (M7A)
 Feature: Dedicated Android display device (V1, PR 15, ADR 0032)
 
   The JVM scenarios are decisions over a fake device-policy port: they are not evidence about the ZenPad. Physical results
-  are the M8b rows in docs/ACCEPTANCE.md, which stay NOT RUN until the operator records them.
+  are the M8b rows in docs/ACCEPTANCE.md (run on 2026-12-20; D2 and G were not run).
 
   @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
   Scenario: An unmanaged display stays an ordinary read-only display

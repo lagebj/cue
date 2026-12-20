@@ -480,7 +480,7 @@ Not verified by any of this: libusb and PyUSB behaviour on the real device, the 
 |---|---|---|---|
 | 1 | Stage 0: baseline listing, checksums, named backup; note whether `python3-usb`/`libusb` pre-exist | Recorded; backup listable | NOT RUN |
 | 2 | Stage A: build on DEV, transfer, verify SHA-256, `adb install` on OPTI; app starts | `Success`; no permission; WAITING FOR CUE / NO USB LINK | NOT RUN |
-| 3 | Stage B: installer preflight (changes nothing), then install; `--list` | `preflight OK`; only `/opt/cue-display`, unit, rule, account added; `/opt/cue`, config, `cue.service` MainPID and rules unchanged; only the tablet at its port selected; adapter disabled | NOT RUN |
+| 3 | Stage B: installer preflight (changes nothing), then install and replug the tablet; `--list` | `preflight OK`; only `/opt/cue-display`, unit, rule, account added; `/opt/cue`, config, `cue.service` MainPID and rules unchanged; only the tablet at its port selected; adapter disabled | NOT RUN |
 | 4 | Stage B: AOA negotiation and accessory permission dialog on the real tablet | `18d1:2d00` at the same port; dialog accepted; whether the app starts by itself recorded (not assumed) | NOT RUN |
 | 5 | Stage B: fixture replay of every state | Each fixture shown, stale within about 2 s, invalid and removed files never shown as ready | NOT RUN |
 | 6 | Stage C: real Cue status against `cue.status_view` | Same headline and warnings | NOT RUN |

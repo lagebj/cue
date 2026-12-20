@@ -49,22 +49,35 @@ def udev_rule(cfg) -> str:
     return '\n'.join(lines)
 
 
+# --check-status exit codes: what was verified about the file at cfg.status_file (the path the adapter will read).
+# It judges the status contract and the snapshot with the SAME presentation contract as the adapter (cue.presentation,
+# same-host freshness); it deliberately says nothing about whether Cue is READY, has audio or a setlist loaded.
+CHECK_OK, CHECK_ABSENT, CHECK_STALE, CHECK_INVALID, CHECK_INCOMPATIBLE, CHECK_UNREADABLE = 0, 10, 11, 12, 13, 14
+
+
 def _check_status(cfg) -> int:
-    from ..presentation import decode
+    from ..presentation import INCOMPATIBLE, INVALID, LIVE, SHUTDOWN, STALE, StatusLink
+    print(f'status file: {cfg.status_file}')
     try:
         raw = read_status_file(cfg.status_file)
     except OSError as e:
-        print(f'cannot read {cfg.status_file}: {e}')
-        return 1
+        print(f'unreadable: {e}')
+        return CHECK_UNREADABLE
     if raw is None:
-        print(f'{cfg.status_file} does not exist (Cue not running, or it publishes no status)')
-        return 1
-    payload, link, reason = decode(raw)
-    if payload is None:
-        print(f'{link}: {reason}')
-        return 1
-    print(f'compatible status: schema_version {payload.get("schema_version")}, seq {payload.get("seq")}')
-    return 0
+        print('absent: Cue is not publishing (not running, or not started yet); nothing to judge')
+        return CHECK_ABSENT
+    view = StatusLink(same_host=True).update(raw)
+    if view.link in (LIVE, SHUTDOWN):
+        print(f'ok: compatible, valid and fresh (link {view.link}; readiness is not judged here)')
+        return CHECK_OK
+    if view.link == STALE:
+        print(f'stale: compatible and valid, but not fresh ({view.note}); a stopped publisher is not an incompatible one')
+        return CHECK_STALE
+    if view.link == INCOMPATIBLE:
+        print(f'incompatible: {view.note}')
+        return CHECK_INCOMPATIBLE
+    print(f'invalid: {view.note}')
+    return CHECK_INVALID
 
 
 def main(argv=None) -> int:
@@ -75,7 +88,7 @@ def main(argv=None) -> int:
     mode.add_argument('--list', action='store_true')
     mode.add_argument('--check', action='store_true')
     mode.add_argument('--udev-rule', action='store_true')
-    mode.add_argument('--check-status', action='store_true', help='read the status file once; exit 0 only for a live, compatible status')
+    mode.add_argument('--check-status', action='store_true', help='judge the status file once with the presentation contract: exit 0 fresh and compatible, 10 absent, 11 stale, 12 invalid, 13 incompatible, 14 unreadable')
     mode.add_argument('--check-deps', action='store_true', help='verify PyUSB and libusb are usable (exit 3 otherwise)')
     args = ap.parse_args(argv)
     logs.setup('INFO', 'text')

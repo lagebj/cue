@@ -6,6 +6,12 @@
 
 Two machines: **DEV** (development machine or devcontainer: builds the APK, no tablet attached) and **OPTI** (the Dell, with the tablet on a Micro-USB cable, `adb` installed). The tablet is an ASUS ZenPad P01Z (Android 5.0.2, API 21) or any API 21+ device with USB accessory support.
 
+**The sequence** (each numbered step is one section below; stop at the first unexpected result and record it): 1 verify and record the baseline (Stage 0) · 2 build the APK on DEV and transfer it (A1, A2) · 3 install and launch it on the ZenPad (A3) · 4 choose the dedicated USB port and write the display configuration (B1, B2) · 5 run the non-mutating preflight (B2) · 6 install the isolated adapter (B3) · 7 replay controlled fixtures (B4) · 8 observe real application-level USB communication (B4, the tablet showing what was sent) · 9 connect to the live Cue status (C) · 10 unplug and reconnect the display without disturbing Cue (C3, D). Cold boot, extended power, unattended start and device provisioning are separate qualifications, not part of this sequence.
+
+**Already known** (operator-reported; enumeration only): the ZenPad enumerates, ADB works, AOA protocol 2 was negotiated and both accessory enumerations were seen. **Not yet verified:** an application opening the accessory, any bulk transfer, sustained charging. The display is connected directly to OPTI by its own cable and reserved port.
+
+**Fixed paths, no overrides.** The scripts act only on `/opt/cue-display`, `/etc/cue/display.yaml`, `/etc/systemd/system/cue-display.service` and `/etc/udev/rules.d/71-cue-display.rules`. They never touch `/opt/cue`, `/etc/cue/config.yaml` or `/var/lib/cue`, and refuse (before changing anything) an existing `/opt/cue-display` that is a symlink or that the installer did not create. They never trigger udev events for USB devices: a **replug of the tablet** applies (install) or revokes (removal) its permissions.
+
 Four things are proved separately and must not be confused:
 
 1. **AOA negotiation**: the host switched the tablet to accessory mode (`lsusb` shows `18d1:2d00` or `2d01`).
@@ -82,12 +88,19 @@ lsusb; lsusb -t          # the tablet's vendor:product, and its bus-port path su
 cd <checkout>; git fetch && git checkout <reviewed commit>
 sudo cp -n examples/display.yaml /etc/cue/display.yaml     # -n: never overwrites an existing display configuration
 sudoedit /etc/cue/display.yaml                             # quoted vendor_id, product_id and usb_port (REQUIRED); serial optional
-CUE_DISPLAY_PREFLIGHT=1 deployment/display/install-display.sh      # checks everything, changes NOTHING, needs no root for the checks
+CUE_DISPLAY_PREFLIGHT=1 deployment/display/install-display.sh      # checks everything, changes NOTHING
 ```
 
-Expected last line: `preflight OK: configuration valid, contract compatible, dependencies usable. Nothing was installed.` It checks, from a staged copy and using the exact `python3 -I` invocation the service uses: the configuration (`invalid display configuration` means the YAML or ids; `could not start` means broken code, not configuration); that `/opt/cue` publishes the same `cue.status` schema versions this adapter understands (otherwise `contract mismatch ... Not upgrading Cue here.` and you stop); that `/run/cue/status.json`, if present, is a live compatible status; and that PyUSB and libusb are usable.
+Expected: the lines `status file: <path>` (the file the adapter will read: `display.status_file`, default `/run/cue/status.json`) and one status verdict, then `preflight OK: configuration valid, contract compatible, dependencies usable. Nothing was installed.` The preflight verifies, from a staged copy and with the exact `python3 -I` invocation the service uses:
 
-Missing packages: if PyUSB/libusb are absent the preflight says so. On a connected appliance `sudo apt-get install --no-install-recommends python3-usb libusb-1.0-0` first, or let the real installer do it. For an offline appliance install the packages beforehand and run with `CUE_SKIP_APT=1`: the installer then **fails before changing anything** if they are not usable.
+| Check | Meaning | Outcome |
+|---|---|---|
+| Configuration | `invalid display configuration` = the YAML or ids; `the adapter could not start` = broken code, not configuration | stops |
+| Installed contract | `/opt/cue` declares the same `cue.status` schema versions this adapter understands (read with `python3 -I -B`: nothing is written into `/opt/cue`) | mismatch or missing: stops, `Not upgrading Cue here` |
+| Status file | judged with the adapter's own presentation contract: **fresh and compatible** (`status: compatible and fresh`), **absent** (Cue not running: fine), **stale** (compatible but the publisher is stopped: fine), **invalid** or **incompatible** (stops) | Readiness (audio, setlist, controller) is never judged |
+| PyUSB and libusb | usable | otherwise stops; `CUE_SKIP_APT=1` makes the real installer fail instead of installing |
+
+Missing packages: install them first (`sudo apt-get install --no-install-recommends python3-usb libusb-1.0-0`) or let the real installer do it when it has network access. For an offline appliance install them beforehand and run with `CUE_SKIP_APT=1`.
 
 ### B3. Install (OPTI), still disabled
 
@@ -100,6 +113,8 @@ cd / && sudo -u cue-display /opt/cue-display/cue-display --config /etc/cue/displ
 diff <(ls -l /etc/udev/rules.d/ /etc/systemd/system/cue*.service /etc/cue/ /opt) ~/baseline-listing.txt     # only the display additions differ
 sudo sha256sum -c ~/baseline-sha256.txt; systemctl show -p MainPID cue.service       # unchanged files, same MainPID
 ```
+
+**Now unplug and replug the tablet** (the installer only reloads the udev rules; it triggers no events, so no other USB device is touched). Then `ls -l /dev/bus/usb/<bus>/<device>` for the tablet shows group `cue-display`, mode `0660`, and the keyboard, controller and audio interface are unchanged.
 
 Expected `--list`: the tablet under "normal mode ... SELECTED". A device that matches the ids but sits at another port is reported as present **but not used**. The installed tree is root-owned; the installer did not run `deployment/install.sh`.
 
@@ -194,6 +209,8 @@ The tablet has no control; nothing it does reaches Cue.
 ```sh
 sudo systemctl stop cue-display.service
 sudo deployment/display/remove-display.sh --purge     # unit, rule, /opt/cue-display, /etc/cue/display.yaml, the cue-display account
+ls -l /dev/bus/usb/<bus>/<device>                     # a tablet still plugged in KEEPS group cue-display until it is replugged
+# unplug and replug the tablet: its node is now enumerated without the display rule (root:root as any other unmatched device)
 sudo sha256sum -c ~/baseline-sha256.txt
 diff <(ls -l /etc/udev/rules.d/ /etc/systemd/system/cue*.service /etc/cue/ /opt) ~/baseline-listing.txt          # no difference
 systemctl list-unit-files 'cue*'; systemctl show -p MainPID cue.service                                           # cue.service only; same MainPID
@@ -210,7 +227,7 @@ Packages that were **already installed** before Stage 0 (see your notes) stay. I
 | Installer: `contract mismatch` / `no compatible Cue is installed` | The running Cue does not publish the status contract this adapter expects. Stop; do not upgrade Cue as part of this validation; record it |
 | `--list`: "present, but not at the configured port" | The tablet is on another USB port; replug into the configured one, or change `usb_port` deliberately |
 | `--list`: "no configured device in normal mode" | Wrong ids, the tablet already in accessory mode (then `lsusb` shows `18d1:2d0x` at the configured port: that is adopted), or a charge-only cable |
-| `display_connect_failed kind=permission` | The udev rule did not apply to this node: `ls -l /dev/bus/usb/*/*`, `sudo udevadm trigger --subsystem-match=usb --action=change`, replug |
+| `display_connect_failed kind=permission` | The udev rule did not apply to this node: `ls -l /dev/bus/usb/*/*`; the rule applies only when the device is enumerated, so unplug and replug the tablet (the scripts never trigger udev events). Check that `usb_port` is the port the tablet is on |
 | `kind=protocol` ("does not support Android Open Accessory") | The ROM does not offer AOA: this transport fails qualification for the device |
 | `kind=timeout` after `display_aoa_started` | The tablet did not re-enumerate at the same port within 8 s: direct port without a hub, better cable; unlock the tablet |
 | `display_serial_mismatch` / `display_accessory_identity_mismatch` | A different device sits at the display port or its serial differs; nothing was sent or opened. Replace deliberately by editing the configuration |

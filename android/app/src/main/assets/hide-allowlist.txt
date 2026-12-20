@@ -3,3 +3,15 @@
 # approved by the operator (docs/DISPLAY-PROVISIONING.md, stage F). Hiding is reversible and never deletes data.
 # Nothing the system, maintenance, USB, input or power management needs may ever be listed (PackagePolicy refuses
 # the known ones and the app refuses the launcher, keyboard, settings and installer it finds at run time).
+
+# Batch 1, approved by the operator on 2026-12-20 from the device inventory: preinstalled games, reading, travel and media apps.
+com.amazon.kindle
+com.gameloft.android.GloftPZOO
+com.zinio.mobile.android.reader
+com.tripadvisor.tripadvisor
+mobisocial.omlet
+com.google.android.videos
+com.google.android.music
+com.google.android.youtube
+com.google.android.apps.maps
+com.google.android.street

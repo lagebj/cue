@@ -60,4 +60,4 @@ This is a **dependency model, not a waterfall**. A milestone may start as soon a
 
 ### Recommended first implementation scope
 
-**V1**, after the owner decides ADR 0016, 0017 and 0018 (or accepts the parts V1 needs). It is pure software and defines the contracts everything else depends on. In parallel and without hardware: V3 (once ADR 0022 is accepted), the software investigations I06, I08-I11 and I15, and V0 whenever the operator has access to the appliance.
+**V1**: ADR 0016, 0017 and 0018 were Accepted on 2026-12-20, so it can start now. It is pure software and defines the contracts everything else depends on. In parallel and without hardware: V3 (once ADR 0022 is accepted), the software investigations I06, I08-I11 and I15, and V0 whenever the operator has access to the appliance.

@@ -1,6 +1,6 @@
 # V2 decision register
 
-Index of decisions for the V2 direction ([specification](specs/creative-performance-appliance.md), [reconciliation](specs/reconciliation.md)). **The ADR files are the authoritative record**; this table is a pointer and is checked against them by `tests/test_v2_features.py`. Accepted ADRs 0001–0015 govern the current appliance. ADRs 0016–0029 are **Proposed**: not authoritative, and no code may rely on them until the owner accepts them.
+Index of decisions for the V2 direction ([specification](specs/creative-performance-appliance.md), [reconciliation](specs/reconciliation.md)). **The ADR files are the authoritative record**; this table is a pointer and is checked against them by `tests/test_v2_features.py`. Accepted ADRs 0001–0015 govern the current appliance. ADRs numbered after 0015 start **Proposed** and are not authoritative until the owner accepts them. Accepted on 2026-12-20: 0016, 0017, 0018. All others are still Proposed.
 
 ## Decision layers
 
@@ -20,10 +20,10 @@ A contract may be accepted and implemented before the hardware exists. That does
 
 | Proposal | Question | ADR | Status | Contract gate | Technology and qualification gate | Conflicts with |
 |---|---|---|---|---|---|---|
-| P-state | Authoritative state, modes, command admission; import in any mode (owner direction recorded) | [0016](adr/0016-appliance-state-and-mode-contract.md) | Proposed | owner decision | none | none (extends ADR 0012) |
+| P-state | Authoritative state, modes, command admission; import in any mode | [0016](adr/0016-appliance-state-and-mode-contract.md) | Accepted | accepted 2026-12-20 | none | none (extends ADR 0012) |
 | P-isolation | Workload isolation requirements | [0025](adr/0025-workload-isolation-requirements.md) | Proposed | owner decision | mechanism after I14; OptiPlex verification before heavy workloads (A28) | none |
-| P04, P11 | Song, setlist and library model; appliance authority; import source; USB-only vs prepared show (owner direction recorded; one open point) | [0017](adr/0017-domain-model-and-activation-profiles.md) | Proposed | owner decision | none | ADR 0008 (profile-scoped) |
-| P01, P02 | STOP, completion and advancement for prepared cues | [0018](adr/0018-cue-termination-and-advancement-semantics.md) | Proposed (owner direction: A; acceptance pending) | owner decision | none; pedal ergonomics is P03 qualification | REQUIREMENTS M1 #5, ARCHITECTURE invariants |
+| P04, P11 | Song, setlist and library model; appliance authority; import source; USB-only vs prepared show (accepted, including the activation-time build) | [0017](adr/0017-domain-model-and-activation-profiles.md) | Accepted | accepted 2026-12-20 | none | ADR 0008 (profile-scoped) |
+| P01, P02 | STOP, completion and advancement for prepared cues | [0018](adr/0018-cue-termination-and-advancement-semantics.md) | Accepted (option A) | accepted 2026-12-20 | none; pedal ergonomics is P03 qualification | REQUIREMENTS M1 #5, ARCHITECTURE invariants |
 | P05 | Logical buses, device profiles, composite scheduling | [0019](adr/0019-logical-buses-device-profiles-and-composite-scheduling.md) | Proposed | owner decision | none; physical rows via ADR 0029 | ADR 0001, 0013 (for composite cues only) |
 | P05 | Physical multichannel backend | [0029](adr/0029-physical-multichannel-playback-backend.md) | Proposed | none (technology ADR) | I01–I05, A07, A11, A12, A35 | ADR 0001, 0013 |
 | P08, P11 | Shared storage policy, protection, transactional publication, activation preconditions | [0020](adr/0020-storage-policy-and-transactional-publication.md) | Proposed | owner decision; I15 | mechanism after I15; power-loss on OptiPlex (A21) | ADR 0007 scope |

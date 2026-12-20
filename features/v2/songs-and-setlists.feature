@@ -55,7 +55,7 @@ Feature: Songs, setlists and the appliance library
     When the setlist is resolved
     Then the latest published revision is used and the draft has no effect
 
-  @status:proposed @spec:A20 @spec:A25 @decision:0017
+  @status:planned @spec:A20 @spec:A25 @adr:0017
   Scenario: The played show is an immutable build resolved at activation
     Given an active show and a newly published revision of one of its songs
     When no activation is performed

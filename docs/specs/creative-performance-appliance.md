@@ -174,12 +174,12 @@ Two setlist operating profiles:
 
 Profile switching is an idle management action and persists atomically. Active performance does not switch from one profile to another because a USB stick is inserted or removed. If the selected build is corrupt, missing, or incompatible, report NOT READY; allow deliberate selection of a valid previous build or USB-only mode. Do not silently switch to a different performance plan.
 
-### 5.3 Songs, setlists and authority (owner direction, 2026-12-20; ADR 0017, 0020 Proposed)
+### 5.3 Songs, setlists and authority (ADR 0017 Accepted 2026-12-20; ADR 0020 Proposed)
 
 - The appliance is authoritative. A show owns copies of all of its audio and needs no stick on stage. The setlist stick is only an import source and is never written; created audio is not exported to it. Backup goes to a separate, explicitly confirmed device (§11.4).
 - A stick imports as one-cue songs named after its files; grouping files into songs is done in MANAGEMENT. Created layers are anchored to imported audio by content digest: an identical stick re-attaches them automatically; any renamed, replaced, added or removed file is staged and needs an explicit reconcile. Import is allowed in every mode (bounded, silent, never interrupting a cue); in the prepared-show profile a staged setlist goes live only by explicit apply while idle.
 - Rehearsal and creation work on one song (the same engine plays a temporary setlist of it); live shows and practice work on a setlist.
-- Setlists follow the latest published song revision. Open point: whether the played show is an immutable activation-time build, so that a published change reaches it only through explicit activation (proposed, not decided).
+- Setlists follow the latest published song revision. The played show is an immutable build resolved when the setlist is activated, so a published song change reaches it only through explicit activation while idle.
 - Setlists and songs are managed from MANAGEMENT: deleting a setlist keeps its songs; deleting a song is blocked while any setlist references it; the appliance reclaims only disposable data automatically and never removes songs when space is short (§11.2, ADR 0020).
 
 ## 6. Performance contract
@@ -770,7 +770,7 @@ Scope intentionally deferred: fully autonomous performance recognition/triggerin
 
 | ID | Recommendation | Consequence / alternative |
 |---|---|---|
-| P01 | STOP on a prepared operator-ended cue completes it and arms next; finite early STOP re-arms. Existing raw USB semantics unchanged. **Owner direction 2026-12-20: option A** (formal acceptance of ADR 0018 pending). | Keeps loop exit a single press. All-STOP-re-arm alternative requires NEXT for sustained cue and extra live action. Confirm before coding behavior. |
+| P01 | STOP on a prepared operator-ended cue completes it and arms next; finite early STOP re-arms. Existing raw USB semantics unchanged. **Accepted 2026-12-20: option A** (ADR 0018). | Keeps loop exit a single press. All-STOP-re-arm alternative requires NEXT for sustained cue and extra live action. Confirm before coding behavior. |
 | P02 | Default GO during PLAYING/STOPPING ignored; no cross-cue overlap initially. | Simpler fault containment; later explicit transition contract if musical need. |
 | P03 | Three pedal preferred GO/STOP/PREVIOUS, NEXT/RESET on touchscreen or extra HID keys; actual assignment after rehearsal trial. | Fewer physical controls than logical operations. Need verify sufficient navigation without screen for intended use; consider four/five pedal hardware if necessary, no mandatory combinations. |
 | P04 | Explicit USB-only vs prepared show profile, persists last selection; no automatic USB substitution of published show. | Prevents accidental concert set replacement; simple USB remains default for existing installation. |

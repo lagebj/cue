@@ -1,6 +1,6 @@
 # ADR 0016: Make the appliance core the single authority for operating mode and command admission
 
-Status: Proposed (V2; owner approval required). Nothing implemented.
+Status: Accepted (owner, 2026-12-20). Not yet implemented; V1 implements it.
 
 Proposal reference: P-state (spec §3, §4). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md).
 
@@ -18,13 +18,13 @@ Today there is one mode: playback plus bounded import. The specification adds PE
 - Modes PERFORMANCE (default after every boot, silent), CREATIVE and MANAGEMENT are entered only explicitly while idle. A transition increments a control epoch, discards pending mode-specific commands and requires fresh physical edges.
 - Entering PERFORMANCE requires that creative jobs are cancelled and joined; entering another mode requires all audio ended. If a transition cannot quiesce it is refused, never armed uncertainly.
 - Existing behaviour is the PERFORMANCE mode.
-- **Owner direction (2026-12-20):** the mode mechanism (epoch, admission, quiescence) is implemented first with PERFORMANCE only; the mode set is extensible and CREATIVE and MANAGEMENT arrive with the milestones that need them. PERFORMANCE serves practice and live shows; CREATIVE and MANAGEMENT are rehearsal-time modes.
+- **Owner decision (2026-12-20):** the mode mechanism (epoch, admission, quiescence) is implemented first with PERFORMANCE only; the mode set is extensible and CREATIVE and MANAGEMENT arrive with the milestones that need them. PERFORMANCE serves practice and live shows; CREATIVE and MANAGEMENT are rehearsal-time modes.
 - **Import is allowed in every mode** as today: bounded, silent, paused during playback, never interrupting a cue. Import only copies, validates and stages. Whether a staged setlist goes live is a profile rule (ADR 0017): automatically when idle in USB-only, by explicit apply in prepared show. Modes and profiles are different things: a mode is transient, a profile is a rarely changed persistent setting.
 - The contract is implementable and testable with simulated commands, fake adapters and the existing keyboard mapping.
 
 ## Acceptance gates
 
-- **Contract gate (no hardware):** Owner direction recorded above; formal acceptance by the owner.
+- **Contract gate (no hardware):** Owner decision taken and ADR Accepted 2026-12-20.
 - **Technology gate:** None.
 - **Qualification (separate, never a contract gate):** None for the contract. Real-pedal edge behaviour across transitions is qualification (A25).
 

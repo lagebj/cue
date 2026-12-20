@@ -45,6 +45,7 @@ public class MainActivity extends Activity {
     private static final String MANUFACTURER = "Cue", MODEL = "Cue Display", VERSION = "1.0";
     private static final long TICK_MS = 250;
 
+    private static final long PROCESS_START = SystemClock.elapsedRealtime();   // class load = process start
     private final Handler ui = new Handler(Looper.getMainLooper());
     /** Coalesces "the receiver has a newer view" into at most one posted refresh; never carries data or queues. */
     private final AtomicBoolean dirty = new AtomicBoolean();
@@ -213,7 +214,7 @@ public class MainActivity extends Activity {
             }
             if (usb.hasPermission(a)) {
                 open(a);
-            } else if (!permissionAsked) {
+            } else if (!permissionAsked && Dedicated.mayRequestPermission(Provisioning.enabled(dedicated.store), SystemClock.elapsedRealtime() - PROCESS_START)) {
                 permissionAsked = true;
                 usb.requestPermission(a, PendingIntent.getBroadcast(this, 0, new Intent(ACTION_PERMISSION), 0));
             }

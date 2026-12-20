@@ -185,6 +185,14 @@ final class DedicatedTests {
                 eq(2, Dedicated.lockTaskPackages("x.y").length, "nothing else is ever admitted");
             }
         });
+        test("dedicated: the USB permission dialog is not requested during the first seconds of a dedicated start", new TestMain.Body() {
+            public void run() {
+                yes(Dedicated.mayRequestPermission(false, 0), "an ordinary display asks at once, as before");
+                yes(!Dedicated.mayRequestPermission(true, 0), "dedicated: wait for the attach event");
+                yes(!Dedicated.mayRequestPermission(true, Dedicated.PERMISSION_DELAY_MS - 1), "still waiting");
+                yes(Dedicated.mayRequestPermission(true, Dedicated.PERMISSION_DELAY_MS), "then ask");
+            }
+        });
         test("dedicated: reader recovery relaunches only a visible app, never over a maintenance session, never in a loop", new TestMain.Body() {
             public void run() {
                 yes(Dedicated.shouldRelaunch(true, false, true), "visible, allowed");

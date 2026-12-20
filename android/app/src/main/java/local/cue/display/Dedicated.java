@@ -45,6 +45,18 @@ final class Dedicated {
         return new String[] {own, "com.android.systemui"};
     }
 
+    static final long PERMISSION_DELAY_MS = 20000;
+
+    /**
+     * Whether the app may itself ask Android for accessory permission. At boot in dedicated mode the permission normally
+     * arrives with the attach event (the stored "use by default" choice); asking first created a SystemUI permission
+     * activity that was never visible on the ZenPad yet sat in front, so Android refused lock-task ("Invalid task, not in
+     * foreground"). An ordinary display asks immediately, as before.
+     */
+    static boolean mayRequestPermission(boolean dedicatedEnabled, long sinceProcessStartMs) {
+        return !dedicatedEnabled || sinceProcessStartMs >= PERMISSION_DELAY_MS;
+    }
+
     /** What to do with the lock-task session whenever the screen becomes visible. */
     static Action onVisible(State s) {
         if (mode(s) == Mode.DEDICATED) {

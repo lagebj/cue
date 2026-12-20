@@ -463,7 +463,7 @@ Environment: devcontainer Debian 13 arm64, Python 3.13.5, OpenJDK 21, Debian `aa
 
 | What | Command | Result |
 |---|---|---|
-| Existing regression suite plus the new Python tests | `/usr/bin/python3 -m unittest discover -s tests` | 688 tests OK (baseline before this PR: 605) |
+| Existing regression suite plus the new Python tests | `/usr/bin/python3 -m unittest discover -s tests` | 693 tests OK (baseline before this PR: 605) |
 | Host adapter: selection, ambiguity, negotiation, partial writes, stalls, disconnects, reconnect, permission failure, retry bounds, log bounds, shutdown | `tests/test_display_adapter.py` | pass (simulated USB) |
 | Link framing vectors, replay tool, Cue Core isolation | `tests/test_display_protocol.py` | pass |
 | Unit, udev rule, installer and remover (static; `systemd-analyze verify`, `udevadm verify`) | `tests/test_display_deploy.py` | pass |

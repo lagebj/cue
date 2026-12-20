@@ -1,6 +1,7 @@
 package local.cue.display;
 
 import android.app.Activity;
+import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -14,8 +15,10 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.os.Process;
 import android.os.SystemClock;
 import android.text.TextUtils;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -49,6 +52,9 @@ public class MainActivity extends Activity {
     private UsbManager usb;
     private ParcelFileDescriptor fd;       // the ONLY owner of the descriptor: closing it ends the reader's read
     private Thread reader;
+    private ReaderWatchdog.Alive readerAlive;                          // asks whether {@link #reader} is still alive
+    private final ReaderWatchdog watchdog = new ReaderWatchdog();      // a reader that outlives its close: see its class comment
+    private boolean started;                                           // between onStart and onStop (the screen is ours)
     private boolean connected, permissionAsked;
     private String usbNote = "";
     private int ticks;
@@ -82,6 +88,14 @@ public class MainActivity extends Activity {
         public void run() {
             if (connected && !receiver.isOpen()) {
                 closeAccessory();            // the current reader ended by itself: release the descriptor
+            }
+        }
+    };
+
+    private final Runnable stuckCheck = new Runnable() {
+        public void run() {
+            if (watchdog.overdue(SystemClock.elapsedRealtime())) {
+                restartProcess();
             }
         }
     };
@@ -121,6 +135,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        started = true;
         IntentFilter f = new IntentFilter();
         f.addAction(UsbManager.ACTION_USB_ACCESSORY_DETACHED);
         f.addAction(UsbManager.ACTION_USB_ACCESSORY_ATTACHED);
@@ -132,6 +147,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onStop() {
+        started = false;
         ui.removeCallbacks(tick);
         unregisterReceiver(usbEvents);
         closeAccessory();
@@ -203,6 +219,12 @@ public class MainActivity extends Activity {
             }
         }, "cue-accessory-reader");
         reader.setDaemon(true);
+        final Thread thread = reader;
+        readerAlive = new ReaderWatchdog.Alive() {
+            public boolean isAlive() {
+                return thread.isAlive();
+            }
+        };
         reader.start();
     }
 
@@ -245,7 +267,9 @@ public class MainActivity extends Activity {
             fd = null;
         }
         if (reader != null) {
-            reader.interrupt();
+            reader.interrupt();                          // does not wake a read blocked in the kernel; the watchdog covers that
+            watchdog.closing(readerAlive, SystemClock.elapsedRealtime());
+            ui.postDelayed(stuckCheck, ReaderWatchdog.GRACE_MS + 100);
         }
         boolean was = connected;
         connected = false;
@@ -253,6 +277,27 @@ public class MainActivity extends Activity {
             view = receiver.view();
             render();
         }
+    }
+
+    /**
+     * The accessory reader could not be stopped (hardware defect D1): it is blocked in the kernel and keeps the accessory
+     * device busy, so Android could never hand over the next accessory. Only ending the process frees it. While the screen
+     * is ours a relaunch is scheduled first (no permission needed); after the user left, nothing is relaunched, and the
+     * next attach starts the app by itself as usual. A new process has no reader, so this cannot repeat on its own.
+     */
+    private void restartProcess() {
+        Log.w("CueDisplay", "accessory reader still blocked after close; ending the process to release the accessory");
+        if (started) {
+            try {
+                AlarmManager alarms = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                Intent again = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                alarms.set(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + 700,
+                        PendingIntent.getActivity(this, 1, again, PendingIntent.FLAG_CANCEL_CURRENT));
+            } catch (RuntimeException e) {
+                Log.w("CueDisplay", "relaunch not scheduled: " + e);
+            }
+        }
+        Process.killProcess(Process.myPid());
     }
 
     // -- screen -------------------------------------------------------------------------------------

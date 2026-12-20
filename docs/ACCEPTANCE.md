@@ -487,13 +487,27 @@ Environment: source commit `5247df8` (PR 12 squash on main); APK SHA-256 `d53983
 | 5 | Fixture replay of every state | PASS | Screenshots of a full cycle showed STARTING UP, READY, PLAYING with progress, STOPPING, SET COMPLETE, ERROR, NOT READY (audio missing, ambiguous, undetermined), READY: CHECK WARNINGS (controller missing, failed import), import in progress, CONNECTION LOST with "NOT CURRENT", INVALID STATUS with no old state, CUE SHUTTING DOWN, and a new instance adopted. The precise stale-detection delay was not measured. |
 | 6 | Real status against `cue.status_view` | PASS | Same cue, position, next, state and warnings; `seq` advancing on both. |
 | 7 | NEXT, PREVIOUS, GO, STOP, completion | PASS (partial scope) | The recorded states followed NEXT (2/10), NEXT (3/10), PREVIOUS (2/10), GO (starting, playing), STOP (ready, same cue); a later cue played to its natural end and the next was armed; the operator saw the tablet follow every press. Not run on hardware: SET COMPLETE with a real set, controller unplug, audio-interface unplug. |
-| 8 | Unplug and replug the tablet, idle and during playback | FAIL (D1) for display recovery; PASS for Cue | Detection of a pulled cable was immediate (`kind="gone"`). Cue was unaffected every time: playback ran to its natural end during a pull, no GO or STOP resulted, PID and restart count unchanged. Recovery of the display after the replug succeeded in 2 of 4 deliberate pulls and failed in the others (D1). Two unplanned cable bumps produced kernel `error -71` enumeration failures and automatic recovery. |
+| 8 | Unplug and replug the tablet, idle and during playback | FAIL (D1) with the first APK, PASS with the fixed APK (retest below); PASS for Cue | Detection of a pulled cable was immediate (`kind="gone"`). Cue was unaffected every time: playback ran to its natural end during a pull, no GO or STOP resulted, PID and restart count unchanged. With the first APK (`d53983d2…`) recovery of the display after the replug succeeded in 2 of 4 deliberate pulls and failed in the others (D1). Two unplanned cable bumps produced kernel `error -71` enumeration failures and automatic recovery. |
 | 9 | Cue without the display | PARTIAL | Adapter stopped: Cue unaffected and the tablet showed CONNECTION LOST. NOT RUN: GO and STOP with the adapter stopped, start with no tablet attached, SIGKILL of the adapter during playback. |
 | 10 | Force-stop the app, adapter restart, tablet reboot | PASS for the first two, tablet reboot NOT RUN | Force-stop was detected within about 1 s (timeout); the adapter then retried with at most about 2 log lines per 6 s (D2); relaunch showed the live state with no historical replay. `systemctl stop`, `start` and `restart` of the adapter each re-adopted the tablet already in accessory mode within about 0.1 s without renegotiation. |
 | 11 | Operation without ADB | NOT RUN | Needs the operator to disable USB debugging, with a documented way back. |
 | 12 | Restart Cue, cold boot | NOT RUN | Cue was never restarted and the OptiPlex never rebooted. |
 | 13 | Removal and return to baseline | NOT RUN | The adapter remains installed and disabled by decision. |
 | 14 | Physical legibility | PARTIAL | The operator judged the real states "sensible" and good at the normal viewing distance. Long file names are truncated with an ellipsis (seen live). Stage distance, glare and several simultaneous real warnings are NOT RUN. |
+
+### D1 retest with the fixed APK (2026-12-20)
+
+Fixed APK SHA-256 `e73012abeac45ac128291023f7ebdea855fb7730018f06de9dfbda08827a1268` (built from the fix branch; 43 Java tests, byte-reproducible, API 21, no permissions, no native code), installed over the first APK with `adb install -r`. Same tablet, port, cable and adapter. The operator pulled the cable six times: five while Cue was idle with a replug after about 3 seconds and at least 40 seconds between pulls (the pattern that failed before), and one during playback.
+
+| Observed | Result |
+|---|---|
+| Recoveries without a manual force-stop | 6 of 6: each time the adapter reconnected 7 to 8 seconds after the pull |
+| Times the stuck-reader condition occurred (`accessory reader still blocked after close; ending the process...` on the tablet) | 3 of 6 (before the fix: 2 of 4); each time the process ended 2.1 s after Android reported `exited USB accessory mode`, Android started the app again within about 1 s (the relaunch alarm, ahead of the accessory attach), and the accessory was re-entered a few seconds later |
+| `could not open /dev/usb_accessory` errors during the retest | none |
+| Cue during the playback pull | played on; STOP re-armed the same cue; no GO or STOP from the pull; PID unchanged, 0 restarts |
+| Screen after recovery | live state, advancing `seq` |
+
+Not shown: the Home-button path (the app is left while a reader is stuck: it ends without a relaunch), behaviour over days, other tablets or ROMs, and what happens if the kernel stays stuck even after the process ends (it did not here). The cause inside the tablet's kernel is not fixed, only contained: the display is blank for about two seconds when it happens (not measured precisely).
 
 ## Preliminary power observation (2026-12-20; not a power qualification)
 
@@ -514,7 +528,7 @@ Observed: the level rose about 4 points in 31 minutes (about 0.13% per minute) a
 
 | # | Defect | Status |
 |---|---|---|
-| D1 | After a cable pull, the app's reader thread (`cue-accessory-reader`) can stay blocked in the kernel's `acc_read`; closing the descriptor does not wake it, so `/dev/usb_accessory` stays busy and Android logs `could not open /dev/usb_accessory` on every adapter attempt. The tablet then stays in normal mode and the display stays at CONNECTION LOST until the app is force-stopped. Reproduced twice (pull during playback and a 3 s replug while idle); not reproduced with 10 s and 20 s idle pulls. Observed directly: the thread was listed in `acc_read` through `/proc` while the link was down. | OPEN: fix to be made in a separate PR and re-tested on the tablet. Cue is never affected. |
+| D1 | After a cable pull, the app's reader thread (`cue-accessory-reader`) can stay blocked in the kernel's `acc_read`; closing the descriptor does not wake it, so `/dev/usb_accessory` stays busy and Android logs `could not open /dev/usb_accessory` on every adapter attempt. The tablet then stays in normal mode and the display stays at CONNECTION LOST until the app is force-stopped. Reproduced twice (pull during playback and a 3 s replug while idle); not reproduced with 10 s and 20 s idle pulls. Observed directly: the thread was listed in `acc_read` through `/proc` while the link was down. | FIXED in the app by `ReaderWatchdog` (branch `fix/display-stuck-accessory-reader`); see the retest below. Cue is never affected. |
 | D2 | While the app is not reading, the adapter cycles negotiate, `display_connected`, timeout and backoff (cap 5 s); `display_connected` is logged each time although nothing reads, and the volume is about 2 lines per 6 s. Bounded, but misleading and noisy. | OPEN, minor |
 
 ## Separate qualifications that remain open (not closed by the rows above)

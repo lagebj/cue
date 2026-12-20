@@ -509,7 +509,7 @@ Fixed APK SHA-256 `e73012abeac45ac128291023f7ebdea855fb7730018f06de9dfbda08827a1
 
 Not shown: the Home-button path (the app is left while a reader is stuck: it ends without a relaunch), behaviour over days, other tablets or ROMs, and what happens if the kernel stays stuck even after the process ends (it did not here). The cause inside the tablet's kernel is not fixed, only contained: the display is blank for about two seconds when it happens (not measured precisely).
 
-## M8b dedicated device provisioning (PR 15; physical run 2026-12-20, D2 and G deliberately not run)
+## M8b dedicated device provisioning (PR 16; physical run 2026-12-20, D2 and G deliberately not run)
 
 **Status: run on the ZenPad on 2026-12-20 with the operator present; Device Owner, maintenance, lock-task kiosk, reboot and package hiding were exercised and are recorded below; D2 (ownership removal) and G (operation without ADB) were skipped by the owner. Four defects were found on the hardware and fixed in the app (rows 6a and 8).** Implemented and tested on the JVM with a fake policy port and with a fake `adb` for the preflight ([ADR 0032](adr/0032-dedicated-android-display-device.md), [DISPLAY-PROVISIONING](DISPLAY-PROVISIONING.md)). Automated tests are not evidence about Device Owner, lock-task or package hiding on Android 5.0.2. No row below may be marked Pass without a dated entry from the operator or an authorised hardware session.
 
@@ -527,7 +527,20 @@ Not shown: the Home-button path (the app is left while a reader is stuck: it end
 | 9 | F: package hiding in small batches and restoration | PASS for batch 1 (2026-12-20, operator-approved allowlist of 10: Kindle, one Gameloft game, Zinio reader, TripAdvisor, Omlet, Google Videos, Music, YouTube, Maps, Street View) | APK `e489731c…74c9`. The maintenance dialog planned exactly the 10 packages (nothing refused, absent or deferred); after "Hide" Android listed none of them as installed-and-visible (11 matches before, 1 after, that one being the unlisted `com.bbbler.actorsforomlet`), `pm list packages -u` still listed all 10. Display live and locked, USB reconnect after a cable pull, maintenance entry and Android settings reachable (operator-confirmed). "Restore hidden packages" returned all 10 (11 matches again). Cue Core untouched. No storage or battery benefit is claimed. Not done: a second batch, hiding across a reboot |
 | 10 | G: operation without ADB, Cue absent, reconnect; Cue Core unaffected | NOT RUN (deliberately skipped by the owner, 2026-12-20) | USB debugging is **left on** by decision: it is the recovery route if the PIN is lost, at the cost of an ADB path to anyone with physical access (the tablet then enumerates as `18d1:2d01`, accessory + ADB). Operation with debugging off, Cue absent and a reboot in that state are therefore unverified. Cue Core independence is supported by the zero-restart observations in the other rows |
 
-Automated (not physical): `android/build.sh test` runs 85 JVM tests (43 earlier, 42 for dedicated operation); `tests/test_android_provisioning.py` and the manifest test in `tests/test_display_parity.py`; the APK builds for API 21 with no permissions and is byte-reproducible (commands and checksum in the PR description).
+**Review remediation (PR 16 follow-up): software only, physical rows NOT RUN.** Findings P1 (authorisation at execution time, explicit persistence failures, forgotten-PIN recovery) and P2 (truthful rollback, desired versus actual state, restart loop) are fixed and covered by JVM tests with deterministic clocks and failure-injecting stores (`RemediationTests`), plus manifest and receiver checks in Python. Hardware plan: [DISPLAY-PROVISIONING](DISPLAY-PROVISIONING.md), "Remediation validation". None of these rows may be marked Pass without a dated operator entry.
+
+| # | Row | Status | Evidence |
+|---|---|---|---|
+| R1 | Signed in-place update keeps ownership, PIN, dedicated mode and the hiding journal | NOT RUN | |
+| R2 | Reboot into the locked display with the remediation APK | NOT RUN | |
+| R3 | Wrong-PIN lock-out on the tablet | NOT RUN | The 2026-12-20 session never tried a wrong PIN |
+| R4 | Session expiry: menu and confirmation withdrawn, late "Hide" does nothing, Cue brought back and locked (with Settings open) | NOT RUN | The return-to-Cue alarm is an API 21 behaviour to be observed, not assumed |
+| R5 | Cable pulls: recovery, fresh status, the 3-per-minute hold and its visible note | NOT RUN | |
+| R6 | Selective PIN reset over ADB preserves dedicated mode, journal and ownership | NOT RUN | New receiver, unverified on Android 5.0.2; includes whether a broadcast reaches the app |
+| R7 | Cue Core independence during R1-R6 (PID unchanged, 0 restarts, playback unaffected) | NOT RUN | |
+| D2, G | Ownership removal; operation without ADB | NOT RUN (deliberately deferred by the owner, unchanged) | |
+
+Automated (not physical): `android/build.sh test` runs 120 JVM tests (43 earlier, 77 for dedicated operation and its review remediation); `tests/test_android_provisioning.py` and the manifest test in `tests/test_display_parity.py`; the APK builds for API 21 with no permissions and is byte-reproducible (commands and checksum in the PR description).
 
 ## Preliminary power observation (2026-12-20; not a power qualification)
 
@@ -558,6 +571,6 @@ Observed: the level rose about 4 points in 31 minutes (about 0.13% per minute) a
 | Sustained charging with the screen on (I12) | PARTIAL: 31 minutes charged slowly at low brightness (above); long-term, full-battery and heat behaviour NOT RUN |
 | Cable length and hub or extension reliability (I12) | NOT RUN |
 | Unattended start, tablet reboot, battery depletion and storage (I13), lock-screen behaviour | NOT RUN |
-| Kiosk mode, device-owner provisioning, selective hiding | Implemented in PR 15, physical rows NOT RUN (M8b above). Launcher replacement and battery management stay out of scope |
+| Kiosk mode, device-owner provisioning, selective hiding | Implemented in PR 16, physical rows see M8b (M8b above). Launcher replacement and battery management stay out of scope |
 | Legibility at stage distance, mounting, glare | NOT RUN |
 | One-hour and multi-day soak of adapter and app | NOT RUN |

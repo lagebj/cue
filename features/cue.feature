@@ -992,7 +992,7 @@ Feature: Audio inspection failures and appliance controller permissions (M7A)
     Then it grants exactly the normalised ids, removes the rule only for disabled, absent or placeholder configuration, and leaves it unchanged for an invalid one
 
 
-Feature: Dedicated Android display device (V1, PR 15, ADR 0032)
+Feature: Dedicated Android display device (V1, PR 16, ADR 0032)
 
   The JVM scenarios are decisions over a fake device-policy port: they are not evidence about the ZenPad. Physical results
   are the M8b rows in docs/ACCEPTANCE.md (run on 2026-12-20; D2 and G were not run).
@@ -1062,3 +1062,39 @@ Feature: Dedicated Android display device (V1, PR 15, ADR 0032)
     Given the application manifest and sources
     When they are reviewed
     Then there are no permissions, one device-admin receiver without logic, an unexported maintenance screen and no write path to the host
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: An expired maintenance session cannot run any privileged action
+    Given a maintenance session that expired, ended or belongs to another boot, and a screen or confirmation drawn while it was valid
+    When a privileged action is confirmed or pressed
+    Then it is refused at execution time with no policy call and no write, and the menu and confirmations are withdrawn at expiry
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: Persistence failures are reported and never leave the tablet less recoverable
+    Given a PIN, session, journal entry or dedicated flag that cannot be saved, or a torn write
+    When the operation runs
+    Then nothing is granted or changed on the strength of unsaved state, the journal is written before any package is hidden and a failed rollback is reported with what is outstanding
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: Rollback and restoration are truthful and retryable
+    Given a policy or package that Android did not really change, a lock-task that did not end or ownership that is still there
+    When rollback, restoration or deprovisioning reports its result
+    Then partial results name what is outstanding, journal entries stay until verified, repeats are idempotent and nothing is called unmanaged unless it is
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: The dedicated state separates what was asked for from what is observable
+    Given the dedicated flag with or without ownership, permission, the HOME component, a reconcile outcome and an actual lock
+    When the state is evaluated
+    Then it is off, requested, operational, maintenance or degraded with the named problems, and a degraded kiosk is neither started nor released by a failed reconcile alone
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: Reader recovery is bounded without losing the PR 14 behaviour
+    Given repeated stuck-reader recoveries inside a minute and a bookkeeping store that may fail
+    When the recovery plan is decided
+    Then ordinary recovery still ends and relaunches the process, repeats are held visibly instead of looping and a failing store never blocks recovery
+
+  @test:tests.test_android_provisioning.RecoveryReceiverIsNarrow.test_it_accepts_no_parameter_and_only_resets_the_credential @test:tests.test_android_provisioning.RecoveryReceiverIsNarrow.test_the_manifest_gates_it_and_requests_no_permission_itself @test:tests.test_display_parity.AndroidIdentity.test_dedicated_mode_components_are_inert_and_least_privilege
+  Scenario: The ADB-assisted PIN recovery resets only the credential
+    Given the recovery receiver protected by the ADB-shell permission
+    When it is reviewed and exercised on the JVM
+    Then it takes no parameter, sets no PIN, clears only the credential, its session and its lock-out and keeps the dedicated flag, the hiding journal and every policy

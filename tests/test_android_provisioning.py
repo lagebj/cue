@@ -1,4 +1,4 @@
-"""Dedicated-device provisioning of the Android display (PR 15): the read-only preflight, the reviewed hiding allowlist and
+"""Dedicated-device provisioning of the Android display (PR 16): the read-only preflight, the reviewed hiding allowlist and
 the governance that must not move. The decisions themselves (lock-task, maintenance, hiding, deprovisioning) are tested on the
 JVM in android/app/src/test/java/local/cue/display/DedicatedTests.java and run through test_android. None of this is
 evidence about the ZenPad: physical results live in docs/ACCEPTANCE.md."""

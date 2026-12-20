@@ -1,6 +1,7 @@
 package local.cue.display;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
 import android.content.Context;
@@ -88,7 +89,7 @@ final class AndroidPolicy implements PolicyPort {
         } catch (SecurityException e) {
             throw new PolicyException("hiding " + pkg + " refused: " + e.getMessage(), e);
         }
-        if (!done) {
+        if (!done || dpm.isApplicationHidden(admin, pkg) != hidden) {
             throw new PolicyException("Android did not " + (hidden ? "hide " : "unhide ") + pkg);
         }
     }
@@ -103,14 +104,21 @@ final class AndroidPolicy implements PolicyPort {
         return out;
     }
 
+    public boolean isInLockTask() {
+        return ((ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE)).isInLockTaskMode();
+    }
+
     public void leaveLockTask() {
         if (activity == null) {
             return;
         }
         try {
             activity.stopLockTask();
-        } catch (IllegalStateException notLocked) {
-            // not in lock-task mode: nothing to leave
+        } catch (IllegalStateException maybeNotLocked) {
+            // not proof that the session ended: the state is asked for below
+        }
+        if (isInLockTask()) {
+            throw new PolicyException("Android still reports lock-task mode after stopLockTask");
         }
     }
 
@@ -123,7 +131,7 @@ final class AndroidPolicy implements PolicyPort {
         try {
             dpm.removeActiveAdmin(admin);
         } catch (RuntimeException e) {
-            // the admin may already be gone together with the ownership
+            // the admin may already be gone together with the ownership; the caller verifies isDeviceOwner()
         }
     }
 

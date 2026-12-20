@@ -22,18 +22,43 @@ final class DedicatedTests {
     private DedicatedTests() {
     }
 
+    /** A store that can fail: every write, the Nth write, or tear a write (apply only its first entries, then report failure). */
     static final class MemStore implements Store {
         final Map<String, String> map = new HashMap<String, String>();
+        boolean failWrites;
+        int failAtWrite = -1, tornAfter = -1, writes;
 
         public String get(String k) {
             return map.get(k);
         }
 
-        public void put(String k, String v) {
+        public boolean write(Map<String, String> puts, java.util.Collection<String> removes) {
+            int index = writes++;
+            if (failWrites || index == failAtWrite) {
+                return false;
+            }
+            int allowed = tornAfter >= 0 ? tornAfter : Integer.MAX_VALUE;
+            for (Map.Entry<String, String> e : puts.entrySet()) {
+                if (allowed-- <= 0) {
+                    return false;
+                }
+                map.put(e.getKey(), e.getValue());
+            }
+            for (String k : removes) {
+                if (allowed-- <= 0) {
+                    return false;
+                }
+                map.remove(k);
+            }
+            return tornAfter < 0;
+        }
+
+        /** Test setup only: a direct write that cannot fail and is not counted. */
+        void put(String k, String v) {
             map.put(k, v);
         }
 
-        public void remove(String k) {
+        void remove(String k) {
             map.remove(k);
         }
     }
@@ -41,7 +66,8 @@ final class DedicatedTests {
     /** A DevicePolicyManager stand-in with injectable failures. Records the order of calls. */
     static class FakePort implements PolicyPort {
         boolean owner = true, lockTaskAuthorized, persistentHome, inLockTask, ownerCleared;
-        boolean refuseLockTaskAuthorisation, failHome, failRelinquish;
+        boolean refuseLockTaskAuthorisation, failHome, failHomeOff, failRelinquish;
+        boolean stickyLock, ignoreLockTaskRemoval, stickyHidden, silentOwnerKeep;
         final Set<String> installed = new LinkedHashSet<String>();
         final Set<String> hidden = new HashSet<String>();
         final Set<String> failHide = new HashSet<String>(), failUnhide = new HashSet<String>();
@@ -57,6 +83,9 @@ final class DedicatedTests {
 
         public void setLockTaskAuthorized(boolean on) {
             calls.add("lockTask=" + on);
+            if (!on && ignoreLockTaskRemoval) {
+                return;                                  // Android returned normally but did not change anything
+            }
             lockTaskAuthorized = on;
         }
 
@@ -66,7 +95,7 @@ final class DedicatedTests {
 
         public void setPersistentHome(boolean on) {
             calls.add("home=" + on);
-            if (failHome && on) {
+            if ((failHome && on) || (failHomeOff && !on)) {
                 throw new PolicyException("home refused");
             }
             persistentHome = on;
@@ -83,7 +112,7 @@ final class DedicatedTests {
             }
             if (h) {
                 hidden.add(pkg);
-            } else {
+            } else if (!stickyHidden) {
                 hidden.remove(pkg);
             }
         }
@@ -92,15 +121,24 @@ final class DedicatedTests {
             return installed;
         }
 
+        public boolean isInLockTask() {
+            return inLockTask;
+        }
+
         public void leaveLockTask() {
             calls.add("leaveLockTask");
-            inLockTask = false;
+            if (!stickyLock) {
+                inLockTask = false;
+            }
         }
 
         public void relinquishOwner() {
             calls.add("relinquish");
             if (failRelinquish) {
                 throw new PolicyException("refused");
+            }
+            if (silentOwnerKeep) {
+                return;                                  // returned normally, ownership still there
             }
             owner = false;
             ownerCleared = true;
@@ -120,7 +158,7 @@ final class DedicatedTests {
     }
 
     static Dedicated.State state(boolean owner, boolean enabled, boolean permitted, boolean inLock, boolean maint) {
-        return new Dedicated.State(owner, enabled, permitted, inLock, maint);
+        return new Dedicated.State(owner, enabled, permitted, inLock, maint, true, true);
     }
 
     static void run() {
@@ -130,6 +168,7 @@ final class DedicatedTests {
         packageTests();
         restartTests();
         tapTests();
+        RemediationTests.run();
     }
 
     // -- when the screen is locked to Cue ------------------------------------------------------------------------------
@@ -148,7 +187,8 @@ final class DedicatedTests {
         });
         test("dedicated: enabled with owner and authorised package enters lock task, once", new TestMain.Body() {
             public void run() {
-                eq(Dedicated.Mode.DEDICATED, Dedicated.mode(state(true, true, true, false, false)), "mode");
+                eq(Dedicated.Mode.REQUESTED, Dedicated.mode(state(true, true, true, false, false)), "enabled but not yet locked is only requested");
+                eq(Dedicated.Mode.OPERATIONAL, Dedicated.mode(state(true, true, true, true, false)), "locked is operational");
                 eq(Dedicated.Action.ENTER_LOCK_TASK, Dedicated.onVisible(state(true, true, true, false, false)), "enter");
                 eq(Dedicated.Action.NONE, Dedicated.onVisible(state(true, true, true, true, false)), "already locked: no second entry");
             }

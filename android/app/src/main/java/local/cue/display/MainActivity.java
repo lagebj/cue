@@ -310,21 +310,29 @@ public class MainActivity extends Activity {
 
     /**
      * The accessory reader could not be stopped (hardware defect D1): it is blocked in the kernel and keeps the accessory
-     * device busy, so Android could never hand over the next accessory. Only ending the process frees it. While the screen
-     * is ours a relaunch is scheduled first (no permission needed); after the user left, nothing is relaunched, and the
-     * next attach starts the app by itself as usual. A new process has no reader, so this cannot repeat on its own.
+     * device busy, so Android could never hand over the next accessory. Only ending the process frees it. The RestartGuard
+     * decides, from the recent history only, whether to end the process now (and whether to schedule this app's own
+     * relaunch: only while the screen was ours and never over a maintenance session) or to hold for a cooldown. Android may
+     * still start the app itself (HOME, accessory attach); every such start is a fresh process with no reader.
      */
     private void restartProcess() {
-        Log.w("CueDisplay", "accessory reader still blocked after close; ending the process to release the accessory");
-        boolean relaunch;
+        RestartGuard.Plan plan;
         try {
-            boolean maintenance = dedicated.maintenanceActive();
-            boolean guard = started && !maintenance && RestartGuard.allow(dedicated.store, SystemClock.elapsedRealtime());
-            relaunch = Dedicated.shouldRelaunch(started, maintenance, guard);
+            plan = RestartGuard.plan(dedicated.store, SystemClock.elapsedRealtime(), started, dedicated.maintenanceActive());
         } catch (RuntimeException e) {
-            relaunch = started;               // the recovery of PR 14 must never depend on the new bookkeeping
+            plan = new RestartGuard.Plan(true, started, false);   // the recovery of PR 14 must never depend on the new bookkeeping
         }
-        if (relaunch) {
+        if (plan.held) {
+            // too many recoveries in the last minute: stay up, say so on the screen, and look again shortly (not a loop of kills)
+            Log.w("CueDisplay", "accessory reader still blocked; recovery held after repeated restarts");
+            usbNote = "USB recovery paused after repeated restarts; retrying shortly";
+            view = receiver.view();
+            render();
+            ui.postDelayed(stuckCheck, RestartGuard.HOLD_RETRY_MS);
+            return;
+        }
+        Log.w("CueDisplay", "accessory reader still blocked after close; ending the process to release the accessory");
+        if (plan.relaunch) {
             try {
                 AlarmManager alarms = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
                 Intent again = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

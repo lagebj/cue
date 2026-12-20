@@ -43,8 +43,9 @@
             android:configChanges="orientation|screenSize|keyboardHidden" />
 
         <!-- The HOME role for dedicated operation: a trampoline with no screen that only starts MainActivity in its own task
-             and finishes (Android 5.0 refuses lock-task for a task living in the home stack, observed on the ZenPad).
-             Disabled until dedicated mode is enabled (and again when it is disabled), so an ordinary install never offers
+             and finishes. It was introduced on the hypothesis that Android 5.0 refuses lock-task for a home-stack task; the
+             hardware did not confirm that (the cause found was an invisible USB permission activity), so it is kept only as
+             a harmless indirection. Disabled until dedicated mode is enabled (and again when it is disabled), so an ordinary install never offers
              Cue Display as a launcher. -->
         <activity
             android:name=".Home"
@@ -59,6 +60,17 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!-- ADB-assisted PIN recovery: only holders of android.permission.DUMP (the ADB shell, the system) can send it. Clears the
+             maintenance PIN and nothing else; see RecoveryReceiver and docs/DISPLAY-PROVISIONING.md. -->
+        <receiver
+            android:name=".RecoveryReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="local.cue.display.RESET_MAINTENANCE_PIN" />
+            </intent-filter>
+        </receiver>
 
         <!-- Device Owner receiver: no logic, no commands, no policies declared. -->
         <receiver

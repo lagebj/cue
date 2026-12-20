@@ -2,6 +2,9 @@ package local.cue.display;
 
 import android.app.Activity;
 import android.app.ActivityManager;
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.Intent;
 import android.content.Context;
 import android.os.SystemClock;
 import android.util.Log;
@@ -17,6 +20,8 @@ final class DedicatedController {
     final Store store;
     final Maintenance maintenance;
     final AndroidPolicy policy;
+    /** The only way privileged maintenance operations are run: each re-checks the session when it executes. */
+    final MaintenanceActions actions;
     private final Activity activity;
 
     DedicatedController(Activity activity) {
@@ -24,6 +29,11 @@ final class DedicatedController {
         store = new PrefsStore(activity);
         maintenance = new Maintenance(store, bootId(), Maintenance.DEFAULT_ITERATIONS);
         policy = new AndroidPolicy(activity, activity);
+        actions = new MaintenanceActions(policy, store, maintenance, new MaintenanceActions.Clock() {
+            public long now() {
+                return DedicatedController.now();
+            }
+        });
     }
 
     static long now() {
@@ -59,7 +69,9 @@ final class DedicatedController {
 
     Dedicated.State state() {
         boolean owner = policy.isDeviceOwner();
-        return new Dedicated.State(owner, Provisioning.enabled(store), owner && policy.isLockTaskPermitted(), inLockTask(), maintenanceActive());
+        String last = Provisioning.lastReconcile(store);
+        return new Dedicated.State(owner, Provisioning.enabled(store), owner && policy.isLockTaskPermitted(), inLockTask(), maintenanceActive(),
+                policy.isPersistentHome(), last == null || "ok".equals(last));
     }
 
     /** Once per process: repair what an interrupted provisioning left behind. Never throws. */
@@ -70,6 +82,27 @@ final class DedicatedController {
         } catch (RuntimeException e) {
             Log.w(TAG, "dedicated reconcile failed: " + e);
         }
+    }
+
+    private PendingIntent returnToCue() {
+        Intent back = new Intent(activity, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return PendingIntent.getActivity(activity, 2, back, PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    /**
+     * One-shot: when the maintenance session runs out, bring Cue Display forward once so the kiosk can lock again, even if
+     * Android Settings is in front. It survives the death of this process. It cannot close Settings by itself; it only
+     * makes Cue the foreground task (CLEAR_TOP also removes the activities Cue started above it).
+     */
+    void scheduleExpiryReturn() {
+        long at = maintenance.expiresAt(now());
+        if (at > 0) {
+            ((AlarmManager) activity.getSystemService(Context.ALARM_SERVICE)).set(AlarmManager.ELAPSED_REALTIME_WAKEUP, at + 500, returnToCue());
+        }
+    }
+
+    void cancelExpiryReturn() {
+        ((AlarmManager) activity.getSystemService(Context.ALARM_SERVICE)).cancel(returnToCue());
     }
 
     /** Called whenever the screen is ours: enter or leave lock-task mode as the decision says. */

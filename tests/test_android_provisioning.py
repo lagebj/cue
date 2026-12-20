@@ -126,3 +126,24 @@ class GovernanceDoesNotMove(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class RecoveryReceiverIsNarrow(unittest.TestCase):
+    """The ADB-assisted PIN recovery must stay a narrow, permission-gated reset, not a general command interface."""
+
+    def source(self):
+        base = os.path.join(ANDROID, 'app', 'src', 'main', 'java', 'local', 'cue', 'display')
+        return open(os.path.join(base, 'RecoveryReceiver.java')).read()
+
+    def test_it_accepts_no_parameter_and_only_resets_the_credential(self):
+        src = self.source()
+        self.assertNotIn('getStringExtra', src)
+        self.assertNotIn('getExtras', src)
+        self.assertNotIn('setPin', src)
+        self.assertNotIn('authorize', src)
+        self.assertIn('resetCredential()', src)
+
+    def test_the_manifest_gates_it_and_requests_no_permission_itself(self):
+        m = open(os.path.join(ANDROID, 'app', 'src', 'main', 'AndroidManifest.xml')).read()
+        self.assertNotIn('uses-permission', m)
+        self.assertIn('android:permission="android.permission.DUMP"', m)

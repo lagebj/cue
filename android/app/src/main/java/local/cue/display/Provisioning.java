@@ -1,37 +1,58 @@
 package local.cue.display;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
 /**
  * The reversible sequences of dedicated-device operation: enabling it, disabling it, repairing a half-applied state and
  * giving up device ownership. The persisted "dedicated" flag is set last when enabling and cleared first when disabling,
  * so an interruption at any point leaves either the ordinary display or a fully consistent dedicated one, never a
  * lock the operator cannot leave. Ownership is relinquished only after every other policy has been restored.
+ *
+ * Every report is truthful: a policy call that returned normally is verified by asking Android again, a rollback that did
+ * not complete is a PARTIAL result naming what is outstanding, and nothing is called "removed" or "unmanaged" unless it is.
  */
 final class Provisioning {
-    private static final String FLAG = "dedicated.enabled";
+    private static final String FLAG = "dedicated.enabled", RECONCILE = "reconcile.last";
 
     private Provisioning() {
     }
 
     static final class Result {
         final boolean ok;
+        /** Some, but not all, of an operation took effect; {@link #outstanding} names what did not. Never true together with {@link #ok}. */
+        final boolean partial;
         final String reason;
+        final List<String> outstanding;
 
-        private Result(boolean ok, String reason) {
+        private Result(boolean ok, boolean partial, String reason, List<String> outstanding) {
             this.ok = ok;
+            this.partial = partial;
             this.reason = reason;
+            this.outstanding = outstanding;
         }
 
         static Result ok(String what) {
-            return new Result(true, what);
+            return new Result(true, false, what, Collections.<String>emptyList());
         }
 
         static Result fail(String why) {
-            return new Result(false, why);
+            return new Result(false, false, why, Collections.<String>emptyList());
+        }
+
+        static Result partial(String why, List<String> outstanding) {
+            return new Result(false, true, why, outstanding);
         }
     }
 
     static boolean enabled(Store store) {
         return "1".equals(store.get(FLAG));
+    }
+
+    /** The outcome of the last reconcile ("ok" or the reason it failed); null when none was recorded. */
+    static String lastReconcile(Store store) {
+        return store.get(RECONCILE);
     }
 
     static Result enable(PolicyPort port, Maintenance m, Store store, long now) {
@@ -47,93 +68,130 @@ final class Provisioning {
         if (!m.active(now)) {
             return Result.fail("maintenance authorisation required");
         }
+        String problem = null;
         try {
             port.setLockTaskAuthorized(true);
             if (!port.isLockTaskPermitted()) {
                 throw new PolicyException("Android does not permit lock-task for this package");
             }
             port.setPersistentHome(true);
+            if (!port.isPersistentHome()) {
+                throw new PolicyException("the HOME component did not become enabled");
+            }
         } catch (RuntimeException e) {
-            undo(port);
-            return Result.fail("policy failure: " + e.getMessage() + " (rolled back)");
+            problem = "policy failure: " + e.getMessage();
         }
-        store.put(FLAG, "1");
-        return Result.ok("dedicated mode enabled");
+        if (problem == null && !Kv.put(store, FLAG, "1")) {
+            problem = "dedicated mode not saved (storage write failed)";
+        }
+        if (problem == null) {
+            return Result.ok("dedicated mode enabled");
+        }
+        Result undone = undoReport(port);
+        if (undone.ok) {
+            return Result.fail(problem + "; rolled back and verified");
+        }
+        return Result.partial(problem + "; ROLLBACK INCOMPLETE, outstanding: " + undone.outstanding + " (the next start repairs it, the flag was never set)", undone.outstanding);
     }
 
     static Result disable(PolicyPort port, Store store) {
-        store.remove(FLAG);                            // first: nothing may lock the screen again from here on
+        if (!Kv.remove(store, FLAG)) {
+            return Result.fail("dedicated mode is still enabled: the change could not be saved, nothing else was touched");
+        }
         return undoReport(port);
     }
 
     /** Repairs what an interruption left behind; never throws and never locks anything. */
     static Result reconcile(PolicyPort port, Store store) {
+        Result r;
         try {
             if (!port.isDeviceOwner()) {
-                return Result.ok("not device owner: ordinary display");
-            }
-            if (!enabled(store)) {
+                r = Result.ok("not device owner: ordinary display");
+            } else if (!enabled(store)) {
                 if (port.isLockTaskPermitted() || port.isPersistentHome()) {
-                    undo(port);
-                    return Result.ok("removed leftovers of an interrupted enable");
+                    Result undone = undoReport(port);
+                    r = undone.ok ? Result.ok("removed leftovers of an interrupted enable") : undone;
+                } else {
+                    r = Result.ok("nothing to do");
                 }
-                return Result.ok("nothing to do");
+            } else {
+                if (!port.isLockTaskPermitted()) {
+                    port.setLockTaskAuthorized(true);
+                }
+                port.setPersistentHome(true);        // always: Android forgets the persistent HOME registration when the APK is replaced
+                r = port.isLockTaskPermitted() ? Result.ok("dedicated configuration complete")
+                        : Result.fail("lock-task is not permitted after re-applying the policy");
             }
-            if (!port.isLockTaskPermitted()) {
-                port.setLockTaskAuthorized(true);
-            }
-            port.setPersistentHome(true);        // always: Android forgets the persistent HOME registration when the APK is replaced
-            return Result.ok("dedicated configuration complete");
         } catch (RuntimeException e) {
-            return Result.fail("reconcile: " + e.getMessage());     // the app then runs as the ordinary display (Mode.DEGRADED)
+            r = Result.fail("reconcile: " + e.getMessage());     // the app then runs as the ordinary display (Mode.DEGRADED)
         }
+        Kv.put(store, RECONCILE, r.ok ? "ok" : r.reason);
+        return r;
     }
 
     /** Full return to an unmanaged device: policies first, ownership last, and only if everything before it worked. */
     static Result deprovision(PolicyPort port, Store store) {
-        store.remove(FLAG);
+        if (!Kv.remove(store, FLAG)) {
+            return Result.fail("nothing was changed: the dedicated flag could not be cleared, ownership kept");
+        }
         try {
             port.leaveLockTask();
         } catch (RuntimeException e) {
-            return Result.fail("could not leave lock task: " + e.getMessage());
+            return Result.fail("could not leave lock task: " + e.getMessage() + "; ownership kept so this can be retried");
         }
         Result restored = PackagePolicy.restoreAll(port, store);
         if (!restored.ok) {
-            return Result.fail(restored.reason + "; ownership kept so this can be retried");
+            return restored.partial ? Result.partial(restored.reason + "; ownership kept so this can be retried", restored.outstanding)
+                    : Result.fail(restored.reason + "; ownership kept so this can be retried");
         }
         Result cleared = undoReport(port);
         if (!cleared.ok) {
-            return Result.fail(cleared.reason + "; ownership kept so this can be retried");
+            return Result.partial(cleared.reason + "; ownership kept so this can be retried", cleared.outstanding);
         }
         try {
             port.relinquishOwner();
         } catch (RuntimeException e) {
             return Result.fail("policies are restored but ownership could not be relinquished: " + e.getMessage());
         }
+        if (port.isDeviceOwner()) {
+            return Result.fail("policies are restored, but this app is still the device owner (ownership was not removed)");
+        }
         return Result.ok("device owner removed; the device is unmanaged");
     }
 
-    private static void undo(PolicyPort port) {
-        undoReport(port);
-    }
-
+    /** Removes the dedicated policies and verifies each one afterwards. */
     private static Result undoReport(PolicyPort port) {
+        List<String> outstanding = new ArrayList<String>();
         StringBuilder problems = new StringBuilder();
         try {
             port.leaveLockTask();
         } catch (RuntimeException e) {
-            problems.append("leave lock task: ").append(e.getMessage()).append("; ");
+            problems.append("leave lock-task: ").append(e.getMessage()).append("; ");
+            outstanding.add("lock-task session");
+        }
+        if (outstanding.isEmpty() && port.isInLockTask()) {
+            problems.append("lock-task did not end; ");
+            outstanding.add("lock-task session");
         }
         try {
             port.setPersistentHome(false);
+            if (port.isPersistentHome()) {
+                throw new PolicyException("the HOME component is still enabled");
+            }
         } catch (RuntimeException e) {
-            problems.append("home: ").append(e.getMessage()).append("; ");
+            problems.append("persistent HOME: ").append(e.getMessage()).append("; ");
+            outstanding.add("persistent HOME");
         }
         try {
             port.setLockTaskAuthorized(false);
+            if (port.isLockTaskPermitted()) {
+                throw new PolicyException("Android still permits lock-task");
+            }
         } catch (RuntimeException e) {
-            problems.append("lock-task list: ").append(e.getMessage()).append("; ");
+            problems.append("lock-task list still permits this package (").append(e.getMessage()).append("); ");
+            outstanding.add("lock-task permission");
         }
-        return problems.length() == 0 ? Result.ok("policies removed") : Result.fail(problems.toString());
+        return outstanding.isEmpty() ? Result.ok("policies removed and verified")
+                : Result.partial("not everything was removed: " + problems, outstanding);
     }
 }

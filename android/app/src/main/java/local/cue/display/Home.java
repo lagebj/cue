@@ -5,9 +5,10 @@ import android.content.Intent;
 import android.os.Bundle;
 
 /**
- * The HOME entry of dedicated operation. It has no screen: it starts the real display in its own task and ends. Android 5.0
- * refuses startLockTask for a task that lives in the home stack ("Invalid task, not in foreground", ZenPad, 2026-12-20),
- * so the display itself must never be the home-stack activity.
+ * The HOME entry of dedicated operation. It has no screen: it starts the real display in its own task and ends. It was added
+ * on the hypothesis that Android 5.0 refuses startLockTask for a home-stack task; the ZenPad did not confirm that (the
+ * refusals came from an invisible USB permission activity in front), so this indirection is kept because it is harmless and
+ * was part of the build that passed the reboot test, not because it is known to be necessary.
  */
 public class Home extends Activity {
     @Override

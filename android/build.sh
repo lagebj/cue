@@ -54,7 +54,7 @@ run_tests() {
     mkdir -p "$OUT/test-classes"
     # The logic classes do not use Android APIs, so they run on the JVM; MainActivity is excluded (it needs the framework).
     # Classes that need the framework (activities, the device-admin receiver and everything that wraps DevicePolicyManager or SharedPreferences).
-    LOGIC=$(find "$SRC/java" -name '*.java' ! -name MainActivity.java ! -name MaintenanceActivity.java ! -name DeviceAdmin.java ! -name AndroidPolicy.java ! -name PrefsStore.java ! -name DedicatedController.java ! -name Home.java | sort)
+    LOGIC=$(find "$SRC/java" -name '*.java' ! -name MainActivity.java ! -name MaintenanceActivity.java ! -name DeviceAdmin.java ! -name AndroidPolicy.java ! -name PrefsStore.java ! -name DedicatedController.java ! -name Home.java ! -name RecoveryReceiver.java | sort)
     javac -Xlint:-options -encoding UTF-8 -d "$OUT/test-classes" $LOGIC $(find "$HERE/app/src/test/java" -name '*.java' | sort)
     java -cp "$OUT/test-classes" local.cue.display.TestMain "$ROOT"
 }

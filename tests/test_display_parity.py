@@ -61,7 +61,10 @@ class AndroidIdentity(unittest.TestCase):
         self.assertRegex(m, r'(?s)<activity\s+android:name="\.Home"\s+android:enabled="false"')
         self.assertRegex(m, r'(?s)<activity\s+android:name="\.MaintenanceActivity"[^>]*android:exported="false"')
         self.assertRegex(m, r'(?s)<receiver[^>]*android:name="\.DeviceAdmin"[^>]*android:permission="android.permission.BIND_DEVICE_ADMIN"')
-        self.assertEqual(m.count('<receiver'), 1, 'one receiver only: no command interface')
+        self.assertEqual(m.count('<receiver'), 2, 'the device-admin receiver and the ADB-gated PIN recovery receiver, nothing else')
+        # the recovery receiver can only be sent by holders of DUMP (the ADB shell, the system), never by an installed app
+        self.assertRegex(m, r'(?s)<receiver\s+android:name="\.RecoveryReceiver"\s+android:exported="true"\s+android:permission="android.permission.DUMP"')
+        self.assertEqual(m.count('local.cue.display.RESET_MAINTENANCE_PIN'), 1, 'one recovery action')
         self.assertNotIn('android.intent.category.HOME', m.split('android:name=".Home"')[0], 'the always-on activities are never a launcher')
         admin = self.read(os.path.join('res', 'xml', 'device_admin.xml'))
         self.assertNotIn('<force-lock', admin)

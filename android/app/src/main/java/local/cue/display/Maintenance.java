@@ -2,6 +2,8 @@ package local.cue.display;
 
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.Arrays;
+import java.util.Collections;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 
@@ -10,6 +12,9 @@ import javax.crypto.spec.PBEKeySpec;
  * universal one), kept only as a salted PBKDF2 hash, with a bounded lock-out after repeated mistakes and a time-limited
  * session that never survives a reboot. It guards against casual and accidental access to Android; it is not a defence
  * against someone with USB debugging enabled (ADB is the owner's recovery route, see docs/DISPLAY-PROVISIONING.md).
+ *
+ * Nothing is authorised unless its state reached storage: a PIN, a session or a failure counter that could not be saved is
+ * reported as STORAGE_ERROR and grants nothing.
  */
 final class Maintenance {
     static final int MIN_PIN = 6, MAX_PIN = 16;
@@ -18,15 +23,17 @@ final class Maintenance {
     static final long BASE_LOCKOUT_MS = 30000, MAX_LOCKOUT_MS = 15L * 60 * 1000;
     static final int DEFAULT_ITERATIONS = 20000;
 
-    enum Outcome { OK, WRONG, LOCKED, NOT_CONFIGURED }
+    enum Outcome { OK, WRONG, LOCKED, NOT_CONFIGURED, STORAGE_ERROR }
 
-    enum PinResult { OK, TOO_SHORT, NOT_DIGITS, NOT_AUTHORISED }
+    enum PinResult { OK, TOO_SHORT, NOT_DIGITS, NOT_AUTHORISED, STORAGE_ERROR }
 
-    private static final String HASH = "maint.hash", UNTIL = "maint.until", FAILS = "maint.fails", LOCK = "maint.lock", ESCAPE = "maint.escape";
+    private static final String HASH = "maint.hash", UNTIL = "maint.until", FAILS = "maint.fails", LOCK = "maint.lock", ESCAPE = "maint.escape",
+            RESET = "maint.reset";
 
     private final Store store;
     private final String bootId;
     private final int iterations;
+    private boolean endedHere;      // this instance ended the session, even if the removal could not be saved
 
     /** @param bootId identifies this boot (/proc/sys/kernel/random/boot_id): a session from another boot is void */
     Maintenance(Store store, String bootId, int iterations) {
@@ -43,6 +50,11 @@ final class Maintenance {
         return "1".equals(store.get(ESCAPE));
     }
 
+    /** True when the credential was cleared by the ADB-assisted recovery and no new PIN has been chosen yet. */
+    boolean wasResetByRecovery() {
+        return "1".equals(store.get(RESET)) && !configured();
+    }
+
     /** Sets or changes the PIN. A first PIN needs nothing; changing one needs an authorised session. */
     PinResult setPin(String pin, long now) {
         if (pin == null || pin.length() < MIN_PIN) {
@@ -56,10 +68,8 @@ final class Maintenance {
         }
         byte[] salt = new byte[16];
         new SecureRandom().nextBytes(salt);
-        store.put(HASH, iterations + ":" + hex(salt) + ":" + hex(derive(pin, salt, iterations)));
-        store.remove(FAILS);
-        store.remove(LOCK);
-        return PinResult.OK;
+        String record = iterations + ":" + hex(salt) + ":" + hex(derive(pin, salt, iterations));
+        return store.write(Kv.map(HASH, record), Arrays.asList(FAILS, LOCK, RESET)) ? PinResult.OK : PinResult.STORAGE_ERROR;
     }
 
     Outcome authorize(String pin, long now) {
@@ -70,20 +80,24 @@ final class Maintenance {
             return Outcome.LOCKED;
         }
         if (pin != null && matches(pin)) {
-            store.remove(FAILS);
-            store.remove(LOCK);
-            store.put(UNTIL, bootId + "|" + (now + SESSION_MS));
-            store.put(ESCAPE, "1");
+            boolean hadEscape = escapeTested();
+            // one write; the session marker is the last entry so a torn write cannot leave a live session without the rest
+            boolean saved = store.write(Kv.map(ESCAPE, "1", UNTIL, bootId + "|" + (now + SESSION_MS)), Arrays.asList(FAILS, LOCK));
+            if (!saved) {
+                store.write(Collections.<String, String>emptyMap(), hadEscape ? Collections.singletonList(UNTIL) : Arrays.asList(UNTIL, ESCAPE));
+                return Outcome.STORAGE_ERROR;
+            }
+            endedHere = false;
             return Outcome.OK;
         }
         int fails = number(store.get(FAILS)) + 1;
-        store.put(FAILS, Integer.toString(fails));
+        java.util.Map<String, String> put = Kv.map(FAILS, Integer.toString(fails));
         if (fails >= FREE_ATTEMPTS) {
             int shifts = Math.min(fails - FREE_ATTEMPTS, 20);
-            long delay = Math.min(MAX_LOCKOUT_MS, BASE_LOCKOUT_MS << shifts);
-            store.put(LOCK, Long.toString(now + delay));
+            put.put(LOCK, Long.toString(now + Math.min(MAX_LOCKOUT_MS, BASE_LOCKOUT_MS << shifts)));
         }
-        return Outcome.WRONG;
+        // a mistake that cannot be counted must not become a free retry
+        return store.write(put, Collections.<String>emptyList()) ? Outcome.WRONG : Outcome.STORAGE_ERROR;
     }
 
     /** The time (in the caller's clock) the lock-out ends, or 0 when none is in force at {@code now}. */
@@ -93,29 +107,47 @@ final class Maintenance {
     }
 
     boolean active(long now) {
-        String v = store.get(UNTIL);
-        if (v == null) {
+        if (endedHere) {
             return false;
         }
-        int bar = v.indexOf('|');
-        if (bar < 0 || !v.substring(0, bar).equals(bootId)) {
-            return false;
-        }
-        long until = numberLong(v.substring(bar + 1));
+        long until = sessionUntil();
         return until > now && until - now <= SESSION_MS;
+    }
+
+    /** When the live session ends (the caller's clock), 0 when there is none. */
+    long expiresAt(long now) {
+        return active(now) ? sessionUntil() : 0;
     }
 
     /** Milliseconds left in the authorised session, 0 when there is none. */
     long remainingMs(long now) {
-        if (!active(now)) {
-            return 0;
-        }
-        String v = store.get(UNTIL);
-        return numberLong(v.substring(v.indexOf('|') + 1)) - now;
+        return active(now) ? sessionUntil() - now : 0;
     }
 
-    void end() {
-        store.remove(UNTIL);
+    /** Ends the session. False when the end could not be saved: this instance still stops acting, the stored session runs out by itself. */
+    boolean end() {
+        endedHere = true;
+        return store.write(Collections.<String, String>emptyMap(), Collections.singletonList(UNTIL));
+    }
+
+    /**
+     * ADB-assisted recovery of a forgotten PIN (RecoveryReceiver): clears ONLY the credential, its session and its lock-out.
+     * The dedicated flag, the hiding journal, the tested-escape mark and every policy stay as they are.
+     */
+    boolean resetCredential() {
+        return store.write(Kv.map(RESET, "1"), Arrays.asList(HASH, UNTIL, FAILS, LOCK));
+    }
+
+    private long sessionUntil() {
+        String v = store.get(UNTIL);
+        if (v == null) {
+            return 0;
+        }
+        int bar = v.indexOf('|');
+        if (bar < 0 || !v.substring(0, bar).equals(bootId)) {
+            return 0;
+        }
+        return numberLong(v.substring(bar + 1));
     }
 
     private boolean matches(String pin) {

@@ -1,6 +1,7 @@
 package local.cue.display;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -10,6 +11,9 @@ import java.util.regex.Pattern;
  * Reversible, selective hiding of preinstalled packages. Only packages on an explicit, reviewed allowlist are ever
  * considered; everything else, including everything unknown, is left alone. Hiding uses DevicePolicyManager's
  * setApplicationHidden (no deletion, no data loss) and a journal records exactly what Cue hid so it can be restored.
+ *
+ * The journal is written (and saved) before each change, an entry is dropped only after the package is verified visible
+ * again, and any failure to restore keeps the entry so the same call can simply be repeated.
  */
 final class PackagePolicy {
     static final int MAX_BATCH = 10;
@@ -105,55 +109,78 @@ final class PackagePolicy {
         return out;
     }
 
-    private static void save(Store store, List<String> list) {
+    private static boolean save(Store store, List<String> list) {
         if (list.isEmpty()) {
-            store.remove(JOURNAL);
-        } else {
-            StringBuilder sb = new StringBuilder();
-            for (String p : list) {
-                sb.append(sb.length() == 0 ? "" : ",").append(p);
-            }
-            store.put(JOURNAL, sb.toString());
+            return Kv.remove(store, JOURNAL);
         }
+        StringBuilder sb = new StringBuilder();
+        for (String p : list) {
+            sb.append(sb.length() == 0 ? "" : ",").append(p);
+        }
+        return Kv.put(store, JOURNAL, sb.toString());
     }
 
-    /** Hides the planned batch. Each name is journalled before it is changed; a failure restores the whole batch. */
+    private static boolean journalAdd(Store store, String pkg) {
+        List<String> j = journal(store);
+        if (j.contains(pkg)) {
+            return true;
+        }
+        j.add(pkg);
+        return save(store, j);
+    }
+
+    /** Hides the planned batch. Each name is journalled (and the journal saved) before it is changed; a failure undoes the whole batch. */
     static Provisioning.Result apply(Plan plan, PolicyPort port, Store store) {
         if (!port.isDeviceOwner()) {
             return Provisioning.Result.fail("not device owner: nothing hidden");
         }
-        List<String> done = new ArrayList<String>();
+        List<String> touched = new ArrayList<String>();
         for (String pkg : plan.hide) {
-            List<String> j = journal(store);
-            if (!j.contains(pkg)) {
-                j.add(pkg);
-                save(store, j);
+            if (!journalAdd(store, pkg)) {
+                return rollback(touched, port, store, "could not record " + pkg + " in the recovery journal, so it was not hidden");
             }
+            touched.add(pkg);
             try {
                 port.setHidden(pkg, true);
-                done.add(pkg);
-            } catch (RuntimeException e) {
-                done.add(pkg);                       // the failed one too: undo is harmless if it was never hidden
-                for (String d : done) {
-                    try {
-                        port.setHidden(d, false);
-                        List<String> left = journal(store);
-                        left.remove(d);
-                        save(store, left);
-                    } catch (RuntimeException again) {
-                        // stays in the journal for restoreAll
-                    }
+                if (!port.isHidden(pkg)) {
+                    throw new PolicyException("Android did not hide " + pkg);
                 }
-                return Provisioning.Result.fail("could not hide " + pkg + " (" + e.getMessage() + "); the batch was restored");
+            } catch (RuntimeException e) {
+                return rollback(touched, port, store, "could not hide " + pkg + " (" + e.getMessage() + ")");
             }
         }
         return Provisioning.Result.ok("hidden " + plan.hide);
     }
 
-    /** Unhides what Cue hid. Packages hidden by someone else before are not in the journal and stay as they were. */
+    /** Undoes a failed batch and reports exactly what is still hidden. */
+    private static Provisioning.Result rollback(List<String> touched, PolicyPort port, Store store, String why) {
+        List<String> outstanding = new ArrayList<String>();
+        List<String> journal = journal(store);
+        for (String pkg : touched) {
+            try {
+                if (port.isHidden(pkg)) {
+                    port.setHidden(pkg, false);
+                }
+                if (port.isHidden(pkg)) {
+                    outstanding.add(pkg);
+                } else {
+                    journal.remove(pkg);
+                }
+            } catch (RuntimeException e) {
+                outstanding.add(pkg);
+            }
+        }
+        save(store, journal);                              // an entry that stays is harmless: restoreAll drops it when the package is visible
+        if (outstanding.isEmpty()) {
+            return Provisioning.Result.fail(why + "; the batch was restored and verified");
+        }
+        return Provisioning.Result.partial(why + "; STILL HIDDEN: " + outstanding + " (kept in the journal, use Restore to retry)", outstanding);
+    }
+
+    /** Unhides what Cue hid. Packages hidden by someone else before are not in the journal and stay as they were. Safe to repeat. */
     static Provisioning.Result restoreAll(PolicyPort port, Store store) {
-        List<String> failed = new ArrayList<String>();
-        List<String> left = new ArrayList<String>();
+        List<String> outstanding = new ArrayList<String>();
+        List<String> restored = new ArrayList<String>();
         Set<String> installed = port.installedPackages();
         for (String pkg : journal(store)) {
             if (!installed.contains(pkg)) {
@@ -163,12 +190,56 @@ final class PackagePolicy {
                 if (port.isHidden(pkg)) {
                     port.setHidden(pkg, false);
                 }
+                if (port.isHidden(pkg)) {
+                    outstanding.add(pkg);
+                } else {
+                    restored.add(pkg);
+                }
             } catch (RuntimeException e) {
-                failed.add(pkg);
-                left.add(pkg);
+                outstanding.add(pkg);
             }
         }
-        save(store, left);
-        return failed.isEmpty() ? Provisioning.Result.ok("restored") : Provisioning.Result.fail("could not restore " + failed);
+        if (!save(store, outstanding)) {
+            return Provisioning.Result.fail("packages were restored but the recovery journal could not be updated; its entries are kept and repeating Restore is safe");
+        }
+        if (outstanding.isEmpty()) {
+            return Provisioning.Result.ok("restored " + restored);
+        }
+        String why = "could not restore " + outstanding + " (kept in the journal, repeat Restore)";
+        return restored.isEmpty() ? Provisioning.Result.partial(why, outstanding) : Provisioning.Result.partial("restored " + restored + "; " + why, outstanding);
+    }
+
+    /**
+     * Recovery for a missing or lost journal (for example after the app data was cleared): unhide every allowlisted package
+     * that is currently hidden, whether or not it was journalled. Explicit and separate because it also unhides a listed
+     * package that someone else had hidden before.
+     */
+    static Provisioning.Result restoreListed(List<String> allowlist, PolicyPort port, Store store) {
+        List<String> outstanding = new ArrayList<String>();
+        Set<String> installed = port.installedPackages();
+        for (String pkg : allowlist) {
+            if (!installed.contains(pkg) || protectedByName(pkg)) {
+                continue;
+            }
+            try {
+                if (port.isHidden(pkg)) {
+                    port.setHidden(pkg, false);
+                }
+                if (port.isHidden(pkg)) {
+                    outstanding.add(pkg);
+                }
+            } catch (RuntimeException e) {
+                outstanding.add(pkg);
+            }
+        }
+        Provisioning.Result journalPass = restoreAll(port, store);
+        if (!outstanding.isEmpty()) {
+            return Provisioning.Result.partial("could not restore " + outstanding, outstanding);
+        }
+        return journalPass.ok ? Provisioning.Result.ok("every listed package is visible") : journalPass;
+    }
+
+    static List<String> none() {
+        return Collections.emptyList();
     }
 }

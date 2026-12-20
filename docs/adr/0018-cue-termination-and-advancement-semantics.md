@@ -1,6 +1,6 @@
 # ADR 0018: Define cue termination, STOP and advancement semantics for prepared cues
 
-Status: Accepted (owner, 2026-12-20). Not yet implemented; V1 implements it.
+Status: Accepted (owner, 2026-12-20). Not implemented; implementation is subject to the V2 implementation hold (docs/ROADMAP.md).
 
 Proposal reference: P01, P02 (spec §6.1, §6.2). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md).
 

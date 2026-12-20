@@ -10,6 +10,7 @@
 | Audience | Band/operator, technical owner, coding agent |
 | Baseline | M1–M5 and M7A (partial), through merged PR #10 (main `5efe83d`; PR #9 merged as `a37908f`) |
 | Status | Proposed target contract; not a claim of implementation or hardware qualification. No V2 behaviour is implemented. |
+| Implementation | **On hold** by owner decision until the dedicated smartphone is available and qualified and the owner explicitly lifts the hold; see [ROADMAP](../ROADMAP.md). Accepted ADRs do not lift it. |
 | Governance | See [docs/specs/README.md](README.md) for how this document relates to requirements, features, ADRs, tests and acceptance evidence. Reconciliation with the repository: [reconciliation.md](reconciliation.md). |
 
 ---

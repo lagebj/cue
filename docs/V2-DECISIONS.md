@@ -12,6 +12,7 @@ A decision is kept small enough that it can be accepted on its own evidence. Eac
 | Technology | Choice of an engine, library, mechanism or transport | Sometimes; recorded as a technology gate |
 | Investigation | Bounded experiment ([INVESTIGATIONS](INVESTIGATIONS.md), class `software` or `hardware`) | By class |
 | Qualification | Physical evidence that a configuration works ([V2-QUALIFICATION](V2-QUALIFICATION.md)) | Always |
+| Implementation authorisation | Owner's explicit lifting of the V2 implementation hold ([ROADMAP](ROADMAP.md)); independent of every layer above | n/a |
 | Operational readiness | Owner declaration that a qualified configuration is fit for rehearsal or performance | Always |
 
 A contract may be accepted and implemented before the hardware exists. That does not make the physical integration qualified. A contract gate may name only `software` investigations (enforced by the test); `hardware` investigations gate technology choices and qualification.
@@ -49,6 +50,7 @@ Audio engine or framework · synthesis engine · effect/plugin hosting · pannin
 
 ## Handling
 
+0. **Acceptance is not authorisation.** While the V2 implementation hold is in force (ROADMAP), an Accepted ADR authorises no implementation, investigation, release or deployment.
 1. A proposal becomes Accepted only by owner approval, recorded by changing the ADR status. In the same PR, scenarios that waited on it move from `proposed` to `planned` (or are removed if it is rejected), and the register row is updated. The tests accept this; they never name specific ADR numbers.
 2. A decision that changes an accepted ADR supersedes it with bidirectional links (`Supersedes: ADR N` / `Superseded by ADR N`); ADRs 0001, 0003 and 0013 are not edited to hide history.
 3. An Accepted ADR may depend (`Depends on:`) only on Accepted ADRs. An implemented scenario may be governed only by Accepted ADRs.

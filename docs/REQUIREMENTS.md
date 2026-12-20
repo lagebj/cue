@@ -100,7 +100,7 @@ Cue plays every file at fixed unity gain: no volume control, ReplayGain, normali
 
 ## V2 direction
 
-The proposed V2 contract lives in [`docs/specs/creative-performance-appliance.md`](specs/creative-performance-appliance.md); conflicts with this document are listed in [`docs/specs/reconciliation.md`](specs/reconciliation.md). Nothing in this document changes until a V2 ADR is accepted **and implemented**. ADR 0016, 0017 and 0018 are Accepted (2026-12-20) but not yet implemented: the STOP rule in M1 #5 and the re-arm behaviour above remain the shipped contract, and ADR 0018 will apply only to prepared cues, never to raw USB cues.
+The proposed V2 contract lives in [`docs/specs/creative-performance-appliance.md`](specs/creative-performance-appliance.md); conflicts with this document are listed in [`docs/specs/reconciliation.md`](specs/reconciliation.md). Nothing in this document changes until a V2 ADR is accepted **and implemented**. ADR 0016, 0017 and 0018 are Accepted (2026-12-20) but not implemented, and implementation is on hold (ROADMAP): the STOP rule in M1 #5 and the re-arm behaviour above remain the shipped contract, and ADR 0018 will apply only to prepared cues, never to raw USB cues.
 
 ## Deferred
 

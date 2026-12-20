@@ -7,14 +7,42 @@
 5. Appliance lifecycle (M4; software implemented, physical acceptance per `docs/ACCEPTANCE.md`): headless mode, unprivileged systemd service, installer, automatic USB audio interface selection, power-button shutdown, offline operation, diagnostics and `docs/QUICKSTART.md`.
 6. Operational status (M5; software implemented, physical acceptance per `docs/ACCEPTANCE.md`): versioned read-only status file in `/run/cue`, terminal reference dashboard, readiness and freshness model, visible failed imports, fixtures and `docs/DISPLAY.md` for a future USB display (ADR 0015). No display hardware or transport is part of M5.
 7. Appliance qualification (M7A; partially complete, 2026-12-19): deployment of `a37908f`, M2 and M3 behaviour with the spare keyboard, the iD4, M5 status, three offline cold boots and USB import and cache scenarios were executed on the OptiPlex; remaining tests are recorded as operator-accepted risk or blocked by hardware in `docs/ACCEPTANCE.md`. Two inherited defects were corrected (indeterminate ALSA reads, managed controller udev rule).
-8. Physical display integration (not started): an independent USB adapter (Android Open Accessory with a Galaxy S10, or a USB-serial display), Android or firmware application and mounting.
+8. Physical display integration (not started; **first priority of the V1 hardware work during the V2 hold**, see below): an independent USB adapter (Android Open Accessory with a Galaxy S10, or a USB-serial display), Android or firmware application and mounting.
 9. Stage qualification (V1, unfinished; tracked as V0 below): extended USB cable, feedback/display, level and noise checks, effects bypass, rack integration and rehearsal stress testing.
 
 Do not purchase hardware to complete milestones 1–2. Do not declare stage-ready until hardware and failure tests pass.
 
+## V2 implementation hold (owner decision)
+
+**Status: V2 IMPLEMENTATION HOLD IS IN FORCE.** The owner has postponed all V2 implementation until the necessary physical hardware is available, in the first place the dedicated smartphone. The V2 specification, ADRs, scenarios, dependency model and investigation register are preserved as the plan; nothing is discarded.
+
+- **Accepting an ADR is not authorisation to implement.** ADRs 0016, 0017 and 0018 are Accepted (2026-12-20); that records a decision, it does not lift the hold. Authorisation is a separate, explicit owner act.
+- **While the hold is in force, nothing for V2 is implemented or investigated:** no V2 runtime code, schema or tests of V2 behaviour, no experimental dependencies, no investigations from [INVESTIGATIONS](INVESTIGATIONS.md), no scenario promoted to `implemented`, no release, tag, deployment or change to the appliance. Allowed: correcting documentation, recording owner decisions as ADRs, and all V1 work (defect fixes, qualification, hardware integration) that the owner directs.
+- **To lift the hold, all of the following** (an agent never lifts it or edits this status on its own):
+  1. **The dedicated smartphone, the first mandatory hardware dependency,** is available and has been qualified for its V1 role as the wired status display: USB data and power, lifecycle and recovery, with dated evidence in [ACCEPTANCE](ACCEPTANCE.md). Until then no V2 work is authorised.
+  2. The V1 baseline is identified, the configuration backup is documented and verified, and the rollback is either exercised or its risk explicitly accepted by the owner ([RELEASE-AND-RECOVERY](RELEASE-AND-RECOVERY.md)).
+  3. The owner explicitly approves commencement of V2 work, in writing, by changing this section through a reviewed change.
+- **Other hardware keeps its own scope:** the physical foot pedal is a prerequisite for pedal-dependent operation (V0, capture, concert use) and the qualified four-output interface for physical multichannel playback (V6); neither is a condition for lifting the hold itself, and neither may be claimed qualified before its evidence exists ([V2-QUALIFICATION](V2-QUALIFICATION.md)).
+- **The dependency model below stays as it is.** The hold is an overarching operational decision, not a technical coupling: after it is lifted, independent software milestones remain independent of the phone, pedal and interface exactly as the table says.
+
+Naming: milestones **V0–V12** belong to the V2 programme; "V1 appliance" means the shipped M1–M9 product. V0 below is the remaining qualification of the V1 appliance.
+
+### V1 hardware integration priorities (the active workstream during the hold)
+
+In this order; each is a physical qualification recorded in ACCEPTANCE, none is claimed done:
+
+1. **Dedicated wired smartphone status display** (M8): the display application and presentation of the read-only status contract ([DISPLAY](DISPLAY.md)).
+2. **USB power and data communication** with the phone, including sustained charging and cable length (investigations I12).
+3. **Smartphone lifecycle and recovery:** boot, reconnect, depletion and long storage (I13).
+4. **Physical foot controller:** event codes, bounce, ergonomics, boot enumeration including the GRUB held-key stall.
+5. **Audio interface qualification:** second-interface behaviour and any replacement interface (the four-output interface later, for V6).
+6. **Remaining headless operation and rehearsal tests:** headless boot, one-hour and multi-day runs, power loss, long cables (the operator-accepted risks in ACCEPTANCE).
+
+The hold itself does not authorise running I12/I13 as V2 investigations; what the owner directs for V1 qualification of the phone is V1 work.
+
 ## V2: creative and performance appliance (proposed, owner review pending)
 
-Source: [specification](specs/creative-performance-appliance.md) §14, reconciled with the milestones above and the actual technical dependencies. IDs **V0–V12** avoid colliding with M1–M9. Decisions are Proposed ([V2-DECISIONS](V2-DECISIONS.md)); no V2 milestone has started and none may weaken a V1 guarantee.
+**Under the V2 implementation hold above, none of this is authorised to start.** Source: [specification](specs/creative-performance-appliance.md) §14, reconciled with the milestones above and the actual technical dependencies. IDs **V0–V12** avoid colliding with M1–M9. Decisions are Proposed ([V2-DECISIONS](V2-DECISIONS.md)); no V2 milestone has started and none may weaken a V1 guarantee.
 
 This is a **dependency model, not a waterfall**. A milestone may start as soon as its own prerequisites hold; independent milestones and investigations run in parallel. `tests/test_v2_features.py` checks that dependencies exist, are acyclic, that hardware-free milestones have no hardware gate, and the mandatory constraints below.
 
@@ -48,7 +76,7 @@ This is a **dependency model, not a waterfall**. A milestone may start as soon a
 - The shared storage policy treats the USB cache as one of its categories; existing cache behaviour is preserved.
 - Physical qualification stays mandatory before a hardware configuration is called supported (V0, V6, V11, V12).
 
-### Progress without particular hardware
+### Independence between components (dependency model only; not authorisation to start)
 
 | Can progress without | Milestones |
 |---|---|
@@ -58,6 +86,6 @@ This is a **dependency model, not a waterfall**. A milestone may start as soon a
 | Rehearsal space | V1-V6, V7 and V8 on fixtures, V9 rendering, V10; only A15, A30, A38 and V12 need it |
 | OptiPlex access | V1-V5 and V8-V10 in the devcontainer; V0, V6, V11, V12 and isolation, power-loss and model benchmarks need it |
 
-### Recommended first implementation scope
+### Scope to propose when the hold is lifted
 
-**V1**: ADR 0016, 0017 and 0018 were Accepted on 2026-12-20, so it can start now. It is pure software and defines the contracts everything else depends on. In parallel and without hardware: V3 (once ADR 0022 is accepted), the software investigations I06, I08-I11 and I15, and V0 whenever the operator has access to the appliance.
+When (and only when) the owner lifts the hold, the proposed first scope is **V1** (domain model and operational contracts), since ADR 0016, 0017 and 0018 are Accepted and it needs no hardware. That is a recommendation for the owner to confirm at that time, not an instruction. Software investigations (I06, I08-I11, I15) and V3 are independent and could run in parallel once authorised. Until then no V2 work proceeds.

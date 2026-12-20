@@ -66,5 +66,46 @@ class V2RepositoryTraceabilityTests(unittest.TestCase):
         self.assertTrue({phone, physical, ai} <= closure(final))
 
 
+class V2HoldTests(unittest.TestCase):
+    """The owner's V2 implementation hold must stay visible and consistent until the owner lifts it.
+
+    These tests protect the wording, not the decision: lifting the hold is an owner edit of the ROADMAP section
+    (and of these expectations in the same reviewed change).
+    """
+
+    def text(self, *parts):
+        return g.read(os.path.join(ROOT, *parts))
+
+    def test_hold_is_declared_for_agents_and_in_the_roadmap(self):
+        for doc in (('AGENTS.md',), ('docs', 'ROADMAP.md')):
+            t = self.text(*doc)
+            self.assertIn('V2 IMPLEMENTATION HOLD', t, doc)
+            self.assertIn('explicitly', t, doc)
+
+    def test_acceptance_of_an_adr_is_not_authorisation(self):
+        roadmap = self.text('docs', 'ROADMAP.md')
+        self.assertIn('Accepting an ADR is not authorisation to implement', roadmap)
+        self.assertIn('Acceptance is not authorisation', self.text('docs', 'V2-DECISIONS.md'))
+
+    def test_the_smartphone_is_the_first_condition_to_lift_the_hold(self):
+        roadmap = self.text('docs', 'ROADMAP.md')
+        self.assertRegex(roadmap, r'dedicated smartphone, the first mandatory hardware dependency')
+        self.assertIn('owner explicitly approves commencement', roadmap)
+
+    def test_no_document_says_v2_implementation_can_start_now(self):
+        import glob
+        import re
+        banned = re.compile(r'can start now|may now start|V1 may start|can proceed immediately|Ready to begin|ready to start implement', re.I)
+        paths = glob.glob(os.path.join(ROOT, 'docs', '**', '*.md'), recursive=True) + [os.path.join(ROOT, 'AGENTS.md')]
+        for path in paths:
+            self.assertIsNone(banned.search(g.read(path)), path)
+
+    def test_release_and_recovery_strategy_exists_and_claims_nothing_was_done(self):
+        t = self.text('docs', 'RELEASE-AND-RECOVERY.md')
+        self.assertIn('**Not created**', t)
+        self.assertIn('NOT RUN', t)
+        self.assertIn('RELEASE-AND-RECOVERY.md', self.text('docs', 'ROADMAP.md'))
+
+
 if __name__ == '__main__':
     unittest.main()

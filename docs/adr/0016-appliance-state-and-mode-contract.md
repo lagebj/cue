@@ -1,6 +1,6 @@
 # ADR 0016: Make the appliance core the single authority for operating mode and command admission
 
-Status: Accepted (owner, 2026-12-20). Not yet implemented; V1 implements it.
+Status: Accepted (owner, 2026-12-20). Not implemented; implementation is subject to the V2 implementation hold (docs/ROADMAP.md).
 
 Proposal reference: P-state (spec §3, §4). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md).
 

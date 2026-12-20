@@ -18,6 +18,8 @@ One source of truth per concern; link, do not copy.
 
 Requirement (spec acceptance row `Axx`, or ID `SP-`/`AI-`) → scenario (`@spec:`) → governing decision (`@adr:` or, while unresolved, `@decision:` → ADR) → tests (`@test:`, implemented only) → acceptance evidence (hardware scenarios → ACCEPTANCE record).
 
+**V2 implementation hold:** the specification, ADRs and scenarios are a preserved plan. Accepting an ADR does not authorise implementation; see the hold in [ROADMAP](../ROADMAP.md).
+
 ## Scenario lifecycle (`features/v2/`)
 
 | Tag | Meaning | Allowed links |

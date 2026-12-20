@@ -102,10 +102,19 @@ Feature: Setlist export, archival and restoration
     And the reclaimable figure shown beforehand equals the bytes actually freed
 
   @status:planned @spec:A49 @spec:§11.4.6 @adr:0031
-  Scenario: Archiving a song with created content requires a verified export
-    Given a song with created or approved content and no verified export
+  Scenario: Archiving a song with created content and no backup needs a doubled confirmation
+    Given an unprotected song with created or approved content and no verified export of its current revision
     When archival is requested
-    Then it is refused and the operator is offered Save setlist to USB
+    Then the consequences are shown and a first confirmation is required
+    And a separate warning states that no backup exists and the removal cannot be undone, and a second confirmation is required
+    And nothing is removed unless both are given against an unchanged revision
+    And Save setlist to USB is offered from the warning
+
+  @status:planned @spec:A48 @spec:A49 @spec:§11.4.6 @adr:0031
+  Scenario: The doubled confirmation never overrides protection
+    Given a song used by the active or previous published revision and no verified export
+    When archival or deletion is confirmed twice
+    Then it is refused with the protecting references listed
 
   @status:planned @spec:A50 @spec:§11.4.5 @adr:0031
   Scenario: An edited song is modified since its last verified export

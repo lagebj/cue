@@ -19,6 +19,7 @@ ro() {
         "settings get global device_provisioned"|"settings get secure user_setup_complete"|"settings get global adb_enabled") ;;
         "settings get global stay_on_while_plugged_in"|"settings get system screen_off_timeout") ;;
         "settings get system screen_brightness"|"settings get system screen_brightness_mode") ;;
+        "ls /data/system/device_owner.xml") ;;     # the file Android keeps when a device owner is set
         "dpm") ;;                      # without arguments `dpm` prints its usage and does nothing else
         *) echo "preflight refuses a non-read-only command: $*" >&2; exit 3 ;;
     esac
@@ -62,7 +63,10 @@ fi
 section "device administration"
 ro dumpsys device_policy > "$OUT/device_policy.txt" || true
 grep -iE "device owner|profile owner|Admin|admin" "$OUT/device_policy.txt" | head -20 || true
-if grep -qiE "Device Owner:|deviceOwner" "$OUT/device_policy.txt" 2>/dev/null; then echo "RESULT: a device owner is recorded (see $OUT/device_policy.txt)"; else echo "RESULT: no device owner is recorded"; fi
+# Android 5.0 does not print the owner in `dumpsys device_policy`; its owner file is the reliable sign (seen on the ZenPad)
+if ro ls /data/system/device_owner.xml 2>/dev/null | grep -q "device_owner.xml" && ! ro ls /data/system/device_owner.xml 2>&1 | grep -qi "no such"; then echo "RESULT: a device owner is recorded (/data/system/device_owner.xml exists)"
+elif grep -qiE "Device Owner:|deviceOwner" "$OUT/device_policy.txt" 2>/dev/null; then echo "RESULT: a device owner is recorded (see $OUT/device_policy.txt)"
+else echo "RESULT: no device owner is recorded"; fi
 ro pm list features | grep -E "device_admin|managed_users|usb.accessory|software.live_wallpaper" || true
 echo "dpm usage (proves the command exists, nothing is run):"
 ro dpm 2>&1 | head -12 || true

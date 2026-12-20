@@ -39,7 +39,7 @@ ALLOWED = re.compile(
     r'^(get-state|pull .*|shell (getprop ro\..*|getprop persist\.sys\.timezone|pm list packages.*|pm list users|pm list features|'
     r'pm path local\.cue\.display|dumpsys (package local\.cue\.display|device_policy|account|battery|user)|'
     r'settings get (global (device_provisioned|adb_enabled|stay_on_while_plugged_in)|secure user_setup_complete|'
-    r'system (screen_off_timeout|screen_brightness|screen_brightness_mode))|dpm))$')
+    r'system (screen_off_timeout|screen_brightness|screen_brightness_mode))|dpm|ls /data/system/device_owner\.xml))$')
 
 
 class PreflightIsReadOnly(unittest.TestCase):

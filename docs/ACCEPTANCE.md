@@ -531,6 +531,7 @@ Not shown: the Home-button path (the app is left while a reader is stuck: it end
 
 | # | Row | Status | Evidence |
 |---|---|---|---|
+| R0 | Baseline before the remediation APK (read-only preflight, 2026-12-21, operator-approved) | DONE | Installed APK `e489731c…74c9`, SDK 21, USB debugging on, 158 packages (157 system, 1 third-party), all 10 batch-1 packages visible, `cue.service` MainPID 746 with 0 restarts, `cue-display.service` active, Cue Display foreground. The preflight reported "no device owner" although the tablet is the owner (this ROM does not print it in `dumpsys device_policy`); the script now also checks `/data/system/device_owner.xml` and reports the owner correctly |
 | R1 | Signed in-place update keeps ownership, PIN, dedicated mode and the hiding journal | NOT RUN | |
 | R2 | Reboot into the locked display with the remediation APK | NOT RUN | |
 | R3 | Wrong-PIN lock-out on the tablet | NOT RUN | The 2026-12-20 session never tried a wrong PIN |

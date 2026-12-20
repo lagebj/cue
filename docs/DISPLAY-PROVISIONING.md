@@ -55,6 +55,8 @@ Do not proceed to stage E unless D1 passed (D2's final removal is deferred, see 
 5. Reboot the tablet (your approval): Cue Display comes up as HOME, locked. Record what it needs (a touch, the accessory dialog).
 6. Screen and lock: set local Android settings yourself (they are not app-managed on API 21): no screen lock or "swipe", stay awake while charging, brightness. Record them. Do not disable battery protection or thermal behaviour.
 
+> **Observed on the ZenPad (2026-12-20):** after `adb install -r` the app is killed and the tablet shows the ASUS launcher until Cue Display is started again (`adb shell am start -n local.cue.display/.MainActivity`). Update the APK only at a maintenance moment, then restart the app; ticking "Use by default" on the first USB dialog is needed once and is stored by Android.
+
 ## Stage F. Selective hiding (small batches, each approved)
 
 1. From the stage A inventory classify each package: essential Android; hardware, USB or power; maintenance and recovery; Cue; removable; **unknown (never touched)**. Never decide from a name containing ASUS, Google or Intel.

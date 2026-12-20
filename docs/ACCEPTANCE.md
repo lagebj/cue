@@ -515,7 +515,7 @@ Not shown: the Home-button path (the app is left while a reader is stuck: it end
 
 | # | Row (runbook stage) | Status | Evidence |
 |---|---|---|---|
-| 1 | A: baseline, installed APK identity and signing compatibility, admin and package inventory recorded | NOT RUN | |
+| 1 | A: baseline, installed APK identity and signing compatibility, admin and package inventory recorded | PARTIAL (2026-12-20, read-only preflight over SSH, nothing changed) | ZenPad P01Z, Android 5.0.2, SDK 21, x86. Installed APK SHA-256 `e73012ab…1268` (the D1-fixed build). No device owner; admin features present; `dpm` offers `set-device-owner`. **`device_provisioned=1`, `user_setup_complete=1`, 0 accounts, one user**: Android may refuse `set-device-owner` on this provisioned device; unknown until stage C. 158 packages (157 system, 1 third-party, 0 disabled). Settings: USB debugging on, stay-awake 3, no screen timeout, brightness 35 manual. Battery 100% on USB power. Signing-certificate comparison with the new build and the AOA re-check are NOT done (no openssl/unzip on the appliance) |
 | 2 | B: updated APK installs over the existing one, unmanaged display and AOA unchanged | NOT RUN | |
 | 3 | C: `dpm set-device-owner` accepted on this ROM without a reset | NOT RUN | May be refused on a provisioned API 21 device; unknown until tried |
 | 4 | D1: PIN setup, maintenance entry and exit, wrong-PIN delay | NOT RUN | |

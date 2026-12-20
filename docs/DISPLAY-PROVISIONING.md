@@ -41,10 +41,10 @@ Expected on success: a line saying the device owner was set to `local.cue.displa
 
 1. On the tablet: seven taps on the header, set the PIN, then enter it: the screen shows the authorised menu. This is the escape test; dedicated mode cannot be enabled before it.
 2. In the menu: open Android settings and return; open Developer options; confirm USB debugging can be reached. "End maintenance and return to Cue" returns to the display. A wrong PIN is refused and, after five, delayed; the right PIN does not work during the delay.
-3. **D2. Deprovisioning path, tested once, now, while nothing else depends on it.** Decide first: ownership may not be re-grantable on this ROM. If you accept, menu "Remove all policies and device owner..." must end with an unmanaged device (`dumpsys device_policy` shows no owner), the app still working and nothing hidden. Then repeat stage C. If re-provisioning is refused, record it: the milestone stops here with a working unmanaged display (a ROM limitation, reported as such).
+3. **D2. Deprovisioning path.** *Order decision (owner, 2026-12-20): the final ownership-removal test runs **last**, after stages E-G, because it may be irreversible on this ROM; "Disable dedicated mode" with ownership kept is tested in stage E instead, and the escape and recovery routes (PIN, ADB, the ASUS launcher) are proven first.* Tested once, while nothing else depends on it: Decide first: ownership may not be re-grantable on this ROM. If you accept, menu "Remove all policies and device owner..." must end with an unmanaged device (`dumpsys device_policy` shows no owner), the app still working and nothing hidden. Then repeat stage C. If re-provisioning is refused, record it: the milestone stops here with a working unmanaged display (a ROM limitation, reported as such).
 4. Record the API 21 recovery facts you observe: whether leaving lock-task needs the app's own `stopLockTask` (expected) and what `dumpsys device_policy` shows after removal.
 
-Do not proceed to stage E unless D1 and D3 passed.
+Do not proceed to stage E unless D1 passed (D2's final removal is deferred, see above).
 
 ## Stage E. Enable dedicated mode
 

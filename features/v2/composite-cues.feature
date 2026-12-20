@@ -49,20 +49,20 @@ Feature: Composite cues, layers, silence and termination
     When time passes without a GO
     Then the appliance stays silent and READY, with no automatic next cue
 
-  @status:proposed @spec:A08 @spec:§6.2 @decision:0018
+  @status:planned @spec:A08 @spec:§6.2 @adr:0018
   Scenario: STOP ends a sustained prepared cue normally and arms the next cue
     Given a prepared cue with an indefinite required layer and a finished sample
     When the operator presses STOP
     Then every pending start is cancelled and the loop ends with its bounded release
     And the next cue is armed without playing
 
-  @status:proposed @spec:A08 @decision:0018
+  @status:planned @spec:A08 @adr:0018
   Scenario: Early STOP of a finite prepared cue re-arms the same cue
     Given a finite prepared cue is playing
     When the operator presses STOP
     Then the same cue is armed
 
-  @status:proposed @spec:A09 @spec:§6.1 @decision:0018
+  @status:planned @spec:A09 @spec:§6.1 @adr:0018
   Scenario: A second STOP during STOPPING aborts locally and no orphan sound follows
     Given a cue is releasing after STOP
     When STOP is pressed again

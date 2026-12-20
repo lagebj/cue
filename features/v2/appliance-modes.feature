@@ -59,7 +59,7 @@ Feature: Appliance modes and preservation of the USB-only workflow
     When the appliance is cold booted three times
     Then it reaches READY within the recorded time or an explicit NOT READY and never plays
 
-  @status:proposed @spec:A25 @decision:0016
+  @status:planned @spec:A25 @adr:0016
   Scenario: Mode changes are explicit, idle-only and never start audio
     Given the appliance is idle in PERFORMANCE
     When the operator enters CREATIVE then returns to PERFORMANCE
@@ -78,7 +78,7 @@ Feature: Appliance modes and preservation of the USB-only workflow
     When the operator presses GO and STOP
     Then the show plays and stops normally
 
-  @status:proposed @spec:A24 @decision:0017
+  @status:planned @spec:A24 @adr:0017
   Scenario: Profile selection between USB-only and prepared show is explicit and idle-only
     Given a prepared show is selected
     When another USB stick is inserted

@@ -18,7 +18,7 @@ interface PolicyPort {
 
     boolean isPersistentHome();
 
-    /** Makes this app the persistent HOME activity (and enables its HOME alias), or undoes both. */
+    /** Makes this app the persistent HOME activity (and enables its HOME trampoline), or undoes both. */
     void setPersistentHome(boolean on);
 
     boolean isHidden(String pkg);

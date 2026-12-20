@@ -4,7 +4,7 @@ The wired status display for Cue (V1): a read-only Android app that receives Cue
 
 Development only. Nothing in this directory is installed on the appliance, and none of its build dependencies are runtime dependencies of Cue.
 
-* Package `local.cue.display`, `minSdkVersion` and `targetSdkVersion` 21 (Android 5.0), no permissions (a Device Owner receiver and a HOME alias that is disabled by default are declared, neither adds a permission), no network, no Google services, no WebView, no native code (so 32-bit x86 devices such as the ZenPad P01Z work, as does ARM).
+* Package `local.cue.display`, `minSdkVersion` and `targetSdkVersion` 21 (Android 5.0), no permissions (a Device Owner receiver and a HOME trampoline that is disabled by default are declared, neither adds a permission), no network, no Google services, no WebView, no native code (so 32-bit x86 devices such as the ZenPad P01Z work, as does ARM).
 * Plain Java 8 source compiled with `--release 8`, dexed with D8 for API 21.
 
 ## Build dependencies

@@ -42,19 +42,23 @@
             android:theme="@android:style/Theme.Black.NoTitleBar"
             android:configChanges="orientation|screenSize|keyboardHidden" />
 
-        <!-- The HOME role for dedicated operation. Disabled until dedicated mode is enabled (and again when it is
-             disabled), so an ordinary install never offers Cue Display as a launcher. -->
-        <activity-alias
+        <!-- The HOME role for dedicated operation: a trampoline with no screen that only starts MainActivity in its own task
+             and finishes (Android 5.0 refuses lock-task for a task living in the home stack, observed on the ZenPad).
+             Disabled until dedicated mode is enabled (and again when it is disabled), so an ordinary install never offers
+             Cue Display as a launcher. -->
+        <activity
             android:name=".Home"
-            android:targetActivity=".MainActivity"
             android:enabled="false"
-            android:exported="true">
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.HOME" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
-        </activity-alias>
+        </activity>
 
         <!-- Device Owner receiver: no logic, no commands, no policies declared. -->
         <receiver

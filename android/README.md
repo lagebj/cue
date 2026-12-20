@@ -56,4 +56,4 @@ When the Python contract or presentation changes, regenerate the golden files de
 
 ## Limits of the current build
 
-The app has never run on the ZenPad. The accessory permission dialog, `openAccessory`, the reader's behaviour on detach, the layout on a 1024 x 600 panel and legibility at distance are verified only by reading the code and by the JVM logic tests. The screen is kept awake while the app is in the foreground; there is no kiosk lock, launcher replacement or power management by design.
+The app ran on the ZenPad on 2026-12-20 (see [ACCEPTANCE](../docs/ACCEPTANCE.md) M8): the permission dialog, `openAccessory`, the layout on the 1024 x 600 panel and rendering of the real status work. **Known defect D1:** after some cable pulls the reader thread stays blocked in the kernel's `acc_read` (closing the descriptor does not wake it), the accessory device stays busy and the tablet cannot re-enter accessory mode until the app is force-stopped. Legibility at stage distance is not yet verified. The screen is kept awake while the app is in the foreground; there is no kiosk lock, launcher replacement or power management by design.

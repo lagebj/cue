@@ -111,6 +111,7 @@ Everything below needs the operator's explicit approval **per step**; none of it
 | R0 | Record the baseline | on OPTI: `sh preflight.sh ~/pre-remediation` (read-only), `systemctl show -p MainPID,NRestarts cue.service` | none |
 | R1 | Hide batch 1 (so the journal is non-empty), operator on the tablet | maintenance menu, "Hide listed packages" | 10 packages hidden, reversible |
 | R2 | Signed in-place update | `adb install -r ~/cue-display.apk`, then `adb shell am start -n local.cue.display/.MainActivity` | the app is killed; the tablet shows the ASUS launcher until restarted. Expect: still device owner (`dumpsys device_policy`), the **same PIN** works, dedicated mode still enabled, journal intact, locked again |
+| R2a | Observed 2026-12-21: after `adb install -r` the "Use by default" accessory preference is gone | after the update, in maintenance replug the cable and tick "Use by default" once | Without it the kiosk blocks Android's permission dialog and the display shows no USB link. Do this after every APK replacement, before relying on a reboot |
 | R3 | Journal preserved | menu "Restore hidden packages" | all 10 return, nothing else changes |
 | R4 | Reboot into dedicated mode | `adb reboot` | the tablet restarts; expect locked Cue Display with no touch |
 | R5 | Wrong-PIN lock-out | operator: seven taps, five wrong PINs, then the right one | the right one is refused for about 30 s, then accepted |

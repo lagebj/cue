@@ -547,7 +547,7 @@ Not shown: the Home-button path (the app is left while a reader is stuck: it end
 
 | # | Row | Status | Evidence |
 |---|---|---|---|
-| P1 | Which installed packages hold `android.permission.DUMP` (read-only, `android/tools/permission-holders.sh`) | NOT RUN | Only the count and categories are to be recorded, not package names |
+| P1 | Which installed packages hold `android.permission.DUMP` (read-only, `android/tools/permission-holders.sh`) | DONE (2026-12-21, operator-approved, read-only) | 158 packages inspected (139 print a readable permission list in this ROM's `grantedPermissions:` format); **7 hold the permission, all 7 in the system partition** (2 AOSP `com.android.*`, 5 Google). Cue Display does not request it. A spot check of one holder showed the grant under `grantedPermissions:`. So on this ROM the permission is held by the ADB shell **and** by 7 preinstalled system packages: the boundary is "DUMP holders", not the shell alone. No package names are recorded here. The first run of the script reported "could not tell" because its readability check did not recognise this ROM's heading; fixed and covered by a test, the holder count was unaffected |
 | F0-F2 | Signed in-place update keeps owner, PIN, dedicated mode and the hiding journal | NOT RUN | |
 | F3-F4 | Accessory default re-established in maintenance; live status from Cue | NOT RUN | Known consequence of every APK replacement (R2) |
 | F5 | Maintenance entry and exit | NOT RUN | |

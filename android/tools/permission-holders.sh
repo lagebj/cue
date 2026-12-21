@@ -29,7 +29,7 @@ for pkg in $(ro pm list packages | sed 's/^package://' | sort); do
     DUMP=$(ro dumpsys package "$pkg" || true)
     # A dump that lists no permissions at all cannot show who holds one: count what could be read, so a format this ROM does
     # not print is reported as "could not tell" and never as "nobody holds it".
-    if printf '%s\n' "$DUMP" | grep -q "permissions:"; then
+    if printf '%s\n' "$DUMP" | grep -qE "grantedPermissions:|install permissions:"; then
         PARSED=$((PARSED + 1))
     fi
     if printf '%s\n' "$DUMP" | awk -v p="$PERM" '

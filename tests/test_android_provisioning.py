@@ -216,6 +216,11 @@ class PermissionHoldersIsReadOnly(unittest.TestCase):
         self.assertIn('packages holding it: 1', r.stdout)
         self.assertIn('NOT limited to the ADB shell', open(HOLDERS).read())
 
+    def test_a_readable_format_is_counted_as_readable(self):
+        r, _ = self.run_script()
+        self.assertIn('with a readable permission list: 3', r.stdout, r.stdout)    # all three print a permissions section
+        self.assertNotIn('could not tell', r.stdout)
+
     def test_an_unreadable_dump_is_reported_as_could_not_tell_not_as_nobody(self):
         blind = FAKE_ADB_HOLDERS.replace('install permissions:', 'x').replace('grantedPermissions:', 'x')
         r, _ = self.run_script(adb_text=blind)

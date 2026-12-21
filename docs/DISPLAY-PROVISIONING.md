@@ -126,7 +126,7 @@ Two rounds. Row identifiers are the same as in [ACCEPTANCE](ACCEPTANCE.md) M8b, 
 |---|---|---|
 | R0 | Read-only preflight baseline | DONE |
 | R1a, R1, R1b | Hide batch 1, signed in-place update with `adb install -r`, restore from the journal written by the old APK | PASS: ownership, PIN, dedicated mode and journal survived |
-| R2 | Reboot into the dedicated display | PASS after one manual step: **after `adb install -r` the stored "Use by default" accessory preference is gone** (`dumpsys usb` listed none), the kiosk blocked Android's permission dialog and the display showed no USB link. In maintenance, replug the cable and tick "Use by default" once; do this after **every** APK replacement, before relying on a reboot |
+| R2 | Reboot into the dedicated display | PASS after one manual step: **after `adb install -r` the stored "Use by default" accessory preference does not survive the next reboot** (observed twice: after the first update `dumpsys usb` listed none; after the second update it was still listed immediately, but gone after the reboot). The kiosk then blocks Android's permission dialog and the display shows no USB link. In maintenance, replug the cable and tick "Use by default" once; do this after **every** APK replacement, then reboot to prove it |
 | R3 | Wrong-PIN lock-out | PASS: five wrong PINs, 30 s lock-out |
 | R4 | Session expiry | PARTIAL: the alarm return to Cue was observed; withdrawal of an open confirmation and refusal of a late "Hide" were **not exercised** (automated-test evidence only) |
 | R5 | Cable pulls and recovery | PASS for recovery; the 3-per-minute hold was **not exercised** (the closest recoveries were 44 s apart) |
@@ -134,7 +134,7 @@ Two rounds. Row identifiers are the same as in [ACCEPTANCE](ACCEPTANCE.md) M8b, 
 | R7 | Cue Core independence | PARTIAL: PID 746 and 0 restarts throughout; no GO during a cable pull |
 | D2, G | Device Owner removal; operation without ADB | DEFERRED by the owner, unchanged |
 
-**Round 2 (final remediation: permission boundary, reconcile state, restoration reporting), NOT RUN.** Needs a new APK, so it needs the operator's approval first. Before deployment record the installed APK checksum (`adb pull` of `pm path`, then `sha256sum`) and compare the signing certificate (`apksigner verify --print-certs` on the build and on the pulled APK); a different certificate means the update would be refused, so stop.
+**Round 2 (final remediation: permission boundary, reconcile state, restoration reporting), executed 2026-12-21 with the operator's approval; results in ACCEPTANCE M8b (P1, F0-F8 all done; F8 partial; the PIN reset itself still deferred).** It needed a new APK. Before deployment record the installed APK checksum (`adb pull` of `pm path`, then `sha256sum`) and compare the signing certificate (`apksigner verify --print-certs` on the build and on the pulled APK); a different certificate means the update would be refused, so stop.
 
 | # | Step | Command or action | Consequence |
 |---|---|---|---|
@@ -147,6 +147,6 @@ Two rounds. Row identifiers are the same as in [ACCEPTANCE](ACCEPTANCE.md) M8b, 
 | F5 | Maintenance entry and exit | seven taps, PIN, **End maintenance and return to Cue** | none |
 | F6 | Reboot into the dedicated display with no interaction | `adb reboot` | locked live display; 0 lock-task violations in `adb logcat -d` |
 | F7 | Cue Core unaffected | `systemctl show -p MainPID,NRestarts cue.service` before and after | PID unchanged, 0 restarts |
-| F8 | Receiver closed after the update (read-only) | `adb shell dumpsys package local.cue.display` shows the recovery component disabled; `am broadcast ...RESET_MAINTENANCE_PIN` prints `result=0` and changes nothing | proves the default only; the reset itself stays deferred |
+| F8 | Receiver closed after the update (read-only) | Android 5.0 has no `pm query-receivers`; check the installed manifest (`aapt dump xmltree`) for `enabled=false` and that `dumpsys package local.cue.display` lists no `enabledComponents` entry for it. Do **not** send the broadcast to test: if it were enabled it would clear the PIN | indirect evidence only; the reset itself stays deferred |
 
 Deferred and unchanged: the physical selective PIN reset (R6), removal of device ownership (D2) and operation with ADB off (G).

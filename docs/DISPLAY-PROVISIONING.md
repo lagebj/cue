@@ -80,7 +80,7 @@ Four different things are often confused. They are not the same:
 
 | Situation | What to do | Honest limits |
 |---|---|---|
-| **Forgotten PIN, USB debugging on** | Selective reset: `adb shell am broadcast -n local.cue.display/.RecoveryReceiver -a local.cue.display.RESET_MAINTENANCE_PIN` (prints `result=1`). It clears **only** the PIN, its session and its lock-out; dedicated mode, the journal, ownership and every policy stay. Then seven taps: the screen offers "Set a maintenance PIN" (and says it was cleared over ADB). **Set it at once**: until you do, whoever reaches the tablet can choose the PIN. | The receiver requires `android.permission.DUMP`, held only by the ADB shell and the system, so no installed app can send it, and it takes no parameter. Whoever can send it could also run `pm clear`, so it adds no power; it exists to avoid that command's collateral damage. **Not yet run on the tablet** (validation plan below). If the app was force-stopped, start it first. |
+| **Forgotten PIN, USB debugging on** | Selective reset over ADB, see "Trust boundary and use of the PIN reset" below: enable the receiver, send one broadcast, it clears **only** the PIN, its session and its lock-out and disables itself; dedicated mode, the journal, ownership and every policy stay. Then seven taps and "Set a maintenance PIN". **Set it at once**: until you do, whoever reaches the tablet can choose the PIN. | **Not yet run on the tablet** (owner skipped it on 2026-12-21). If the app was force-stopped, start it first. |
 | **Forgotten PIN, no USB debugging** | None short of a **factory reset**. There is deliberately no universal PIN and no bypass. | This is why debugging is left on for this tablet (owner decision). |
 | **App failure or crash loop** | `adb shell am force-stop local.cue.display`, then `adb install -r` a good APK (state is kept), then `adb shell am start -n local.cue.display/.MainActivity`. With the same signing key only. | A kiosk that cannot be left needs ADB or the PIN. |
 | **Interrupted dedicated-mode provisioning** | Nothing: enabling sets the flag last. At the next app start `reconcile` removes policies applied without a flag (and re-applies lost ones when the flag is set). | The persistent-HOME registration itself cannot be read back on Android 5.0; only the HOME component is observed. |
@@ -102,23 +102,51 @@ Three different things must not be confused:
 2. **Android Settings or Developer options may still be on screen.** The app cannot close another application's screen, and an accessibility-service or activity-launch loop is deliberately not used. Nothing in Cue can change Android's own screens.
 3. **Cue is brought back once and the kiosk locks again.** At the moment the session is granted the app sets a one-shot alarm for its expiry (it survives the death of the process). When it fires, Cue Display is started with `CLEAR_TOP`, which also removes the activities Cue itself started above it (Settings was started from Cue's task), and `onResume` enters lock-task again. This is **expected behaviour on API 21 and not yet verified on the tablet**: if Settings was in a different task, or the alarm is delayed, Settings stays visible until Cue becomes the foreground task, and the lock is restored when it does.
 
-## Remediation validation (PR 16 follow-up; targeted, NOT RUN)
+## Trust boundary and use of the PIN reset
 
-Everything below needs the operator's explicit approval **per step**; none of it removes device ownership or switches ADB off, and none of it repeats qualification that already passed (rows 1-3, 6, 9 of ACCEPTANCE M8b). Cue Core must stay running; start no show, keep the monitor low, and stop at any surprise.
+**What can send it.** The receiver requires `android.permission.DUMP`. On Android 5.0 that permission has the protection level `signature|system|development`: it is held by the ADB shell, but also by any package signed with the platform key or installed in the system partition that was granted it. It is **not an ADB-only permission**, and no document or comment may say it is. The boundary is therefore "every holder of `android.permission.DUMP` on this ROM". Which installed packages hold it on the ZenPad is an inspection result, not an assumption: run the read-only `android/tools/permission-holders.sh` (it sends only `pm list packages` and per-package `dumpsys package`, prints no serial number, and says "could not tell" if the ROM prints a format it cannot read; keep its output off Git). Holders of that permission could already act on this app by other means (`pm clear` from the shell, system-level access), so the receiver adds no new power, but it does add a path, which is why it is closed by default.
+
+**Exposure model (implemented, JVM- and manifest-tested, hardware-unverified).**
+
+| State | How |
+|---|---|
+| Normal operation | The receiver component is **disabled** in the manifest: Android does not deliver the broadcast at all (`result=0`). An APK replacement restores this default. |
+| Recovery | `adb shell pm enable local.cue.display/.RecoveryReceiver`, then `adb shell am broadcast -n local.cue.display/.RecoveryReceiver -a local.cue.display.RESET_MAINTENANCE_PIN`. Success prints `result=1`; the receiver has then **disabled itself** and the screen offers "Set a maintenance PIN". |
+| Failed or interrupted recovery | If the reset could not be saved the receiver stays enabled for a retry (`result=0` with a message). If recovery is abandoned it stays enabled until the PIN is entered or set in maintenance (both close it), the APK is replaced, or `adb shell pm disable local.cue.display/.RecoveryReceiver` is run. Check with `adb shell dumpsys package local.cue.display` (the component's enabled state). |
+
+The receiver accepts no PIN or other parameter, never grants a session, clears only the credential (PIN, its session and its lock-out) and leaves the dedicated flag, the journal, ownership and the policies alone. It is local to the tablet and has no path to Cue Core. It was kept after the owner's decision of 2026-12-21; its physical test was skipped by the owner and remains **deferred**. Whether `pm enable` of a component of this app works from the shell on this ROM, and whether the broadcast reaches a stopped app, are exactly what that test would show.
+
+## Remediation validation
+
+Two rounds. Row identifiers are the same as in [ACCEPTANCE](ACCEPTANCE.md) M8b, which holds the evidence; this table only states what each row does and whether it was executed. Everything state-changing needed the operator's explicit approval per step; none of it removed device ownership or switched ADB off, and none repeated qualification that already passed.
+
+**Round 1 (first review remediation), executed 2026-12-21 with the operator present.**
+
+| # | Step | Result (details in ACCEPTANCE) |
+|---|---|---|
+| R0 | Read-only preflight baseline | DONE |
+| R1a, R1, R1b | Hide batch 1, signed in-place update with `adb install -r`, restore from the journal written by the old APK | PASS: ownership, PIN, dedicated mode and journal survived |
+| R2 | Reboot into the dedicated display | PASS after one manual step: **after `adb install -r` the stored "Use by default" accessory preference is gone** (`dumpsys usb` listed none), the kiosk blocked Android's permission dialog and the display showed no USB link. In maintenance, replug the cable and tick "Use by default" once; do this after **every** APK replacement, before relying on a reboot |
+| R3 | Wrong-PIN lock-out | PASS: five wrong PINs, 30 s lock-out |
+| R4 | Session expiry | PARTIAL: the alarm return to Cue was observed; withdrawal of an open confirmation and refusal of a late "Hide" were **not exercised** (automated-test evidence only) |
+| R5 | Cable pulls and recovery | PASS for recovery; the 3-per-minute hold was **not exercised** (the closest recoveries were 44 s apart) |
+| R6 | Selective PIN reset over ADB | NOT RUN (skipped by the owner); **physically unverified** |
+| R7 | Cue Core independence | PARTIAL: PID 746 and 0 restarts throughout; no GO during a cable pull |
+| D2, G | Device Owner removal; operation without ADB | DEFERRED by the owner, unchanged |
+
+**Round 2 (final remediation: permission boundary, reconcile state, restoration reporting), NOT RUN.** Needs a new APK, so it needs the operator's approval first. Before deployment record the installed APK checksum (`adb pull` of `pm path`, then `sha256sum`) and compare the signing certificate (`apksigner verify --print-certs` on the build and on the pulled APK); a different certificate means the update would be refused, so stop.
 
 | # | Step | Command or action | Consequence |
 |---|---|---|---|
-| R0 | Record the baseline | on OPTI: `sh preflight.sh ~/pre-remediation` (read-only), `systemctl show -p MainPID,NRestarts cue.service` | none |
-| R1 | Hide batch 1 (so the journal is non-empty), operator on the tablet | maintenance menu, "Hide listed packages" | 10 packages hidden, reversible |
-| R2 | Signed in-place update | `adb install -r ~/cue-display.apk`, then `adb shell am start -n local.cue.display/.MainActivity` | the app is killed; the tablet shows the ASUS launcher until restarted. Expect: still device owner (`dumpsys device_policy`), the **same PIN** works, dedicated mode still enabled, journal intact, locked again |
-| R2a | Observed 2026-12-21: after `adb install -r` the "Use by default" accessory preference is gone | after the update, in maintenance replug the cable and tick "Use by default" once | Without it the kiosk blocks Android's permission dialog and the display shows no USB link. Do this after every APK replacement, before relying on a reboot |
-| R3 | Journal preserved | menu "Restore hidden packages" | all 10 return, nothing else changes |
-| R4 | Reboot into dedicated mode | `adb reboot` | the tablet restarts; expect locked Cue Display with no touch |
-| R5 | Wrong-PIN lock-out | operator: seven taps, five wrong PINs, then the right one | the right one is refused for about 30 s, then accepted |
-| R6 | Session expiry | operator: enter maintenance, open Android Settings, open "Hide listed packages" and **leave the confirmation open**, wait 30 min | expect: the confirmation and menu withdrawn, Cue Display brought forward once and locked; pressing "Hide" late never hides anything. If Settings stays up, record exactly how |
-| R7 | USB disconnect and reconnect, repeated | operator pulls the cable 5 times; `adb logcat -d \| grep CueDisplay` | display recovers each time, locked, fresh status, never a cached READY |
-| R8 | Stuck-reader recovery and the hold | operator pulls the cable in quick succession | at most 3 recoveries a minute; a further one shows "USB recovery paused" instead of another restart, then resumes. Not guaranteed to occur on demand |
-| R9 | Selective PIN reset (optional, changes the PIN) | `adb shell am broadcast -n local.cue.display/.RecoveryReceiver -a local.cue.display.RESET_MAINTENANCE_PIN`, then operator sets a new PIN at once | PIN cleared only; dedicated mode, journal and ownership unchanged (check with `dumpsys device_policy` and the maintenance menu). A broadcast to a stopped app may not be delivered: start the app first |
-| R10 | Cue Core independence | `systemctl show -p MainPID,NRestarts cue.service` before and after R1-R9, and one operator GO during a cable pull | unchanged PID, 0 restarts, playback unaffected |
+| P1 | Which packages hold `android.permission.DUMP` (read-only) | on the OptiPlex: `sh permission-holders.sh` | none; names stay local, only the count and categories are recorded |
+| F0 | Hide batch 1 with the installed APK so the journal is non-empty | operator: maintenance, "Hide listed packages" | 10 packages hidden, reversible (restored again at the end of the round) |
+| F1 | Signed in-place update; owner, PIN, dedicated mode and journal preserved | `adb install -r`, then `adb shell am start -n local.cue.display/.MainActivity`; check `/data/system/device_owner.xml`, `dumpsys device_policy`, then the old PIN in maintenance, then the menu's journal count | the app is killed and the tablet shows the ASUS launcher until restarted; the accessory default is lost again (F3) |
+| F2 | Hiding state preserved | the maintenance menu shows the journal count (10), then "Restore hidden packages" returns all 10 | none |
+| F3 | Re-establish "Use by default" | operator: maintenance, replug the cable, tick "Use by default", end maintenance | locks again |
+| F4 | Status from Cue | the display shows live status; `journalctl -u cue-display.service` shows `display_connected` | none |
+| F5 | Maintenance entry and exit | seven taps, PIN, **End maintenance and return to Cue** | none |
+| F6 | Reboot into the dedicated display with no interaction | `adb reboot` | locked live display; 0 lock-task violations in `adb logcat -d` |
+| F7 | Cue Core unaffected | `systemctl show -p MainPID,NRestarts cue.service` before and after | PID unchanged, 0 restarts |
+| F8 | Receiver closed after the update (read-only) | `adb shell dumpsys package local.cue.display` shows the recovery component disabled; `am broadcast ...RESET_MAINTENANCE_PIN` prints `result=0` and changes nothing | proves the default only; the reset itself stays deferred |
 
-Deferred and unchanged: removal of device ownership (D2) and operation with ADB off (G).
+Deferred and unchanged: the physical selective PIN reset (R6), removal of device ownership (D2) and operation with ADB off (G).

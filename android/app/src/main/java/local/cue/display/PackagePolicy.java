@@ -199,14 +199,19 @@ final class PackagePolicy {
                 outstanding.add(pkg);
             }
         }
+        String why = (restored.isEmpty() ? "" : "restored " + restored + "; ") + (outstanding.isEmpty() ? "" : "STILL HIDDEN or unverified " + outstanding + "; ");
         if (!save(store, outstanding)) {
-            return Provisioning.Result.fail("packages were restored but the recovery journal could not be updated; its entries are kept and repeating Restore is safe");
+            // The journal still holds every entry (a failed write changes nothing), so a repeat is safe and complete.
+            String journalFailure = "the recovery journal could not be updated and still lists every entry, repeating Restore is safe";
+            if (outstanding.isEmpty()) {
+                return Provisioning.Result.fail(why + journalFailure);
+            }
+            return Provisioning.Result.partial(why + journalFailure, outstanding);
         }
         if (outstanding.isEmpty()) {
             return Provisioning.Result.ok("restored " + restored);
         }
-        String why = "could not restore " + outstanding + " (kept in the journal, repeat Restore)";
-        return restored.isEmpty() ? Provisioning.Result.partial(why, outstanding) : Provisioning.Result.partial("restored " + restored + "; " + why, outstanding);
+        return Provisioning.Result.partial(why + "kept in the journal, repeat Restore", outstanding);
     }
 
     /**

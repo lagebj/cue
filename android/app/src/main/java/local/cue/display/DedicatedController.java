@@ -68,10 +68,7 @@ final class DedicatedController {
     }
 
     Dedicated.State state() {
-        boolean owner = policy.isDeviceOwner();
-        String last = Provisioning.lastReconcile(store);
-        return new Dedicated.State(owner, Provisioning.enabled(store), owner && policy.isLockTaskPermitted(), inLockTask(), maintenanceActive(),
-                policy.isPersistentHome(), last == null || "ok".equals(last));
+        return Dedicated.observe(policy, store, maintenanceActive(), inLockTask());
     }
 
     /** Once per process: repair what an interrupted provisioning left behind. Never throws. */

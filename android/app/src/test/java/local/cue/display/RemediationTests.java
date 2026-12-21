@@ -55,6 +55,7 @@ final class RemediationTests {
         stateTests();
         recoveryTests();
         resetTests();
+        reconcileStateTests();
     }
 
     // -- P1: authorisation is checked when the action runs ------------------------------------------------------------------
@@ -470,6 +471,117 @@ final class RemediationTests {
                 r.st.failWrites = true;
                 yes(!r.m.resetCredential(), "reported");
                 yes(r.m.configured(), "unchanged");
+            }
+        });
+    }
+
+    // -- final remediation: a repaired configuration clears its stale reconcile failure, and says so truthfully -------------------
+    private static Dedicated.State observe(Rig r, boolean inLock) {
+        return Dedicated.observe(r.port, r.st, r.m.active(r.clock.now()), inLock);
+    }
+
+    static void reconcileStateTests() {
+        test("reconcile state: a degraded kiosk repaired by disable and enable becomes lockable again without a restart", new TestMain.Body() {
+            public void run() {
+                Rig r = new Rig().withSession();
+                r.st.put("dedicated.enabled", "1");                    // 1. dedicated mode requested
+                r.port.refuseLockTaskAuthorisation = true;
+                r.port.lockTaskAuthorized = true;
+                yes(!Provisioning.reconcile(r.port, r.st).ok, "2. reconcile fails");
+                r.m.end();
+                r.m.authorize("123456", r.clock.t);                    // 4. maintenance (the session it was)
+                eq(Dedicated.Mode.MAINTENANCE, Dedicated.mode(observe(r, false)), "4. maintenance takes precedence in the display");
+                r.m.end();
+                eq(Dedicated.Mode.DEGRADED, Dedicated.mode(observe(r, false)), "3. degraded while the failure stands");
+                r.m.authorize("123456", r.clock.t);
+                r.port.refuseLockTaskAuthorisation = false;            // the cause was repaired
+                r.port.lockTaskAuthorized = false;
+                yes(r.act.disableDedicated().ok, "5a. disable");
+                yes(r.act.enableDedicated().ok, "5b. enable");
+                eq("ok", Provisioning.lastReconcile(r.st), "6. the outcome was updated");
+                yes(r.m.end(), "7. maintenance ends");
+                yes(Dedicated.onVisible(observe(r, false)) == Dedicated.Action.ENTER_LOCK_TASK, "8. lock-task can be entered again");
+                eq(Dedicated.Mode.REQUESTED, Dedicated.mode(observe(r, false)), "requested, not degraded");
+                eq(Dedicated.Mode.OPERATIONAL, Dedicated.mode(observe(r, true)), "operational once locked");
+            }
+        });
+        test("reconcile state: a failed repair keeps the actionable failure and stays degraded", new TestMain.Body() {
+            public void run() {
+                Rig r = new Rig().withSession();
+                r.st.put("dedicated.enabled", "1");
+                r.port.refuseLockTaskAuthorisation = true;
+                Provisioning.reconcile(r.port, r.st);
+                String before = Provisioning.lastReconcile(r.st);
+                yes(before != null && !"ok".equals(before), "failed marker: " + before);
+                yes(r.act.disableDedicated().ok, "disable");
+                eq(before, Provisioning.lastReconcile(r.st), "a state change request does not clear a failure");
+                Provisioning.Result res = r.act.enableDedicated();       // still refused
+                yes(!res.ok, "enable fails: " + res.reason);
+                String after = Provisioning.lastReconcile(r.st);
+                yes(after != null && !"ok".equals(after) && after.contains("lock-task"), "failure information kept and current: " + after);
+                yes(Dedicated.onVisible(observe(r, false)) == Dedicated.Action.NONE, "no lock is started");
+            }
+        });
+        test("reconcile state: a repaired state that cannot be saved is a failed repair, the flag and the outcome are saved together", new TestMain.Body() {
+            public void run() {
+                Rig r = new Rig().withSession();
+                r.st.put("reconcile.last", "lock-task is not permitted after re-applying the policy");
+                r.st.failAtWrite = r.st.writes;                        // the combined flag and outcome write
+                Provisioning.Result res = r.act.enableDedicated();
+                yes(!res.ok && res.reason.contains("not saved"), res.reason);
+                yes(!Provisioning.enabled(r.st), "flag not set");
+                yes(!"ok".equals(Provisioning.lastReconcile(r.st)), "the outcome was not turned ok on its own");
+                r.st.failAtWrite = -1;
+                yes(r.act.enableDedicated().ok, "retry");
+                eq("ok", Provisioning.lastReconcile(r.st), "now updated together with the flag");
+            }
+        });
+        test("reconcile state: a successful reconcile whose outcome cannot be saved does not claim recovery", new TestMain.Body() {
+            public void run() {
+                Rig r = new Rig().withSession();
+                r.st.put("dedicated.enabled", "1");
+                r.st.put("reconcile.last", "old failure");
+                r.st.failWrites = true;
+                Provisioning.Result res = Provisioning.reconcile(r.port, r.st);
+                yes(!res.ok && res.reason.contains("could not be saved"), res.reason);
+                yes(r.port.lockTaskAuthorized && r.port.persistentHome, "the policies themselves were applied");
+                r.st.failWrites = false;
+                yes(Provisioning.reconcile(r.port, r.st).ok, "the next reconcile records it");
+                eq("ok", Provisioning.lastReconcile(r.st), "outcome");
+                int writes = r.st.writes;
+                Provisioning.reconcile(r.port, r.st);
+                eq(writes, r.st.writes, "an unchanged outcome is not rewritten");
+            }
+        });
+        test("reconcile state: a failed reconcile alone still never releases a working kiosk", new TestMain.Body() {
+            public void run() {
+                Rig r = new Rig().withSession();
+                r.m.end();
+                r.st.put("dedicated.enabled", "1");
+                r.st.put("reconcile.last", "something failed");
+                r.port.lockTaskAuthorized = true;
+                r.port.persistentHome = true;
+                yes(Dedicated.onVisible(observe(r, true)) == Dedicated.Action.NONE, "locked stays locked");
+                yes(Dedicated.onVisible(observe(r, false)) == Dedicated.Action.NONE, "and no new lock is started");
+            }
+        });
+        test("restore: partial restoration together with a journal write failure is reported as both and stays retryable", new TestMain.Body() {
+            public void run() {
+                Rig r = new Rig().withSession();
+                r.act.hide(r.act.planHiding(Arrays.asList("com.example.a", "com.example.b"), java.util.Collections.<String>emptySet()));
+                r.port.failUnhide.add("com.example.b");
+                r.st.failWrites = true;
+                Provisioning.Result res = r.act.restore();
+                yes(!res.ok && res.partial, "not a success: " + res.reason);
+                yes(res.reason.contains("restored [com.example.a]"), "names what was restored: " + res.reason);
+                yes(res.reason.contains("com.example.b") && res.outstanding.contains("com.example.b"), "names what is still hidden: " + res.reason);
+                yes(res.reason.contains("journal"), "reports the journal failure: " + res.reason);
+                yes(!res.reason.startsWith("packages were restored"), "does not imply completeness");
+                eq(Arrays.asList("com.example.a", "com.example.b"), PackagePolicy.journal(r.st), "journal entries are all kept");
+                r.st.failWrites = false;
+                r.port.failUnhide.clear();
+                yes(r.act.restore().ok, "the retry completes");
+                yes(PackagePolicy.journal(r.st).isEmpty() && r.port.hidden.isEmpty(), "journal and packages clean");
             }
         });
     }

@@ -17,6 +17,10 @@ final class Kv {
         return s.write(Collections.<String, String>emptyMap(), Collections.singletonList(key));
     }
 
+    static boolean write(Store s, Map<String, String> puts, java.util.Collection<String> removes) {
+        return s.write(puts, removes);
+    }
+
     /** An insertion-ordered map builder: order matters for the marker that makes a state live (written last). */
     static Map<String, String> map(String... kv) {
         Map<String, String> m = new LinkedHashMap<String, String>();

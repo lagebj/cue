@@ -1094,7 +1094,19 @@ Feature: Dedicated Android display device (V1, PR 16, ADR 0032)
     Then ordinary recovery still ends and relaunches the process, repeats are held visibly instead of looping and a failing store never blocks recovery
 
   @test:tests.test_android_provisioning.RecoveryReceiverIsNarrow.test_it_accepts_no_parameter_and_only_resets_the_credential @test:tests.test_android_provisioning.RecoveryReceiverIsNarrow.test_the_manifest_gates_it_and_requests_no_permission_itself @test:tests.test_display_parity.AndroidIdentity.test_dedicated_mode_components_are_inert_and_least_privilege
-  Scenario: The ADB-assisted PIN recovery resets only the credential
+  Scenario: The ADB-assisted PIN recovery is closed by default and resets only the credential
     Given the recovery receiver protected by the ADB-shell permission
     When it is reviewed and exercised on the JVM
-    Then it takes no parameter, sets no PIN, clears only the credential, its session and its lock-out and keeps the dedicated flag, the hiding journal and every policy
+    Then it is disabled in the manifest, closes itself after use, states its real permission boundary (android.permission.DUMP is not ADB-only), takes no parameter, sets no PIN, clears only the credential, its session and its lock-out and keeps the dedicated flag, the hiding journal and every policy
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: A repaired configuration replaces a stale reconcile failure
+    Given dedicated mode whose policy reconcile failed and a device in the degraded state
+    When the operator disables and re-enables dedicated mode after fixing the cause
+    Then the flag and the outcome are saved together, the state returns to requested without a restart, lock-task can be entered again, a failed repair keeps its failure and a failed save is a failed repair
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: A partial restoration with a failed journal write is reported as both
+    Given a restoration in which one package cannot be restored and the journal cannot be written
+    When the result is reported
+    Then it names the restored package, the package still hidden and the journal failure, keeps every journal entry and the retry completes

@@ -163,6 +163,7 @@ public class MaintenanceActivity extends Activity {
                     return;
                 }
                 Maintenance.PinResult r = ctl.maintenance.setPin(first, DedicatedController.now());
+                RecoveryReceiver.close(MaintenanceActivity.this);
                 message = r == Maintenance.PinResult.OK ? "PIN saved. Now enter it once to test the maintenance entry."
                         : r == Maintenance.PinResult.TOO_SHORT ? "Too short." : r == Maintenance.PinResult.NOT_DIGITS ? "Digits only."
                         : r == Maintenance.PinResult.STORAGE_ERROR ? "The PIN could NOT be saved (storage error); nothing was set." : "Not authorised.";
@@ -193,6 +194,7 @@ public class MaintenanceActivity extends Activity {
                 message = o == Maintenance.Outcome.OK ? "" : o == Maintenance.Outcome.LOCKED ? "Locked out for a while."
                         : o == Maintenance.Outcome.STORAGE_ERROR ? "Could not save the session (storage error): not authorised." : "Wrong PIN.";
                 if (o == Maintenance.Outcome.OK) {
+                    RecoveryReceiver.close(MaintenanceActivity.this);   // a working PIN means no recovery window is needed
                     ctl.applyLock();                         // maintenance wins: leaves lock-task mode if it was on
                     ctl.scheduleExpiryReturn();              // and Cue Display is brought back once when the session ends
                 }

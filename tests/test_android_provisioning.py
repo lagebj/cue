@@ -143,7 +143,86 @@ class RecoveryReceiverIsNarrow(unittest.TestCase):
         self.assertNotIn('authorize', src)
         self.assertIn('resetCredential()', src)
 
+    def test_it_is_disabled_by_default_closes_itself_and_never_claims_to_be_adb_only(self):
+        src = self.source()
+        m = open(os.path.join(ANDROID, 'app', 'src', 'main', 'AndroidManifest.xml')).read()
+        self.assertRegex(m, r'(?s)<receiver\s+android:name="\.RecoveryReceiver"\s+android:enabled="false"')
+        self.assertIn('COMPONENT_ENABLED_STATE_DISABLED', src)
+        self.assertIn('signature|system|development', src)
+        # the permission is not ADB-only: no source, manifest or document may say that it is
+        wrong = re.compile(r'(held|sent)\s+only\s+by\s+(the\s+)?ADB|only\s+(the\s+)?ADB\s+shell\s+(and|or)\s+the\s+system|ADB-only|ADB shell \(and the system\) holds', re.I)
+        for rel in ('android/app/src/main/java/local/cue/display/RecoveryReceiver.java', 'android/app/src/main/AndroidManifest.xml',
+                    'docs/DISPLAY-PROVISIONING.md', 'docs/adr/0032-dedicated-android-display-device.md', 'android/README.md'):
+            text = open(os.path.join(ROOT, rel)).read()
+            for line in text.splitlines():
+                if wrong.search(line) and 'NOT' not in line and 'not ' not in line:
+                    self.fail(rel + ' still describes DUMP as ADB-only: ' + line.strip())
+
     def test_the_manifest_gates_it_and_requests_no_permission_itself(self):
         m = open(os.path.join(ANDROID, 'app', 'src', 'main', 'AndroidManifest.xml')).read()
         self.assertNotIn('uses-permission', m)
         self.assertIn('android:permission="android.permission.DUMP"', m)
+
+
+FAKE_ADB_HOLDERS = r'''#!/bin/sh
+echo "$*" >> "$FAKE_ADB_LOG"
+case "$1" in
+  get-state) echo device ;;
+  shell)
+    shift
+    case "$*" in
+      "pm list packages") printf 'package:com.example.holder\r\npackage:com.example.plain\r\npackage:local.cue.display\r\n' ;;
+      "dumpsys package com.example.holder") printf 'Packages:\n  Package [com.example.holder] (1):\n    install permissions:\n      android.permission.DUMP: granted=true\n      android.permission.INTERNET: granted=true\n' ;;
+      "dumpsys package com.example.plain") printf 'Packages:\n  Package [com.example.plain] (2):\n    install permissions:\n      android.permission.INTERNET: granted=true\n' ;;
+      "dumpsys package local.cue.display") printf 'Packages:\n  Package [local.cue.display] (3):\n    grantedPermissions:\n' ;;
+      *) : ;;
+    esac ;;
+  *) echo "unexpected adb call: $*" >&2; exit 9 ;;
+esac
+'''
+
+HOLDERS = os.path.join(ANDROID, 'tools', 'permission-holders.sh')
+
+
+class PermissionHoldersIsReadOnly(unittest.TestCase):
+    """The inspection that decides who can send the PIN-reset broadcast must itself change nothing."""
+
+    def run_script(self, *args, adb_text=FAKE_ADB_HOLDERS):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        bindir = os.path.join(tmp.name, 'bin')
+        os.mkdir(bindir)
+        adb = os.path.join(bindir, 'adb')
+        with open(adb, 'w') as f:
+            f.write(adb_text)
+        os.chmod(adb, os.stat(adb).st_mode | stat.S_IXUSR)
+        log = os.path.join(tmp.name, 'calls.log')
+        env = dict(os.environ, PATH=bindir + os.pathsep + os.environ['PATH'], FAKE_ADB_LOG=log)
+        r = subprocess.run(['sh', HOLDERS, *args], capture_output=True, text=True, env=env, timeout=60)
+        calls = open(log).read().splitlines() if os.path.exists(log) else []
+        return r, calls
+
+    def test_it_sends_only_the_package_list_and_per_package_dumps(self):
+        r, calls = self.run_script()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for c in calls:
+            self.assertRegex(c, r'^(get-state|shell (pm list packages|dumpsys package [A-Za-z0-9._]+))$', c)
+        self.assertIn('Nothing was changed on the tablet', r.stdout)
+
+    def test_it_finds_a_holder_and_does_not_blame_the_others(self):
+        r, _ = self.run_script()
+        self.assertIn('com.example.holder', r.stdout)
+        self.assertNotIn('  com.example.plain', r.stdout)
+        self.assertIn('packages holding it: 1', r.stdout)
+        self.assertIn('NOT limited to the ADB shell', open(HOLDERS).read())
+
+    def test_an_unreadable_dump_is_reported_as_could_not_tell_not_as_nobody(self):
+        blind = FAKE_ADB_HOLDERS.replace('install permissions:', 'x').replace('grantedPermissions:', 'x')
+        r, _ = self.run_script(adb_text=blind)
+        self.assertIn('could not tell', r.stdout)
+        self.assertNotIn('no installed package is recorded', r.stdout)
+
+    def test_it_rejects_a_permission_argument_that_is_not_a_name(self):
+        r, calls = self.run_script('x;reboot')
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(calls, [])

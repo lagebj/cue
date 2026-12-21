@@ -61,10 +61,14 @@
             </intent-filter>
         </activity>
 
-        <!-- ADB-assisted PIN recovery: only holders of android.permission.DUMP (the ADB shell, the system) can send it. Clears the
+        <!-- ADB-assisted PIN recovery. DISABLED by default (and again after every APK replacement): during recovery an operator
+             with ADB enables it, sends the broadcast, and it disables itself after clearing the PIN. While enabled it can be
+             sent only by a sender holding android.permission.DUMP, a signature|system|development permission on Android 5.0:
+             the ADB shell, and any platform-signed or system package that holds it, NOT the ADB shell alone. Clears the
              maintenance PIN and nothing else; see RecoveryReceiver and docs/DISPLAY-PROVISIONING.md. -->
         <receiver
             android:name=".RecoveryReceiver"
+            android:enabled="false"
             android:exported="true"
             android:permission="android.permission.DUMP">
             <intent-filter>

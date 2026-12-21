@@ -104,6 +104,14 @@ final class Dedicated {
         return !dedicatedEnabled || sinceProcessStartMs >= PERMISSION_DELAY_MS;
     }
 
+    /** The observable state, from Android and the persisted outcome of the last reconcile. Shared by the app and its tests. */
+    static State observe(PolicyPort port, Store store, boolean maintenanceActive, boolean inLockTask) {
+        boolean owner = port.isDeviceOwner();
+        String last = Provisioning.lastReconcile(store);
+        return new State(owner, Provisioning.enabled(store), owner && port.isLockTaskPermitted(), inLockTask, maintenanceActive,
+                port.isPersistentHome(), last == null || "ok".equals(last));
+    }
+
     /**
      * What to do with the lock-task session whenever the screen becomes visible. A lock is only started when everything
      * observable is healthy; a lock that already exists is only released when dedicated mode is off, a maintenance session

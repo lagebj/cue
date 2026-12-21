@@ -81,12 +81,15 @@ final class Provisioning {
         } catch (RuntimeException e) {
             problem = "policy failure: " + e.getMessage();
         }
-        if (problem == null && !Kv.put(store, FLAG, "1")) {
+        // The flag and the outcome of the policy check are saved together, so a repaired configuration can never be left
+        // beside the stale failure of an earlier reconcile, nor the other way round.
+        if (problem == null && !Kv.write(store, Kv.map(FLAG, "1", RECONCILE, "ok"), Collections.<String>emptyList())) {
             problem = "dedicated mode not saved (storage write failed)";
         }
         if (problem == null) {
             return Result.ok("dedicated mode enabled");
         }
+        Kv.put(store, RECONCILE, "enable failed: " + problem);      // actionable failure information; best effort, the failure is reported anyway
         Result undone = undoReport(port);
         if (undone.ok) {
             return Result.fail(problem + "; rolled back and verified");
@@ -125,7 +128,11 @@ final class Provisioning {
         } catch (RuntimeException e) {
             r = Result.fail("reconcile: " + e.getMessage());     // the app then runs as the ordinary display (Mode.DEGRADED)
         }
-        Kv.put(store, RECONCILE, r.ok ? "ok" : r.reason);
+        String outcome = r.ok ? "ok" : r.reason;
+        if (!outcome.equals(store.get(RECONCILE)) && !Kv.put(store, RECONCILE, outcome)) {
+            return Result.fail("reconcile " + (r.ok ? "succeeded" : "failed (" + r.reason + ")") + " but its outcome could not be saved"
+                    + (r.ok ? ", so the previous outcome still stands until the next successful save" : ""));
+        }
         return r;
     }
 

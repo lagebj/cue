@@ -138,6 +138,7 @@ public final class TestMain {
         watchdogTests();
         linkTests();
         presenterTests();
+        DedicatedTests.run();
         System.out.println((run - failed) + " passed, " + failed + " failed of " + run);
         System.exit(failed == 0 ? 0 : 1);
     }

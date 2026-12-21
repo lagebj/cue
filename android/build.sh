@@ -53,7 +53,8 @@ run_tests() {
     rm -rf "$OUT/test-classes"
     mkdir -p "$OUT/test-classes"
     # The logic classes do not use Android APIs, so they run on the JVM; MainActivity is excluded (it needs the framework).
-    LOGIC=$(find "$SRC/java" -name '*.java' ! -name MainActivity.java | sort)
+    # Classes that need the framework (activities, the device-admin receiver and everything that wraps DevicePolicyManager or SharedPreferences).
+    LOGIC=$(find "$SRC/java" -name '*.java' ! -name MainActivity.java ! -name MaintenanceActivity.java ! -name DeviceAdmin.java ! -name AndroidPolicy.java ! -name PrefsStore.java ! -name DedicatedController.java ! -name Home.java ! -name RecoveryReceiver.java | sort)
     javac -Xlint:-options -encoding UTF-8 -d "$OUT/test-classes" $LOGIC $(find "$HERE/app/src/test/java" -name '*.java' | sort)
     java -cp "$OUT/test-classes" local.cue.display.TestMain "$ROOT"
 }
@@ -64,7 +65,7 @@ apk() {
     java -cp "$D8" com.android.tools.r8.D8 --release --min-api 21 --lib "$JAR" --output "$OUT/dex" \
         $(find "$OUT/classes" -name '*.class' | sort)
     rm -f "$OUT/base.apk" "$OUT/normalized.apk" "$OUT/aligned.apk"
-    aapt package -f -M "$SRC/AndroidManifest.xml" -S "$SRC/res" -I "$JAR" -F "$OUT/base.apk" --min-sdk-version 21 --target-sdk-version 21
+    aapt package -f -M "$SRC/AndroidManifest.xml" -S "$SRC/res" -A "$SRC/assets" -I "$JAR" -F "$OUT/base.apk" --min-sdk-version 21 --target-sdk-version 21
     ( cd "$OUT/dex" && aapt add -f "$OUT/base.apk" classes.dex >/dev/null )
     python3 "$HERE/tools/normalize_zip.py" "$OUT/base.apk" "$OUT/normalized.apk"
     zipalign -f -p 4 "$OUT/normalized.apk" "$OUT/aligned.apk"

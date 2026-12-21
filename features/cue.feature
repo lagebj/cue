@@ -990,3 +990,123 @@ Feature: Audio inspection failures and appliance controller permissions (M7A)
     Given controller ids in any form the application accepts
     When the installer generates the managed rule
     Then it grants exactly the normalised ids, removes the rule only for disabled, absent or placeholder configuration, and leaves it unchanged for an invalid one
+
+
+Feature: Dedicated Android display device (V1, PR 16, ADR 0032)
+
+  The JVM scenarios are decisions over a fake device-policy port: they are not evidence about the ZenPad. Physical results
+  are the M8b rows in docs/ACCEPTANCE.md (run on 2026-12-20; D2 and G were not run).
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: An unmanaged display stays an ordinary read-only display
+    Given Cue Display is installed on a device where it is not the device owner
+    When the screen becomes visible
+    Then no lock-task session is started and the status presentation is unchanged
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: Device ownership alone never locks the screen
+    Given Cue Display is the device owner and dedicated mode was never enabled
+    When the screen becomes visible
+    Then the screen is not locked to the application
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: Dedicated mode needs a configured and tested maintenance escape
+    Given no maintenance PIN, an untested one, or no authorised maintenance session
+    When dedicated mode is requested
+    Then it is refused and no policy is applied
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: A policy that fails half way never leaves a half applied kiosk
+    Given Android refuses the persistent HOME activity or the lock-task authorisation
+    When dedicated mode is enabled
+    Then every applied policy is rolled back and the display stays ordinary
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: Maintenance needs a local PIN, is rate limited and ends with the boot
+    Given a PIN chosen on the device, wrong attempts and a reboot
+    When the operator tries to enter maintenance
+    Then wrong PINs are refused with a growing bounded delay and a session from another boot is void
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: An authorised maintenance session leaves lock task and is not locked over
+    Given dedicated mode is enabled and an authorised maintenance session is active
+    When the screen becomes visible or the reader recovery ends the process
+    Then lock-task mode is left, no relaunch is scheduled over the session and no loop is possible
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: Reader recovery restores the dedicated lock and shows no cached state
+    Given dedicated mode is enabled and the accessory reader could not be stopped
+    When the process ends and starts again
+    Then lock-task mode is re-entered and the new process shows no cached READY
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: Hiding is allowlisted, batched, journalled and fully reversible
+    Given an allowlist containing ordinary, absent, protected and already hidden packages
+    When a batch is applied and later restored
+    Then only listed ordinary packages are hidden, a failure restores the batch and restoration returns exactly what Cue hid
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: Deprovisioning restores everything before ownership is relinquished
+    Given hidden packages, dedicated policies and device ownership
+    When the operator removes the device owner
+    Then ownership is relinquished last and only when every earlier step succeeded
+
+  @test:tests.test_android_provisioning.PreflightIsReadOnly.test_it_runs_and_sends_only_inspection_commands @test:tests.test_android_provisioning.PreflightIsReadOnly.test_the_script_has_no_mutating_adb_verb_and_refuses_unknown_commands
+  Scenario: The provisioning preflight changes nothing on the tablet
+    Given a tablet attached over ADB
+    When the preflight runs
+    Then only inspection commands are sent and nothing is installed, changed or restarted
+
+  @test:tests.test_display_parity.AndroidIdentity.test_dedicated_mode_components_are_inert_and_least_privilege @test:tests.test_android_provisioning.GovernanceDoesNotMove.test_the_host_adapter_and_core_are_not_touched_by_dedicated_mode
+  Scenario: Dedicated mode adds no permission, no command interface and no path to Cue
+    Given the application manifest and sources
+    When they are reviewed
+    Then there are no permissions, one device-admin receiver without logic, an unexported maintenance screen and no write path to the host
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: An expired maintenance session cannot run any privileged action
+    Given a maintenance session that expired, ended or belongs to another boot, and a screen or confirmation drawn while it was valid
+    When a privileged action is confirmed or pressed
+    Then it is refused at execution time with no policy call and no write, and the menu and confirmations are withdrawn at expiry
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: Persistence failures are reported and never leave the tablet less recoverable
+    Given a PIN, session, journal entry or dedicated flag that cannot be saved, or a torn write
+    When the operation runs
+    Then nothing is granted or changed on the strength of unsaved state, the journal is written before any package is hidden and a failed rollback is reported with what is outstanding
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: Rollback and restoration are truthful and retryable
+    Given a policy or package that Android did not really change, a lock-task that did not end or ownership that is still there
+    When rollback, restoration or deprovisioning reports its result
+    Then partial results name what is outstanding, journal entries stay until verified, repeats are idempotent and nothing is called unmanaged unless it is
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: The dedicated state separates what was asked for from what is observable
+    Given the dedicated flag with or without ownership, permission, the HOME component, a reconcile outcome and an actual lock
+    When the state is evaluated
+    Then it is off, requested, operational, maintenance or degraded with the named problems, and a degraded kiosk is neither started nor released by a failed reconcile alone
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: Reader recovery is bounded without losing the PR 14 behaviour
+    Given repeated stuck-reader recoveries inside a minute and a bookkeeping store that may fail
+    When the recovery plan is decided
+    Then ordinary recovery still ends and relaunches the process, repeats are held visibly instead of looping and a failing store never blocks recovery
+
+  @test:tests.test_android_provisioning.RecoveryReceiverIsNarrow.test_it_accepts_no_parameter_and_only_resets_the_credential @test:tests.test_android_provisioning.RecoveryReceiverIsNarrow.test_the_manifest_gates_it_and_requests_no_permission_itself @test:tests.test_display_parity.AndroidIdentity.test_dedicated_mode_components_are_inert_and_least_privilege
+  Scenario: The ADB-assisted PIN recovery is closed by default and resets only the credential
+    Given the recovery receiver protected by the ADB-shell permission
+    When it is reviewed and exercised on the JVM
+    Then it is disabled in the manifest, closes itself after use, states its real permission boundary (android.permission.DUMP is not ADB-only), takes no parameter, sets no PIN, clears only the credential, its session and its lock-out and keeps the dedicated flag, the hiding journal and every policy
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: A repaired configuration replaces a stale reconcile failure
+    Given dedicated mode whose policy reconcile failed and a device in the degraded state
+    When the operator disables and re-enables dedicated mode after fixing the cause
+    Then the flag and the outcome are saved together, the state returns to requested without a restart, lock-task can be entered again, a failed repair keeps its failure and a failed save is a failed repair
+
+  @test:tests.test_android.JvmTests.test_the_java_unit_tests_pass
+  Scenario: A partial restoration with a failed journal write is reported as both
+    Given a restoration in which one package cannot be restored and the journal cannot be written
+    When the result is reported
+    Then it names the restored package, the package still hidden and the journal failure, keeps every journal entry and the retry completes

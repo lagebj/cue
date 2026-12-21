@@ -45,6 +45,7 @@ public class MainActivity extends Activity {
     private static final String MANUFACTURER = "Cue", MODEL = "Cue Display", VERSION = "1.0";
     private static final long TICK_MS = 250;
 
+    private static final long PROCESS_START = SystemClock.elapsedRealtime();   // class load = process start
     private final Handler ui = new Handler(Looper.getMainLooper());
     /** Coalesces "the receiver has a newer view" into at most one posted refresh; never carries data or queues. */
     private final AtomicBoolean dirty = new AtomicBoolean();
@@ -59,6 +60,8 @@ public class MainActivity extends Activity {
     private String usbNote = "";
     private int ticks;
     private StatusLink.View view;
+    private DedicatedController dedicated;                             // dedicated-device mode; everything optional, see Dedicated
+    private final TapSequence taps = new TapSequence();                // the concealed first step of maintenance entry (the PIN is the second)
 
     private TextView headline, linkLine, nowTitle, nowName, position, engine, goLine, time, next, previous, footer, banner;
     private ProgressBar progress;
@@ -70,8 +73,14 @@ public class MainActivity extends Activity {
     private final Runnable tick = new Runnable() {
         public void run() {
             view = receiver.evaluate(SystemClock.elapsedRealtime());
-            if (!connected && ++ticks % 8 == 0) {
+            ticks++;
+            if (!connected && ticks % 8 == 0) {
                 scanForAccessory();          // no broadcast needed to notice an accessory that appeared meanwhile
+            }
+            if (ticks % 8 == 4) {
+                // startLockTask is refused ("Invalid task, not in foreground", seen at boot and behind the USB dialog on the
+                // ZenPad) while another window is in front; retrying every two seconds also restores the lock after anything else
+                dedicated.applyLock();
             }
             render();
             ui.postDelayed(this, TICK_MS);
@@ -127,7 +136,21 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         usb = (UsbManager) getSystemService(Context.USB_SERVICE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        dedicated = new DedicatedController(this);
+        dedicated.reconcile();
+        if (Provisioning.enabled(dedicated.store)) {
+            // dedicated operation only: show over a non-secure lock screen and wake the panel; an ordinary install does not
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
+                    | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+        }
         buildUi();
+        header.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (taps.tap(SystemClock.elapsedRealtime())) {
+                    startActivity(new Intent(MainActivity.this, MaintenanceActivity.class));
+                }
+            }
+        });
         view = receiver.evaluate(SystemClock.elapsedRealtime());
         render();
     }
@@ -143,6 +166,12 @@ public class MainActivity extends Activity {
         registerReceiver(usbEvents, f);
         scanForAccessory();
         ui.post(tick);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        dedicated.applyLock();            // enter or leave lock-task mode as Dedicated decides; never throws
     }
 
     @Override
@@ -185,7 +214,7 @@ public class MainActivity extends Activity {
             }
             if (usb.hasPermission(a)) {
                 open(a);
-            } else if (!permissionAsked) {
+            } else if (!permissionAsked && Dedicated.mayRequestPermission(Provisioning.enabled(dedicated.store), SystemClock.elapsedRealtime() - PROCESS_START)) {
                 permissionAsked = true;
                 usb.requestPermission(a, PendingIntent.getBroadcast(this, 0, new Intent(ACTION_PERMISSION), 0));
             }
@@ -281,13 +310,29 @@ public class MainActivity extends Activity {
 
     /**
      * The accessory reader could not be stopped (hardware defect D1): it is blocked in the kernel and keeps the accessory
-     * device busy, so Android could never hand over the next accessory. Only ending the process frees it. While the screen
-     * is ours a relaunch is scheduled first (no permission needed); after the user left, nothing is relaunched, and the
-     * next attach starts the app by itself as usual. A new process has no reader, so this cannot repeat on its own.
+     * device busy, so Android could never hand over the next accessory. Only ending the process frees it. The RestartGuard
+     * decides, from the recent history only, whether to end the process now (and whether to schedule this app's own
+     * relaunch: only while the screen was ours and never over a maintenance session) or to hold for a cooldown. Android may
+     * still start the app itself (HOME, accessory attach); every such start is a fresh process with no reader.
      */
     private void restartProcess() {
+        RestartGuard.Plan plan;
+        try {
+            plan = RestartGuard.plan(dedicated.store, SystemClock.elapsedRealtime(), started, dedicated.maintenanceActive());
+        } catch (RuntimeException e) {
+            plan = new RestartGuard.Plan(true, started, false);   // the recovery of PR 14 must never depend on the new bookkeeping
+        }
+        if (plan.held) {
+            // too many recoveries in the last minute: stay up, say so on the screen, and look again shortly (not a loop of kills)
+            Log.w("CueDisplay", "accessory reader still blocked; recovery held after repeated restarts");
+            usbNote = "USB recovery paused after repeated restarts; retrying shortly";
+            view = receiver.view();
+            render();
+            ui.postDelayed(stuckCheck, RestartGuard.HOLD_RETRY_MS);
+            return;
+        }
         Log.w("CueDisplay", "accessory reader still blocked after close; ending the process to release the accessory");
-        if (started) {
+        if (plan.relaunch) {
             try {
                 AlarmManager alarms = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
                 Intent again = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

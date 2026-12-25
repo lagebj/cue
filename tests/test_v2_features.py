@@ -50,11 +50,11 @@ class V2RepositoryTraceabilityTests(unittest.TestCase):
         storage, composite = find('asset management'), find('composite cue')
         physical, capture = find('physical multichannel'), find('audio input capture')
         basic, advanced = find('basic instruments'), find('expanded recipes')
-        ai, phone, final = find('local ai'), find('dedicated smartphone'), find('integrated rehearsal')
+        ai, phone, final = find('local ai'), find('management device'), find('integrated rehearsal')
         self.assertEqual(len(ms), 13)  # V0..V12
         closure = lambda m: g.closure(ms, m)
         for m in (domain, ctrl, loud, storage, composite, capture, basic, advanced, ai):
-            self.assertNotIn(phone, closure(m), f'{m} must not depend on the smartphone')
+            self.assertNotIn(phone, closure(m), f'{m} must not depend on the management device')
         for m in (composite, capture, basic, advanced, storage):
             self.assertNotIn(physical, closure(m), f'{m} must not depend on physical multichannel integration')
         for m in (capture, basic, advanced):
@@ -87,10 +87,13 @@ class V2HoldTests(unittest.TestCase):
         self.assertIn('Accepting an ADR is not authorisation to implement', roadmap)
         self.assertIn('Acceptance is not authorisation', self.text('docs', 'V2-DECISIONS.md'))
 
-    def test_the_smartphone_is_the_first_condition_to_lift_the_hold(self):
+    def test_the_management_device_is_the_first_condition_to_lift_the_hold(self):
+        # The owner decision of 2026-12-25 replaced the "dedicated smartphone" with the ZenPad: the condition (qualification of the
+        # device for its V1 display role) and the hold itself are unchanged.
         roadmap = self.text('docs', 'ROADMAP.md')
-        self.assertRegex(roadmap, r'dedicated smartphone, the first mandatory hardware dependency')
+        self.assertRegex(roadmap, r'management device \(the ASUS ZenPad P01Z, the first mandatory hardware dependency')
         self.assertIn('owner explicitly approves commencement', roadmap)
+        self.assertIn('V2 IMPLEMENTATION HOLD IS IN FORCE', roadmap)
 
     def test_no_document_says_v2_implementation_can_start_now(self):
         import glob

@@ -174,5 +174,97 @@ class V2AuthorisationTests(unittest.TestCase):
         # Accepted ADRs (check_adrs).
         self.assertIn('Acceptance is not authorisation, and authorisation is not acceptance', self.text('docs', 'V2-DECISIONS.md'))
 
+
+class InstrumentLayerAndMusicalContextRefinementTests(unittest.TestCase):
+    """Owner-directed refinements of 2026-12-25 (spec 8.5 to 8.7, 10.4, ADR 0033).
+
+    Documentation contract only. Lifecycle-aware: nothing here pins an ADR's status or a scenario's status, so
+    accepting ADR 0033 or implementing a scenario later never needs a change to this class.
+    """
+
+    def text(self, *parts):
+        return g.read(os.path.join(ROOT, *parts))
+
+    def spec(self):
+        return self.text('docs', 'specs', 'creative-performance-appliance.md')
+
+    def test_the_new_acceptance_rows_have_scenarios_in_the_new_feature_files(self):
+        rows, _ = g.spec_ids(self.spec())
+        new_rows = {'A%d' % n for n in range(56, 74)}
+        self.assertLessEqual(new_rows, rows)
+        covered = set()
+        for name in ('instrument-library', 'layer-editing', 'musical-context'):
+            path = os.path.join(ROOT, 'features', 'v2', name + '.feature')
+            self.assertTrue(os.path.exists(path), name)
+            for s in gherkin.parse_file(path):
+                covered |= {x for x in s.tagged('@spec:') if x in new_rows}
+        self.assertEqual(sorted(new_rows - covered), [])
+
+    def test_instrument_adr_exists_is_registered_and_leaves_technology_undecided(self):
+        recs, _ = g.adrs(ROOT)
+        self.assertIn('0033', recs)
+        self.assertIn('0033', self.text('docs', 'V2-DECISIONS.md'))
+        undecided = recs['0033']['text'].split('## Explicitly not decided')[1]
+        for word in ('Sampler', 'SFZ', 'provisioning transport'):
+            self.assertIn(word, undecided)
+        spec = self.spec()
+        self.assertIn('Neither is an accepted technology decision', spec)
+        self.assertIn('not automatically compatible with every SFZ sampler', spec)
+        self.assertIn('ARIA or Sforzando', spec)
+
+    def test_investigations_cover_the_new_questions_with_honest_classes(self):
+        inv = g.investigations(ROOT)
+        classes = {i: inv[i]['class'] for i in ('I18', 'I19', 'I20', 'I21', 'I22')}
+        self.assertEqual(classes, {'I18': 'software', 'I19': 'hardware', 'I20': 'software', 'I21': 'software', 'I22': 'software'})
+
+    def test_storage_budgets_are_reconciled_without_a_shared_instrument_and_model_allowance(self):
+        spec = self.spec()
+        self.assertNotIn('| Models and instruments | 8 |', spec)
+        self.assertIn('Target 5–8; initial configurable ceiling 10', spec)
+        self.assertIn('| AI models | Separately configurable', spec)
+        self.assertIn('73 GiB', spec)
+        self.assertIn('never evicted by cache or creative cleanup', spec)
+        adr = g.adrs(ROOT)[0]['0020']['text']
+        self.assertIn('supersedes the specification', adr)
+        self.assertIn('5 to 8 GiB', adr)
+
+    def test_free_only_trumpet_and_gaps_are_recorded_and_nothing_is_bundled_or_downloaded(self):
+        spec = self.spec()
+        for name in ('Salamander Grand Piano', 'Piano in 162', 'VSCO 2 Community Edition', 'Versilian Community Sample Library',
+                     'Karoryfer x bigcat Cello', 'Etherealwinds Harp II', 'Dave Choir', 'Virtual Playing Orchestra'):
+            self.assertIn(name, spec)
+        self.assertIn('freely available, legitimately licensed assets only', spec)
+        self.assertIn('Synthetic brass MUST NOT be substituted silently', spec)
+        self.assertIn('felt piano, harmonium, flugelhorn', spec)
+        self.assertIn('NEVER download, update or replace instruments', spec)
+        self.assertIn('never bundled into Git, the devcontainer or ordinary software releases', spec)
+        self.assertIn('Wine', spec)
+
+    def test_layer_editing_is_refused_in_performance_and_never_destroys_or_regenerates_silently(self):
+        spec = self.spec()
+        self.assertIn('not admitted in PERFORMANCE', spec)
+        self.assertIn('No pedal combination is added for instrument editing', spec)
+        self.assertIn('Unchanged layers reuse the original rendered audio bytes', spec)
+        self.assertIn('Disabling is non-destructive', spec)
+        self.assertIn('NEVER requires regenerating approved audio', spec)
+
+    def test_musical_context_never_assumes_a_scale(self):
+        spec = self.spec()
+        self.assertIn('Detecting a C does not establish C major', spec)
+        self.assertIn('MUST NOT silently impose major, minor or any other scale', spec)
+        self.assertIn('A scale is an optional constraint', spec)
+        self.assertIn('Songs are not required to declare a scale or key', spec)
+
+    def test_roadmap_places_the_work_inside_the_existing_dependency_model(self):
+        ms = g.milestones(ROOT)
+        v8 = ms['V8']
+        self.assertIn('0033', v8['contract adrs'])
+        for hw in ('I19',):
+            self.assertNotIn(hw, v8['gating investigations'])
+        self.assertIn('no instrument library, renderer, layer editing or creative UI', ms['V1']['scope / exclusions'])
+        self.assertNotIn('V10', g.closure(ms, 'V8'))
+        self.assertNotIn('V9', g.closure(ms, 'V8'))
+
+
 if __name__ == '__main__':
     unittest.main()

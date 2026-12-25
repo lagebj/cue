@@ -17,6 +17,7 @@ ADR 0015 deliberately made status a read-only file with no inbound path. A contr
 - `cue.status` v1 and its consumers are unchanged; the protocol is versioned separately and specified without reference to a transport.
 - Allow-listed semantic commands with typed payloads, size limits, mode admission (ADR 0016), session and epoch, request IDs and revision checks, enforced by the appliance; no shell, file or ADB access; reconnect invalidates old sessions; no GO retries or offline queue.
 - GO and STOP never depend on the controller; heartbeat and freshness follow ADR 0015. Settings go through the appliance configuration service, never direct YAML writes.
+- **Creative operations (refinement of 2026-12-25).** Layer, instrument, musical-context and instrument-library commands (spec §10.4) are ordinary allow-listed semantic commands in the same envelope: typed payloads naming stable layer, instrument and candidate identities (never filesystem, sampler or MIDI details), expected-revision checks, and admission only in CREATIVE (instrument removal or replacement only in MANAGEMENT). They are refused in PERFORMANCE with a stable reason code, and no new pedal combination exists for them.
 - Everything is implementable and testable with an in-process fake controller. Wi-Fi, IP over USB and other network transports are excluded.
 
 ## Acceptance gates

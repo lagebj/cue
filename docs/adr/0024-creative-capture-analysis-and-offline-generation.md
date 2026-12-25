@@ -20,6 +20,13 @@ The specification adds audio capture, note analysis and generation. None exists.
 - Offline analysis yields confidence-labelled events from a capture or an existing asset; uncertain events are flagged or discarded, never invented.
 - A **manual recipe** is a validated, versioned structure the operator can create and edit with no AI; generation from a recipe is offline and reproducible from recorded seed and engine versions, and its approved bytes are what performance plays.
 - PERFORMANCE has no dependency on capture hardware, analysis or generation.
+- **Sound sources (refinement of 2026-12-25).** A recipe addresses sampled instruments (ADR 0033), synthesisers, sample-based textures, processed captured audio, hybrids and non-tonal sources through one instrument-definition concept and the declared capabilities of each.
+- **Non-destructive layer model.** A generated atmosphere is an editable arrangement of independent **musical layers**. Terms, aligned with the domain model (ADR 0017) and not competing with it: *instrument definition* (the available sound source), *musical layer* (the instrument's authored or generated contribution and behaviour; the creative-side counterpart of the playback layer a cue schedules), *recipe* (versioned creative instructions), *rendered stem* (immutable audio of one generated layer), *composite cue* (the cue one GO triggers) and *published performance build* (immutable). Layer identity is stable across compatible edits; several layers may share an instrument with different roles, settings, timing and processing.
+- **Draft operations, CREATIVE only:** add, enable, disable, re-enable, remove from the draft, duplicate where permitted, replace the instrument, adjust gain, effects and placement, inspect and audition one layer or the combination, lock and unlock, regenerate one layer, request an alternative interpretation, compare retained candidates and revert. Disabling never deletes recipe, stem or associated material; removing a layer reference and deleting its asset are separate operations; approved and published arrangements stay immutable, and editing one creates a draft.
+- **Selective regeneration.** Unchanged layers reuse their original stem **bytes** (rerunning a recipe is not reuse). Changes are classified as: mix-only rebuild; reprocessing of an existing stem; generation of a new performance; invalidation of dependent processing. Rebuilding shared effects or revalidating composite safety is legitimate and never regenerates unrelated musical performances. Layer-level provenance, parameters and randomness boundaries keep one layer's edit from altering another. Whether performance uses separate stems or another prepared representation is left to the playback contract (ADR 0019); the mechanism is deferred (I21). A cancelled or failed render leaves the previous usable draft intact.
+- **Locking.** A locked layer's musical performance survives later manual and AI-assisted generation until the operator unlocks or explicitly replaces it.
+- **Musical context.** Detected pitch, harmonic interpretation, musical context and creative intent are distinct (spec §8.6). A detected C is not C major and a C/G dyad is neither major nor minor; Cue never silently imposes a scale, quantises or corrects material into a guessed scale, and does not present inferred information as fact below sufficient confidence. A **song-level musical profile** (all parts optional) supplies defaults; cues, captured passages and layers may override it, and it never forces one tonality on the whole song. A bounded set of **harmonic strategies** (direct note following, octave following, tonal anchoring, selected interval following, explicit scale-constrained generation, observed pitch collection, controlled dissonance, non-tonal generation) is developed incrementally; observed pitch collections and constrained note following are the preferred initial strategies where no tonal context is established. Controlled dissonance needs explicit intent and bounds. Silence is a valid output when no sufficiently confident contribution exists. Generation must be manual-capable without AI, and PERFORMANCE never analyses or interprets music.
+- **Not in PERFORMANCE.** Layer selection, editing, regeneration and instrument substitution are refused in PERFORMANCE; no pedal combination is added for editing.
 
 ## Acceptance gates
 
@@ -33,12 +40,12 @@ The specification adds audio capture, note analysis and generation. None exists.
 
 ## Consequences
 
-Captures and renders compete for the SSD budget (ADR 0020).
+Captures, renders and independently retained stems compete for the SSD budget (ADR 0020); factory instruments have their own (ADR 0033).
 
 ## Validation
 
-Fixture-based tests of recipe validation, deterministic rendering and refusal in PERFORMANCE (A15-A17).
+Fixture-based tests of recipe validation, deterministic rendering and refusal in PERFORMANCE (A15-A17); stem-byte reuse, locking, revert and failure behaviour with a fake renderer (A62 to A66); musical-context behaviour on fixtures (A69 to A71, I22).
 
 ## Explicitly not decided
 
-Synthesis engine, analysis library, plugin hosting.
+Synthesis engine, sampler, analysis library, plugin hosting, the mechanism that realises stem reuse, and the persistence form of layers, recipes and musical profiles.

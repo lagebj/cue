@@ -27,13 +27,14 @@ A contract may be accepted and implemented before the hardware exists. That does
 | P01, P02 | STOP, completion and advancement for prepared cues | [0018](adr/0018-cue-termination-and-advancement-semantics.md) | Accepted (option A) | accepted 2026-12-20 | none; pedal ergonomics is P03 qualification | REQUIREMENTS M1 #5, ARCHITECTURE invariants |
 | P05 | Logical buses, device profiles, composite scheduling | [0019](adr/0019-logical-buses-device-profiles-and-composite-scheduling.md) | Proposed | owner decision | none; physical rows via ADR 0029 | ADR 0001, 0013 (for composite cues only) |
 | P05 | Physical multichannel backend | [0029](adr/0029-physical-multichannel-playback-backend.md) | Proposed | none (technology ADR) | I01–I05, A07, A11, A12, A35 | ADR 0001, 0013 |
-| P08, P11 | Shared storage policy, protection, transactional publication, activation preconditions | [0020](adr/0020-storage-policy-and-transactional-publication.md) | Proposed | owner decision; I15 | mechanism after I15; power-loss on OptiPlex (A21) | ADR 0007 scope |
+| P08, P11, P15 | Shared storage policy, protection, transactional publication, activation preconditions; separate factory-instrument and model budgets, retained stems (refined 2026-12-25) | [0020](adr/0020-storage-policy-and-transactional-publication.md) | Proposed | owner decision; I15 | mechanism after I15; power-loss on OptiPlex (A21) | ADR 0007 scope |
 | P14 | Setlist export, archival and restoration; backup evidence | [0031](adr/0031-setlist-export-archival-and-restoration.md) | Proposed | owner decision; I17 | archive container after I17; removable-media and clean-instance qualification (A42, A46) | none (extends ADR 0017, 0020; amends none) |
 | P07 | Opt-in attenuation-only normalisation | [0022](adr/0022-attenuation-only-loudness-normalisation.md) | Proposed | owner decision and values; I11 | listening with FOH (A13) | ADR 0003 |
 | P03, P10 | Transport-independent controller protocol | [0023](adr/0023-controller-protocol.md) | Proposed | owner decision | none | ADR 0015 read-only boundary |
 | P10 | Management-device (ZenPad; formerly "smartphone") transport, power and lifecycle | [0026](adr/0026-smartphone-transport-and-lifecycle.md) | Proposed | owner decision | I12, I13, A27 | none |
-| P06 | Capture, offline analysis, manual recipes, deterministic generation | [0024](adr/0024-creative-capture-analysis-and-offline-generation.md) | Proposed | owner decision; I06 | engine and library after I07; capture on isolated sends (A15) | AGENTS.md audio-external rule |
-| P09 | Optional local AI intent interpreter | [0027](adr/0027-optional-local-ai-intent-interpreter.md) | Proposed | owner decision | model and runtime after I16 | AGENTS.md audio-external rule |
+| P06, P16, P17 | Capture, offline analysis, manual recipes, deterministic generation; non-destructive layer editing and selective regeneration; musical context and harmonic strategies (refined 2026-12-25) | [0024](adr/0024-creative-capture-analysis-and-offline-generation.md) | Proposed | owner decision; I06, I21, I22 | synthesis engine and library after I07; capture on isolated sends (A15); musical acceptance with the band (A71) | AGENTS.md audio-external rule |
+| P09 | Optional local AI intent interpreter, including constrained layer editing and musical-context limits (refined 2026-12-25) | [0027](adr/0027-optional-local-ai-intent-interpreter.md) | Proposed | owner decision | model and runtime after I16; A73 | AGENTS.md audio-external rule |
+| P15 | Sampled instrument library: engine-independent capability catalogue, free-only factory assets, explicit offline provisioning, protection and removal | [0033](adr/0033-sampled-instrument-library-catalogue-and-provisioning.md) | Proposed | owner decision; I18, I20 | sampler, format and provisioning transport after I18, I19, I20; OptiPlex provisioning and audition (A61); resource isolation (I19) | AGENTS.md audio-external rule (C09) |
 | P13 | Basic stereo placement, balance, width | [0021](adr/0021-basic-stereo-placement-and-rendering.md) | Proposed | owner decision; I08 | listening on the PA (A35, A38) | AGENTS.md audio-external rule |
 | P13 | Advanced spatial processing | [0028](adr/0028-advanced-spatial-processing.md) | Proposed | owner decision; I09, I10, I11 | listening in the room (A38) | none |
 
@@ -47,7 +48,7 @@ A contract may be accepted and implemented before the hardware exists. That does
 
 ## Choices deliberately not made
 
-Audio engine or framework · synthesis engine · effect/plugin hosting · panning law and stereo algorithms · ML runtime and model · smartphone OS or ROM · USB accessory transport implementation · database or metadata store · archive container and serialization. Each follows an investigation and, where applicable, qualification, and then its own ADR.
+Audio engine or framework · synthesis engine · sampler or sampled-instrument renderer and instrument format (SFZ and sfizz are only preferred candidates to investigate) · instrument provisioning transport · final instrument library list · effect/plugin hosting · panning law and stereo algorithms · ML runtime and model · smartphone OS or ROM · USB accessory transport implementation · database or metadata store · archive container and serialization. Each follows an investigation and, where applicable, qualification, and then its own ADR.
 
 ## Handling
 

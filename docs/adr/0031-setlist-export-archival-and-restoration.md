@@ -25,6 +25,12 @@ The appliance has about 128 GB of SSD and, in V2, accumulates imported samples, 
 - **Media.** Import sticks stay read-only, manifest-free and display-free; Cue never writes to them. Backup devices are explicitly selected writable media, confirmed before the first write, and never trigger import or activation. An archive is never imported as a stick, and a stick is never offered as a target.
 - The display issues semantic commands; the appliance owns storage and state (ADR 0023). The V1 status display (ADR 0030) is not a management surface.
 
+## Refinement of 2026-12-25 (layers, stems and instruments)
+
+- **Full project backup** preserves, to the extent the selected archive profile supports it, the editable layer structure, recipes, musical profiles, retained stems and the creative dependencies needed to continue editing, and records which instrument (catalogue identity and version) each layer used. It does **not** contain factory instruments (ADR 0033), which are provisioned separately; a restore reports every layer whose instrument is not installed as unable to regenerate, while its retained stems stay usable.
+- **Performance backup** preserves what reproduces approved playback and requires neither the creative engine, an instrument library nor an AI model. Restoring a playable published performance never requires regeneration of approved audio.
+- Unchanged stems shared between revisions are stored once.
+
 ## Acceptance gates
 
 - **Contract gate (no hardware):** owner decision on the profiles, evidence model and archival policy; I17 (software) on the archive container and large-file handling.

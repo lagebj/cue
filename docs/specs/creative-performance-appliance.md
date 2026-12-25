@@ -3,7 +3,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 0.3 — repository draft (owner review pending); adds setlist export, archival and restoration (§11.4) |
+| Version | 0.4 — repository draft (owner review pending); adds setlist export, archival and restoration (§11.4) and, as owner-directed refinements of 2026-12-25, sampled instruments and the factory library (§8.5), non-destructive layer editing (§8.6) and musical context (§8.7) |
 | Date | 20 December 2026 |
 | Project | [lagebj/cue](https://github.com/lagebj/cue) |
 | Target | Dell OptiPlex 9020 USFF, Debian 13, 16 GB RAM, 128 GB SSD |
@@ -153,6 +153,10 @@ Principles:
 | Layer | One or more prepared audio segments with timing, gain, channel mapping, start/stop behavior | No independent pedal action needed; belongs to a cue instance |
 | Asset | Immutable audio bytes, source capture, analysis or rendered material | Stable content identity; integrity and provenance recorded |
 | Recipe | Versioned musical intent and validated synthesis/FX instructions | Editable in CREATIVE only; never required to play a published cue |
+| Instrument definition | A catalogue entry describing an available sound source and its declared capabilities (§8.5.5) | Engine-independent; a factory instrument is a managed asset, never part of a published build |
+| Musical layer | One instrument's authored or generated contribution within an arrangement revision (§8.6.1) | Stable identity across compatible edits; the creative-side counterpart of a playback layer; disabling never deletes its recipe or stem |
+| Rendered stem | Immutable audio of one generated musical layer | An asset; reused by bytes, never regenerated, when its layer is unchanged (§8.6.3) |
+| Musical profile | Optional song-level musical context: character, tonal centre, scale, mode or pitch collection, strategies, tension (§8.7.3) | Advice with confidence and operator overrides; never forces one tonality; not required |
 | Take | A bounded captured passage or generated candidate | Temporary until explicitly retained; includes source channel/timing metadata |
 | Arrangement revision | Editable cue/layer relationship and behavior | Cannot mutate published revision |
 | Published performance build | Immutable resolved manifest plus required audio | All required files present, protected, offline-playable |
@@ -465,19 +469,154 @@ The aim is expressive range, not an engine tied only to doom drones.
 
 Each recipe may contain multiple instrument/layer blocks. For each define source and interpretation, musical role, pitch/register mapping, note density, time behavior, envelope, sound/instrument, effects, stereo width, relative gain, randomness seed, confidence handling and candidate duration.
 
-Start with a small curated palette of licensed/offline instruments and effects (e.g. one simple synth, one sampled keyboard or bell, EQ/filter, delay and reverb). Expand only when it creates value. The system does not need a general plugin marketplace, proprietary plugin UI or DAW session support. Store licenses/provenance and version of every shipped instrument/sound asset.
+Start with a small curated palette of licensed/offline instruments and effects, in which sampled instruments are first-class (§8.5; e.g. one simple synth, a sampled piano, sampled trumpet and cello, EQ/filter, delay and reverb). Expand only when it creates value. The system does not need a general plugin marketplace, proprietary plugin UI or DAW session support. Store licenses/provenance and version of every shipped instrument/sound asset.
 
 Each layer block also carries its stereo placement and movement (§7.4). Potential behaviors: note-following; octave relationship; sustained harmonics; sparse note selection; bounded call-and-response; constrained arpeggio/lead motif; dynamics/energy response; slowly evolving textures; non-tonal effects. A sustained atmospheric layer and sporadic piano may come from the same source with independent behavior rules. The system must not force all output into a common wave, pitch-follow mode or density. **A lead-like texture can exist without seeking to become the band's lead instrument**: limit note density, upper-register intrusion, prominence and duration, audition in context, and let musicians approve exceptions.
 
 ### 8.4 Audio interpretation and uncertainty
 
 - Begin with single-instrument clean DI recordings; estimate monophonic pitch/onsets and stable note segments, then qualify polyphonic detection offline. Low-tuned guitar, distortion, power chords, bends, noise and overlapping instruments can produce false notes. Never assume transcription is exact.
-- Derive note-event/feature data with confidence and timestamps. Where unclear, discard or flag events, ask for clean input or allow operator to set root/key/scale/range. An unrecognized chord must not become a confidently invented melody.
+- Derive note-event/feature data with confidence and timestamps. Where unclear, discard or flag events, ask for clean input or allow operator to set root/key/scale/range (§8.7: a scale is optional, never assumed). An unrecognized chord must not become a confidently invented melody.
 - Candidate implementations: conventional DSP for basic pitch/onsets/envelope and offline lightweight transcription such as Spotify Basic Pitch as an experiment. No required model or framework until target benchmark and dependency/license review. These are implementation candidates, not current supported features.
 - An optional note/event preview should let the operator remove spurious notes or adjust simplified pitch/scale choices without needing a DAW. Keep manual control low-complexity; raw detailed MIDI editing may remain external.
 - A captured take can be analyzed independently from source audio routing. It is the derived events/texture or explicitly chosen recorded sound that should be heard, not unintended dry pass-through.
 - Creative dynamic response may be recorded into a stem; it is not repeated against live input during a show. A dynamic strategy that depends on actual real-time intensity is a creative preview behavior only unless rendered into a deterministic approved result.
 - Keep source capture, feature cache, recipe and output identity separable. Rendering must be reproducible to the extent supported (seed, algorithm/engine/instrument versions, input digests and settings recorded). Exact performance reproduction relies on the approved audio bytes, not rerunning the recipe with an assumed identical result.
+
+### 8.5 Sampled instruments and the factory instrument library
+
+*Owner-directed refinement of 2026-12-25. A functional and architectural contract, proposed in ADR 0033 (Proposed). It selects no sampler, format or library, and installs nothing.*
+
+#### 8.5.1 Sound sources are first-class
+
+The creative architecture MUST accommodate, through one instrument-definition concept: sampled acoustic instruments; conventional synthesisers; sample-based textures; processed captured audio; hybrids of acoustic and synthetic sound design; and non-tonal sources. Sampled instruments are first-class capabilities, not an exception to a synthesis-only model. The target quality is suitable for rehearsal, recording and eventual live musical use: authentic recordings, expressive dynamics, natural attacks and releases, and instrument-specific playing characteristics matter. Band approval of sound quality is a human decision (§13.3).
+
+#### 8.5.2 Format and rendering technology (investigation, not decision)
+
+SFZ is the preferred initial sampled-instrument format **to investigate** and sfizz the preferred initial Linux-native headless rendering candidate **to evaluate**. Neither is an accepted technology decision. Investigations I18 (software) and I19 (hardware) cover: native Debian compatibility; headless offline rendering; SFZ opcode and extension compatibility; several simultaneous instruments; velocity layers; round robins; articulation selection; sustain and release handling; sampled legato where genuinely supported; dynamic expression and modulation; stereo and mono sources; CPU, RAM and rendering throughput on the OptiPlex; resource isolation from Cue Core and the playback path (with I07 and I14); and licensing and reproducible provisioning.
+
+An SFZ instrument is not automatically compatible with every SFZ sampler. Proprietary ARIA or Sforzando extensions and unsupported instrument functionality MUST be accounted for per instrument and surfaced as a capability limit, never ignored. The appliance MUST NOT require Wine, a proprietary desktop environment, a cloud service, an online licence check or a proprietary sampler application.
+
+#### 8.5.3 Free-only factory library
+
+The initial library uses **freely available, legitimately licensed assets only**. No paid library, subscription, commercial trial or time-limited instrument is a prerequisite of V2. Commercial instruments may be listed as non-binding future quality-upgrade candidates and are never purchased or depended on.
+
+Researched candidates (a curated *target*, not a guarantee that each will qualify). Licences and sources below are the researcher's starting points and are **re-verified per asset at provisioning time (I20)**; none is relied on until then. "Verified" means checked against a project page on 2026-12-25; it is not legal advice.
+
+| Candidate | Intended musical role | Source location (starting point) | Licence status | Known qualification concerns |
+|---|---|---|---|---|
+| Salamander Grand Piano (full-resolution edition) | Acoustic grand piano | SFZ edition catalogued at sfzinstruments.github.io (pianos) and github.com/sfzinstruments/SalamanderGrandPiano | Creative Commons Attribution 3.0 stated on the SFZ project page (verified); attribution required | Full-resolution footprint is large; confirm opcodes and release samples under the chosen renderer; attribution must be carried in the catalogue |
+| Ivy Audio Piano in 162, SFZ edition | Character, close-miked piano (an "upright-like" colour is to be judged by ear) | Listed at sfzinstruments.github.io/pianos (Ivy Audio, about 4.9 GB) | Vendor states free for personal and commercial use (verified); the exact licence text and redistribution terms are to be verified | Footprint; redistribution terms decide whether the appliance may be provisioned from a prepared medium; mic positions and pedal samples |
+| VSCO 2 Community Edition | Open and muted trumpet (explicit core requirement), French horn and other brass, strings, woodwinds, tuned percussion, organ | Versilian Studios (versilian-studios.com); SFZ shipped with the project | To be verified (the project is understood to be released under a public-domain-style licence) | Which trumpet articulations are real samples (open, straight and Harmon mutes) versus none; sustain and legato quality; per-instrument round robins; simulated filtering MUST NOT be presented as a sampled mute |
+| Versilian Community Sample Library (selected instruments) | Tuned percussion, plucked and unusual acoustic instruments, string harmonics, bowed psaltery | Versilian Studios (versilian-studios.com) | To be verified (understood to be public-domain-style) | Uneven instrument quality and metadata; select by audition, do not install wholesale |
+| Karoryfer x bigcat Cello | Solo cello | Karoryfer Samples (shop.karoryfer.com); catalogued at sfzinstruments.github.io (strings) and sfzlab.github.io/sfz-website | **Sources disagree** (CC0 on one catalogue; attribution requested on another); the licence file in the download decides | Licence ambiguity must be resolved before provisioning; sampled legato only where genuinely supported |
+| Etherealwinds Harp II Community Edition | Harp and plucked textures | To be established in I20 | To be verified | Source location and version provenance are unconfirmed; release and noise handling |
+| Dave Choir, SFZ edition | Wordless choir and vocal textures | To be established in I20 | To be verified | Source location and licence unconfirmed; sustained-vowel looping quality |
+| Selected Virtual Playing Orchestra instruments | Additional strings, brass and woodwinds | To be established in I20 | To be verified | Provenance verification is explicitly required before use; overlap with VSCO 2 CE |
+
+Desired palette (target): acoustic grand and character upright piano; open trumpet; Harmon-muted and straight-muted trumpet; French horn and other suitable brass; solo cello, violin, viola and string ensembles; low woodwinds; pipe organ and harmonium or reed organ; vibraphone, tubular bells and other tuned percussion; harp and plucked instruments; wordless choir and vocal textures; bowed psaltery, string harmonics and unusual acoustic textures; conventional and experimental synthesiser sounds.
+
+**Trumpet is an explicit core requirement.** VSCO 2 CE provides the initial open and muted trumpet candidates. Synthetic brass MUST NOT be substituted silently for a sampled trumpet, and simulated mute filtering MUST NOT be represented as an authentic sampled mute. **Identified gaps** (no qualified free source known): felt piano, harmonium, flugelhorn and any other instrument without a qualified free source. They remain gaps or future candidates and are listed as unavailable in the catalogue, never replaced silently.
+
+#### 8.5.4 Qualification of instruments
+
+A later, explicit process evaluates each instrument by technical validation **and** subjective musical audition, and keeps these distinct: successful sample loading; correct rendering and articulation behaviour; resource suitability; licence suitability; musical sound quality. It provides clean audition WAV files rendered from original reference phrases at comparable playback levels without unnecessary effects. Where several libraries supply the same instrument they are compared and variants are kept only when they differ meaningfully in musical character. Larger libraries or higher bit depths do not by themselves indicate better quality. Audition is physical qualification (A61) and is never claimed by a software test.
+
+#### 8.5.5 Capability catalogue
+
+A **versioned instrument capability catalogue**, independent of any rendering engine or library format, describes each instrument logically (not a prescribed persistence schema): stable identity; display name and family; library source and version; licence, attribution and provenance; asset integrity information; installed footprint; availability and qualification status; supported note range; supported articulations; velocity and expression capabilities; sustain, looping and release characteristics; mono or stereo source characteristics. The engine and the validator use **declared capabilities**: a recipe or a layer edit that asks an instrument for something it does not declare (an articulation, a range, legato, expression) is refused or reported, not approximated.
+
+#### 8.5.6 Provisioning
+
+Provisioning is explicit, reproducible and idempotent, admitted only in MANAGEMENT while idle, and works on the physical appliance and for later recovery without internet access during normal operation. The transport (a prepared local medium or an explicit operator-run maintenance fetch) is deliberately undecided (I20). Sample libraries are never bundled into Git, the devcontainer or ordinary software releases. Normal start-up, rehearsal and performance NEVER download, update or replace instruments. Provisioning is transactional and records version, digest, licence and attribution. A missing, corrupt or incompatible instrument is reported with a stable reason and is never replaced silently by another sound.
+
+#### 8.5.7 Independence and removal
+
+Approved and published audio is independent of the instrument library: removing or replacing an instrument never affects playback of an approved asset. Removal is explicit, in MANAGEMENT, and first lists every draft, recipe and retained source that could then no longer be edited or regenerated. PERFORMANCE never loads a sampler or reads the library.
+
+### 8.6 Non-destructive layer editing and selective regeneration
+
+*Owner-directed refinement of 2026-12-25; proposed in ADR 0024 (extended). Implementation mechanism deferred (I21).*
+
+#### 8.6.1 Model and vocabulary
+
+A generated atmosphere is an editable arrangement of independent **musical layers**. These terms align with §5; they add no competing entity beyond the instrument definition and the musical layer.
+
+| Concept | Meaning | Relationship to §5 |
+|---|---|---|
+| Instrument definition | The available sound source (catalogue entry, §8.5.5) | New; read-only to the operator |
+| Musical layer | One instrument's authored or generated contribution, including musical behaviour, role, timing, gain, effects and placement | Creative-side layer of an *arrangement revision*; when rendered it becomes the stem behind a playback *layer* of the *cue* |
+| Recipe | Versioned creative instructions for one or more musical layers | Existing |
+| Rendered stem | Immutable audio of one generated layer | An *asset* |
+| Composite cue | The complete arrangement one GO triggers | The *cue* |
+| Published performance build | Immutable prepared playback representation | Existing |
+
+Several layers may use the same instrument with different roles, settings, timing and processing. A layer keeps a **stable identity** across compatible editing operations (including disabling, re-enabling, gain and placement changes and regeneration), so references from candidates, locks and the AI remain valid.
+
+#### 8.6.2 Operations (CREATIVE only)
+
+Within the existing safe-state and mode admission rules the operator can: add an instrument layer; enable or disable a layer; remove a layer from a draft; re-enable a previously disabled layer; duplicate a layer where permitted; replace the instrument of a layer; adjust gain, effects and stereo placement; inspect and audition one layer or the combined arrangement; lock and unlock a layer's performance; regenerate a selected layer; request an alternative interpretation of a layer; compare retained candidate arrangements; and revert to a retained earlier draft or candidate.
+
+Disabling is non-destructive: it does not delete the recipe, the rendered stem or associated material. Removing a layer reference and permanently deleting its underlying asset are separate operations, and the second follows §11.2. Approved and published arrangements are immutable; editing one creates a draft and leaves the published revision untouched.
+
+#### 8.6.3 Selective regeneration
+
+Selective regeneration is a core requirement. Example: given a candidate with synth, cello and trumpet, the operator can disable the trumpet and generate a new piano layer **without regenerating** the synth or cello.
+
+- **Unchanged layers reuse the original rendered audio bytes.** Producing similar audio by rerunning the same recipe is not reuse.
+- Changes fall into four classes, which the system distinguishes: (1) changes needing only a **mix rebuild**; (2) changes needing **reprocessing of an existing stem**; (3) changes needing a **new musical performance**; (4) changes that **invalidate dependent processing**. Adding, removing or changing a layer may legitimately require rebuilding shared effects or the safety validation of the composite mix; this never silently regenerates unrelated musical performances.
+- Layer-level generation provenance, parameters and **randomness boundaries** are stable so editing one layer cannot alter another.
+- A cancelled or failed render leaves the previous usable draft intact.
+- Performance need not use an independently rendered stereo stem per layer if another prepared representation satisfies the approved playback contract (ADR 0019). The mechanism is deliberately deferred.
+
+#### 8.6.4 Locking and AI-assisted refinement
+
+A **locked** layer's musical performance is preserved across later manual and AI-assisted generation requests; only the operator unlocks it or explicitly replaces it. AI-assisted editing operates through the **same validated draft-editing commands** as manual editing and can express constrained requests such as: keep everything except the trumpet; add sparse piano in the gaps; replace the trumpet with French horn while preserving the musical material where feasible; generate a different cello interpretation without changing the synth; reduce the prominence of the piano; preserve all locked layers. The AI may propose changes but MUST NOT silently alter protected layers, delete assets, approve content or publish arrangements (AI-12).
+
+#### 8.6.5 Storage, archival and backup
+
+Independently retained stems fit the existing creative and durable budgets (§11.1); unchanged audio is not duplicated between revisions; current drafts, approved assets, pinned alternatives and published builds keep their protection semantics; obsolete, disposable and unreferenced candidates remain under bounded automatic retention. A **full project backup** preserves the editable layer structure, recipes, retained stems and necessary creative dependencies to the extent the archive profile supports; a **performance backup** preserves what reproduces approved playback without the creative engine, an instrument library or an AI model. Where instruments or retained sources are unavailable after restoration, the limits on further editing or regeneration are reported explicitly. Restoring a playable published performance NEVER requires regenerating approved audio (§11.4).
+
+#### 8.6.6 Performance boundary
+
+Layer selection, editing, regeneration and instrument substitution are **not admitted in PERFORMANCE**: a concert consumes the explicitly activated, approved, immutable arrangement. No pedal combination is added for instrument editing.
+
+### 8.7 Musical context and harmonic interpretation
+
+*Owner-directed refinement of 2026-12-25; proposed in ADR 0024 (extended) and ADR 0027. Generic to Cue, not genre-specific, although it is shaped by BRØNN's context (low tunings, drones, modal and chromatic material, deliberate dissonance).*
+
+#### 8.7.1 Principle
+
+Cue distinguishes **detected pitch, harmonic interpretation, musical context and creative intent**. Detecting a C does not establish C major. Detecting a C and G power chord establishes neither major nor minor. Cue MUST NOT silently impose major, minor or any other scale when the evidence is insufficient, MUST NOT automatically quantise or correct source material into a guessed scale, and MUST NOT present automatically inferred information as established fact below sufficient confidence. Chromatic material, deliberate dissonance, tonal ambiguity, modal harmony, pedal tones and changing tonal centres are valid musical input, not errors to correct.
+
+#### 8.7.2 Four separate layers of information
+
+1. **Source observations**: captured or imported audio; detected pitches; onsets and note durations; pitch stability; intervals and recurring pitch classes; dynamics and rhythmic density; timing and analysis confidence.
+2. **Harmonic interpretation**: possible tonal centre; candidate scales or modes where justified; observed pitch collections; local harmonic variation; tonal ambiguity and uncertainty.
+3. **Operator intent**: intended mood and contribution; optional explicit root or tonal centre; optional scale or mode; a custom permitted pitch collection; permitted harmonic tension or dissonance; desired density, register and prominence.
+4. **Musical generation**: validated, instrument-specific behaviour constrained by the applicable context.
+
+Operator intent outranks inference. Interpretation is advice carrying its confidence; observation is never rewritten by it.
+
+#### 8.7.3 Song-level musical profile
+
+A **song-level musical profile** (a logical concept, not a persistence format) may hold: intended musical character; optional tonal centre; optional scale, mode or custom pitch collection; default harmonic strategies; permitted harmonic tension; preferred density and register; analysis references; and confidence with explicit operator overrides. Songs are not required to declare a scale or key. Resolution order, most specific first: **layer setting, then cue or captured-passage override, then song profile, then no constraint**; an explicit operator value always overrides an inferred one at the same level, and a conflict between two explicit values at different levels is resolved by the more specific one and shown to the operator, not silently merged. A song profile never forces all passages into one tonality.
+
+#### 8.7.4 Harmonic strategies
+
+A bounded set of per-layer harmonic strategies is supported and developed incrementally (not all at once): direct note following; octave following; tonal anchoring; selected interval following; explicit scale-constrained generation; observed pitch collection; controlled dissonance; non-tonal generation. Where no reliable scale or tonal context exists, **observed pitch collections and constrained note following are the preferred initial safe strategies**. A scale is an optional constraint, not a mandatory input. Deliberate dissonance follows explicit creative intent and configured bounds and is never a side effect of uncertainty. A non-tonal layer is independent of scale information.
+
+#### 8.7.5 Musical feel beyond harmony
+
+The generation model also accounts for rhythmic placement, note density, dynamics and energy, attack and articulation, phrase duration, register, silence and gaps, harmonic movement, stereo placement and motion (§7.4), and the layer's foreground or background role. The operator can define whether an instrument follows the source directly, responds in the gaps, sustains independently or contributes a sparse complementary pattern. Cue can remain **musically silent** where it has no sufficiently confident or appropriate contribution. Not every layer reacts to every event. The band remains the primary musical authority.
+
+#### 8.7.6 Input and analysis constraints
+
+The capture-first strategy (§8.2) is preserved. The initial implementation prioritises analysis of a selected clean monophonic DI source or an existing audio asset and accounts for low tunings, bends, noise, power chords, distortion and ambiguous detection. Polyphonic chord recognition and richer interpretation remain subject to investigation and qualification (I06, I22). An operator-defined tuning or pitch context is supported instead of assuming standard guitar tuning. Fixture tests and later rehearsal captures evaluate musical behaviour. No analysis model, library or algorithm is selected by this section.
+
+#### 8.7.7 AI responsibilities
+
+The local interpreter may interpret musical requests, suggest a harmonic strategy, explain uncertainty and propose recipe changes. It MUST NOT invent confident source observations, select an arbitrary scale when tonality is ambiguous or bypass deterministic validation (AI-13). Manual creation and refinement remain possible with no AI installed, and PERFORMANCE is independent of live analysis and AI.
 
 ## 9. Local AI intent interpreter
 
@@ -513,6 +652,8 @@ The UI shows the interpreted plan, assumptions, unavailable capabilities and pro
 | AI-08 | Preserve prompt and recipe revision locally where operator opts to retain it, within bounded storage; no sensitive paths/diagnostics in prompt by default |
 | AI-09 | Treat all model output as untrusted data; no generated code, shell commands, arbitrary file paths, plugin loads or arbitrary tool execution |
 | AI-11 | Spatial intent (position, width, movement, spatial effects, wet/dry) is translated into the same validated parameters as other recipe fields (§7.4, SP-41). Example intent: "keep the low synth centred, make the upper texture drift slowly between the sides, and add occasional distant piano notes slightly to the left". Requests for unsupported spatial behaviour are reported, not approximated silently. |
+| AI-12 | AI-assisted layer editing uses the same validated draft-editing commands as manual editing (§8.6.4); it may propose but never silently alters a locked layer, deletes an asset, approves or publishes, and unsupported change requests are reported, not approximated |
+| AI-13 | The interpreter never invents confident source observations, never selects a scale when tonality is ambiguous and never bypasses deterministic validation of supported musical constraints; manual musical interpretation works with no model (§8.7.7) |
 | AI-10 | Local inference may assist explaining diagnostic status in CREATIVE/MANAGEMENT; authoritative operational messages in PERFORMANCE are deterministic and never fabricated or AI-dependent |
 
 Use a small quantized text model as a candidate on CPU first. A runtime such as llama.cpp with constrained structured output is an investigation path; schema validation remains an appliance responsibility. Select model after measuring interpretation quality on BRØNN-like prompts, latency, CPU/RAM/disk requirements and licensing. Do not specify a permanent model or depend on the old integrated GPU; GPU acceleration is optional only after a successful compatibility and contention spike. Model/instrument downloads happen at explicit maintenance time, not on stage. Record versions/checksums and allow rollback. Do not ship model weights of uncertain redistribution license.
@@ -594,6 +735,14 @@ UI should not show a running countdown for an indefinite loop. Show elapsed, LOO
 - Commands from HID and phone share one arbitration boundary; phone may navigate while idle but is not needed for GO/STOP. Any UI playback/test action requires conscious selection and an appropriate mode; no unintended touch triggers in performance.
 - Settings updates persist through the appliance config service, not direct YAML writes from phone. Storage UI never directly mounts or deletes arbitrary paths.
 
+### 10.4 Creative interface contracts for the management device (refinement of 2026-12-25)
+
+The management device (ZenPad; ADR 0023 and 0026 are Proposed) exposes **musical concepts, not** internal sampler, MIDI, manifest, filesystem or database details. It is not a DAW and has no full piano-roll editor. The final layout is not prescribed here; the initial application keeps the API 21 and x86 requirements. All commands go through the allow-listed boundary of §10.3, are enforced on the appliance, and are refused in PERFORMANCE.
+
+- **Instrument arrangement:** list instruments by family and musical character; show availability and qualification status; show the draft's layers; enable and disable layers with simple checkbox-style controls; lock and unlock layer performances; add or replace an instrument; adjust per-layer prominence; audition single layers; request selective regeneration; compare and restore retained candidates.
+- **Musical context:** inspect detected source notes and their uncertainty; inspect or override a suggested tonal centre; select a harmonic strategy; optionally choose a root and a scale or custom pitch collection; express intended harmonic tension; inspect the song-level context and cue-specific overrides; enter creative intent in ordinary language where AI is available.
+- **Storage and instruments:** show installed instrument library storage; show unavailable or unqualified instruments; distinguish factory instruments from creative material; present the consequences of explicit instrument removal or replacement before it is confirmed.
+
 ## 11. Storage and asset lifecycle
 
 ### 11.1 Requirements
@@ -607,9 +756,12 @@ Proposed starting budgets (validate physical available capacity and model requir
 | USB cache | 20 total, 8 per set (existing discussed constraints) | Active and previous, transaction staging included in admission |
 | Creative working set | 8 | Capture, analysis, drafts, temp render; bounded, LRU eligible cleanup |
 | Durable/pinned creative and published audio | 12 | No auto-deletion of required active/previous published or explicitly pinned assets |
-| Models and instruments | 8 | Explicit provisioning and replacement; no background download |
+| Factory instruments (§8.5) | Target 5–8; initial configurable ceiling 10 | Persistent managed assets; explicit provisioning, replacement and removal; no background download; never evicted by cache or creative cleanup |
+| AI models | Separately configurable (starting proposal 8, to be set after I16) | Explicit provisioning and replacement; no background download |
 | Logs/other temporary | Bounded by configured system and application limits | Rotated journal/logs, limited crash/temp/export files; export staging is bounded and counted (§11.4.4) |
 | Minimum free reserve | 15 | Global hard floor for Cue-managed writes; must cover OS and non-Cue growth margin |
+
+**Reconciliation (2026-12-25).** The former single "Models and instruments" allowance of 8 GiB is superseded by the two rows above. Summed ceilings: 20 (USB cache) + 8 (creative working) + 12 (durable) + 10 (instruments) + 8 (models) = 58 GiB, plus the 15 GiB reserve = 73 GiB, against about 119 GiB for a 128 GB (decimal) SSD before the operating system, logs and export staging. The ceilings are not simultaneously reached, the global reserve and minimum free-space protections remain authoritative, and the real free capacity of the OptiPlex and the growth of every category must be verified (I15, ADR 0020) before these values are approved. Instrument admission counts archives, extraction overhead, temporary downloads, rendering scratch and concurrent reservations; independently retained stems count within the creative and durable categories and shared bytes are counted once.
 
 The category budgets are ceilings, not allocations or a promise that all can simultaneously be filled. Deduplicate physical bytes by reference/content where practical; never count shared bytes both as free and protected or miscount actual copies. A new job requires category space **and** global space including staging/write amplification and bytes reserved by concurrent jobs. The global reserve takes precedence. If free space cannot be guaranteed (another process writes, disk error), abort/finalize safely, do not corrupt committed state. Performance audio reads should continue, and STOP commands still accepted.
 
@@ -622,6 +774,8 @@ Data sizes: 48 kHz, 24-bit stereo uncompressed PCM ≈ 1.04 decimal GB/hour (0.9
 - **Retained source:** explicitly pin/retain captures needed for future reinterpretation. Source deletion may make future re-render impossible but must not break an approved render; confirm consequence. Protected against automatic cleanup when pinned.
 - **Approved asset:** candidate musically accepted; protected unless explicitly unapproved/deleted as permitted. Approval does not itself change active set.
 - **Published build:** immutable content closure. Active and previous valid published builds must retain every required dependency, including imported audio; referenced or playing bytes cannot be deleted.
+- **Factory instrument:** installed library assets (§8.5). Not disposable and not part of any published build: never removed by cache eviction, creative cleanup or archival; removed or replaced only by explicit MANAGEMENT action after the consequences (drafts and recipes that could no longer be edited or regenerated) are shown. Approved and published audio stays playable without them.
+- **Retained layer stem:** an independent stem of a musical layer (§8.6) takes the protection of the strongest class referencing it (draft, approved, pinned, published); a disabled layer's stem is retained with its draft, shared bytes are stored once, and unreferenced candidates are disposable under bounded retention.
 - **Exported:** material covered by a verified export receipt (§11.4.5). Export is evidence, not a retention class: an exported asset keeps every protection it already had (active, previous published, pinned, approved) and is never deleted merely because it was exported.
 - **Archived:** old unreferenced versions may be reclaimed under an explicit retention policy if not pinned/protected; do not implicitly delete any approved material under pressure. Owner decides archive/unapprove/delete/export. Archival is an explicit operator action (§11.4.6) that removes local bytes only for material that is unreferenced by any protected revision, not required by a pending transaction and, where the policy requires it, covered by a verified export. Keep metadata small and bounded; avoid infinite revision/tombstone growth.
 
@@ -784,7 +938,7 @@ Targets are proposed and need measurement before being elevated to contractual h
 
 ### 13.2 Acceptance matrix
 
-A23 is the baseline backup and restore check; A39–A55 refine it for export, archival and restoration (§11.4). All rows below are **NOT RUN for this specification**. Existing M1–M5 acceptance remains mandatory; this matrix supplements it. Evidence must include test IDs/logs, observed audio/loopback where appropriate, configuration and build hashes, actual outcomes, and blockers. Each development milestone provides automated positive/negative/fault-injection tests plus matching docs; no indefinite "will test later" stage-ready claim.
+A23 is the baseline backup and restore check; A39–A55 refine it for export, archival and restoration (§11.4). A56–A73 cover the instrument library, non-destructive layer editing and musical context (§8.5 to §8.7, §10.4). All rows below are **NOT RUN for this specification**. Existing M1–M5 acceptance remains mandatory; this matrix supplements it. Evidence must include test IDs/logs, observed audio/loopback where appropriate, configuration and build hashes, actual outcomes, and blockers. Each development milestone provides automated positive/negative/fault-injection tests plus matching docs; no indefinite "will test later" stage-ready claim.
 
 | ID | Scenario / expected result | Evidence |
 |---|---|---|
@@ -843,6 +997,24 @@ A23 is the baseline backup and restore check; A39–A55 refine it for export, ar
 | A53 | Restore a previously archived song after its local assets were removed: it reproduces the approved playback behaviour, restoring never overwrites a newer local revision and identity or revision conflicts are resolved by explicit operator choice | Integration round trip |
 | A54 | An export completes under local SSD pressure without violating the minimum free-space reserve and without large temporary local copies of the archive; an export that cannot is refused | Storage stress with simulated capacity |
 | A55 | A backup device never replaces the active setlist: inserting it, restoring from it or removing it changes no active selection and starts no audio; a setlist stick is never offered as a backup target and an archive is never imported as a stick | Simulated media + removable media |
+| A56 | Free, versioned acoustic instruments are provisioned explicitly and idempotently from a local source and used with no network; digests, licence and attribution are recorded; nothing is downloaded, updated or replaced at start-up, in rehearsal or in PERFORMANCE | Fixture library and fake renderer; physical provisioning on the OptiPlex (A61) |
+| A57 | A missing, corrupt or incompatible instrument is reported with a stable reason; no other instrument is substituted silently, and simulated mute filtering is never presented as a sampled mute | Fixture catalogue |
+| A58 | An instrument installation that would violate category or global admission (counting archive, extraction, scratch and concurrent reservations) is refused before any write; an interrupted installation leaves the previous state | Simulated storage and fault injection |
+| A59 | PERFORMANCE plays approved audio with no instrument library, sampler or renderer present; removing an instrument shows the editing it ends first and never breaks an approved or published asset | Simulated removal + digest comparison; physical reboot |
+| A60 | Declared instrument capabilities constrain valid recipes and layer edits; a request outside them is refused or reported, not approximated | Fixture catalogue and recipe corpus |
+| A61 | Instrument qualification keeps loading, rendering and articulation, resource suitability, licence suitability and musical quality separate; clean audition WAVs from original reference phrases at comparable levels are produced and compared; qualified, unqualified and gap instruments are listed honestly | Software evidence per instrument + operator and band audition on the OptiPlex and monitoring rig |
+| A62 | Disabling a layer removes it from the draft audition and retains its recipe and stem; re-enabling restores the same audio bytes; removing a layer reference does not delete the asset | Fixtures with digest comparison |
+| A63 | Adding a layer or regenerating one layer leaves every unrelated stem byte-identical; changes are classified as mix rebuild, stem reprocessing, new performance or dependent invalidation; a shared-effects rebuild never regenerates unrelated performances | Fake renderer with recorded invocations + digest comparison (I21) |
+| A64 | A locked layer survives manual regeneration and AI-assisted requests until explicitly unlocked or replaced | Fixtures and fake model |
+| A65 | Retained candidate arrangements are compared and restored by reusing existing stems; a cancelled or failed render leaves the previous usable draft intact | Fixtures and fault injection |
+| A66 | Editing a published cue creates a draft and never modifies the published revision; layer, instrument and regeneration commands are refused in PERFORMANCE with a stable reason code and no pedal combination exists for them | Simulated commands and mode admission |
+| A67 | Storage cleanup preserves protected and shared stems and never removes factory instruments; explicit instrument removal is the only path | Stress with simulated storage |
+| A68 | Full project backup restoration continues layer editing where its dependencies are available and reports the limits where instruments or sources are missing; a performance backup restores a playable published performance with no creative engine, instrument library or model, and never regenerates approved audio | Simulated media + clean-instance restore |
+| A69 | A single detected pitch does not establish a scale, and a power chord establishes neither major nor minor; automatically inferred context is reported with its confidence and never as fact when evidence is insufficient | Analysis fixtures |
+| A70 | Tonal ambiguity is reported with uncertainty; a chromatic pitch collection is a valid generation source; explicit scale-constrained generation respects the chosen pitch collection; an operator override takes precedence over an inferred context | Fixtures and recipe validation |
+| A71 | Different passages of one song may use different harmonic contexts and different layers different strategies; a non-tonal layer ignores scale information; controlled dissonance requires an explicitly supported strategy and bounds; insufficient confidence can yield a silent contribution; manual interpretation works with no AI | Fixtures; musical acceptance with the band is separate (§13.3) |
+| A72 | The management device lists instruments, layers and musical context with checkbox-style layer controls and shows storage consequences, exposing musical concepts only, on API 21 and x86 | ZenPad (V11) |
+| A73 | Constrained AI change requests (keep everything except the trumpet; add sparse piano in the gaps; replace the trumpet with French horn; different cello interpretation; reduce the piano; preserve locked layers) resolve to validated draft commands, never alter protected layers, delete assets, approve or publish, and unsupported requests are reported | Fake model corpus and adversarial tests |
 
 ### 13.3 Creative acceptance is more than software tests
 
@@ -878,6 +1050,8 @@ Musical approval is an operator/band decision, not an AI score or a model confid
 
 Dependencies: Wave 1 decisions precede schema changes. Wave 4 needs proven backend path; Wave 5 should be designed early and implemented before retaining creative assets, and its export, archival and restoration capability is part of that milestone, not a later addition: the appliance must not begin accumulating substantial durable creative material (waves 6–8) before the operator can preserve and reclaim it; Waves 6–8 depend on initial storage guard; phone UI can advance against fake/local protocol without hardware but cannot be qualified until real S10/cable. Creative and AI work is not a prerequisite for composite playback. Do not order a major backend rewrite before the actual interface spike.
 
+**Placement of the instrument, layer and musical-context refinements (2026-12-25), reconciled with ROADMAP.** V1 keeps layer and asset identity compatible with stable musical-layer identity (data model only). V4 owns storage, retention and protection of instruments and independently retained stems. V7 introduces the foundational manual musical context and independently rendered layers with one basic instrument. V8 establishes the curated palette and the practical layer-refinement workflow. V9 extends layer processing and expressive capability. V10 adds context-aware and selective AI-assisted refinement. V11 exposes the operator controls (§10.4). V12 validates the musical and operational outcome with the band on the rehearsal rig. The foundational creative workflow (V7, V8) never depends on AI (V10) or advanced stereo processing (V9). The first V2 implementation PR (V1) does not include an instrument library, renderer or creative UI.
+
 Scope intentionally deferred: fully autonomous performance recognition/triggering, real-time AI composition at concerts, live adaptation against input in PERFORMANCE, cross-cue overlapping GO, mandatory click/tempo maps, cloud/network control, arbitrary plugin marketplace, DAW-style editing, native GPU requirement, external effects MIDI automation. Each would need a separate decision and must not be introduced incidentally.
 
 ## 15. Decision register
@@ -897,6 +1071,9 @@ Scope intentionally deferred: fully autonomous performance recognition/triggerin
 | D09 | Automatic storage bounds on small SSD; protect approved material. |
 | D10 | Cue complements band, does not become focus; configuration and complexity are built into preparation/appliance. |
 | D12 | Cue must not be the sole holder of the band's material: a published setlist or selected songs can be saved to a separate writable USB device from MANAGEMENT, verified, restored later and, deliberately, archived locally (§11.4). The root-only import stick stays read-only and unchanged. Export is a portable representation of the authored performance, never a recording of the output. |
+| D13 | Sampled acoustic instruments are first-class creative sources next to synthesisers; the initial library is free and legitimately licensed only; trumpet is a core requirement (§8.5). SFZ and sfizz are preferred candidates to investigate, not decisions. |
+| D14 | Creative arrangements are non-destructively editable layer by layer, with selective regeneration that reuses unchanged stem bytes, locking, and approved or published arrangements immutable (§8.6). |
+| D15 | Detected pitch is not harmony: Cue never imposes a scale it cannot justify, and operator intent outranks inference (§8.7). |
 | D11 | Stereo is a creative dimension: layers have independent placement, width, bounded movement and spatial effects, all rendered in rehearsal; imported Bus A material keeps its original image (§7.4). Centred, narrow and static sounds stay valid. |
 
 ### 15.2 Proposed decisions needing confirmation / qualification
@@ -916,6 +1093,9 @@ Scope intentionally deferred: fully autonomous performance recognition/triggerin
 | P11 | Keep original asset bytes and content-address identity; migration/storage implementation to be decided after repo inspection, export to separate confirmed USB. | Prevents cache cleanup or USB renaming from breaking published show. |
 | P13 | Spatial parameters, panning law, stereo processing and rendering algorithms, movement and mono-compatibility bounds are chosen after investigations I08–I11; recommended: static per-layer placement first, movement and stereo effects later (V8 then V9). | Avoids committing to an effect framework early; mono-compatible default width bounds must be measured. |
 | P14 | Setlist export, archival and restoration as one coherent capability with two profiles (Full project backup, recommended; Performance backup), transactional export with verification, revision-aware backup evidence, explicit archival that never weakens published-revision protection, and silent, explicit, non-overwriting restore (§11.4). Mechanism-level choices (archive container, serialization, chunking, where evidence lives) are deliberately not made. | ADR 0031 (Proposed). Alternative: a file copy without receipts or verification (rejected: cannot prove a backup is valid or current). |
+| P15 | Sampled instruments as first-class managed factory assets: engine-independent capability catalogue, free-only library, explicit offline provisioning, separate storage budget (target 5–8 GiB, ceiling 10 GiB, models separate), instruments never evicted automatically and never required to play approved audio (§8.5, §11.1). | ADR 0033 (Proposed). Sampler, format and library list not chosen (I18, I19, I20). Alternative: synthesis only (rejected by the owner's quality requirement). |
+| P16 | Non-destructive layer editing with stable layer identity, locking and selective regeneration by stem-byte reuse; refused in PERFORMANCE (§8.6). | ADR 0024 (extended, Proposed), ADR 0020, ADR 0031. Mechanism deferred (I21). |
+| P17 | Musical context kept separate from detection: observations, interpretation, intent and generation; optional song-level profile with inheritance and override; bounded harmonic strategies (§8.7). | ADR 0024 (extended, Proposed), ADR 0027. Analysis method not chosen (I06, I22). |
 | P12 | Technical quality targets, job bounds, release max and stop metrics in §§6/8/11/13 are provisional. | Benchmarks on actual OptiPlex, physical devices and band audition decide acceptance thresholds. |
 
 ### 15.3 Open implementation questions
@@ -930,6 +1110,9 @@ Scope intentionally deferred: fully autonomous performance recognition/triggerin
 - **Decided (owner, 2026-12-20; recorded in ADR 0031):** receipts are small appliance-side files written with the ADR 0006 stage-and-rename pattern (the I15 store may absorb them later), keeping the latest verified receipt per revision and profile plus the five most recent failed attempts, and a copy sits in the archive manifest; the archive carries an integer format version, every release restores all earlier versions and a newer version is refused with an "update Cue" message; restore offers exactly **restore as a copy** and **skip** in the first release (a "new revision of the existing song" option is deferred); archival and deletion do not require a verified export but need the doubled confirmation of §11.4.6; raw input captures need not be retained.
 - What is the minimum acceptable creative palette for BRØNN's first working demo? Proposed: sparse piano, dark/warm evolving synth, optional combination; clean input from one guitar.
 - Which spatial defaults and bounds (width, movement depth/rate, mono-sum loss) suit the band, and is a mono FOH or mono external FX chain ever in use?
+- Which free instruments actually qualify (loading, articulation, resources, licence, sound), and which sampler renders them acceptably on the OptiPlex (I18 to I20)? Is a felt piano, a harmonium or a flugelhorn available under a free licence?
+- Which mechanism realises stem reuse and prepared playback of layered cues (separate stems or a prepared mix) without weakening the playback contract (I21)?
+- How much harmonic evidence is enough to report a tonal centre from a clean DI of low-tuned, distorted guitar, and how is it displayed on a small screen without implying certainty (I22)?
 - Does the owner want one common STOP termination policy for all authored cues, or explicit policy by cue type as recommended?
 
 ## 16. Definition of done for the expanded appliance

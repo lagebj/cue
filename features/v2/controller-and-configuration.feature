@@ -92,3 +92,9 @@ Feature: Dedicated controller lifecycle and validated configuration
     When the same command with an invalid identity, a stale revision or an unsupported capability is sent through each
     Then each is refused identically by the appliance with the same stable reason code
     And a control hidden or disabled on the device is never the enforcement
+
+  @status:proposed @spec:A83 @spec:§10.4 @decision:0023
+  Scenario: Default deny does not exclude operations authorised elsewhere
+    Given the operation admission matrix and the existing authorised operations GO, STOP, navigation, import, export, restore, settings and diagnostics
+    When one of those operations is requested in a mode where its own contract admits it
+    Then it is admitted under its own admission rules and the matrix neither refuses nor re-admits it

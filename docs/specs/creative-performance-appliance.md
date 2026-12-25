@@ -864,7 +864,7 @@ UI should not show a running countdown for an indefinite loop. Show elapsed, LOO
 
 The management device (ZenPad; ADR 0023 and 0026 are Proposed) exposes **musical concepts, not** internal sampler, MIDI, manifest, filesystem or database details. It is not a DAW and has no full piano-roll editor. The final layout is not prescribed here; the initial application keeps the API 21 and x86 requirements. All commands go through the allow-listed boundary of §10.3, are enforced on the appliance, and are admitted only as the matrix below states.
 
-**Operation admission matrix (authoritative).** This table is the single source for which operation is admitted where; ADR 0023 and ADR 0033 refer to it and the feature scenarios test it. Any operation not listed is not admitted (default deny).
+**Operation admission matrix (authoritative).** This table is the single source for which operation is admitted where; ADR 0023 and ADR 0033 refer to it and the feature scenarios test it. Default deny applies **within the scope of this matrix** (creative, instrument-management and synthesis-asset operations): such an operation that is not listed is not admitted. It does not alter or invalidate operations authorised elsewhere (GO, STOP and navigation, import, export, restore and archival, settings and diagnostics: §4, §10.3, §11.4, ADR 0012, ADR 0016), which keep their own admission rules.
 
 | Operation | Admitted mode and state | Refusal reason (illustrative stable names; ADR 0023 fixes the code registry) |
 |---|---|---|

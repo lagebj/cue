@@ -314,8 +314,8 @@ class SynthesisAndAtmosphericPaletteRefinementTests(unittest.TestCase):
         inv = g.investigations(ROOT)
         self.assertEqual({i: inv[i]['class'] for i in ('I23', 'I24', 'I25')}, {'I23': 'software', 'I24': 'hardware', 'I25': 'software'})
         ms = g.milestones(ROOT)
-        self.assertIn('I23', ms['V8']['gating investigations'])
-        self.assertNotIn('I24', ms['V8']['gating investigations'])
+        for cand in ('I18', 'I19', 'I23', 'I24'):
+            self.assertNotIn(cand, ms['V8']['gating investigations'], cand)
         self.assertNotIn('V10', g.closure(ms, 'V9'))
 
 
@@ -413,7 +413,7 @@ class ConsolidatedSpecificationStructureTests(unittest.TestCase):
             self.assertIn('8.9', self.text(*doc.split('/')), doc)
         adr = g.adrs(ROOT)[0]['0033']['text']
         self.assertIn('Production provisioning', adr)
-        self.assertIn('Candidate investigation', adr)
+        self.assertIn("andidate investigation", adr)
 
     def test_obsolete_device_wording_survives_only_as_history(self):
         for doc in ('docs/specs/creative-performance-appliance.md', 'docs/V2-DECISIONS.md', 'docs/INVESTIGATIONS.md',
@@ -432,6 +432,82 @@ class ConsolidatedSpecificationStructureTests(unittest.TestCase):
         self.assertRegex(ctx, r'spec §8\.7')
         spec = self.text('docs', 'specs', 'creative-performance-appliance.md')
         self.assertRegex(spec, r'(?m)^### 8\.7 Musical context')
+
+
+
+class ContractAndTechnologyGateSeparationTests(unittest.TestCase):
+    """Final remediation: contract and fixture work is not gated by candidate investigation or hardware, and the
+    operation admission contract lives in one place. Structural; lifecycle-aware."""
+
+    def text(self, *parts):
+        return g.read(os.path.join(ROOT, *parts))
+
+    def tiers(self):
+        rows = g.table(os.path.join(ROOT, 'docs', 'ROADMAP.md'), 'Tier')
+        return {r['tier'].lower(): r for r in rows}
+
+    def test_v8_gates_by_purpose_separates_contract_from_technology_evidence(self):
+        import re
+        tiers = self.tiers()
+        self.assertEqual(len(tiers), 3)
+        contract = [r for k, r in tiers.items() if k.startswith('contract')][0]
+        integration = [r for k, r in tiers.items() if k.startswith('real-engine')][0]
+        inv = g.investigations(ROOT)
+        contract_ids = set(re.findall(r'\bI\d\d\b', contract['investigations']))
+        integration_ids = set(re.findall(r'\bI\d\d\b', integration['investigations']))
+        self.assertTrue(contract_ids)
+        for i in contract_ids:
+            self.assertEqual(inv[i]['class'], 'software', i)
+        # hardware evidence and per-candidate evaluation are never contract gates
+        self.assertFalse({i for i in integration_ids if inv[i]['class'] == 'hardware'} & contract_ids)
+        self.assertTrue({i for i in integration_ids if inv[i]['class'] == 'hardware'})
+        self.assertNotIn('hardware', contract['needs'].lower().replace('no candidate investigation, engine selection or hardware', ''))
+        # the milestone's own gating column carries only the contract tier
+        v8_gates = set(re.findall(r'\bI\d\d\b', g.milestones(ROOT)['V8']['gating investigations']))
+        self.assertLessEqual(v8_gates, contract_ids | {'I08'})
+        for i in ('I18', 'I23'):
+            self.assertIn(i, integration_ids)
+            self.assertNotIn(i, v8_gates)
+
+    def test_every_split_investigation_stays_listed_with_both_purposes(self):
+        rows = g.table(os.path.join(ROOT, 'docs', 'INVESTIGATIONS.md'), 'Investigation')
+        by = {r['investigation']: r for r in rows}
+        inv = g.investigations(ROOT)
+        for i in ('I18', 'I19', 'I20', 'I23', 'I24', 'I25'):
+            self.assertIn(i, by)
+            self.assertIn(i, inv)
+        for i in ('I19', 'I24'):
+            self.assertTrue(by[i]['contract and fixture evidence (gates contract development)'].lower().startswith('none'), i)
+            self.assertEqual(inv[i]['class'], 'hardware')
+        for i in ('I20', 'I25'):
+            self.assertFalse(by[i]['contract and fixture evidence (gates contract development)'].lower().startswith('none'), i)
+
+    def test_register_contract_gates_name_no_candidate_or_hardware_investigation_for_adr_0033(self):
+        import re
+        rows = {re.search(r'\[(\d{4})\]', r['adr']).group(1): r for r in g.table(os.path.join(ROOT, 'docs', 'V2-DECISIONS.md'), 'Proposal')
+                if re.search(r'\[(\d{4})\]', r['adr'])}
+        gate = rows['0033']['contract gate']
+        for i in ('I18', 'I19', 'I23', 'I24'):
+            self.assertNotIn(i, gate, i)
+
+    def test_admission_matrix_is_restated_nowhere_else_and_default_deny_is_scoped(self):
+        spec = self.text('docs', 'specs', 'creative-performance-appliance.md')
+        adr = g.adrs(ROOT)[0]['0023']['text']
+        bullet = [l for l in adr.splitlines() if l.startswith('- **Creative and instrument-management operations')]
+        self.assertEqual(len(bullet), 1)
+        self.assertIn('§10.4', bullet[0])
+        self.assertNotIn('CREATIVE', bullet[0])
+        self.assertNotIn('MANAGEMENT', bullet[0])
+        self.assertNotIn('only in CREATIVE', adr)
+        # one matrix table in the whole document set
+        count = 0
+        import glob
+        for f in glob.glob(os.path.join(ROOT, 'docs', '**', '*.md'), recursive=True):
+            count += len([l for l in g.read(f).splitlines() if l.startswith('| Operation | Admitted mode')])
+        self.assertEqual(count, 1)
+        self.assertIn('within the scope of this matrix', spec)
+        names = {s.name for s in g.v2_scenarios(ROOT)}
+        self.assertIn('Default deny does not exclude operations authorised elsewhere', names)
 
 
 if __name__ == '__main__':

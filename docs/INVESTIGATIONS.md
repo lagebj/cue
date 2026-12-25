@@ -36,6 +36,19 @@ Hardware key: **OptiPlex** = the Dell target. **4-out** = a USB interface with f
 | I24 | What CPU, RAM, rendering throughput and temperature does the candidate synthesis engine need on the OptiPlex for the atmospheric categories and layered arrangements, with no effect on playback? | hardware | ADR 0033 and ADR 0025; extends I07 and I14 to the candidate engine; evidence for the technology ADR, never a prerequisite of contract work | OptiPlex, temporary operator-run evaluation of the candidate in a scratch location (spec §8.9) | Real-time factor per profile and per layered arrangement, peak CPU and RAM, SSD use, thermal behaviour, playback xrun count under load and engine crash (A80, A81) | Offline-only rendering; fewer simultaneous voices; disallow concurrent creative work while audio plays |
 | I25 | Can curated profiles express the eleven atmospheric categories with bounded, loopable evolution and enforceable restraint (level, density, register, prominence), such that a profile cannot be driven outside its range or rate limits and an engine can be replaced without losing profile identity? | software | ADR 0033, spec §8.8.3 and §8.8.4; restraint toward the band is a requirement, judged finally by ear | Any (software) with a fake engine and with renders of the candidate engine from I23, in isolation; listening later (A81) | Range and rate-limit corpus, restraint metrics on rendered fixtures, seam and tail continuity, profile-to-engine mapping tests; listening notes | Fewer categories; static profiles only |
 
+## Gate purpose (V8 instruments and synthesis)
+
+An investigation can serve two purposes. The classification below keeps the evidence for contract work separate from the evidence for choosing and qualifying a technology; nothing is removed or weakened ([ROADMAP](ROADMAP.md) "V8 gates by purpose", spec §8.9).
+
+| Investigation | Contract and fixture evidence (gates contract development) | Candidate, technology and qualification evidence (never gates contract development) |
+|---|---|---|
+| I18 | none | Candidate investigation of SFZ and renderer suitability; evidence for the selecting technology ADR |
+| I19 | none | Hardware: temporary operator-run evaluation of the candidate renderer on the OptiPlex |
+| I20 | Catalogue licence, provenance and footprint fields; comparison of provisioning methods | Per-candidate licence, redistribution and provenance verification before any real library is provisioned |
+| I23 | none | Candidate investigation of synthesiser engines, licences and reproducibility; evidence for the selecting technology ADR |
+| I24 | none | Hardware: temporary operator-run evaluation of the candidate engine on the OptiPlex |
+| I25 | Bounded profiles, range and rate limits, restraint metrics and engine-replacement mapping tests against a fake engine | Restraint and seam measurements on renders from the candidate engine of I23; listening (A81) |
+
 ## Ordering
 
 I02, I03, I01, I04, I05 form the multichannel line (one qualified 4-out device); the logical-bus and scheduling contract does not wait for them. I06 (on fixtures), I08–I11 and I15 are software investigations and can proceed first. I07, I14, I16, I19 and I24 need the OptiPlex; I18, I20, I21, I22, I23 and I25 are software investigations on fixtures and can run in the devcontainer; I12 and I13 need the ZenPad. None of the hardware investigations blocks a contract ADR. See [ROADMAP](ROADMAP.md) for the milestone each unblocks and [V2-QUALIFICATION](V2-QUALIFICATION.md) for hardware dependencies.

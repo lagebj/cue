@@ -10,7 +10,7 @@
 | Audience | Band/operator, technical owner, coding agent |
 | Baseline | M1–M5 and M7A (partial), through merged PR #10 (main `5efe83d`; PR #9 merged as `a37908f`) |
 | Status | Proposed target contract; not a claim of implementation or hardware qualification. No V2 behaviour is implemented. |
-| Implementation | **On hold** by owner decision until the dedicated smartphone is available and qualified and the owner explicitly lifts the hold; see [ROADMAP](../ROADMAP.md). Accepted ADRs do not lift it. |
+| Implementation | **Development authorised** by the owner on 2026-12-25 (the earlier hold is lifted; see [ROADMAP](../ROADMAP.md)); nothing is implemented yet. Authorisation does not accept any Proposed ADR, qualify hardware or declare readiness. |
 | Governance | See [docs/specs/README.md](README.md) for how this document relates to requirements, features, ADRs, tests and acceptance evidence. Reconciliation with the repository: [reconciliation.md](reconciliation.md). |
 
 ---
@@ -640,7 +640,7 @@ Eviction order: abandoned staging and eligible temp → oldest eligible unpinned
 
 ### 11.4 Setlist export, archival, restoration and storage UI
 
-The appliance has about 128 GB of SSD. Over time the band will create, approve, publish and retain generated audio, imported samples, source recordings and arrangements. That material must be preservable outside the appliance, local space must be reclaimable deliberately, and a song or setlist must be restorable without being recreated. This section is the single definition of that capability; earlier generic "export" and "backup" wording elsewhere refers to it. It is a V2 specification only: **nothing here is implemented or authorised while the V2 implementation hold is in force**, and mechanism choices are deliberately open (ADR 0031, Proposed).
+The appliance has about 128 GB of SSD. Over time the band will create, approve, publish and retain generated audio, imported samples, source recordings and arrangements. That material must be preservable outside the appliance, local space must be reclaimable deliberately, and a song or setlist must be restorable without being recreated. This section is the single definition of that capability; earlier generic "export" and "backup" wording elsewhere refers to it. It is a V2 specification only: **nothing here is implemented, and the ADR stays Proposed until the owner accepts it** (V2 development as such was authorised on 2026-12-25, which does not accept this decision), and mechanism choices are deliberately open (ADR 0031, Proposed).
 
 Scope boundaries:
 

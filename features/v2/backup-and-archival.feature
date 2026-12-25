@@ -9,7 +9,7 @@
 # @adr:NNNN names the governing ADR (any status for planned/hardware/experimental, Accepted for implemented).
 # @spec:<ID> links to docs/specs/creative-performance-appliance.md (acceptance row Axx, requirement SP-/AI-, or section).
 # Planned, proposed, experimental and hardware scenarios are NOT passing tests and must not be described as such.
-# Every scenario below is planned and unimplemented; the V2 implementation hold is in force (docs/ROADMAP.md).
+# Every scenario below is planned and unimplemented; V2 development is authorised (docs/ROADMAP.md, 2026-12-25), which promotes none of them.
 # ADR 0031 is Proposed: the archive container and serialization are not decided and no scenario depends on them.
 
 Feature: Setlist export, archival and restoration

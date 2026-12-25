@@ -133,7 +133,7 @@ Full-screen on a TTY (alternate screen, restored on exit), otherwise plain block
 
 ## Wired display adapter and Android display (V1, ADR 0030)
 
-Implemented in PR 12 and verified with simulated USB and the JVM; on 2026-12-20 it was also run against the physical display (results in ACCEPTANCE M8; defect D1, a reader blocked after some cable pulls, is contained by `ReaderWatchdog` and was retested). The V2 implementation hold is unchanged and this is V1 hardware-integration work.
+Implemented in PR 12 and verified with simulated USB and the JVM; on 2026-12-20 it was also run against the physical display (results in ACCEPTANCE M8; defect D1, a reader blocked after some cable pulls, is contained by `ReaderWatchdog` and was retested). The V2 implementation hold was unchanged at the time (lifted on 2026-12-25 by PR 20) and this is V1 hardware-integration work.
 
 ```
 Cue Core -> /run/cue/status.json -> cue.display (adapter, own service) -> USB bulk (Android Open Accessory) -> Cue Display app

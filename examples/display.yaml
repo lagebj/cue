@@ -5,7 +5,7 @@ display:
   vendor_id: "XXXX"            # the display device's USB ids from `lsusb` (quoted hexadecimal), NOT committed to Git
   product_id: "YYYY"
   usb_port: "X-X"              # REQUIRED: the physical port reserved for the display. RECOMMENDED: the stable name that
-                               # `python3 -m cue.display --list` prints, like "pci-0000:00:1a.0-usb-0:1.1" (same port in every
+                               # `cue-display --list` prints, like "pci-0000:00:1a.0-usb-0:1.1" (same port in every
                                # boot). The kernel's bus-port name from `lsusb -t`, like "1-4.2", is also accepted but its bus
                                # number can change between boots (then the display is not found). It is the local pairing
                                # boundary: only a device at this port is ever negotiated with or opened.

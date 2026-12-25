@@ -101,7 +101,7 @@ def parse(data) -> DisplayConfig:
     port = sec.get('usb_port')
     if not (isinstance(port, str) and (_PORT.fullmatch(port) or _STABLE_PORT.fullmatch(port))):
         problems.append('"display.usb_port" is required: the physical port reserved for the display, either stable across boots, '
-                        'like "pci-0000:00:1a.0-usb-0:1.1" (recommended; `python3 -m cue.display --list` prints it), or the '
+                        'like "pci-0000:00:1a.0-usb-0:1.1" (recommended; the installed `cue-display --list` prints it), or the '
                         'kernel\'s bus-port name like "1-4.2" (see lsusb -t), whose bus number can change between boots. '
                         'It is the local pairing boundary; no other port is ever used')
     status_file = sec.get('status_file', DEFAULT_STATUS_FILE)

@@ -24,6 +24,7 @@ A contract may be accepted and implemented before the hardware exists. That does
 |---|---|---|---|---|---|---|
 | P-state | Authoritative state, modes, command admission; import in any mode | [0016](adr/0016-appliance-state-and-mode-contract.md) | Accepted | accepted 2026-12-20 | none | none (extends ADR 0012) |
 | P-isolation | Workload isolation requirements, including creative session job queues (refined 2026-12-25) | [0025](adr/0025-workload-isolation-requirements.md) | Proposed | owner decision | mechanism after I14; OptiPlex verification before heavy workloads (A28, I27) | none |
+| OD-01 | Provisional song drafts in CREATIVE; clarifies ADR 0017 (owner decision 2026-12-25) | [0034](adr/0034-provisional-song-drafts-in-creative-mode.md) | Accepted | accepted 2026-12-25 | none | none (clarifies ADR 0017; amends none) |
 | P04, P11 | Song, setlist and library model; appliance authority; import source; USB-only vs prepared show (accepted, including the activation-time build) | [0017](adr/0017-domain-model-and-activation-profiles.md) | Accepted | accepted 2026-12-20 | none | ADR 0008 (profile-scoped) |
 | P01, P02 | STOP, completion and advancement for prepared cues | [0018](adr/0018-cue-termination-and-advancement-semantics.md) | Accepted (option A) | accepted 2026-12-20 | none; pedal ergonomics is P03 qualification | REQUIREMENTS M1 #5, ARCHITECTURE invariants |
 | P05 | Logical buses, device profiles, composite scheduling | [0019](adr/0019-logical-buses-device-profiles-and-composite-scheduling.md) | Proposed | owner decision | none; physical rows via ADR 0029 | ADR 0001, 0013 (for composite cues only) |
@@ -39,12 +40,22 @@ A contract may be accepted and implemented before the hardware exists. That does
 | P13 | Basic stereo placement, balance, width | [0021](adr/0021-basic-stereo-placement-and-rendering.md) | Proposed | owner decision; I08 | listening on the PA (A35, A38) | AGENTS.md audio-external rule |
 | P13 | Advanced spatial processing | [0028](adr/0028-advanced-spatial-processing.md) | Proposed | owner decision; I09, I10, I11 | listening in the room (A38) | none |
 
+## Owner decisions of 2026-12-25 (final remediation of PR 23)
+
+Explicit owner decisions, not coding-agent recommendations. They authorise the contract refinements named here and are **not** blanket acceptance of any Proposed ADR or technology choice; the ADR acceptance process is unchanged.
+
+| Decision | Resolves | Recorded in | Effect on ADR status |
+|---|---|---|---|
+| OD-01 Provisional song drafts in CREATIVE | Conflict C20; the open question on clarifying ADR 0017 | [ADR 0034](adr/0034-provisional-song-drafts-in-creative-mode.md), spec §8.10.13, §10.4 | ADR 0034 Accepted; ADR 0017 remains Accepted and unrewritten (pointer only) |
+| OD-02 Authored cue preview integration | The open question on V5 and V7 dependencies | spec §8.11.9, ROADMAP "Integration checkpoints" (IC1), A101 | None; ADR 0019 and 0024 stay Proposed |
+| OD-03 Foreground STOP semantics (F06) | Contradiction between spec §8.2 and §8.10.8 | spec §8.10.8, ADR 0024, 0023, 0025 (Proposed, refined), A102 | None; ADR 0018 (performance STOP) unchanged |
+| OD-04 Explicit stereo audition (F07) | Review impossible on a stereo-only interface | spec §8.11.8, ADR 0024, 0023 (Proposed, refined), A103 | None |
+
 ## Items not carried by an ADR
 
 | Item | Why | Where |
 |---|---|---|
 | P03 pedal count, mapping, navigation without a screen | Physical qualification of a controller, not a software contract | [V2-QUALIFICATION](V2-QUALIFICATION.md) |
-| ADR 0017 clarification for provisional song drafts created in CREATIVE (spec §8.10.2) | Owner decision, not taken by the session refinement; ADR 0017 stays unedited | reconciliation C20 |
 | P12 quality targets and bounds | Provisional; set by measurement on the OptiPlex | spec §13.1 |
 | AGENTS.md "keep audio processing external" for V2 (C09) | Repository rule; lifted per capability by accepting ADR 0021, 0024, 0027 or 0028 | owner decision |
 

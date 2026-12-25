@@ -333,7 +333,7 @@ class ConsolidatedSpecificationStructureTests(unittest.TestCase):
         rows = g.table(os.path.join(ROOT, 'docs', 'ROADMAP.md'), 'Acceptance row')
         owned = {r['acceptance row']: r for r in rows}
         spec_rows, _ = g.spec_ids(self.text('docs', 'specs', 'creative-performance-appliance.md'))
-        expected = {'A%d' % n for n in range(56, 100)}
+        expected = {'A%d' % n for n in range(56, 104)}
         self.assertLessEqual(expected, spec_rows)
         self.assertEqual(sorted(expected - set(owned)), [])
         for a, r in owned.items():
@@ -519,7 +519,7 @@ class CreativeSessionAndReviewStructureTests(unittest.TestCase):
 
     def test_the_session_and_review_rows_have_scenarios_in_the_new_feature_files(self):
         rows, _ = g.spec_ids(self.text('docs', 'specs', 'creative-performance-appliance.md'))
-        new_rows = {'A%d' % n for n in range(86, 100)}
+        new_rows = {'A%d' % n for n in range(86, 104)}
         self.assertLessEqual(new_rows, rows)
         covered = set()
         for name in ('creative-sessions', 'review-and-audition'):
@@ -557,7 +557,7 @@ class CreativeSessionAndReviewStructureTests(unittest.TestCase):
             cells = [c.strip() for c in line.strip().strip('|').split('|')]
             if line.startswith('|') and len(cells) == 3 and '`' in cells[2]:
                 modes[cells[0].lower()] = cells[1]
-        for frag in ('creative session', 'start or stop a capture', 'request, queue or cancel generation', 'creative audition'):
+        for frag in ('creative session', 'start or stop a capture', 'request or queue generation', 'creative audition'):
             hits = [v for k, v in modes.items() if frag in k]
             self.assertEqual(len(hits), 1, frag)
             self.assertTrue(hits[0].startswith('CREATIVE'), frag)
@@ -573,12 +573,101 @@ class CreativeSessionAndReviewStructureTests(unittest.TestCase):
 
     def test_session_pass_ids_in_the_roadmap_and_acceptance_ownership_table_agree(self):
         owners = {r['acceptance row']: r for r in g.table(os.path.join(ROOT, 'docs', 'ROADMAP.md'), 'Acceptance row')}
-        for n in range(86, 100):
+        for n in range(86, 104):
             self.assertIn('A%d' % n, owners)
         ms = g.milestones(ROOT)
         for vid in ('V1', 'V2', 'V4', 'V5', 'V7', 'V11'):
             joined = ' '.join(ms[vid].values())
             self.assertRegex(joined, r'(?i)session|review|audition', vid)
+
+
+
+class FinalOwnerDecisionTests(unittest.TestCase):
+    """OD-01 to OD-04 (2026-12-25), F06 and F07. Structural: never pins prose or ADR numbers beyond the clarification itself."""
+
+    def text(self, *parts):
+        return g.read(os.path.join(ROOT, *parts))
+
+    def test_od01_clarifies_adr_0017_without_rewriting_or_superseding_it(self):
+        recs, _ = g.adrs(ROOT)
+        self.assertEqual(recs['0034']['status'], 'accepted')
+        self.assertEqual(recs['0017']['status'], 'accepted')
+        self.assertIn('0034', recs['0017']['text'])
+        self.assertNotRegex(recs['0034']['text'], r'(?m)^Supersedes:')
+        self.assertIn('Clarifies: ADR 0017', recs['0034']['text'])
+        self.assertIn('2026-12-25', recs['0034']['text'])
+        self.assertIn('resolved', self.text('docs', 'specs', 'reconciliation.md').lower())
+        self.assertRegex(self.text('docs', 'specs', 'reconciliation.md'), r'C20 \|[^\n]*Resolved by owner decision OD-01')
+
+    def test_all_four_owner_decisions_are_recorded_in_register_reconciliation_and_spec(self):
+        for od in ('OD-01', 'OD-02', 'OD-03', 'OD-04'):
+            for doc in (('docs', 'V2-DECISIONS.md'), ('docs', 'specs', 'creative-performance-appliance.md')):
+                self.assertIn(od, self.text(*doc), (od, doc))
+        self.assertIn('OD-0', self.text('docs', 'specs', 'reconciliation.md'))
+
+    def test_no_unrelated_proposed_adr_was_accepted(self):
+        recs, _ = g.adrs(ROOT)
+        accepted = {n for n, r in recs.items() if r['status'] == 'accepted'}
+        for n in ('0019', '0020', '0023', '0024', '0025', '0027', '0031', '0033'):
+            self.assertEqual(recs[n]['status'], 'proposed', n)
+        self.assertIn('0034', accepted)
+
+    def test_draft_operations_are_in_the_matrix_with_the_agreed_modes(self):
+        spec = self.text('docs', 'specs', 'creative-performance-appliance.md')
+        rows = {}
+        for line in spec.splitlines():
+            cells = [c.strip() for c in line.strip().strip('|').split('|')]
+            if line.startswith('|') and len(cells) == 3 and '`' in cells[2]:
+                rows[cells[0].lower()] = cells[1]
+        def mode(fragment):
+            hits = [v for k, v in rows.items() if fragment in k]
+            self.assertEqual(len(hits), 1, fragment)
+            return hits[0]
+        self.assertTrue(mode('provisional song draft').startswith('CREATIVE or MANAGEMENT'))
+        self.assertTrue(mode('associate captures and takes with a draft').startswith('CREATIVE'))
+        self.assertTrue(mode('publish a song revision').startswith('MANAGEMENT'))
+        self.assertTrue(mode('manage performance setlists').startswith('MANAGEMENT'))
+        self.assertTrue(mode('cancel a selected pending job').startswith('CREATIVE'))
+        self.assertTrue(mode('select an audition route').startswith('CREATIVE'))
+
+    def test_the_integration_checkpoint_adds_no_edge_between_v5_and_v7_and_precedes_v12(self):
+        ms = g.milestones(ROOT)
+        self.assertNotIn('V7', g.closure(ms, 'V5'))
+        self.assertNotIn('V5', g.closure(ms, 'V7'))
+        self.assertTrue({'V5', 'V7'} <= g.closure(ms, 'V12'))
+        rows = {r['checkpoint']: r for r in g.table(os.path.join(ROOT, 'docs', 'ROADMAP.md'), 'Checkpoint')}
+        ic1 = [r for k, r in rows.items() if k.startswith('IC1')]
+        self.assertEqual(len(ic1), 1)
+        self.assertIn('V5', ic1[0]['requires'])
+        self.assertIn('V7', ic1[0]['requires'])
+        self.assertIn('V12', ic1[0]['must complete before'])
+        self.assertIn('IC1', ' '.join(ms['V12'].values()))
+        # the question is closed, not left open next to its resolution
+        spec = self.text('docs', 'specs', 'creative-performance-appliance.md')
+        self.assertNotIn('is an open owner decision (', spec)
+        self.assertNotIn('whether authored cue preview of creative drafts may precede V12', spec)
+
+    def test_stop_semantics_are_not_contradicted_elsewhere(self):
+        spec = self.text('docs', 'specs', 'creative-performance-appliance.md')
+        self.assertNotIn('STOP requests cancellation and leaves a consistent draft; if no operation', spec)
+        self.assertNotIn('STOP CAPTURE / GENERATION / AUDITION; safe cancellation', spec)
+        self.assertIn('foreground', spec)
+        names = [s.name for s in gherkin.parse_file(os.path.join(ROOT, 'features', 'v2', 'creative-sessions.feature'))]
+        for needle in ('STOP while only pending jobs', 'STOP while only background', 'STOP during a capture while background', 'STOP during an audition while background', 'explicitly selected foreground generation', 'cancellation of one background job', 'cancellation of one or several pending jobs', 'PERFORMANCE termination behaviour is unchanged', 'disconnects during a capture', 'pending queue survives'):
+            self.assertTrue(any(needle.lower() in n.lower() for n in names), needle)
+
+    def test_stereo_audition_scenarios_and_the_strict_performance_boundary_exist(self):
+        names = [s.name.lower() for s in gherkin.parse_file(os.path.join(ROOT, 'features', 'v2', 'review-and-audition.feature'))]
+        for needle in ('stereo-only usb interface', 'individual rendered layer is auditioned through an explicitly selected stereo', 'stereo composite preview combines', 'authored multichannel preview preserves', 'unqualified or invalid audition route', 'level and peak', 'published routing is unchanged', 'returning to performance', 'insufficient physical outputs', 'usb-only stereo playback is unchanged'):
+            self.assertTrue(any(needle in n for n in names), needle)
+        for s in gherkin.parse_file(os.path.join(ROOT, 'features', 'v2', 'review-and-audition.feature')):
+            if 'stereo' in s.name.lower() and s.tagged('@status:') == ['hardware']:
+                self.assertFalse(s.tagged('@test:'))
+
+    def test_the_governing_status_of_every_new_scenario_is_honest(self):
+        for name in ('creative-sessions', 'review-and-audition'):
+            for s in gherkin.parse_file(os.path.join(ROOT, 'features', 'v2', name + '.feature')):
+                self.assertNotEqual(s.tagged('@status:'), ['implemented'], s.name)
 
 
 if __name__ == '__main__':

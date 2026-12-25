@@ -123,3 +123,109 @@ Feature: Persistent cue review and independent audition
     Given the OptiPlex with the configured USB interface
     When a composite cue and a source capture are auditioned
     Then routing, audition level and the absence of live monitoring are recorded in ACCEPTANCE
+
+  # ---- Owner decision OD-02 (2026-12-25): authored preview integration checkpoint IC1
+
+  @status:proposed @spec:A101 @spec:§8.11.9 @decision:0024 @adr:0019
+  Scenario: Direct listening and the layer mix do not require the completed V5 scheduler
+    Given retained rendered layers of a draft and no composite scheduler available
+    When the operator auditions a layer and the basic layer mix
+    Then they play from the retained bytes with temporary audition controls
+
+  @status:proposed @spec:A101 @spec:§8.11.9 @decision:0024 @adr:0019
+  Scenario: Authored creative preview uses the performance scheduling semantics
+    Given the V5 scheduling contract and a V7 draft arrangement with authored offsets, a loop, a sustained layer, a release and a stop behaviour
+    When the operator previews the draft at integration checkpoint IC1
+    Then offsets, finite and indefinite playback, loops, releases, stop behaviour and placement follow the same scheduling semantics as PERFORMANCE and no separate scheduler runs
+
+  @status:proposed @spec:A101 @spec:§8.11.9 @decision:0024 @adr:0019
+  Scenario: Preview needs no publication and changes nothing performable
+    Given an unpublished draft arrangement, a selected performance build, an armed cue and a setlist position
+    When the draft is previewed
+    Then the build, the armed cue, the setlist position and the published assets are unchanged
+
+  @status:proposed @spec:A101 @spec:§8.11.9 @decision:0024 @adr:0019
+  Scenario: The integration checkpoint precedes integrated qualification
+    Given the roadmap
+    When the checkpoint IC1 is examined
+    Then it requires specific V5 and V7 contracts, adds no edge between V5 and V7 and completes before V12
+
+  # ---- Owner decision OD-04 (2026-12-25): explicit stereo audition (F07)
+
+  @status:proposed @spec:A103 @spec:§8.11.8 @decision:0024
+  Scenario: A generated atmosphere is auditioned through a stereo-only USB interface
+    Given a qualified stereo-only USB audio interface selected as an explicit stereo audition route
+    When the operator auditions a complete generated atmosphere
+    Then it plays through the selected stereo pair and no four-output interface is required
+
+  @status:proposed @spec:A103 @spec:§8.11.8 @decision:0024
+  Scenario: An individual rendered layer is auditioned through an explicitly selected stereo route
+    Given an explicit stereo audition route
+    When the operator auditions one rendered layer
+    Then only that layer plays through the selected pair and the stored arrangement is unchanged
+
+  @status:proposed @spec:A103 @spec:§8.11.8 @decision:0024
+  Scenario: A temporary stereo composite preview combines Bus A and Bus B material for listening
+    Given a composite cue and an explicit stereo audition route
+    When the operator requests a stereo composite preview
+    Then the mix is labelled an audition representation, does not claim to validate Bus A and Bus B separation and changes no stored routing
+
+  @status:proposed @spec:A103 @spec:§8.11.8 @decision:0024 @adr:0019
+  Scenario: Authored multichannel preview preserves separate buses
+    Given a qualified multichannel interface and an authored multichannel audition route
+    When the operator previews the composite cue
+    Then Bus A and Bus B stay on their authored independent outputs
+
+  @status:proposed @spec:A103 @spec:§8.11.8 @decision:0023 @decision:0024
+  Scenario: An unqualified or invalid audition route is refused before audio starts
+    Given an unqualified interface or an invalid output pair
+    When the operator selects it as the audition route and requests audition
+    Then it is refused with a stable reason code, no audio starts and no other device is substituted
+
+  @status:proposed @spec:A103 @spec:§8.11.8 @decision:0024
+  Scenario: Selecting an audition route starts no audio and enables no live monitoring
+    Given an idle review
+    When the operator selects a new audition route
+    Then no audio starts and live input monitoring stays off
+
+  @status:proposed @spec:A103 @spec:§8.11.8 @decision:0024
+  Scenario: Stereo composite preview respects level and peak bounds
+    Given Bus A and Bus B material whose sum would exceed the peak limit
+    When a stereo composite preview is requested
+    Then attenuation only is applied within the audition level bounds, no clipping reaches the interface and no published gain changes
+
+  @status:proposed @spec:A103 @spec:§8.11.8 @decision:0024
+  Scenario: Published routing is unchanged after an audition
+    Given a published cue with independent Bus A and Bus B routing
+    When it is auditioned on an explicit stereo route and the audition ends
+    Then the published routing and the active performance profile are byte-for-byte unchanged and no audition override was persisted
+
+  @status:proposed @spec:A103 @spec:§8.11.8 @decision:0024 @adr:0016
+  Scenario: Returning to PERFORMANCE restores the previous routing and selection
+    Given a performance selection and routing before a stereo audition
+    When the operator returns to PERFORMANCE through the explicit mode transition
+    Then the performance selection and routing are validated independently of the audition settings and no audio started
+
+  @status:proposed @spec:A103 @spec:§8.11.8 @decision:0024
+  Scenario: Loss of the audition interface fails safe
+    Given an audition in progress on a stereo route
+    When the interface is disconnected or becomes invalid
+    Then audio stops, resources are released, no other device is substituted and nothing is approved or changed
+
+  @status:proposed @spec:A103 @spec:§8.11.8 @adr:0019 @decision:0024
+  Scenario: A multichannel performance build is rejected on insufficient physical outputs
+    Given a prepared show requiring independent Bus A and Bus B outputs and a stereo-only interface
+    When activation or GO is attempted
+    Then the build is rejected, the buses are never silently downmixed and no audio plays
+
+  @status:planned @spec:A103 @adr:0001
+  Scenario: Existing USB-only stereo playback is unchanged
+    Given an imported USB-only cue and a two-output interface
+    When GO is pressed
+    Then the cue plays on the existing stereo path with no audition route involved
+
+  @status:hardware @spec:A103 @spec:§8.11.8
+  Scenario: Stereo audition on an Audient iD4 or another stereo-only interface on the OptiPlex
+    Given the OptiPlex with a stereo-only USB audio interface
+    When a layer, an atmosphere and a stereo composite preview are auditioned and the cable is pulled
+    Then route validation, levels, fail-safe behaviour and the unchanged performance selection are recorded in ACCEPTANCE

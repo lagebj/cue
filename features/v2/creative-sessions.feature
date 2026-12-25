@@ -218,3 +218,127 @@ Feature: Song-level creative sessions and multi-cue authoring
     Given the complete rehearsal rig
     When the band captures several passages, generates and reviews cues, approves and publishes them and returns to PERFORMANCE
     Then the resulting cues play deterministically from approved bytes in their explicit order
+
+  # ---- Owner decision OD-01 (2026-12-25): provisional song drafts in CREATIVE (ADR 0034, Accepted)
+
+  @status:proposed @spec:A100 @spec:§8.10.13 @adr:0034 @decision:0024
+  Scenario: A musician creates and names a provisional song draft entirely in CREATIVE
+    Given CREATIVE mode with no song selected
+    When the operator creates a provisional song draft, captures a riff and later names the draft
+    Then no switch to MANAGEMENT was needed and the draft keeps its stable identity across the rename
+
+  @status:proposed @spec:A100 @spec:§8.10.13 @adr:0034 @decision:0024
+  Scenario: A provisional song draft persists across sessions and restarts and stays editable
+    Given a draft with captures, takes and a draft cue
+    When the appliance restarts and the operator enters CREATIVE
+    Then the draft is listed, reviewable and editable without having been published
+
+  @status:proposed @spec:A100 @spec:§8.10.13 @adr:0034 @adr:0017 @decision:0024
+  Scenario: A draft is outside the published library, setlists and builds
+    Given a provisional song draft with an approved creative arrangement
+    When the published library, the setlists and the active build are inspected in PERFORMANCE
+    Then the draft appears in none of them and nothing playable changed
+
+  @status:proposed @spec:A100 @spec:§8.10.13 @adr:0034 @decision:0024
+  Scenario: Creating, naming, approving or completing a draft publishes and activates nothing
+    Given a provisional song draft
+    When the operator creates, renames, approves its arrangement and completes its session
+    Then no song revision is published and no build is activated
+
+  @status:proposed @spec:A100 @spec:§8.10.13 @adr:0034 @decision:0024
+  Scenario: A draft created in CREATIVE is published through the explicit MANAGEMENT workflow
+    Given an approved provisional song draft created entirely in CREATIVE
+    When the operator enters MANAGEMENT with the appliance idle and publishes a song revision, then manages the setlist and activates a build explicitly
+    Then the revision is immutable and publication, setlist management and activation were each a separate explicit operation
+
+  @status:proposed @spec:A100 @spec:§8.10.13 @adr:0034 @decision:0024
+  Scenario: Publication and setlist management are refused outside MANAGEMENT
+    Given CREATIVE mode and a draft
+    When the operator requests publication of a song revision or a setlist change
+    Then it is refused with a stable reason code and nothing changed
+
+  @status:proposed @spec:A100 @spec:§8.10.13 @adr:0034 @decision:0024
+  Scenario: A draft may be created and named in MANAGEMENT as well
+    Given MANAGEMENT mode with the appliance idle
+    When the operator creates and names a provisional song draft
+    Then the draft exists as authoring state and nothing is published or activated
+
+  # ---- Owner decision OD-03 (2026-12-25): foreground STOP semantics (F06)
+
+  @status:proposed @spec:A102 @spec:§8.10.8 @decision:0024 @decision:0025
+  Scenario: STOP during a capture while background work exists
+    Given an active capture, one background generation job and two pending jobs
+    When STOP is pressed
+    Then only the capture is finalised and the background job and both pending jobs are unchanged
+
+  @status:proposed @spec:A102 @spec:§8.10.8 @decision:0024
+  Scenario: STOP during an audition while background work exists
+    Given an active audition and a background generation job
+    When STOP is pressed
+    Then only the audition stops and the background job continues
+
+  @status:proposed @spec:A102 @spec:§8.10.8 @decision:0024
+  Scenario: STOP during an explicitly selected foreground generation
+    Given an offline generation the operator explicitly selected as the foreground operation
+    When STOP is pressed
+    Then bounded cancellation is requested, a consistent draft is preserved and the source capture is retained
+
+  @status:proposed @spec:A102 @spec:§8.10.8 @decision:0025
+  Scenario: STOP while only background generation exists has no effect
+    Given a background generation job and no foreground operation
+    When STOP is pressed
+    Then nothing is cancelled, nothing plays and the job continues
+
+  @status:proposed @spec:A102 @spec:§8.10.8 @decision:0024
+  Scenario: STOP while only pending jobs exist has no effect
+    Given pending generation jobs and no foreground operation
+    When STOP is pressed
+    Then the queue is unchanged
+
+  @status:proposed @spec:A102 @spec:§8.10.8 @decision:0024
+  Scenario: A background render is never inferred to be the foreground operation
+    Given a render under the immediate rendering policy that is consuming CPU and producing audio data
+    When the foreground status is inspected
+    Then the render is shown as background and is not the STOP target
+
+  @status:proposed @spec:A102 @spec:§8.10.8 @decision:0024
+  Scenario: The controller distinguishes foreground, background, pending and cancelling
+    Given a foreground capture, a background job, pending jobs and a job being cancelled
+    When the controller state is shown
+    Then the four states are visibly distinct and the STOP target is identified
+
+  @status:proposed @spec:A102 @spec:§8.10.8 @decision:0024 @decision:0023
+  Scenario: Explicit cancellation of one background job
+    Given a background generation job and a retained source capture
+    When the operator cancels that job on the management device
+    Then the job ends without a valid partial asset, the source and unrelated candidates are preserved, nothing plays and nothing is approved
+
+  @status:proposed @spec:A102 @spec:§8.10.8 @decision:0024 @decision:0023
+  Scenario: Explicit cancellation of one or several pending jobs
+    Given several pending generation jobs
+    When the operator cancels one selected job and then a deliberately selected set
+    Then only those jobs leave the queue and the others stay queued
+
+  @status:proposed @spec:A102 @spec:§8.10.8 @decision:0023
+  Scenario: Job cancellation needs no pedal gesture
+    Given the foot controller with only GO and STOP
+    When the available pedal actions are examined
+    Then no long press, combination or new control is needed to cancel a background or pending job
+
+  @status:proposed @spec:A102 @spec:A93 @spec:§8.10.10 @decision:0023
+  Scenario: The controller disconnects during a capture
+    Given an active capture and background work
+    When the management device disconnects
+    Then the capture stays bounded, STOP on the physical controller finalises it and the background work is unaffected
+
+  @status:proposed @spec:A102 @spec:§8.10.8 @decision:0024
+  Scenario: The pending queue survives unrelated foreground STOP operations
+    Given pending jobs and a sequence of captures and auditions each ended by STOP
+    When the sequence completes
+    Then the pending queue is exactly as before
+
+  @status:planned @spec:A102 @spec:§6.2 @adr:0018
+  Scenario: PERFORMANCE termination behaviour is unchanged
+    Given a PERFORMANCE cue in any playing state and creative background work absent by construction
+    When STOP is pressed
+    Then the authored termination policy of ADR 0018 applies unchanged

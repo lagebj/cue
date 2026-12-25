@@ -203,7 +203,7 @@ def check_roadmap(root):
 
 
 def spec_ids(spec):
-    return (set(re.findall(r'(?m)^\| (A\d\d) \|', spec)), set(re.findall(r'(?m)^\| ((?:SP|AI)-\d\d) \|', spec)))
+    return (set(re.findall(r'(?m)^\| (A\d{2,3}) \|', spec)), set(re.findall(r'(?m)^\| ((?:SP|AI)-\d\d) \|', spec)))
 
 
 def v2_scenarios(root):
@@ -278,7 +278,7 @@ def check_scenarios(root, scenarios=None, require_all_acceptance_rows=True):
             problems.append(f'{w}: no @spec tag')
         for x in specs:
             covered.add(x)
-            if re.fullmatch(r'A\d\d', x):
+            if re.fullmatch(r'A\d{2,3}', x):
                 if x not in rows:
                     problems.append(f'{w}: {x} is not an acceptance row')
             elif re.fullmatch(r'(SP|AI)-\d\d', x):

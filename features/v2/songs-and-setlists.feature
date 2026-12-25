@@ -97,3 +97,9 @@ Feature: Songs, setlists and the appliance library
     Given only protected songs remain
     When a new import, capture or render would not fit
     Then it is refused with the required and reclaimable bytes and no song is removed
+
+  @status:proposed @spec:A100 @spec:§8.10.13 @adr:0034 @adr:0017 @decision:0024
+  Scenario: A provisional song draft never appears in a setlist before publication
+    Given a provisional song draft created in CREATIVE and an existing setlist
+    When the setlist is shown or activated
+    Then the draft is not part of it until a song revision is published in MANAGEMENT and added by an explicit setlist operation

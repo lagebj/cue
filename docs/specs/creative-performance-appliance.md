@@ -247,7 +247,7 @@ Logical command interface is hardware-neutral. Retain existing keyboard mapping 
 |---|---|---|
 | Left | PREVIOUS (or NEXT if rehearsal testing favors it) | Audition selected candidate only when explicitly armed |
 | Center | GO | START CAPTURE / GENERATE according to clearly selected workflow |
-| Right | STOP | STOP CAPTURE / GENERATION / AUDITION; safe cancellation |
+| Right | STOP | STOP the active foreground operation (capture, live generation, audition or selected foreground generation); never a background job or the pending queue |
 
 This physical mapping is provisional, not a new device requirement. Both NEXT and PREVIOUS plus RESET must remain available without combinations via controller UI idle navigation, separate HID controls if available, or the test keyboard. The core command contract is independent of the hardware layout. Screen should show contextual pedal function; STOP is stable across modes. If the display fails, GO and STOP remain sufficient for linear operation, and any configured physical navigation continues to work. No routine operation should depend on multi-press, chord, long-press or tempo tap gestures. Existing optional navigation long press may remain backward compatible.
 
@@ -437,7 +437,7 @@ Creative Mode is a rehearsal tool. A creative session is scoped to a song or cue
 4. Choose input(s), test the input meter/route without sending unrequested sound, or choose an existing asset. Define intended musical role, target sound, density, pitch relationship, dynamic behavior and where the cue belongs.
 5. Choose capture-first (initial supported path) or live experimentation (optional qualified path); arm the session using the screen. Show precise pedal meaning.
 6. Press GO on the pedal to begin bounded capture and, if selected/qualified, real-time generation. No requirement to interact with the touchscreen while playing.
-7. Play a passage with the band. Press STOP to stop capture/generation; finish allowed effect tails, finalize the source and candidate safely. In capture-first mode, STOP requests the already-selected offline recipe/render job after capture finalization; it must not cause playback.
+7. Play a passage with the band. Press STOP to stop capture/generation; finish allowed effect tails, finalize the source and candidate safely. In capture-first mode, STOP finalises the capture; under the immediate rendering policy (§8.10.7) the already-selected offline recipe/render job is then queued as a **background** job and it must not cause playback.
 8. Inspect the captured passage, detected notes and resulting recipe. Audition a candidate explicitly, using the same intended output bus and appropriate audition level. Stop using pedal.
 9. Iterate creatively by modifying the recipe, asking for alternative interpretations or manually changing parameters. Reuse the capture/analysis when appropriate rather than making another recording.
 10. Define layer playback: finite/loop/intro-loop-release, timing, output bus, gain, how STOP ends it. Combine USB and creative layers if desired.
@@ -453,9 +453,9 @@ Creative Mode is a rehearsal tool. A creative session is scoped to a song or cue
 | Live experimentation | Record selected source and render audible provisional texture via qualified low-latency processing | Finalize captured output, optionally re-render offline and audition | Later capability, must pass hardware checks |
 | Existing asset | No capture necessary; explicit generate action can use selected asset | Analyze/render/iterate offline | Early creative feature |
 
-The foot pedal controls the **armed creative operation**, not arbitrary AI chat or background jobs. GO initiates capture/qualified generation; STOP ends an active operation. If a render is in progress, STOP requests cancellation and leaves a consistent draft; if no operation is active it does nothing. Explicit UI action can start offline jobs without pedal when working from existing material. GO while capture or audition is active is ignored. No automatic audition or publication at job completion. Camera/microphone of phone not used by default.
+The foot pedal controls the **armed creative operation**, not arbitrary AI chat or background jobs. GO initiates capture/qualified generation; STOP acts on the **active foreground operation only** (§8.10.8: capture, qualified live generation, audition, or an explicitly selected foreground offline generation) and does nothing when there is none. An ordinary background render, or a pending job, is never the target of STOP; it is cancelled only by the explicit management-device commands of §8.10.8. Explicit UI action can start offline jobs without pedal when working from existing material. GO while capture or audition is active is ignored. No automatic audition or publication at job completion. Camera/microphone of phone not used by default.
 
-Creative state example: IDLE → ARMED → CAPTURING (and optional LIVE_GENERATING) → FINALIZING → ANALYZING/RENDERING → CANDIDATE_READY → AUDITIONING → CANDIDATE_READY → APPROVED. Failure/cancel from every long-running state returns to a specific safe state with no audio. Bound jobs by time, input bytes, output bytes, CPU/memory and cancellation lifetime. All long work asynchronous relative to control plane. At most one foreground capture/audition and initially one heavyweight creative render/analysis job. Progress and cancel status must be shown.
+Creative state example: IDLE → ARMED → CAPTURING (and optional LIVE_GENERATING) → FINALIZING → ANALYZING/RENDERING → CANDIDATE_READY → AUDITIONING → CANDIDATE_READY → APPROVED. Failure/cancel from every long-running state returns to a specific safe state with no audio. Bound jobs by time, input bytes, output bytes, CPU/memory and cancellation lifetime. All long work asynchronous relative to control plane. At most one foreground capture/audition and initially one heavyweight creative render/analysis job. Progress and cancel status must be shown. Which operation holds the **foreground** is part of the state model and is defined in §8.10.8; it is never inferred from CPU use or from audio being rendered.
 
 Rehearsals that capture several passages in a row use the creative session model of §8.10 (planned or exploratory, immediate or deferred rendering) and retrospective listening uses §8.11; the single-cue workflow above is the special case of one slot with immediate rendering.
 
@@ -783,7 +783,7 @@ Existing concepts are extended rather than duplicated:
 | Arrangement revision | The editable cue and layer relationship (§5) | Unchanged; the session points to revisions, it does not contain published state |
 | Published performance build | Immutable prepared playback representation | Unchanged; a session never publishes or activates one (§8.10.11) |
 
-The persistent representation is deliberately undecided. ADR 0017 (Accepted) already fixes songs, cues, layers and assets; this section adds the session, the cue slot and the capture and take roles on top of it and changes none of them. One point needs an owner decision (reconciliation C20): ADR 0017 places the grouping of imported files into songs in MANAGEMENT, whereas a provisional song draft is created inside CREATIVE. This specification treats a draft as authoring state that never enters a setlist, the library listing used by PERFORMANCE or any build until the operator completes it in MANAGEMENT; whether ADR 0017 should be clarified by a follow-up decision is left to the owner.
+The persistent representation is deliberately undecided. ADR 0017 (Accepted) fixes songs, cues, layers and assets; this section adds the session, the cue slot and the capture and take roles on top of it and changes none of them. Provisional song drafts are created and developed in CREATIVE under the owner's clarification of 2026-12-25 (OD-01, ADR 0034; reconciliation C20 resolved): see §8.10.13.
 
 #### 8.10.3 Planned sessions
 
@@ -828,8 +828,26 @@ The creative state model (§8.2) is extended to distinguish: session lifecycle (
 - At most **one foreground capture or audition**, and initially at most **one heavyweight analysis or rendering job**. Queues are explicit and bounded; unrestricted concurrent rendering does not exist.
 - A queued job does **not** start if it would interfere with an active capture, would violate storage admission, has invalid source dependencies, targets a stale recipe or revision, or the appliance has left CREATIVE. Heavyweight jobs are deferred during an active batch capture session.
 - A failed render never deletes the source capture and never blocks review of unrelated successful candidates.
-- **STOP is contextual to the active foreground operation** (capture or audition). It never cancels the pending job queue ambiguously. Cancellation is explicit and specific: of an active capture (finalises or discards per the operator's explicit choice, leaving no misleading take), of an active generation job (consistent draft, §8.2), of a pending job (removed from the queue only) and of a whole session (suspension or closing, which never silently deletes retained source material).
+- **STOP is contextual to the foreground operation** (owner decision OD-03, 2026-12-25): see the foreground definition and the STOP table below. It never cancels a background job or the pending queue.
+- Cancellation of a job is explicit, specific and made on the management device: see "Explicit job cancellation" below. Closing or suspending a whole session never silently deletes retained source material.
 - No operation starts playback when rendering finishes.
+
+**Foreground status.** The creative state model records exactly one *foreground slot*, which is empty or holds one operation: an active **capture**, a qualified **live generation**, an active **audition**, or an **offline generation the operator explicitly selected as the foreground operation**. Every other generation job is **background** (running) or **pending** (queued). An ordinary render started by the immediate or deferred policy is background and does not become foreground merely because it is consuming CPU or rendering audio. Entering the foreground slot is always an explicit operator action. The controller (pedal indicator, management device, status) shows which operation will receive STOP and visibly distinguishes four states: the active foreground operation, background generation, pending generation jobs and cancellation in progress.
+
+| Context | STOP behaviour |
+|---|---|
+| PERFORMANCE playback | The existing authored termination policy (ADR 0018), unchanged |
+| Active capture | Safely finalise the capture |
+| Qualified foreground live generation | End generation and finalise the permitted retained result |
+| Active audition | Stop the audition |
+| Explicitly selected active foreground offline generation | Request bounded cancellation, preserving a consistent draft |
+| Background generation jobs only | No effect |
+| Pending generation jobs only | No effect |
+| Idle | No effect |
+
+If a foreground capture or audition coexists with background work, STOP targets the foreground operation only and the background jobs and the pending queue are unchanged. The isolation, interference and bounded-concurrency rules above and ADR 0025 stay authoritative.
+
+**Explicit job cancellation.** Semantic commands cancel a selected pending job, a selected active background job or a deliberately selected set of pending jobs (where supported). They are management-device creative operations (§10.4), not foot-controller gestures, and no long press, pedal combination or new physical control is introduced. Cancellation preserves committed source captures and unrelated successful candidates, never leaves a partial asset referenced as valid, never starts playback and never approves or publishes anything.
 
 #### 8.10.9 Storage, bounds and recovery
 
@@ -845,7 +863,9 @@ The simple GO and STOP workflow is preserved: no multi-button combination, long 
 |---|---|---|
 | Planned capture | Start capture for the armed slot | Finish the capture safely; if sequential capture is on, arm the next slot without starting it |
 | Exploratory capture | Begin a new provisional passage | Finish the current passage safely |
-| Audition or generation | Existing contextual behaviour, with the active operation clearly identified | Stop the active foreground operation only |
+| Audition | Existing contextual behaviour, with the active operation clearly identified | Stop the audition |
+| Foreground live or offline generation (only where explicitly selected as foreground) | Existing contextual behaviour | End or request bounded cancellation of that foreground operation |
+| Only background or pending generation, or idle | No effect | No effect |
 
 Every physical action uses fresh button edges, mode and control-epoch validation, the existing held-button and reconnect protection and serialised command admission. A display or transport failure never starts a capture, advances a slot unexpectedly or starts audio. An active capture stays bounded and stoppable from the physical controller. Physical mappings remain provisional until the real foot controller is qualified (P03).
 
@@ -856,6 +876,22 @@ Completing a session is distinct from cue approval, song publication and build a
 #### 8.10.12 Optional future extensions (not requirements)
 
 Continuous long-form jam recording with passage markers and later segmentation; qualified audible generation during capture; semi-automatic passage identification; richer multi-input analysis. None delays the planned and exploratory workflows.
+
+#### 8.10.13 Provisional song drafts (owner decision OD-01, 2026-12-25)
+
+A musician can create, name and develop a provisional song draft entirely in CREATIVE and must not need MANAGEMENT merely to begin capturing a newly discovered riff or an unnamed song. ADR 0034 (Accepted) clarifies ADR 0017; the operation modes are in the matrix of §10.4:
+
+| Draft lifecycle step | Mode (summary; the matrix of spec §10.4 is authoritative) |
+|---|---|
+| Create, name and rename a provisional song draft | CREATIVE or MANAGEMENT |
+| Associate captures and takes with a draft | CREATIVE |
+| Create and refine draft cues; approve creative arrangements | CREATIVE |
+| Publish song revisions | MANAGEMENT, subject to the existing admission rules |
+| Manage performance setlists | MANAGEMENT |
+| Activate a performance build | The existing explicit activation contract |
+| Play approved performance material | PERFORMANCE |
+
+A draft persists across sessions and appliance restarts and stays reviewable and editable in CREATIVE without publication. It is authoring state: it is not part of the published song library used by PERFORMANCE, in no setlist and in no build. Creating, naming, approving or completing a draft never publishes or activates anything. Authoring, creative approval, song publication, setlist management and build activation stay five distinct operations, and publication, operational setlist management and destructive asset operations keep their MANAGEMENT admission. An approved draft is published through the existing explicit MANAGEMENT workflow (§11.3).
 
 ### 8.11 Persistent review and independent audition
 
@@ -877,19 +913,38 @@ Semantic operations: select material; start; stop; restart from the beginning; r
 
 #### 8.11.4 Direct listening versus authored preview
 
-Two kinds of audition are distinct: **listening directly** to retained rendered audio (needs no engine, sampler or model) and **previewing the authored cue behaviour**: finite playback, delayed layer starts, stereo positioning, loops, sustained layers, authored release and stop, and composite scheduling. An indefinite cue stays explicitly stoppable and within the audition safety bounds. Temporary review settings never modify the performance version of a cue. Authored preview reuses the composite scheduling contract (ADR 0019, V5); how creative drafts reach it without a new milestone dependency is an open owner decision (§15.3).
+Two kinds of audition are distinct: **listening directly** to retained rendered audio (needs no engine, sampler or model) and **previewing the authored cue behaviour**: finite playback, delayed layer starts, stereo positioning, loops, sustained layers, authored release and stop, and composite scheduling. An indefinite cue stays explicitly stoppable and within the audition safety bounds. Temporary review settings never modify the performance version of a cue. Authored preview reuses the composite scheduling contract of ADR 0019 and V5 and never a competing implementation; how it is integrated is settled by the owner decision of §8.11.9 (integration checkpoint IC1).
 
 #### 8.11.5 Output and listening safety
 
-Audio plays through the appliance's configured USB audio interface; the management device is only a controller. The routing contract is preserved: imported samples on Bus A, generated atmospheres on Bus B. Audition of a raw source capture uses an explicitly selected, safe audition route, and **live input monitoring is never enabled automatically**. An audition level independent of the published cue gains applies and never changes them; attenuation-only gain, audio safety limits and explicit playback admission still hold (§7.3).
+Audio plays through the appliance's configured USB audio interface; the management device is only a controller and never an audio output. The authored routing contract is preserved in authored multichannel audition: imported samples on Bus A, generated atmospheres on Bus B. Audition of a raw source capture uses an explicitly selected, safe audition route (§8.11.8), and **live input monitoring is never enabled automatically**. An audition level independent of the published cue gains applies and never changes them; attenuation-only gain, audio safety limits and explicit playback admission still hold (§7.3).
 
 #### 8.11.6 Admission and state
 
-Review and audition are CREATIVE operations under the matrix of §10.4; read-only browsing is available wherever read-only inspection is. Creative audition and performance playback never run concurrently, and audition while PERFORMANCE playback is active is refused. Audition never activates a different build, advances the active setlist, changes the armed performance cue, modifies approved audio, requires regeneration of retained audio, publishes a draft or alters the selected performance profile: **the previous performance selection is intact on return**, which happens only through the existing explicit mode transition (§4.1).
+Review and audition are CREATIVE operations under the matrix of §10.4 (a provisional song draft can be reviewed there as well); read-only browsing is available wherever read-only inspection is. Creative audition and performance playback never run concurrently, and audition while PERFORMANCE playback is active is refused. Audition never activates a different build, advances the active setlist, changes the armed performance cue, modifies approved audio, requires regeneration of retained audio, publishes a draft or alters the selected performance profile: **the previous performance selection is intact on return**, which happens only through the existing explicit mode transition (§4.1).
 
 #### 8.11.7 From review to authoring
 
 From review the operator may explicitly retain a candidate, create a draft from approved material, modify draft layers, regenerate selected layers, change a draft's authored playback behaviour and approve a draft. These are separate authoring operations under the existing revision, protection and publication contracts; **listening never approves, publishes or promotes anything**.
+
+#### 8.11.8 Audition routes: authored multichannel and explicit stereo (owner decision OD-04, 2026-12-25)
+
+Review must be possible with a stereo-only interface (for example a dedicated listening session with an Audient iD4 or another qualified stereo-only USB audio interface) and does not require a four-output interface. Two audition routes are distinguished:
+
+1. **Authored multichannel audition** preserves the authored logical Bus A and Bus B routing when an appropriate qualified physical interface and route are available.
+2. **Explicit stereo audition** uses a deliberately selected stereo output pair for independent creative listening of source captures, individual layers, complete generated atmospheres, imported assets, retained candidates and approved or published material.
+
+**Stereo composite preview** is an explicitly requested audition-only stereo mix of material otherwise assigned to separate logical buses. The existing bounded gain, peak-safety and attenuation-only constraints apply (§7.3, SP-30). The mix is identifiable as an *audition representation*, not the original multichannel routing, and **never claims to validate** physical Bus A and Bus B separation. Temporary solo, mute and audition-level settings stay distinct from the stored arrangement.
+
+Strict PERFORMANCE boundary: independently routed performance buses are never silently downmixed or collapsed; an unintended output device is never substituted; published layer routing is never modified because an interface has fewer outputs; an audition-only routing override is never persisted into a published cue or an active performance profile; a performance build that requires independent stereo buses is still **rejected** when the physical configuration cannot satisfy the output contract (§7.1); the existing USB-only stereo playback path is unchanged.
+
+State and safety: stereo audition is an explicit CREATIVE operation; the selected route is **validated before audio starts** and an unqualified or invalid route is refused (`AUDITION_ROUTE_UNSAFE`); selecting a route starts no audio; live input monitoring is not enabled automatically; disconnection or invalidation of the audition interface follows the existing fail-safe audio behaviour (stop, release, no substitution); returning to PERFORMANCE restores or validates the existing performance selection and routing independently of any audition setting. Which interfaces are qualified is hardware evidence (A35, I27), not a contract prerequisite.
+
+#### 8.11.9 Authored preview integration checkpoint (owner decision OD-02, 2026-12-25)
+
+Foundational V5 and V7 are developed **independently**. V5 establishes the deterministic scheduling and playback contract (layer timing, delayed starts, loops, sustained playback, intro-loop-release, gain and routing, termination and advancement semantics, simulated authored preview). V7 establishes capture sessions, cue slots and takes, generation and retained candidates, direct listening to rendered audio, individual layer audition and basic composite listening with temporary audition controls. **V7 direct listening does not require the completed V5 scheduler**, and no V5 work depends on V7.
+
+An explicit **integration checkpoint IC1** (ROADMAP, "Integration checkpoints") depends on the relevant V5 scheduling contract and on V7 creative arrangement availability. Once both exist, authored creative cue preview is integrated **using the same scheduling semantics intended for PERFORMANCE**: the operator previews a draft arrangement with its authored layer offsets, finite and indefinite playback, loops, releases, stop behaviour, spatial placement and, where the hardware supports it, composite routing. There is no separate competing implementation of performance scheduling for preview. Preview needs no publication, and never modifies the selected performance build, the armed cue, the setlist position or published assets. IC1 completes before integrated V12 qualification and before the complete authored cue review workflow may be called supported; it is not deferred to V12. Software simulation, physical output integration (V6) and hardware qualification (V12) stay distinct.
 
 ## 9. Local AI intent interpreter
 
@@ -1023,10 +1078,16 @@ The management device (ZenPad; ADR 0023 and 0026 are Proposed) exposes **musical
 | Change musical context (song profile, cue, passage or layer constraints, strategy) | CREATIVE | `MODE_NOT_ADMITTED`, `CONTEXT_CONFLICT`, `REVISION_CONFLICT` |
 | Generate, regenerate or request an alternative interpretation of a layer | CREATIVE | `MODE_NOT_ADMITTED`, `LAYER_LOCKED`, `JOB_ALREADY_RUNNING`, `STORAGE_ADMISSION_REFUSED` |
 | Creative audition (a layer, the arrangement or retained library material; §8.11), including select, start, stop, restart, repeat, previous or next while idle, and temporary solo or mute; compare and restore retained candidates | CREATIVE; refused while PERFORMANCE playback is active | `MODE_NOT_ADMITTED`, `PLAYBACK_ACTIVE`, `AUDITION_ROUTE_UNSAFE` |
+| Create or name (rename) a provisional song draft (§8.10.13) | CREATIVE or MANAGEMENT (never publishes or activates) | `MODE_NOT_ADMITTED`, `NAME_CONFLICT` |
+| Associate captures and takes with a draft; create and refine draft cues | CREATIVE | `MODE_NOT_ADMITTED`, `REVISION_CONFLICT`, `ASSET_REFERENCED` |
+| Publish a song revision (including an approved draft) | MANAGEMENT, subject to the existing admission rules of §4 and §11.3 | `MODE_NOT_ADMITTED`, `NOT_IDLE`, `STORAGE_ADMISSION_REFUSED` |
+| Manage performance setlists | MANAGEMENT | `MODE_NOT_ADMITTED`, `NOT_IDLE` |
 | Create, arm, suspend, resume or close a creative session; define, name, order or arm cue slots; rename, associate, retain, reorder or discard captures (§8.10) | CREATIVE | `MODE_NOT_ADMITTED`, `SESSION_STATE_INVALID`, `ASSET_REFERENCED`, `CONFIRMATION_REQUIRED` |
 | Start or stop a capture (physical GO and STOP or the semantic command) | CREATIVE, with an armed target, within the configured bounds | `MODE_NOT_ADMITTED`, `NOT_ARMED`, `CAPTURE_BOUND_EXCEEDED`, `STORAGE_ADMISSION_REFUSED`, `INPUT_UNAVAILABLE` |
-| Request, queue or cancel generation (a capture, a cue, a subset or all eligible pending cues) | CREATIVE; never while a capture is active in a batch session | `MODE_NOT_ADMITTED`, `QUEUE_FULL`, `RECIPE_INCOMPLETE`, `SOURCE_INVALID`, `REVISION_STALE`, `STORAGE_ADMISSION_REFUSED` |
-| Approve a draft | CREATIVE (as §4) | `MODE_NOT_ADMITTED` |
+| Request or queue generation (a capture, a cue, a subset or all eligible pending cues), optionally selecting one offline generation as the foreground operation | CREATIVE; never while a capture is active in a batch session | `MODE_NOT_ADMITTED`, `QUEUE_FULL`, `RECIPE_INCOMPLETE`, `SOURCE_INVALID`, `REVISION_STALE`, `STORAGE_ADMISSION_REFUSED` |
+| Cancel a selected pending job, a selected active background job or a selected set of pending jobs (management-device command; never a pedal gesture) | CREATIVE | `MODE_NOT_ADMITTED`, `JOB_NOT_FOUND`, `JOB_NOT_CANCELLABLE` |
+| Select an audition route (authored multichannel or explicit stereo pair) and request a temporary stereo composite preview; starts no audio | CREATIVE; refused while PERFORMANCE playback is active | `MODE_NOT_ADMITTED`, `PLAYBACK_ACTIVE`, `AUDITION_ROUTE_UNSAFE` |
+| Approve a draft or creative arrangement | CREATIVE (as §4); approval is not publication | `MODE_NOT_ADMITTED` |
 | Publish and activate a build | As already specified (§4, §11.3); unchanged by this matrix | |
 | Provision factory instruments | MANAGEMENT, idle | `MODE_NOT_ADMITTED`, `NOT_IDLE`, `STORAGE_ADMISSION_REFUSED` |
 | Provision synthesis engines, presets and wavetables | MANAGEMENT, idle | `MODE_NOT_ADMITTED`, `NOT_IDLE`, `STORAGE_ADMISSION_REFUSED` |
@@ -1242,7 +1303,7 @@ Targets are proposed and need measurement before being elevated to contractual h
 
 ### 13.2 Acceptance matrix
 
-A23 is the baseline backup and restore check; A39–A55 refine it for export, archival and restoration (§11.4). A56–A73 cover the instrument library, non-destructive layer editing and musical context (§8.5 to §8.7, §10.4), A74–A81 advanced synthesis (§8.8) and A82–A85 the consolidation remediation (context precedence and change, the operation admission matrix, the candidate-to-available lifecycle and profile versioning). A86–A99 cover creative sessions and persistent review (§8.10, §8.11); the multi-cue rehearsal with the band is qualified under A30. All rows below are **NOT RUN for this specification**. Existing M1–M5 acceptance remains mandatory; this matrix supplements it. Evidence must include test IDs/logs, observed audio/loopback where appropriate, configuration and build hashes, actual outcomes, and blockers. Each development milestone provides automated positive/negative/fault-injection tests plus matching docs; no indefinite "will test later" stage-ready claim.
+A23 is the baseline backup and restore check; A39–A55 refine it for export, archival and restoration (§11.4). A56–A73 cover the instrument library, non-destructive layer editing and musical context (§8.5 to §8.7, §10.4), A74–A81 advanced synthesis (§8.8) and A82–A85 the consolidation remediation (context precedence and change, the operation admission matrix, the candidate-to-available lifecycle and profile versioning). A86–A103 cover creative sessions, persistent review and the owner decisions OD-01 to OD-04 (§8.10, §8.11); the multi-cue rehearsal with the band is qualified under A30. All rows below are **NOT RUN for this specification**. Existing M1–M5 acceptance remains mandatory; this matrix supplements it. Evidence must include test IDs/logs, observed audio/loopback where appropriate, configuration and build hashes, actual outcomes, and blockers. Each development milestone provides automated positive/negative/fault-injection tests plus matching docs; no indefinite "will test later" stage-ready claim.
 
 | ID | Scenario / expected result | Evidence |
 |---|---|---|
@@ -1345,6 +1406,10 @@ A23 is the baseline backup and restore check; A39–A55 refine it for export, ar
 | A97 | The seven listening perspectives are available (source capture, one layer, the complete atmosphere, an imported asset alone, a composite cue, retained candidates, approved and published cues); a generated atmosphere is heard without the source or live input; temporary solo and mute change no stored layer state, recipe, approval or build; selection and navigation never start audio | Fixtures and simulated engine |
 | A98 | Authored cue preview reproduces finite playback, delayed starts, stereo positioning, loops, sustained layers, release and stop and composite scheduling without altering the performance version; an indefinite cue stays stoppable within the audition safety bounds; audition uses an audition level independent of published gains and keeps Bus A for imported samples and Bus B for generated atmospheres | Simulated engine (V5); physical routing A35 |
 | A99 | Audition and review are CREATIVE operations: refused while PERFORMANCE playback is active, never concurrent with it, never activating another build, advancing the setlist, changing the armed cue or the performance profile, modifying approved audio, publishing a draft or requiring regeneration; the previous performance selection is intact on the explicit return to PERFORMANCE; raw source audition uses an explicitly selected safe route and live monitoring is never enabled automatically; listening never approves or promotes | Simulated modes and fixtures; physical interface (A35) |
+| A100 | A provisional song draft can be created, named, retained and developed (captures, takes, draft cues, creative approval) entirely in CREATIVE, persists across sessions and restarts, is absent from the published library, setlists and builds, and is published only by the explicit MANAGEMENT workflow; creating, naming, approving or completing it publishes or activates nothing; ADR 0017 guarantees are preserved | Fixtures and simulated modes |
+| A101 | Authored creative cue preview is integrated at checkpoint IC1 using the V5 scheduling semantics (offsets, finite and indefinite playback, loops, releases, stop behaviour, spatial placement, routing where supported) with no separate scheduler, no publication, and no change to the selected build, armed cue, setlist position or published assets; V7 direct listening and V5 scheduling are developed independently | Simulated engine; physical routing (A35) |
+| A102 | STOP targets the foreground operation only (capture, live generation, audition, explicitly selected foreground generation); background generation, pending jobs and idle are unaffected; foreground status is explicit and visible and distinct from background, pending and cancelling states; explicit management-device cancellation of selected pending or background jobs preserves sources and unrelated candidates, leaves no partial valid asset and starts no playback; PERFORMANCE termination is unchanged | Simulated controller and fake worker; physical pedal (A93) |
+| A103 | Explicit stereo audition on a qualified stereo-only interface and authored multichannel audition are distinct, validated before audio and refused when unqualified or invalid; temporary stereo composite preview is bounded, attenuation-only, labelled as an audition representation and does not validate bus separation; published routing, performance builds and the performance selection are never changed; a multichannel performance build is still rejected on insufficient outputs; USB-only stereo playback is unchanged | Simulated interface profiles; physical stereo-only interface (A35, I27) |
 
 ### 13.3 Creative acceptance is more than software tests
 
@@ -1406,6 +1471,10 @@ Scope intentionally deferred: fully autonomous performance recognition/triggerin
 | D16 | Advanced synthesis is first-class beside sampled instruments, through an engine-independent profile registry, one qualified engine preferred (Surge XT primary candidate; Yoshimi and Cardinal alternatives), no engine committed before qualification (§8.8). |
 | D17 | Rehearsal capture is organised in creative sessions: planned cue slots or exploratory passages, captured with GO and STOP and no screen interaction between passages, rendered immediately or deferred, with capture order independent of final cue order (§8.10). |
 | D18 | Retained material can be reviewed and auditioned later, independently of the band, input sources, import stick, AI and engines, and listening never changes, approves or publishes anything (§8.11). |
+| D19 | Provisional song drafts are created, named and developed in CREATIVE; publication, setlists and activation stay in MANAGEMENT and are never implied (OD-01, ADR 0034). |
+| D20 | Authored creative preview is integrated at checkpoint IC1 from the V5 scheduling contract and V7 creative arrangements, developed independently and completed before V12 (OD-02, §8.11.9). |
+| D21 | STOP acts on the foreground operation only; background and pending generation are cancelled by explicit management-device commands (OD-03, §8.10.8). |
+| D22 | Explicit stereo audition is available in CREATIVE without changing published routing or performance builds (OD-04, §8.11.8). |
 | D15 | Detected pitch is not harmony: Cue never imposes a scale it cannot justify, and operator intent outranks inference (§8.7). |
 | D11 | Stereo is a creative dimension: layers have independent placement, width, bounded movement and spatial effects, all rendered in rehearsal; imported Bus A material keeps its original image (§7.4). Centred, narrow and static sounds stay valid. |
 
@@ -1430,8 +1499,8 @@ Scope intentionally deferred: fully autonomous performance recognition/triggerin
 | P16 | Non-destructive layer editing with stable layer identity, locking and selective regeneration by stem-byte reuse; refused in PERFORMANCE (§8.6). | ADR 0024 (extended, Proposed), ADR 0020, ADR 0031. Mechanism deferred (I21). |
 | P17 | Musical context kept separate from detection: observations, interpretation, intent and generation; optional song-level profile with inheritance and override; bounded harmonic strategies (§8.7). | ADR 0024 (extended, Proposed), ADR 0027. Analysis method not chosen (I06, I22). |
 | P18 | Advanced synthesis and the atmospheric palette: engine-independent synthesis profile registry, bounded sound evolution with musical restraint, one unified layer model with a reproducibility record, managed synthesis assets (about 1 GiB, no runtime download) (§8.8). | ADR 0033 (extended, Proposed), ADR 0024, ADR 0027. Engine not chosen (I23, I24, I25). Alternative: several partially integrated engines (rejected by the owner: prefer one versatile engine). |
-| P19 | Creative sessions, cue slots, planned and exploratory capture, deferred rendering as the proposed multi-cue default, bounded contextual job control and recovery without automatic resumption (§8.10). | ADR 0024, 0020, 0023, 0025, 0027 and 0031 (refined, Proposed). Clarification of ADR 0017 for provisional song drafts is an open owner decision (reconciliation C20). Alternative: one configured job per cue (rejected: it does not fit rehearsal). |
-| P20 | Persistent review and independent audition of retained material as a CREATIVE operation with safe routing and no side effects on the performance selection (§8.11). | ADR 0024 and 0023 (refined, Proposed). Authored preview needs the composite scheduling contract (ADR 0019); see §15.3. |
+| P19 | Creative sessions, cue slots, planned and exploratory capture, deferred rendering as the proposed multi-cue default, bounded contextual job control (OD-03) and recovery without automatic resumption (§8.10). Provisional song drafts in CREATIVE (OD-01, §8.10.13). | ADR 0024, 0020, 0023, 0025, 0027 and 0031 (refined, Proposed); ADR 0034 (Accepted, clarifies ADR 0017; C20 resolved). Alternative: one configured job per cue (rejected: it does not fit rehearsal). |
+| P20 | Persistent review and independent audition of retained material as a CREATIVE operation, with authored multichannel and explicit stereo audition routes (OD-04, §8.11.8) and an integration checkpoint for authored preview (OD-02, §8.11.9). | ADR 0024 and 0023 (refined, Proposed); ADR 0019 scheduling reused; IC1 in ROADMAP. |
 | P12 | Technical quality targets, job bounds, release max and stop metrics in §§6/8/11/13 are provisional. | Benchmarks on actual OptiPlex, physical devices and band audition decide acceptance thresholds. |
 
 ### 15.3 Open implementation questions
@@ -1447,7 +1516,7 @@ Scope intentionally deferred: fully autonomous performance recognition/triggerin
 - What is the minimum acceptable creative palette for BRØNN's first working demo? Proposed: sparse piano, dark/warm evolving synth, optional combination; clean input from one guitar.
 - Which spatial defaults and bounds (width, movement depth/rate, mono-sum loss) suit the band, and is a mono FOH or mono external FX chain ever in use?
 - Session limits (capture duration, captures per session, session storage, pending jobs, job duration, retained alternatives) and the sequencing of a batch session are proposals until measured (I26, I27).
-- **Owner decisions:** (a) whether ADR 0017 (Accepted) is clarified so a provisional song draft may be created in CREATIVE (reconciliation C20); (b) whether authored cue preview of creative drafts may precede V12 by adding a V5 prerequisite to the creative milestones, which would change the dependency graph and is therefore not assumed here; until decided, V7 delivers direct listening and the layer mix, and authored preview is a V5 capability applied to creative material at integration.
+- **Resolved owner questions (provenance):** the former questions *whether ADR 0017 is clarified for provisional song drafts* (C20) and *whether authored preview may precede V12 without a new milestone dependency* were closed by owner decisions OD-01 and OD-02 of 2026-12-25 (§8.10.13, ADR 0034, §8.11.9, ROADMAP IC1). F06 (STOP) and F07 (stereo-only audition) were closed by OD-03 and OD-04.
 - Can one engine (Surge XT's native engine or surgepy first) serve every atmospheric category headlessly, deterministically and within OptiPlex limits, and under which licence can its factory presets, wavetables and rendered audio be provisioned and used (I23, I24)? How much musical restraint can be enforced by profile bounds alone (I25)?
 - Which free instruments actually qualify (loading, articulation, resources, licence, sound), and which sampler renders them acceptably on the OptiPlex (I18 to I20)? Is a felt piano, a harmonium or a flugelhorn available under a free licence?
 - Which mechanism realises stem reuse and prepared playback of layered cues (separate stems or a prepared mix) without weakening the playback contract (I21)?

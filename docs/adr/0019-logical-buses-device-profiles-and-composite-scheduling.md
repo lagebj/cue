@@ -19,6 +19,8 @@ Composite cues need two independent stereo buses started on one timeline with ve
 - Layer offsets, loops, releases and cancellation are defined on one sample-frame timeline and exercised against a simulated engine that uses immutable test fixtures; this does not activate a persistent show (ADR 0017, 0020).
 - The USB-only mpv + ALSA path is unchanged until another backend demonstrates parity.
 
+**Authored creative preview (owner decision OD-02, 2026-12-25).** Creative preview of a draft arrangement reuses this scheduling contract, integrated at ROADMAP checkpoint IC1 once the V5 scheduling contract and V7 creative arrangements exist; no second scheduler is built, and V5 does not depend on V7. A stereo audition route (spec §8.11.8) is an audition-only representation: it never relaxes the rejection of a prepared cue whose independent buses the physical configuration cannot provide.
+
 ## Acceptance gates
 
 - **Contract gate (no hardware):** Owner decision on the bus and profile model.

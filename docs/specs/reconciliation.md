@@ -4,6 +4,12 @@ Companion to [creative-performance-appliance.md](creative-performance-appliance.
 
 Evidence level: documentation and code inspection, and the automated suite. No V2 behaviour exists. Hardware statements cite `docs/ACCEPTANCE.md` (M7A, partial).
 
+## 0. Owner decisions that supersede wording in the specification
+
+| Date | Decision | Effect on this specification |
+|---|---|---|
+| 2026-12-25 | The ASUS ZenPad P01Z (Android 5.0.2, API 21, x86) is the intended management device for Cue going forward, including V2; no separate smartphone is acquired | Wherever the specification, ADR 0026, the V2 scenarios or the V2 hardware tables say "smartphone", "phone" or "Samsung S10", read "management device (ZenPad)". The wording is not rewritten here. API 21 and x86 are requirements of the initial V2 management application; the existing native application and AOA link are the starting point. The hold is unchanged. [ROADMAP](../ROADMAP.md) |
+
 ## 1. Existing behaviour that already satisfies V2 requirements
 
 | V2 requirement | Existing contract | Evidence |

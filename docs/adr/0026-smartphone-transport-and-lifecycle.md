@@ -2,6 +2,8 @@
 
 Status: Proposed (V2; owner approval required). Nothing implemented.
 
+**Owner decision 2026-12-25 (recorded, does not accept this ADR):** the "dedicated smartphone" and "Samsung S10" in this ADR are replaced by the **ASUS ZenPad P01Z** (Android 5.0.2, API 21, x86) as the intended management device, including for V2; no separate smartphone is to be acquired. API 21 and x86 compatibility are requirements of the initial V2 management application, and the existing native Android application and Android Open Accessory link are its starting point. The ZenPad is the current target and not a permanent dependency of Cue Core. The title and the rest of the text keep the original wording until this ADR is revised; read "phone" as "management device". The V2 implementation hold is unchanged. See [ROADMAP](../ROADMAP.md).
+
 Proposal reference: P10 (spec §10.1). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md).
 
 Depends on: ADR 0023

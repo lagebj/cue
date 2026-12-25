@@ -143,6 +143,22 @@ class Create(Rig):
         self.assertEqual(self.snapshot(), before)
 
 
+class Failure(Rig):
+    @unittest.skipIf(os.geteuid() == 0, 'root can read a mode 000 file')
+    def test_a_failed_create_removes_its_incomplete_directory(self):
+        os.chmod(os.path.join(self.root, 'etc/cue/config.yaml'), 0)
+        r = self.run_script('create', self.out)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(os.path.exists(self.out), r.stdout + r.stderr)
+
+    def test_outside_test_mode_the_root_is_slash_and_never_an_empty_string(self):
+        # Regression (2026-12-25): with an empty root, `tar -C ""` failed on the real appliance, which the scratch-root tests missed.
+        text = slurp(SCRIPT)
+        self.assertRegex(text, r'(?m)^ROOT=/$')
+        self.assertNotIn('"$ROOT/', text)
+        self.assertRegex(text, r'R=\$\{ROOT%/\}')
+
+
 class Verify(Rig):
     def test_a_good_backup_verifies_and_equals_the_live_files(self):
         self.create()

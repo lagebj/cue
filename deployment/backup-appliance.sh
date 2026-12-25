@@ -18,7 +18,7 @@
 set -euo pipefail
 umask 077
 
-ROOT=
+ROOT=/
 TEST=0
 if [ -n "${CUE_BACKUP_TEST_ROOT:-}" ]; then
     TEST=1
@@ -29,6 +29,7 @@ if [ -n "${CUE_BACKUP_TEST_ROOT:-}" ]; then
     case $REAL in /tmp/?*|/var/tmp/?*) ;; *) echo "CUE_BACKUP_TEST_ROOT must be below /tmp or /var/tmp" >&2; exit 1 ;; esac
     ROOT=$REAL
 fi
+R=${ROOT%/}          # "" for the real root, so "$R/etc/x" is /etc/x; never pass an empty directory to tar or cd
 
 # Archived with the paths as the appliance has them, relative to the root. Every REQUIRED path must exist.
 REQUIRED=(
@@ -64,7 +65,7 @@ OUT=$2
 case $CMD in create|verify) ;; *) usage ;; esac
 case $OUT in /*) ;; *) die "OUTDIR must be an absolute path" ;; esac
 
-archived_paths() { printf '%s\n' "${REQUIRED[@]}"; for p in "${OPTIONAL[@]}"; do [ -e "$ROOT/$p" ] || [ -L "$ROOT/$p" ] && echo "$p"; done; return 0; }
+archived_paths() { printf '%s\n' "${REQUIRED[@]}"; for p in "${OPTIONAL[@]}"; do [ -e "$R/$p" ] || [ -L "$R/$p" ] && echo "$p"; done; return 0; }
 
 create() {
     need_root
@@ -73,7 +74,7 @@ create() {
     parent=$(dirname "$OUT")
     [ -d "$parent" ] || die "$parent does not exist"
     for p in "${REQUIRED[@]}"; do
-        if [ ! -e "$ROOT/$p" ] && [ ! -L "$ROOT/$p" ]; then echo "backup-appliance: missing expected path: /$p" >&2; missing=1; fi
+        if [ ! -e "$R/$p" ] && [ ! -L "$R/$p" ]; then echo "backup-appliance: missing expected path: /$p" >&2; missing=1; fi
     done
     [ "$missing" = 0 ] || die "nothing written; fix or report the paths above (the layout is documented in docs/RELEASE-AND-RECOVERY.md)"
     local free_kb
@@ -81,6 +82,8 @@ create() {
     [ "$free_kb" -ge "$MIN_FREE_KB" ] || die "only ${free_kb} KB free at $parent (need ${MIN_FREE_KB} KB); nothing written"
 
     mkdir -m 700 "$OUT"
+    CREATING=1
+    trap '[ "${CREATING:-0}" = 0 ] || { echo "backup-appliance: create failed; removing the incomplete $OUT" >&2; rm -rf -- "$OUT"; }' EXIT
     local paths=()
     mapfile -t paths < <(archived_paths)
 
@@ -93,20 +96,20 @@ create() {
 
     {
         echo "created: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-        echo "host: $(cat "$ROOT/etc/hostname")"
+        echo "host: $(cat "$R/etc/hostname")"
         echo "kernel: $(uname -r)"
-        echo "debian_version: $(cat "$ROOT/etc/debian_version" 2>/dev/null || echo unknown)"
-        echo "cue_core_VERSION: $(cat "$ROOT/opt/cue/VERSION" 2>/dev/null || echo 'none')"
-        echo "cue_display_VERSION: $(cat "$ROOT/opt/cue-display/VERSION" 2>/dev/null || echo 'none (the adapter tree has no VERSION file; compare live-files.sha256 with the repository)')"
-        echo "grub_default:"; grep -E '^(GRUB_TIMEOUT|GRUB_CMDLINE_LINUX_DEFAULT|GRUB_TIMEOUT_STYLE)=' "$ROOT/etc/default/grub" | sed 's/^/  /' || true
+        echo "debian_version: $(cat "$R/etc/debian_version" 2>/dev/null || echo unknown)"
+        echo "cue_core_VERSION: $(cat "$R/opt/cue/VERSION" 2>/dev/null || echo 'none')"
+        echo "cue_display_VERSION: $(cat "$R/opt/cue-display/VERSION" 2>/dev/null || echo 'none (the adapter tree has no VERSION file; compare live-files.sha256 with the repository)')"
+        echo "grub_default:"; grep -E '^(GRUB_TIMEOUT|GRUB_CMDLINE_LINUX_DEFAULT|GRUB_TIMEOUT_STYLE)=' "$R/etc/default/grub" | sed 's/^/  /' || true
         echo "archived paths:"; printf '  /%s\n' "${paths[@]}"
         echo "NOT archived on purpose: /var/lib/cue (regenerable cache, see cache-listing.txt); BIOS/UEFI settings (manual, see docs)."
     } > "$OUT/inventory.txt"
 
-    { find "$ROOT/var/lib/cue" -maxdepth 3 -printf '%M %u:%g %s %p\n' 2>/dev/null || echo "(no /var/lib/cue)"; \
-      du -sk "$ROOT/var/lib/cue" 2>/dev/null | sed 's/^/size_kb: /' || true; } > "$OUT/cache-listing.txt"
+    { find "$R/var/lib/cue" -maxdepth 3 -printf '%M %u:%g %s %p\n' 2>/dev/null || echo "(no /var/lib/cue)"; \
+      du -sk "$R/var/lib/cue" 2>/dev/null | sed 's/^/size_kb: /' || true; } > "$OUT/cache-listing.txt"
 
-    { df -Pk "$parent" "$ROOT/" ; } > "$OUT/df.txt" 2>&1 || true
+    { df -Pk "$parent" "$R/" ; } > "$OUT/df.txt" 2>&1 || true
 
     if command -v dpkg-query >/dev/null 2>&1; then
         dpkg-query -W -f '${Package}\t${Version}\t${Architecture}\n' | sort > "$OUT/dpkg-all.tsv"
@@ -127,6 +130,7 @@ create() {
     fi
 
     (cd "$OUT" && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\0' | sort -z | xargs -0 sha256sum > SHA256SUMS)
+    CREATING=0
     echo "created $OUT"
     sed -n '1,6p' "$OUT/inventory.txt"
     echo "archive: $(du -k "$OUT/appliance-config.tgz" | cut -f1) KB; whole directory: $(du -sk "$OUT" | cut -f1) KB"
@@ -159,7 +163,7 @@ verify() {
     echo "restore: ok (restored copy equals the recorded files: contents, permissions$([ "$(id -u)" = 0 ] && echo ', ownership'))"
 
     local diff
-    diff=$(cd "$ROOT/" && sha256sum -c "$OUT/live-files.sha256" 2>/dev/null | grep -v ': OK$' | sed 's/: FAILED.*//' || true)
+    diff=$(cd "$R/" && sha256sum -c "$OUT/live-files.sha256" 2>/dev/null | grep -v ': OK$' | sed 's/: FAILED.*//' || true)
     if [ -z "$diff" ]; then
         echo "live: ok (restored copy equals the live system)"
     else

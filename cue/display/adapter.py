@@ -192,7 +192,7 @@ class DisplayAdapter:
     def _accessories_at_port(self) -> list[DeviceRef]:
         """Accessory-mode devices at THE configured port; everything elsewhere is released unopened and ignored."""
         found = self.usb.find(GOOGLE_VID, ACCESSORY_PIDS)
-        mine = [d for d in found if d.port_path == self.cfg.usb_port]
+        mine = [d for d in found if self.cfg.matches_port(d)]
         for d in found:
             if d not in mine:
                 d.release()
@@ -203,7 +203,7 @@ class DisplayAdapter:
         configured. Only these may receive AOA requests."""
         out = []
         for d in self.usb.find(self.cfg.vendor_id, (self.cfg.product_id,)):
-            if d.port_path != self.cfg.usb_port:
+            if not self.cfg.matches_port(d):
                 d.release()
                 continue
             if self.cfg.serial is not None:

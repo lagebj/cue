@@ -35,6 +35,9 @@ def usb_id_value(v) -> int | None:
 
 _KEYS = {'vendor_id', 'product_id', 'serial', 'usb_port', 'status_file', 'interval_seconds'}
 _PORT = re.compile(r'[0-9]{1,3}-[0-9]{1,3}(\.[0-9]{1,3}){0,6}')
+# The same physical port in every boot: the PCI function of the controller and the port chain (systemd's ID_PATH, copy it
+# from `udevadm info -q property -p /sys/bus/usb/devices/<bus-port>`). The kernel's bus number is not stable.
+_STABLE_PORT = re.compile(r'pci-([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7])-usb-0:([0-9]{1,3}(?:\.[0-9]{1,3}){0,6})')
 _PLACEHOLDER = {'xxxx', 'yyyy'}
 
 
@@ -46,6 +49,19 @@ class DisplayConfig:
     usb_port: str = ''
     status_file: str = DEFAULT_STATUS_FILE
     interval: float = 0.1
+
+    @property
+    def stable_port(self) -> tuple[str, str] | None:
+        """(PCI function, port chain) when usb_port is in the stable form, else None (the bus-numbered form)."""
+        found = _STABLE_PORT.fullmatch(self.usb_port)
+        return (found.group(1), found.group(2)) if found else None
+
+    def matches_port(self, device) -> bool:
+        """Is this device at the configured physical port? The stable form compares the PCI-based name and fails closed when
+        the device has none; the bus-numbered form compares the kernel's bus-port name, which can change between boots."""
+        if self.stable_port is not None:
+            return getattr(device, 'stable_path', None) == self.usb_port
+        return device.port_path == self.usb_port
 
     def describe(self) -> str:
         return f'{self.vendor_id:04x}:{self.product_id:04x}' + (f' serial {self.serial}' if self.serial else '') \
@@ -83,9 +99,11 @@ def parse(data) -> DisplayConfig:
     if serial is not None and not (isinstance(serial, str) and 0 < len(serial) <= 128 and serial.isprintable()):
         problems.append('"display.serial" must be a non-empty printable string')
     port = sec.get('usb_port')
-    if not (isinstance(port, str) and _PORT.fullmatch(port)):
-        problems.append('"display.usb_port" is required: the physical port reserved for the display, like "1-4.2" '
-                        '(bus, then port numbers; see lsusb -t). It is the local pairing boundary; no other port is ever used')
+    if not (isinstance(port, str) and (_PORT.fullmatch(port) or _STABLE_PORT.fullmatch(port))):
+        problems.append('"display.usb_port" is required: the physical port reserved for the display, either stable across boots, '
+                        'like "pci-0000:00:1a.0-usb-0:1.1" (recommended; the installed `cue-display --list` prints it), or the '
+                        'kernel\'s bus-port name like "1-4.2" (see lsusb -t), whose bus number can change between boots. '
+                        'It is the local pairing boundary; no other port is ever used')
     status_file = sec.get('status_file', DEFAULT_STATUS_FILE)
     if not (isinstance(status_file, str) and os.path.isabs(status_file)):
         problems.append('"display.status_file" must be an absolute path')

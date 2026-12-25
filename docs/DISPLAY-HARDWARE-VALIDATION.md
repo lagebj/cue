@@ -80,7 +80,10 @@ This stage has proved only that the app installs and starts. Nothing about USB.
 
 ```sh
 lsusb; lsusb -t          # the tablet's vendor:product, and its bus-port path such as 1-4.2 (use the port you will keep using)
+udevadm info -q property -p /sys/bus/usb/devices/1-4.2 | grep ID_PATH=     # its STABLE name, e.g. pci-0000:00:1a.0-usb-0:4.2
 ```
+
+**Configure the stable name, not the bus-port path.** The kernel numbers the two USB controllers in probe order and the order changed between boots on the OptiPlex (ACCEPTANCE D3), so `1-4.2` can become `2-4.2`. `usb_port: "pci-0000:00:1a.0-usb-0:4.2"` names the same physical port in every boot; the installed launcher `/opt/cue-display/cue-display --config /etc/cue/display.yaml --list` prints both names for each device (`python3 -m cue.display` works only inside a checkout, not from the installed tree).
 
 ### B2. Configure and run the installer preflight
 
@@ -265,7 +268,7 @@ Observed on the short cable, the direct port `1-1.1` and the locked brightness (
 
 In 3 of the 8 boots in the journal the kernel numbered the two EHCI controllers the other way round, so the same physical port was `2-1.1` and not `1-1.1` (see ACCEPTANCE D3). `display.usb_port` and the generated `KERNEL=="<port>"` udev rules name the bus number, so they miss the tablet: it enumerates but is never negotiated or given group access. A restart is not a reliable remedy (each boot is another draw); the same physical port in the same boot is stable. Check with `readlink -f /sys/bus/usb/devices/usb1` and `journalctl -u cue-display | grep display_absent`.
 
-**Proposed smallest correction (NOT implemented; separate PR with an ADR check):** identify the display's port by the stable PCI path (`ID_PATH`, here `pci-0000:00:1a.0-usb-0:1.1`) in place of the bus-numbered name. Touch points: `cue/display/config.py` (the `usb_port` key and its message), `cue/display/adapter.py` and `cue/display/__main__.py` (matching `port_path`), the udev rule generator in `__main__.py` and `deployment/display/install-display.sh`, `tests/test_display_adapter.py` and `tests/test_display_deploy.py`, and ADR 0030 items 5 and 6, which say the port is "bus-port" based. Alternative with no code: document the limit and have the operator restart; it does not remove the failure. The cause of the kernel's swapping is not established and was not investigated further.
+**Correction (separate PR, [ADR 0030](adr/0030-wired-android-accessory-status-display.md) amendment 2026-12-25; verified on two boots on the OptiPlex):** `usb_port` also accepts the stable name `pci-0000:00:1a.0-usb-0:1.1`, and the generated udev rule then pins the controller's PCI function and the port chain instead of the bus number. The bus-port form still works unchanged. To adopt it on the appliance, **in this order** (the installed adapter is the old code until the installer has run, and the old code rejects a stable name, so a config edited first stops the adapter starting): check out the reviewed commit, run `sudo deployment/display/install-display.sh` with the existing bus-port configuration (it starts and restarts nothing), run `/opt/cue-display/cue-display --config /etc/cue/display.yaml --list`, copy the stable name into `usb_port`, rerun the installer (the udev rule is regenerated), restart `cue-display.service` and replug the tablet. Run on the OptiPlex on 2026-12-25 and verified over two host restarts, one with the kernel's bus numbers swapped and one in the usual order, each with `display_connected` and no ADB command (ACCEPTANCE "D3 fix verification"). Two boots are not a rate: further boots are still worth collecting.
 
 ## Recording the result
 

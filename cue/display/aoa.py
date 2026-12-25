@@ -11,6 +11,9 @@ Isolation rules enforced here and in the adapter:
   by "the newest Google device";
 * nothing is reset, unbound or detached; only our own accessory interface is claimed.
 """
+import os
+import re
+
 GOOGLE_VID = 0x18D1
 ACCESSORY_PIDS = (0x2D00, 0x2D01)          # accessory, accessory + adb
 REQ_GET_PROTOCOL, REQ_SEND_STRING, REQ_START = 51, 52, 53
@@ -42,6 +45,7 @@ class DeviceRef:
     vid: int
     pid: int
     port_path: str | None          # "bus-port.port...", None if the device has no stable position (root hub)
+    stable_path: str | None = None  # "pci-<function>-usb-0:<port chain>": the same physical port in every boot, None if unknown
 
     def serial(self) -> str | None:
         raise NotImplementedError
@@ -81,6 +85,38 @@ def negotiate(dev: DeviceRef, timeout_ms: int = 1000) -> int:
 
 def port_path(bus, ports) -> str | None:
     return f"{bus}-{'.'.join(str(p) for p in ports)}" if ports else None
+
+
+_PCI_FUNCTION = re.compile(r'[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]')
+_USB_DEVICE = re.compile(r'([0-9]{1,3})-([0-9]{1,3}(?:\.[0-9]{1,3}){0,6})')
+
+
+def stable_path_from_sysfs(path: str) -> str | None:
+    """The physical-port name of a USB device from its resolved sysfs path, in systemd's ID_PATH form
+    ("pci-0000:00:1a.0-usb-0:1.1"). The kernel's bus number (the "2" in "2-1.1") is assigned in probe order and can differ
+    between boots for the same port; the PCI function and the port chain cannot. Only a controller attached directly to
+    one PCI function is supported: behind a bridge, on a platform bus, a root hub or an interface there is no name (None)
+    and a configuration in this form then never matches."""
+    parts = [p for p in str(path).split('/') if p]
+    functions = [i for i, p in enumerate(parts) if _PCI_FUNCTION.fullmatch(p)]
+    if len(functions) != 1:
+        return None
+    i = functions[0]
+    if i + 1 >= len(parts) or not re.fullmatch(r'usb[0-9]{1,3}', parts[i + 1]):
+        return None
+    found = _USB_DEVICE.fullmatch(parts[-1])
+    if not found or found.group(1) != parts[i + 1][3:]:
+        return None
+    return f'pci-{parts[i]}-usb-0:{found.group(2)}'
+
+
+def _read_stable_path(port, sysfs='/sys/bus/usb/devices') -> str | None:
+    if not port:
+        return None
+    try:
+        return stable_path_from_sysfs(os.path.realpath(os.path.join(sysfs, port)))
+    except OSError:
+        return None
 
 
 # -- PyUSB implementation -------------------------------------------------------------------------------
@@ -134,6 +170,7 @@ class _PyUsbDevice(DeviceRef):
         self._dev = dev
         self.vid, self.pid = dev.idVendor, dev.idProduct
         self.port_path = port_path(dev.bus, dev.port_numbers)
+        self.stable_path = _read_stable_path(self.port_path)
         self._transferred = False
 
     def serial(self) -> str | None:

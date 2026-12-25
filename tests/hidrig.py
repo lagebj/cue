@@ -147,5 +147,18 @@ class ControllerHarness:
         return self.ctl.status.state
 
     def wait_state(self, state, timeout=5.0):
-        ok = wait_for(lambda: self.ctl.status.state == state, timeout)
-        self.assertTrue(ok, f'controller state {self.ctl.status.state!r} (wanted {state!r}): {self.ctl.status}')
+        """Wait until the application snapshot shows controller state `state`.
+
+        The controller updates its own status first and publishes it to the application afterwards
+        (`Controller._set`), so `ctl.status` can lead `app.snapshot().controller`; the two are not updated
+        atomically. Tests assert against the snapshot, so this waits for the published state. It does not make the
+        state unique: a state such as 'searching' can also be the initial or a later status, so a test that needs a
+        particular outcome (for example its detail) must wait for that condition itself.
+        """
+        def published():
+            c = self.app.snapshot().controller
+            return c is not None and c.state == state
+        ok = wait_for(published, timeout)
+        self.assertTrue(ok, f'controller state {self.ctl.status.state!r}, published '
+                            f'{getattr(self.app.snapshot().controller, "state", None)!r} (wanted {state!r}): '
+                            f'{self.ctl.status}')

@@ -1,8 +1,8 @@
-# ADR 0033: Treat sampled instruments as managed factory assets described by an engine-independent capability catalogue and provisioned explicitly offline
+# ADR 0033: Treat sampled instruments and synthesis profiles as managed factory assets described by engine-independent catalogues and provisioned explicitly offline
 
 Status: Proposed (V2; owner approval required). Nothing implemented.
 
-Proposal reference: P15 (spec §8.5, §11.1). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md).
+Proposal reference: P15, P18 (spec §8.5, §8.8, §11.1). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md).
 
 Depends on: ADR 0020, ADR 0024
 
@@ -10,7 +10,7 @@ Depends on: ADR 0020, ADR 0024
 
 Contract: what a **factory instrument** is, how its capabilities are declared, how it is provisioned, protected and removed, and what the creative engine may assume about it. A separate durable decision is justified because instruments are a new persistent asset class (neither USB cache, creative working data, approved audio nor AI model) with their own provisioning, licensing and protection rules, and because the contract must outlive any one sampler.
 
-**Not decided here:** the sampler or rendering engine, the instrument file format, the provisioning transport, the persistence schema of the catalogue and the final library list. SFZ is the *preferred initial format to investigate* and sfizz the *preferred initial headless rendering candidate to evaluate*; neither is selected, and recording either as a decision needs I18, I19 and a later technology ADR with owner approval.
+**Extended 2026-12-25 (advanced synthesis, spec §8.8):** the same contract covers synthesis profiles and managed synthesis assets. **Not decided here:** the synthesiser engine, the sampler or rendering engine, the instrument file format, the provisioning transport, the persistence schema of the catalogue and the final library list. SFZ is the *preferred initial format to investigate* and sfizz the *preferred initial headless rendering candidate to evaluate*; neither is selected, and recording either as a decision needs I18, I19 and a later technology ADR with owner approval.
 
 ## Context
 
@@ -26,13 +26,15 @@ The specification so far named a synthesis-led palette with "a sampled keyboard 
 - **Admission.** An installation is admitted against the shared storage policy (ADR 0020) with its *peak* footprint: archive, extracted copy, temporary files and concurrent reservations counted together. A request that would violate admission or the global reserve is refused before any write and leaves installed instruments unchanged. Installation is transactional: a failed or interrupted installation leaves the previous complete installation or nothing, never a partial instrument.
 - **Protection.** Installed factory instruments are persistent managed assets, distinct from USB cache, creative working data, approved rendered audio and AI models. Ordinary cache eviction and creative cleanup never remove them. Removal or replacement is an explicit MANAGEMENT action that first lists every draft, recipe and retained source that could then no longer be edited or regenerated. **Approved and published audio never depends on an installed instrument** and stays playable after removal.
 - **Palette target.** The curated target palette and researched candidates are in spec §8.5; the catalogue is a target, not a guarantee. Identified gaps (felt piano, harmonium, flugelhorn) stay gaps or future candidates until a qualified free source exists.
+- **Advanced synthesis is first-class (extension of 2026-12-25).** A **synthesis profile registry**, independent of the engine, describes curated profiles (identity, category, role, bounded parameters and ranges, resolved engine, version and assets, licence, provenance, qualification status). Profiles resolve to engine parameters in an adapter; changing the engine keeps profile identity and reports what it cannot reproduce. Bounded evolution parameters and restraint limits are part of the profile contract. **One versatile, qualified engine is preferred to several partially integrated ones.** Surge XT (primary), Yoshimi and Cardinal (alternatives; Cardinal experimental) are candidates to evaluate (I23, I24, I25); none is selected, and any engine, including its licence (Surge XT is understood to be GPL-3), needs its own technology ADR because AGENTS.md requires an ADR for a new runtime dependency.
+- **Managed synthesis assets.** Engines, presets and wavetables are a managed category with an initial additional budget of about 1 GiB, recorded provenance, licence, checksums and versions, explicit offline provisioning and the same admission, protection and removal rules as instruments. Runtime downloads and network dependencies are prohibited. A layer's reproducibility record (engine version, profile and preset, parameters, asset digests, musical context, seed) is kept with its stem; approved stems never depend on the engine.
 - **No performance dependency.** PERFORMANCE never loads a sampler or reads the library; it plays approved bytes only (ADR 0024, 0025).
 
 ## Acceptance gates
 
-- **Contract gate (no hardware):** Owner decision; I18 (software: format and renderer suitability on Debian 13 in the devcontainer, including opcode compatibility, headless rendering, articulation and multi-instrument behaviour) and I20 (software: licence, provenance, footprint and reproducible provisioning of each candidate).
+- **Contract gate (no hardware):** Owner decision; I23 and I25 (software: synthesiser engine suitability and the bounded profile and restraint contract); I18 (software: format and renderer suitability on Debian 13 in the devcontainer, including opcode compatibility, headless rendering, articulation and multi-instrument behaviour) and I20 (software: licence, provenance, footprint and reproducible provisioning of each candidate).
 - **Technology gate:** Sampler or renderer, instrument format and provisioning transport each need their own later ADR after I18, I19 and I20.
-- **Qualification (separate, never a contract gate):** CPU, RAM, throughput and isolation on the OptiPlex (I19, with I07 and I14); physical provisioning and clean-audition listening on the appliance and monitoring rig (A61). Musical acceptance by the band is a human decision.
+- **Qualification (separate, never a contract gate):** CPU, RAM, throughput and isolation on the OptiPlex (I19 and, for synthesis, I24, with I07 and I14); physical provisioning and clean-audition listening on the appliance and monitoring rig (A61). Musical acceptance by the band is a human decision.
 
 ## Alternatives
 
@@ -53,4 +55,4 @@ Fixture catalogue and a fake renderer (no sample libraries) prove capability-con
 
 ## Explicitly not decided
 
-Sampler or renderer, instrument format (SFZ is preferred for investigation only), provisioning transport, catalogue serialisation, the final instrument list, quality thresholds.
+Synthesiser engine, sampler or renderer, instrument format (SFZ is preferred for investigation only), provisioning transport, catalogue serialisation, the final instrument list, quality thresholds.

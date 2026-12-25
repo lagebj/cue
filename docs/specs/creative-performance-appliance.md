@@ -3,7 +3,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 0.4 — repository draft (owner review pending); adds setlist export, archival and restoration (§11.4) and, as owner-directed refinements of 2026-12-25, sampled instruments and the factory library (§8.5), non-destructive layer editing (§8.6) and musical context (§8.7) |
+| Version | 0.5 — repository draft (owner review pending); adds setlist export, archival and restoration (§11.4) and, as owner-directed refinements of 2026-12-25, sampled instruments and the factory library (§8.5), non-destructive layer editing (§8.6) and musical context (§8.7), then advanced synthesis and the atmospheric sound palette (§8.8) |
 | Date | 20 December 2026 |
 | Project | [lagebj/cue](https://github.com/lagebj/cue) |
 | Target | Dell OptiPlex 9020 USFF, Debian 13, 16 GB RAM, 128 GB SSD |
@@ -489,7 +489,7 @@ Each layer block also carries its stereo placement and movement (§7.4). Potenti
 
 #### 8.5.1 Sound sources are first-class
 
-The creative architecture MUST accommodate, through one instrument-definition concept: sampled acoustic instruments; conventional synthesisers; sample-based textures; processed captured audio; hybrids of acoustic and synthetic sound design; and non-tonal sources. Sampled instruments are first-class capabilities, not an exception to a synthesis-only model. The target quality is suitable for rehearsal, recording and eventual live musical use: authentic recordings, expressive dynamics, natural attacks and releases, and instrument-specific playing characteristics matter. Band approval of sound quality is a human decision (§13.3).
+The creative architecture MUST accommodate, through one instrument-definition concept: sampled acoustic instruments; conventional and advanced synthesisers (§8.8); sample-based textures; processed captured audio; hybrids of acoustic and synthetic sound design; and non-tonal sources. Sampled instruments are first-class capabilities, not an exception to a synthesis-only model. The target quality is suitable for rehearsal, recording and eventual live musical use: authentic recordings, expressive dynamics, natural attacks and releases, and instrument-specific playing characteristics matter. Band approval of sound quality is a human decision (§13.3).
 
 #### 8.5.2 Format and rendering technology (investigation, not decision)
 
@@ -618,6 +618,66 @@ The capture-first strategy (§8.2) is preserved. The initial implementation prio
 
 The local interpreter may interpret musical requests, suggest a harmonic strategy, explain uncertainty and propose recipe changes. It MUST NOT invent confident source observations, select an arbitrary scale when tonality is ambiguous or bypass deterministic validation (AI-13). Manual creation and refinement remain possible with no AI installed, and PERFORMANCE is independent of live analysis and AI.
 
+### 8.8 Advanced synthesis and the atmospheric sound palette
+
+*Owner-directed refinement of 2026-12-25 (second). A functional and architectural contract, proposed in ADR 0033 (extended), ADR 0024 and ADR 0027. It selects no engine and installs nothing.*
+
+#### 8.8.1 Synthesis is first-class
+
+Advanced synthesiser-based sound generation is a first-class capability alongside sampled acoustic instruments (§8.5). The palette is not limited to basic oscillators or static sustained notes: wavetable, subtractive, FM, additive, granular-style, noise-based and resonant sources are all valid contributions of a **synthesis profile** (§8.8.3) if the qualified engine supports them. Synthesised and sampled sources participate in the same layer model (§8.8.5).
+
+#### 8.8.2 Engine qualification (investigation, not decision)
+
+Candidate engines, all free and Linux-compatible, to be evaluated by I23 (software) and I24 (hardware); **none is selected**:
+
+| Candidate | Role | What is known (researched 2026-12-25) | Open points |
+|---|---|---|---|
+| Surge XT | Primary candidate | Free and open source under GPL-3 (verified on the project FAQ, which also states that sound made with it is the user's); large factory patch and wavetable set; factory templates stated as CC0 from release 1.3.1 | Licence of the full factory patch and wavetable set (not confirmed); whether the native engine or the `surgepy` Python bindings give a supportable headless offline renderer on Debian 13; surgepy packaging and API stability; determinism across versions |
+| Yoshimi | Alternative or complementary candidate | Not verified in this research | Licence; headless operation; programmatic control; patch set; maintenance status |
+| Cardinal | Future experimental candidate | Not verified in this research | Licence of the host and of each bundled module; headless rendering; stability; footprint |
+
+Qualification MUST cover: fully offline operation; headless audio rendering without a desktop or DAW; compatibility with the existing Cue architecture (an engine is an isolated creative worker, never in the playback path, ADR 0025); CPU and memory consumption on the OptiPlex 9020; stereo rendering; programmatic preset and parameter control; factory preset and wavetable availability; licensing, including commercial use of rendered audio and redistribution of any provisioned asset; reproducibility and version pinning; engine failure isolation (a crashed or hung engine ends the render job and leaves the previous draft intact); and installation and recovery procedures. **One versatile, qualified engine is preferred to several partially integrated engines**; a second engine is admitted only for a gap the first cannot cover and with its own investigation evidence.
+
+Surge XT's native engine and `surgepy` are to be evaluated as alternative headless integrations; neither is committed. The engine's licence (for example GPL-3) constrains how Cue may link or ship it and is part of the assessment, because AGENTS.md requires an ADR for any new runtime dependency.
+
+#### 8.8.3 Curated synthesis profile registry
+
+A **synthesis profile registry**, independent of the underlying engine (like the instrument catalogue, §8.5.5), describes curated profiles by stable identity, display name, category, intended musical role, the bounded parameters it exposes with their ranges, the engine, engine version and preset or wavetable assets it currently resolves to, licence and provenance, and qualification status. A profile resolves to engine-specific parameters inside the engine adapter; replacing the engine changes the resolution, not the profile identity, and a profile that the new engine cannot reproduce is reported as unavailable, never approximated silently. The registry is a curated target, not a guarantee that each profile qualifies.
+
+Initial categories (each to be represented by at least one qualified profile before it is listed as available):
+
+- Dark evolving drones
+- Organic analogue-style pads
+- Eerie and spectral textures
+- Metallic and industrial resonance
+- Glass-like and crystalline textures
+- Organ-like harmonic atmospheres
+- Airy and noise-based textures
+- Restrained melodic leads
+- Subtle pulses
+- Unstable and dissonant harmonics
+- Warm and clean atmospheric textures
+
+#### 8.8.4 Sound evolution
+
+A profile supports **bounded, programmatic control** of: timbre and filter evolution; modulation and modulation speed; attack and release; harmonic complexity; dissonance and tension; density; stereo width and panning; gradual stereo movement (§7.4); pitch instability; reverb and delay; and dynamic evolution over time. Every parameter has a validated range and rate limit, so evolution stays bounded and loopable where a loop is authored (§6.4). Dissonance and tension follow the explicit harmonic strategies of §8.7.4 and are never a side effect of uncertainty. **Musical restraint** is a requirement: profile and recipe bounds limit level, density, register and prominence so that a layer does not compete with the band's instruments (§8.3, §13.3), and silence remains valid.
+
+#### 8.8.5 One layer model for sampled and synthesised sources
+
+Sampled instruments and synthesiser voices are both *instrument definitions* in the same editable layer model (§8.6) and support: adding, removing, enabling and disabling layers; locking approved layers; selective regeneration; per-layer level and spatial positioning; per-layer audition; independent selection of instrument and synthesis profile; and preservation of unaffected layers during regeneration (unchanged layers reuse their stem bytes). For every synthesised layer the draft records, where applicable: engine and engine version, profile and preset identity, resolved parameters, wavetable and other asset references (with digests), the musical context applied (§8.7) and the random seed. Together with the stem digest this is the reproducibility record; **exact reproduction of performance relies on the approved stem bytes, not on re-running the engine** (§8.4). Regenerating with a different engine version produces a new candidate; it never replaces an approved or published stem silently.
+
+#### 8.8.6 Creative intent
+
+The creative intent interpreter (§9; optional) translates operator descriptions into **validated combinations of synthesis profiles, musical constraints and bounded synthesis parameters**. It MUST NOT require, and does not expose, the engine's full parameter space; requests that no qualified profile can satisfy are reported, not approximated (AI-14). Manual selection of profiles and bounded parameters remains possible with no AI.
+
+#### 8.8.7 Performance contract
+
+Synthesis rendering and creative generation occur only in CREATIVE. PERFORMANCE consumes approved rendered audio and depends on neither the synthesiser engine, its presets or wavetables nor AI inference; the deterministic playback contract (§6.4) is unchanged. Generated atmospheres keep their independent stereo routing from ordinary USB setlist audio (Bus A and Bus B, §7.1, A35 for the physical row).
+
+#### 8.8.8 Managed synthesis assets
+
+Synthesiser engines, presets and wavetables form a **managed factory-asset category** distinct from sampled instruments (§8.5), AI models, creative data and the USB cache, with an initial additional budget of **approximately 1 GiB** (configurable ceiling, §11.1). Provenance, licence, attribution, checksums and versions are tracked for each. All required assets are provisioned explicitly during installation or maintenance (§8.5.6 applies); **runtime downloads and network dependencies are prohibited**, and start-up, rehearsal and performance never fetch, update or replace them. Installed synthesis assets are never evicted by cache or creative cleanup; removal or replacement is explicit and first lists the layers that could then no longer be regenerated. Approved audio never depends on them.
+
 ## 9. Local AI intent interpreter
 
 ### 9.1 Role
@@ -654,6 +714,7 @@ The UI shows the interpreted plan, assumptions, unavailable capabilities and pro
 | AI-11 | Spatial intent (position, width, movement, spatial effects, wet/dry) is translated into the same validated parameters as other recipe fields (§7.4, SP-41). Example intent: "keep the low synth centred, make the upper texture drift slowly between the sides, and add occasional distant piano notes slightly to the left". Requests for unsupported spatial behaviour are reported, not approximated silently. |
 | AI-12 | AI-assisted layer editing uses the same validated draft-editing commands as manual editing (§8.6.4); it may propose but never silently alters a locked layer, deletes an asset, approves or publishes, and unsupported change requests are reported, not approximated |
 | AI-13 | The interpreter never invents confident source observations, never selects a scale when tonality is ambiguous and never bypasses deterministic validation of supported musical constraints; manual musical interpretation works with no model (§8.7.7) |
+| AI-14 | Creative intent becomes validated combinations of synthesis profiles, musical constraints and bounded synthesis parameters; the interpreter is not given and does not require the engine's full parameter space, and unsupported requests are reported, not approximated (§8.8.6) |
 | AI-10 | Local inference may assist explaining diagnostic status in CREATIVE/MANAGEMENT; authoritative operational messages in PERFORMANCE are deterministic and never fabricated or AI-dependent |
 
 Use a small quantized text model as a candidate on CPU first. A runtime such as llama.cpp with constrained structured output is an investigation path; schema validation remains an appliance responsibility. Select model after measuring interpretation quality on BRØNN-like prompts, latency, CPU/RAM/disk requirements and licensing. Do not specify a permanent model or depend on the old integrated GPU; GPU acceleration is optional only after a successful compatibility and contention spike. Model/instrument downloads happen at explicit maintenance time, not on stage. Record versions/checksums and allow rollback. Do not ship model weights of uncertain redistribution license.
@@ -741,7 +802,8 @@ The management device (ZenPad; ADR 0023 and 0026 are Proposed) exposes **musical
 
 - **Instrument arrangement:** list instruments by family and musical character; show availability and qualification status; show the draft's layers; enable and disable layers with simple checkbox-style controls; lock and unlock layer performances; add or replace an instrument; adjust per-layer prominence; audition single layers; request selective regeneration; compare and restore retained candidates.
 - **Musical context:** inspect detected source notes and their uncertainty; inspect or override a suggested tonal centre; select a harmonic strategy; optionally choose a root and a scale or custom pitch collection; express intended harmonic tension; inspect the song-level context and cue-specific overrides; enter creative intent in ordinary language where AI is available.
-- **Storage and instruments:** show installed instrument library storage; show unavailable or unqualified instruments; distinguish factory instruments from creative material; present the consequences of explicit instrument removal or replacement before it is confirmed.
+- **Synthesis:** choose a synthesis profile by category and musical character, show its availability and qualification status, and adjust only its bounded musical controls (for example darkness, movement, density, tension, width), never the engine's parameter space.
+- **Storage and instruments:** show installed instrument library and synthesis asset storage; show unavailable or unqualified instruments; distinguish factory instruments from creative material; present the consequences of explicit instrument removal or replacement before it is confirmed.
 
 ## 11. Storage and asset lifecycle
 
@@ -757,11 +819,12 @@ Proposed starting budgets (validate physical available capacity and model requir
 | Creative working set | 8 | Capture, analysis, drafts, temp render; bounded, LRU eligible cleanup |
 | Durable/pinned creative and published audio | 12 | No auto-deletion of required active/previous published or explicitly pinned assets |
 | Factory instruments (§8.5) | Target 5–8; initial configurable ceiling 10 | Persistent managed assets; explicit provisioning, replacement and removal; no background download; never evicted by cache or creative cleanup |
+| Synthesis engines, presets and wavetables (§8.8.8) | Approximately 1 initial; configurable ceiling | Persistent managed assets; explicit provisioning, replacement and removal; no runtime download; never evicted by cache or creative cleanup |
 | AI models | Separately configurable (starting proposal 8, to be set after I16) | Explicit provisioning and replacement; no background download |
 | Logs/other temporary | Bounded by configured system and application limits | Rotated journal/logs, limited crash/temp/export files; export staging is bounded and counted (§11.4.4) |
 | Minimum free reserve | 15 | Global hard floor for Cue-managed writes; must cover OS and non-Cue growth margin |
 
-**Reconciliation (2026-12-25).** The former single "Models and instruments" allowance of 8 GiB is superseded by the two rows above. Summed ceilings: 20 (USB cache) + 8 (creative working) + 12 (durable) + 10 (instruments) + 8 (models) = 58 GiB, plus the 15 GiB reserve = 73 GiB, against about 119 GiB for a 128 GB (decimal) SSD before the operating system, logs and export staging. The ceilings are not simultaneously reached, the global reserve and minimum free-space protections remain authoritative, and the real free capacity of the OptiPlex and the growth of every category must be verified (I15, ADR 0020) before these values are approved. Instrument admission counts archives, extraction overhead, temporary downloads, rendering scratch and concurrent reservations; independently retained stems count within the creative and durable categories and shared bytes are counted once.
+**Reconciliation (2026-12-25).** The former single "Models and instruments" allowance of 8 GiB is superseded by the two rows above. Summed ceilings: 20 (USB cache) + 8 (creative working) + 12 (durable) + 10 (instruments) + 1 (synthesis assets) + 8 (models) = 59 GiB, plus the 15 GiB reserve = 74 GiB, against about 119 GiB for a 128 GB (decimal) SSD before the operating system, logs and export staging. The ceilings are not simultaneously reached, the global reserve and minimum free-space protections remain authoritative, and the real free capacity of the OptiPlex and the growth of every category must be verified (I15, ADR 0020) before these values are approved. Instrument admission counts archives, extraction overhead, temporary downloads, rendering scratch and concurrent reservations; independently retained stems count within the creative and durable categories and shared bytes are counted once.
 
 The category budgets are ceilings, not allocations or a promise that all can simultaneously be filled. Deduplicate physical bytes by reference/content where practical; never count shared bytes both as free and protected or miscount actual copies. A new job requires category space **and** global space including staging/write amplification and bytes reserved by concurrent jobs. The global reserve takes precedence. If free space cannot be guaranteed (another process writes, disk error), abort/finalize safely, do not corrupt committed state. Performance audio reads should continue, and STOP commands still accepted.
 
@@ -774,7 +837,7 @@ Data sizes: 48 kHz, 24-bit stereo uncompressed PCM ≈ 1.04 decimal GB/hour (0.9
 - **Retained source:** explicitly pin/retain captures needed for future reinterpretation. Source deletion may make future re-render impossible but must not break an approved render; confirm consequence. Protected against automatic cleanup when pinned.
 - **Approved asset:** candidate musically accepted; protected unless explicitly unapproved/deleted as permitted. Approval does not itself change active set.
 - **Published build:** immutable content closure. Active and previous valid published builds must retain every required dependency, including imported audio; referenced or playing bytes cannot be deleted.
-- **Factory instrument:** installed library assets (§8.5). Not disposable and not part of any published build: never removed by cache eviction, creative cleanup or archival; removed or replaced only by explicit MANAGEMENT action after the consequences (drafts and recipes that could no longer be edited or regenerated) are shown. Approved and published audio stays playable without them.
+- **Factory instrument and synthesis asset:** installed library assets (§8.5) and synthesiser engines, presets and wavetables (§8.8.8). Not disposable and not part of any published build: never removed by cache eviction, creative cleanup or archival; removed or replaced only by explicit MANAGEMENT action after the consequences (drafts and recipes that could no longer be edited or regenerated) are shown. Approved and published audio stays playable without them.
 - **Retained layer stem:** an independent stem of a musical layer (§8.6) takes the protection of the strongest class referencing it (draft, approved, pinned, published); a disabled layer's stem is retained with its draft, shared bytes are stored once, and unreferenced candidates are disposable under bounded retention.
 - **Exported:** material covered by a verified export receipt (§11.4.5). Export is evidence, not a retention class: an exported asset keeps every protection it already had (active, previous published, pinned, approved) and is never deleted merely because it was exported.
 - **Archived:** old unreferenced versions may be reclaimed under an explicit retention policy if not pinned/protected; do not implicitly delete any approved material under pressure. Owner decides archive/unapprove/delete/export. Archival is an explicit operator action (§11.4.6) that removes local bytes only for material that is unreferenced by any protected revision, not required by a pending transaction and, where the policy requires it, covered by a verified export. Keep metadata small and bounded; avoid infinite revision/tombstone growth.
@@ -1015,6 +1078,14 @@ A23 is the baseline backup and restore check; A39–A55 refine it for export, ar
 | A71 | Different passages of one song may use different harmonic contexts and different layers different strategies; a non-tonal layer ignores scale information; controlled dissonance requires an explicitly supported strategy and bounds; insufficient confidence can yield a silent contribution; manual interpretation works with no AI | Fixtures; musical acceptance with the band is separate (§13.3) |
 | A72 | The management device lists instruments, layers and musical context with checkbox-style layer controls and shows storage consequences, exposing musical concepts only, on API 21 and x86 | ZenPad (V11) |
 | A73 | Constrained AI change requests (keep everything except the trumpet; add sparse piano in the gaps; replace the trumpet with French horn; different cello interpretation; reduce the piano; preserve locked layers) resolve to validated draft commands, never alter protected layers, delete assets, approve or publish, and unsupported requests are reported | Fake model corpus and adversarial tests |
+| A74 | Synthesiser engine qualification covers offline and headless operation, compatibility with the Cue architecture, OptiPlex CPU and memory, stereo, programmatic preset and parameter control, factory presets and wavetables, licensing including commercial use of rendered audio, reproducibility and version pinning, failure isolation, and installation and recovery; no engine is committed beforehand and one versatile engine is preferred | Software evidence (I23) + OptiPlex measurements (I24) |
+| A75 | The synthesis profile registry is independent of the engine: a profile resolves to bounded engine parameters, an engine change keeps profile identity, and a profile the engine cannot reproduce is reported unavailable, never approximated | Fixture registry and fake engine |
+| A76 | Sound evolution (timbre, modulation, envelope, harmonic complexity, tension, density, width and movement, pitch instability, reverb and delay, dynamics over time) is bounded in range and rate; out-of-bounds requests are refused; restraint limits keep a layer from competing with the band | Fake engine and range corpus; rendered-fixture metrics (I25) |
+| A77 | Sampled and synthesised layers share one editable model (add, remove, enable, disable, lock, selectively regenerate, level, placement, audition, independent instrument and profile choice, unaffected layers preserved) and a synthesised layer records engine version, profile and preset, parameters, asset references, musical context and seed; a different engine version never replaces an approved stem silently | Fake renderer with digest comparison |
+| A78 | Operator descriptions become validated combinations of synthesis profiles, musical constraints and bounded parameters without exposing the engine's full parameter space; unsupported requests are reported; manual selection works with no AI | Fake model corpus and adversarial tests |
+| A79 | Synthesis engines, presets and wavetables are a managed asset category (about 1 GiB initial budget) with recorded provenance, licence, checksums and versions, provisioned offline during installation or maintenance, admitted against storage policy, never evicted by cleanup, removable only explicitly with consequences listed, and never downloaded at runtime | Simulated storage, fixtures and a network-denied run |
+| A80 | PERFORMANCE plays approved rendered audio with no synthesiser engine, presets or AI present; an engine crash or hang in CREATIVE ends the job and leaves the previous draft intact; generated atmospheres keep stereo routing independent of USB setlist audio | Simulated engine failure and routing (physical routing: A35) |
+| A81 | Engine rendering resources and each atmospheric category are measured and auditioned on the OptiPlex and rehearsal rig, including restraint against the band | OptiPlex measurements + operator and band audition |
 
 ### 13.3 Creative acceptance is more than software tests
 
@@ -1050,7 +1121,7 @@ Musical approval is an operator/band decision, not an AI score or a model confid
 
 Dependencies: Wave 1 decisions precede schema changes. Wave 4 needs proven backend path; Wave 5 should be designed early and implemented before retaining creative assets, and its export, archival and restoration capability is part of that milestone, not a later addition: the appliance must not begin accumulating substantial durable creative material (waves 6–8) before the operator can preserve and reclaim it; Waves 6–8 depend on initial storage guard; phone UI can advance against fake/local protocol without hardware but cannot be qualified until real S10/cable. Creative and AI work is not a prerequisite for composite playback. Do not order a major backend rewrite before the actual interface spike.
 
-**Placement of the instrument, layer and musical-context refinements (2026-12-25), reconciled with ROADMAP.** V1 keeps layer and asset identity compatible with stable musical-layer identity (data model only). V4 owns storage, retention and protection of instruments and independently retained stems. V7 introduces the foundational manual musical context and independently rendered layers with one basic instrument. V8 establishes the curated palette and the practical layer-refinement workflow. V9 extends layer processing and expressive capability. V10 adds context-aware and selective AI-assisted refinement. V11 exposes the operator controls (§10.4). V12 validates the musical and operational outcome with the band on the rehearsal rig. The foundational creative workflow (V7, V8) never depends on AI (V10) or advanced stereo processing (V9). The first V2 implementation PR (V1) does not include an instrument library, renderer or creative UI.
+**Placement of the instrument, layer and musical-context refinements (2026-12-25), reconciled with ROADMAP.** V1 keeps layer and asset identity compatible with stable musical-layer identity (data model only). V4 owns storage, retention and protection of instruments and independently retained stems. V7 introduces the foundational manual musical context and independently rendered layers with one basic instrument. V8 establishes the curated palette (sampled instruments and static synthesis profiles from the one qualified engine) and the practical layer-refinement workflow. V9 extends layer processing and expressive capability, including bounded sound evolution (timbre, modulation, pitch instability, tension, density and gradual stereo movement) of synthesis profiles. V10 adds context-aware and selective AI-assisted refinement, including translation of intent into validated synthesis profiles. V11 exposes the operator controls (§10.4). V12 validates the musical and operational outcome with the band on the rehearsal rig. The foundational creative workflow (V7, V8) never depends on AI (V10) or advanced stereo processing (V9). The first V2 implementation PR (V1) does not include an instrument library, renderer or creative UI.
 
 Scope intentionally deferred: fully autonomous performance recognition/triggering, real-time AI composition at concerts, live adaptation against input in PERFORMANCE, cross-cue overlapping GO, mandatory click/tempo maps, cloud/network control, arbitrary plugin marketplace, DAW-style editing, native GPU requirement, external effects MIDI automation. Each would need a separate decision and must not be introduced incidentally.
 
@@ -1073,6 +1144,7 @@ Scope intentionally deferred: fully autonomous performance recognition/triggerin
 | D12 | Cue must not be the sole holder of the band's material: a published setlist or selected songs can be saved to a separate writable USB device from MANAGEMENT, verified, restored later and, deliberately, archived locally (§11.4). The root-only import stick stays read-only and unchanged. Export is a portable representation of the authored performance, never a recording of the output. |
 | D13 | Sampled acoustic instruments are first-class creative sources next to synthesisers; the initial library is free and legitimately licensed only; trumpet is a core requirement (§8.5). SFZ and sfizz are preferred candidates to investigate, not decisions. |
 | D14 | Creative arrangements are non-destructively editable layer by layer, with selective regeneration that reuses unchanged stem bytes, locking, and approved or published arrangements immutable (§8.6). |
+| D16 | Advanced synthesis is first-class beside sampled instruments, through an engine-independent profile registry, one qualified engine preferred (Surge XT primary candidate; Yoshimi and Cardinal alternatives), no engine committed before qualification (§8.8). |
 | D15 | Detected pitch is not harmony: Cue never imposes a scale it cannot justify, and operator intent outranks inference (§8.7). |
 | D11 | Stereo is a creative dimension: layers have independent placement, width, bounded movement and spatial effects, all rendered in rehearsal; imported Bus A material keeps its original image (§7.4). Centred, narrow and static sounds stay valid. |
 
@@ -1096,6 +1168,7 @@ Scope intentionally deferred: fully autonomous performance recognition/triggerin
 | P15 | Sampled instruments as first-class managed factory assets: engine-independent capability catalogue, free-only library, explicit offline provisioning, separate storage budget (target 5–8 GiB, ceiling 10 GiB, models separate), instruments never evicted automatically and never required to play approved audio (§8.5, §11.1). | ADR 0033 (Proposed). Sampler, format and library list not chosen (I18, I19, I20). Alternative: synthesis only (rejected by the owner's quality requirement). |
 | P16 | Non-destructive layer editing with stable layer identity, locking and selective regeneration by stem-byte reuse; refused in PERFORMANCE (§8.6). | ADR 0024 (extended, Proposed), ADR 0020, ADR 0031. Mechanism deferred (I21). |
 | P17 | Musical context kept separate from detection: observations, interpretation, intent and generation; optional song-level profile with inheritance and override; bounded harmonic strategies (§8.7). | ADR 0024 (extended, Proposed), ADR 0027. Analysis method not chosen (I06, I22). |
+| P18 | Advanced synthesis and the atmospheric palette: engine-independent synthesis profile registry, bounded sound evolution with musical restraint, one unified layer model with a reproducibility record, managed synthesis assets (about 1 GiB, no runtime download) (§8.8). | ADR 0033 (extended, Proposed), ADR 0024, ADR 0027. Engine not chosen (I23, I24, I25). Alternative: several partially integrated engines (rejected by the owner: prefer one versatile engine). |
 | P12 | Technical quality targets, job bounds, release max and stop metrics in §§6/8/11/13 are provisional. | Benchmarks on actual OptiPlex, physical devices and band audition decide acceptance thresholds. |
 
 ### 15.3 Open implementation questions
@@ -1110,6 +1183,7 @@ Scope intentionally deferred: fully autonomous performance recognition/triggerin
 - **Decided (owner, 2026-12-20; recorded in ADR 0031):** receipts are small appliance-side files written with the ADR 0006 stage-and-rename pattern (the I15 store may absorb them later), keeping the latest verified receipt per revision and profile plus the five most recent failed attempts, and a copy sits in the archive manifest; the archive carries an integer format version, every release restores all earlier versions and a newer version is refused with an "update Cue" message; restore offers exactly **restore as a copy** and **skip** in the first release (a "new revision of the existing song" option is deferred); archival and deletion do not require a verified export but need the doubled confirmation of §11.4.6; raw input captures need not be retained.
 - What is the minimum acceptable creative palette for BRØNN's first working demo? Proposed: sparse piano, dark/warm evolving synth, optional combination; clean input from one guitar.
 - Which spatial defaults and bounds (width, movement depth/rate, mono-sum loss) suit the band, and is a mono FOH or mono external FX chain ever in use?
+- Can one engine (Surge XT's native engine or surgepy first) serve every atmospheric category headlessly, deterministically and within OptiPlex limits, and under which licence can its factory presets, wavetables and rendered audio be provisioned and used (I23, I24)? How much musical restraint can be enforced by profile bounds alone (I25)?
 - Which free instruments actually qualify (loading, articulation, resources, licence, sound), and which sampler renders them acceptably on the OptiPlex (I18 to I20)? Is a felt piano, a harmonium or a flugelhorn available under a free licence?
 - Which mechanism realises stem reuse and prepared playback of layered cues (separate stems or a prepared mix) without weakening the playback contract (I21)?
 - How much harmonic evidence is enough to report a tonal centre from a clean DI of low-tuned, distorted guitar, and how is it displayed on a small screen without implying certainty (I22)?

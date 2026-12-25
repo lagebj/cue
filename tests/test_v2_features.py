@@ -205,8 +205,8 @@ class InstrumentLayerAndMusicalContextRefinementTests(unittest.TestCase):
         self.assertIn('0033', recs)
         self.assertIn('0033', self.text('docs', 'V2-DECISIONS.md'))
         undecided = recs['0033']['text'].split('## Explicitly not decided')[1]
-        for word in ('Sampler', 'SFZ', 'provisioning transport'):
-            self.assertIn(word, undecided)
+        for word in ('sampler', 'SFZ', 'provisioning transport', 'Synthesiser engine'):
+            self.assertIn(word.lower(), undecided.lower())
         spec = self.spec()
         self.assertIn('Neither is an accepted technology decision', spec)
         self.assertIn('not automatically compatible with every SFZ sampler', spec)
@@ -222,7 +222,7 @@ class InstrumentLayerAndMusicalContextRefinementTests(unittest.TestCase):
         self.assertNotIn('| Models and instruments | 8 |', spec)
         self.assertIn('Target 5–8; initial configurable ceiling 10', spec)
         self.assertIn('| AI models | Separately configurable', spec)
-        self.assertIn('73 GiB', spec)
+        self.assertIn('74 GiB', spec)
         self.assertIn('never evicted by cache or creative cleanup', spec)
         adr = g.adrs(ROOT)[0]['0020']['text']
         self.assertIn('supersedes the specification', adr)
@@ -264,6 +264,59 @@ class InstrumentLayerAndMusicalContextRefinementTests(unittest.TestCase):
         self.assertIn('no instrument library, renderer, layer editing or creative UI', ms['V1']['scope / exclusions'])
         self.assertNotIn('V10', g.closure(ms, 'V8'))
         self.assertNotIn('V9', g.closure(ms, 'V8'))
+
+
+
+class SynthesisAndAtmosphericPaletteRefinementTests(unittest.TestCase):
+    """Second owner-directed refinement of 2026-12-25 (spec 8.8). Documentation contract only and lifecycle-aware."""
+
+    def spec(self):
+        return g.read(os.path.join(ROOT, 'docs', 'specs', 'creative-performance-appliance.md'))
+
+    def test_synthesis_rows_have_scenarios(self):
+        rows, reqs = g.spec_ids(self.spec())
+        new_rows = {'A%d' % n for n in range(74, 82)}
+        self.assertLessEqual(new_rows, rows)
+        self.assertIn('AI-14', reqs)
+        covered = set()
+        path = os.path.join(ROOT, 'features', 'v2', 'synthesis-palette.feature')
+        for s in gherkin.parse_file(path):
+            covered |= set(s.tagged('@spec:'))
+        self.assertEqual(sorted((new_rows | {'AI-14'}) - covered), [])
+
+    def test_no_engine_is_committed_and_candidates_and_criteria_are_recorded(self):
+        spec = self.spec()
+        for word in ('Surge XT', 'Yoshimi', 'Cardinal', 'surgepy', 'none is selected', 'One versatile, qualified engine is preferred'):
+            self.assertIn(word, spec)
+        for criterion in ('fully offline operation', 'headless audio rendering', 'stereo rendering', 'programmatic preset and parameter control',
+                          'factory preset and wavetable availability', 'commercial use of rendered audio', 'version pinning',
+                          'engine failure isolation', 'installation and recovery'):
+            self.assertIn(criterion, spec)
+        recs, _ = g.adrs(ROOT)
+        self.assertIn('synthesiser engine', recs['0033']['text'].split('## Explicitly not decided')[1].lower())
+
+    def test_all_eleven_atmospheric_categories_are_listed(self):
+        spec = self.spec()
+        for cat in ('Dark evolving drones', 'Organic analogue-style pads', 'Eerie and spectral textures', 'Metallic and industrial resonance',
+                    'Glass-like and crystalline textures', 'Organ-like harmonic atmospheres', 'Airy and noise-based textures',
+                    'Restrained melodic leads', 'Subtle pulses', 'Unstable and dissonant harmonics', 'Warm and clean atmospheric textures'):
+            self.assertIn(cat, spec)
+
+    def test_performance_independence_provenance_and_no_runtime_download(self):
+        spec = self.spec()
+        self.assertIn('depends on neither the synthesiser engine', spec)
+        self.assertIn('runtime downloads and network dependencies are prohibited', spec)
+        self.assertIn('never replaces an approved or published stem silently', spec)
+        self.assertIn('engine and engine version, profile and preset identity', spec)
+        self.assertIn('approximately 1 GiB', spec)
+
+    def test_investigations_and_roadmap_are_consistent(self):
+        inv = g.investigations(ROOT)
+        self.assertEqual({i: inv[i]['class'] for i in ('I23', 'I24', 'I25')}, {'I23': 'software', 'I24': 'hardware', 'I25': 'software'})
+        ms = g.milestones(ROOT)
+        self.assertIn('I23', ms['V8']['gating investigations'])
+        self.assertNotIn('I24', ms['V8']['gating investigations'])
+        self.assertNotIn('V10', g.closure(ms, 'V9'))
 
 
 if __name__ == '__main__':

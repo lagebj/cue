@@ -333,7 +333,7 @@ class ConsolidatedSpecificationStructureTests(unittest.TestCase):
         rows = g.table(os.path.join(ROOT, 'docs', 'ROADMAP.md'), 'Acceptance row')
         owned = {r['acceptance row']: r for r in rows}
         spec_rows, _ = g.spec_ids(self.text('docs', 'specs', 'creative-performance-appliance.md'))
-        expected = {'A%d' % n for n in range(56, 86)}
+        expected = {'A%d' % n for n in range(56, 100)}
         self.assertLessEqual(expected, spec_rows)
         self.assertEqual(sorted(expected - set(owned)), [])
         for a, r in owned.items():
@@ -508,6 +508,77 @@ class ContractAndTechnologyGateSeparationTests(unittest.TestCase):
         self.assertIn('within the scope of this matrix', spec)
         names = {s.name for s in g.v2_scenarios(ROOT)}
         self.assertIn('Default deny does not exclude operations authorised elsewhere', names)
+
+
+
+class CreativeSessionAndReviewStructureTests(unittest.TestCase):
+    """Third refinement (spec 8.10 and 8.11). Structural and lifecycle-aware."""
+
+    def text(self, *parts):
+        return g.read(os.path.join(ROOT, *parts))
+
+    def test_the_session_and_review_rows_have_scenarios_in_the_new_feature_files(self):
+        rows, _ = g.spec_ids(self.text('docs', 'specs', 'creative-performance-appliance.md'))
+        new_rows = {'A%d' % n for n in range(86, 100)}
+        self.assertLessEqual(new_rows, rows)
+        covered = set()
+        for name in ('creative-sessions', 'review-and-audition'):
+            path = os.path.join(ROOT, 'features', 'v2', name + '.feature')
+            self.assertTrue(os.path.exists(path), name)
+            for s in gherkin.parse_file(path):
+                covered |= set(s.tagged('@spec:'))
+        self.assertEqual(sorted(new_rows - covered), [])
+
+    def test_session_and_review_scenarios_do_not_claim_more_than_their_decision_status(self):
+        recs, _ = g.adrs(ROOT)
+        for name in ('creative-sessions', 'review-and-audition'):
+            for s in gherkin.parse_file(os.path.join(ROOT, 'features', 'v2', name + '.feature')):
+                st = s.tagged('@status:')
+                self.assertEqual(len(st), 1)
+                self.assertIn(st[0], ('proposed', 'planned', 'hardware', 'implemented'), s.name)
+                if st[0] == 'implemented':
+                    self.assertTrue(s.tagged('@test:'), s.name)
+
+    def test_the_foundational_session_and_review_milestones_need_no_hardware_ai_or_later_milestones(self):
+        ms = g.milestones(ROOT)
+        self.assertTrue(ms['V7']['hardware to progress'].lower().startswith('none'))
+        for m in ('V7',):
+            self.assertFalse({'V5', 'V6', 'V8', 'V9', 'V10', 'V11', 'V12'} & g.closure(ms, m), m)
+        for i in ('I26',):
+            self.assertIn(i, ms['V7']['gating investigations'])
+            self.assertEqual(g.investigations(ROOT)[i]['class'], 'software')
+        self.assertEqual(g.investigations(ROOT)['I27']['class'], 'hardware')
+        self.assertNotIn('I27', ms['V7']['gating investigations'])
+
+    def test_session_commands_are_in_the_single_admission_matrix_and_creative_only(self):
+        spec = self.text('docs', 'specs', 'creative-performance-appliance.md')
+        modes = {}
+        for line in spec.splitlines():
+            cells = [c.strip() for c in line.strip().strip('|').split('|')]
+            if line.startswith('|') and len(cells) == 3 and '`' in cells[2]:
+                modes[cells[0].lower()] = cells[1]
+        for frag in ('creative session', 'start or stop a capture', 'request, queue or cancel generation', 'creative audition'):
+            hits = [v for k, v in modes.items() if frag in k]
+            self.assertEqual(len(hits), 1, frag)
+            self.assertTrue(hits[0].startswith('CREATIVE'), frag)
+
+    def test_adrs_refine_rather_than_edit_accepted_decisions(self):
+        recs, _ = g.adrs(ROOT)
+        for num in ('0016', '0017', '0018'):
+            self.assertEqual(recs[num]['status'], 'accepted')
+            self.assertNotIn('Creative Session', recs[num]['text'])
+        for num in ('0020', '0023', '0024', '0025', '0027', '0031'):
+            self.assertRegex(recs[num]['text'], r'(?i)session', num)
+        self.assertIn('C20', self.text('docs', 'specs', 'reconciliation.md'))
+
+    def test_session_pass_ids_in_the_roadmap_and_acceptance_ownership_table_agree(self):
+        owners = {r['acceptance row']: r for r in g.table(os.path.join(ROOT, 'docs', 'ROADMAP.md'), 'Acceptance row')}
+        for n in range(86, 100):
+            self.assertIn('A%d' % n, owners)
+        ms = g.milestones(ROOT)
+        for vid in ('V1', 'V2', 'V4', 'V5', 'V7', 'V11'):
+            joined = ' '.join(ms[vid].values())
+            self.assertRegex(joined, r'(?i)session|review|audition', vid)
 
 
 if __name__ == '__main__':

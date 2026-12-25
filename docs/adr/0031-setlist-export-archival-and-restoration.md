@@ -30,6 +30,7 @@ The appliance has about 128 GB of SSD and, in V2, accumulates imported samples, 
 - **Full project backup** preserves, to the extent the selected archive profile supports it, the editable layer structure, recipes, musical profiles, retained stems and the creative dependencies needed to continue editing, and records which instrument (catalogue identity and version) each layer used. It does **not** contain factory instruments (ADR 0033), which are provisioned separately; a restore reports every layer whose instrument is not installed as unable to regenerate, while its retained stems stay usable.
 - **Performance backup** preserves what reproduces approved playback and requires neither the creative engine, an instrument library nor an AI model. Restoring a playable published performance never requires regeneration of approved audio.
 - Unchanged stems shared between revisions are stored once.
+- **Creative sessions (2026-12-25).** A full project backup preserves retained editable session material (cue slots and their intent, captures, takes, passage labels and associations, candidate references, session state) where the archive profile supports it; restoring a session never resumes recording or generation and never plays audio. A performance backup never depends on session data.
 
 ## Acceptance gates
 

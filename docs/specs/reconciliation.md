@@ -16,6 +16,8 @@ Evidence level: documentation and code inspection, and the automated suite. No V
 
 | 2026-12-25 | **Consolidation and review remediation (F01 to F05)** of the instrument, layer, context and synthesis refinements: staged candidate, qualification, selection and provisioning lifecycle (spec §8.9); explicit-over-inferred musical-context precedence and context-change rules (§8.7.3, §8.7.8); one operation admission matrix (§10.4); acceptance-row ownership by milestone (ROADMAP); profile and dependency versioning (§8.8.9); obsolete Samsung S10 wording corrected | No Proposed ADR accepted; nothing implemented, installed or qualified |
 
+| 2026-12-25 | **Third owner-directed refinement: creative sessions and multi-cue authoring (spec §8.10) and persistent review and independent audition (§8.11).** Sessions, cue slots, captures and takes extend the existing domain model; deferred rendering and bounded jobs; contextual GO and STOP; review of retained material independent of the band, input, stick, AI and engines | ADR 0024, 0020, 0023, 0025, 0027, 0031 refined (all Proposed), I26 and I27, A86 to A99, conflict C20. No Accepted ADR edited or accepted; nothing implemented |
+
 ## 1. Existing behaviour that already satisfies V2 requirements
 
 | V2 requirement | Existing contract | Evidence |
@@ -83,6 +85,7 @@ These are not changed by this PR and may change later only through an accepted A
 | C17 | §8.3 "one sampled keyboard or bell" as an example palette; AGENTS.md "keep audio processing external" | Owner direction: sampled acoustic instruments are first-class; rendering them is audio processing inside the appliance | Same lifting as C09, per capability and only on acceptance | ADR 0033 (Proposed), ADR 0024 |
 | C18 | §11.1 summed ceilings of 58 GiB plus the 15 GiB reserve (first refinement) | A synthesis-asset category of about 1 GiB is added, giving three separate categories (sampled instruments, synthesis assets, AI models) in place of the former shared allowance | Sum becomes 59 GiB plus the reserve = 74 GiB against about 119 GiB; verify on the real SSD | Spec §11.1, ADR 0020 and ADR 0033 (Proposed) |
 | C19 | A GPL-family synthesiser engine (Surge XT is understood to be GPL-3) versus AGENTS.md: no new runtime dependency without an ADR, and the repository licence | Whether Cue may link, ship or only invoke the engine as a separate worker is a licence and architecture question | Licence assessment is part of I23; the engine runs as an isolated creative worker only (ADR 0025), never in the playback path | ADR 0033 and a later technology ADR |
+| C20 | §8.10.2 a provisional song draft created in CREATIVE | ADR 0017 (Accepted): grouping imported files into songs is done in MANAGEMENT; a stick imports as one-cue songs | A session needs a song to attach captures to before the operator knows the structure | The draft is authoring state outside the library, setlists and builds until completed in MANAGEMENT, so ADR 0017 is not contradicted; whether to clarify ADR 0017 by a follow-up decision is an owner decision and ADR 0017 is not edited here |
 
 ## 5. Decisions requiring owner approval
 
@@ -102,7 +105,7 @@ These are not changed by this PR and may change later only through an accepted A
 
 ## 7. Technical investigations before choosing solutions
 
-See [INVESTIGATIONS](../INVESTIGATIONS.md) (I01–I25, each classed `software` or `hardware`; only software ones gate a contract). Audio engine, synthesis engine, sampler and instrument format (SFZ and sfizz are only candidates to investigate: I18, I19, I20), plugin hosting, panning law, ML runtime, phone OS, USB accessory transport and storage technology are deliberately unchosen.
+See [INVESTIGATIONS](../INVESTIGATIONS.md) (I01–I27, each classed `software` or `hardware`; only software ones gate a contract). Audio engine, synthesis engine, sampler and instrument format (SFZ and sfizz are only candidates to investigate: I18, I19, I20), plugin hosting, panning law, ML runtime, phone OS, USB accessory transport and storage technology are deliberately unchosen.
 
 ## 8. Defects noticed while reconciling
 

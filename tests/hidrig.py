@@ -147,12 +147,13 @@ class ControllerHarness:
         return self.ctl.status.state
 
     def wait_state(self, state, timeout=5.0):
-        """Wait until the controller reports `state` AND the application snapshot shows it.
+        """Wait until the application snapshot shows controller state `state`.
 
-        The controller stores its status and only afterwards publishes it to the application
-        (`Controller._set`), so `ctl.status` leads `app.snapshot().controller`. Tests assert against the
-        snapshot, so the observable condition to wait for is the published one. That condition implies the
-        controller's own status has reached `state` (the snapshot is only ever fed from it).
+        The controller updates its own status first and publishes it to the application afterwards
+        (`Controller._set`), so `ctl.status` can lead `app.snapshot().controller`; the two are not updated
+        atomically. Tests assert against the snapshot, so this waits for the published state. It does not make the
+        state unique: a state such as 'searching' can also be the initial or a later status, so a test that needs a
+        particular outcome (for example its detail) must wait for that condition itself.
         """
         def published():
             c = self.app.snapshot().controller

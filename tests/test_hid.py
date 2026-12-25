@@ -145,8 +145,26 @@ class DiscoveryTests(Base):
     def test_only_unusable_node_reports_missing_keys(self):
         self.source.plug(keys=(115,))
         self.start_controller(self.app, self.source)
-        self.wait_state('searching')
+        # 'searching' is also the initial state published before discovery starts (detail None), so wait for the
+        # discovery outcome itself: the published snapshot carrying the diagnostic
+        self.assertTrue(wait_for(lambda: 'lacks the mapped keys' in (self.app.snapshot().controller.detail or '')),
+                        self.ctl.status)
+        self.assertEqual(self.app.snapshot().controller.state, 'searching')
         self.assertIn('lacks the mapped keys', self.ctl.status.detail)
+
+    def test_missing_keys_diagnostic_is_independent_of_discovery_delay(self):
+        """Discovery deliberately slow: the initial 'searching' status (no detail) is visible for a while first."""
+        self.source.plug(keys=(115,))
+        candidates = self.source.candidates
+
+        def slow():
+            time.sleep(0.3)
+            return candidates()
+        self.source.candidates = slow
+        self.start_controller(self.app, self.source)
+        self.assertIsNone(self.app.snapshot().controller.detail)       # the window the old wait_state('searching') fell into
+        self.assertTrue(wait_for(lambda: 'lacks the mapped keys' in (self.app.snapshot().controller.detail or '')))
+        self.assertEqual(self.app.snapshot().controller.state, 'searching')
 
     def test_permission_failure_is_visible_and_recovers(self):
         h = self.source.plug()

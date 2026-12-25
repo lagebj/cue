@@ -66,8 +66,9 @@ class FakeEndpoint(Endpoint):
 
 
 class FakeDevice(DeviceRef):
-    def __init__(self, bus, vid, pid, port, serial='S1', name=None):
+    def __init__(self, bus, vid, pid, port, serial='S1', name=None, stable=None):
         self.bus, self.vid, self.pid, self.port_path, self._serial = bus, vid, pid, port, serial
+        self.stable_path = stable
         self.name = name or f'{vid:04x}:{pid:04x}@{port}'
         self.protocol = 2
         self.fail_control = None
@@ -121,7 +122,7 @@ class FakeBus(UsbSystem):
     def started(self, dev):
         self.devices.remove(dev)
         if self.reenumerate_after is not None:
-            acc = FakeDevice(self, GOOGLE_VID, ACCESSORY_PIDS[0], dev.port_path, serial=dev._serial if self.reenumerate_serial == 'same' else self.reenumerate_serial, name=f'accessory@{dev.port_path}')
+            acc = FakeDevice(self, GOOGLE_VID, ACCESSORY_PIDS[0], dev.port_path, serial=dev._serial if self.reenumerate_serial == 'same' else self.reenumerate_serial, name=f'accessory@{dev.port_path}', stable=dev.stable_path)
             self.pending.append((self.clock() + self.reenumerate_after, acc))
 
     def find(self, vid, pids):

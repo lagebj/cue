@@ -1110,3 +1110,21 @@ Feature: Dedicated Android display device (V1, PR 16, ADR 0032)
     Given a restoration in which one package cannot be restored and the journal cannot be written
     When the result is reported
     Then it names the restored package, the package still hidden and the journal failure, keeps every journal entry and the retry completes
+
+  @test:tests.test_display_stable_port.StablePathFromSysfs.test_the_same_physical_port_has_one_name_whatever_the_bus_number @test:tests.test_display_stable_port.StablePortAdapter.test_a_swapped_bus_number_still_finds_the_display @test:tests.test_display_stable_port.StablePortUdevRule.test_the_patterns_select_exactly_one_physical_port
+  Scenario: The display is found at the same physical port when the kernel renumbers the USB buses
+    Given the display port configured by its stable name (PCI function and port chain)
+    When the kernel names the controller bus 2 in one boot and bus 1 in another
+    Then the same physical port is selected in both, and the generated udev rule matches the controller and the port chain and not the bus number
+
+  @test:tests.test_display_stable_port.StablePortAdapter.test_another_controller_with_the_same_bus_name_is_never_used @test:tests.test_display_stable_port.StablePortAdapter.test_a_device_with_no_stable_name_is_never_used_by_a_stable_configuration @test:tests.test_display_stable_port.StablePortConfiguration.test_malformed_or_hostile_values_are_refused @test:tests.test_display_stable_port.StablePathFromSysfs.test_unsupported_layouts_have_no_stable_name
+  Scenario: The stable port name fails closed and never widens the pairing boundary
+    Given the display port configured by its stable name
+    When a device with the same bus-port name sits on another controller, has no stable name, or the name is malformed or unsupported
+    Then it is never negotiated with or opened and a malformed name is refused with a message naming both accepted forms
+
+  @test:tests.test_display_stable_port.StablePortAdapter.test_the_legacy_form_misses_it_which_is_defect_d3 @test:tests.test_display_stable_port.StablePortUdevRule.test_the_legacy_form_is_unchanged @test:tests.test_display_stable_port.StablePortConfiguration.test_both_forms_are_accepted
+  Scenario: The bus-numbered port name keeps its previous meaning
+    Given an existing display configuration naming the port as bus-port
+    When the adapter selects the display and the udev rule is generated
+    Then the behaviour is unchanged from before the stable form existed

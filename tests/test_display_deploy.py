@@ -105,6 +105,14 @@ class Rule(unittest.TestCase):
         r = self.rule(self.CONFIG)
         self.assertTrue(all('KERNEL=="1-4.2"' in l for l in r.stdout.splitlines() if l and not l.startswith('#')))
 
+    def test_the_stable_port_name_pins_the_controller_and_chain_through_the_installer_command(self):
+        r = self.rule('display:\n  vendor_id: "1234"\n  product_id: "ABCD"\n  usb_port: "pci-0000:00:1a.0-usb-0:1.1"\n')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = [l for l in r.stdout.splitlines() if l and not l.startswith('#')]
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(all('KERNEL=="[0-9]*-1.1"' in l and 'DEVPATH=="*/0000:00:1a.0/usb*"' in l for l in lines))
+        self.assertFalse(any('KERNEL=="1-1.1"' in l or 'KERNEL=="2-1.1"' in l for l in lines))
+
     def test_placeholders_and_invalid_configuration_produce_no_rule(self):
         r = self.rule('display:\n  vendor_id: "XXXX"\n  product_id: "YYYY"\n')
         self.assertEqual(r.returncode, 2)

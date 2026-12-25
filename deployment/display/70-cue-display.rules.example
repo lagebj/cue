@@ -5,7 +5,8 @@
 #   1. the ONE configured display in its normal mode (ids from the local config, not from Git), and
 #   2. a device that has re-enumerated as an Android accessory (Google ids 18d1:2d00 / 18d1:2d01), which is what the
 #      display becomes after negotiation.
-# BOTH are pinned to the configured physical port with KERNEL=="<bus-port>" in the generated rule; a device elsewhere is
+# BOTH are pinned to the configured physical port in the generated rule, with KERNEL=="<bus-port>" or, for the stable name,
+# KERNEL=="[0-9]*-<port chain>" plus DEVPATH=="*/<PCI function>/usb*"; a device elsewhere is
 # neither permitted nor used. The example below shows the port as a placeholder.
 # Keyboards, the foot controller, audio interfaces and storage are never matched.
 SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="XXXX", ATTR{idProduct}=="YYYY", KERNEL=="X-X", GROUP="cue-display", MODE="0660"

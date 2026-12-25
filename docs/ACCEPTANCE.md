@@ -572,20 +572,81 @@ One `adb shell dumpsys battery` sample per minute for 31 minutes (19:55 to 20:26
 
 Observed: the level rose about 4 points in 31 minutes (about 0.13% per minute) and the voltage rose steadily; the temperature did not move. So on this cable and port, wired operation at this brightness **charged** the battery slowly rather than discharging it. Not shown: behaviour at full battery (trickle charge and battery heating while permanently connected), at maximum brightness, with a longer or thinner cable, after hours or days, or while Cue plays; the charge current was not measured (`dumpsys battery` does not report it). Earlier `adb` readings the same evening were 80% (19:42) and 79% (19:55), so the level dipped by one point while the fixtures and the HID tests ran before the logger started: the dip is recorded, not explained. Power qualification stays open (section below).
 
+## PR 17 USB power and appliance lifecycle qualification (runs 2026-12-21 and 2026-12-25)
+
+**Status: PARTIAL, run with the operator present.** The short-cable configuration was qualified for power at the locked brightness and for the tablet and host lifecycle; **a defect was found that stops the display reconnecting in some boots (D3)**; cable length, higher brightness, storage beyond four days and the sleeping-tablet host start were **not** run. Playback was never affected in any test. Raw sample logs are kept outside Git (`.cue-work/`); only summaries are recorded. The V2 implementation hold is unchanged.
+
+**Configuration.** Dell OptiPlex 9020 USFF, Debian 13, kernel 7.3.4+deb13-amd64; Cue revision `a37908f`; ASUS ZenPad P01Z, Android 5.0.2, API 21, x86; Cue Display 1.0 (last updated 2026-12-21 15:38). The tablet sits on the OptiPlex's own port `1-1.1` (PCI `0000:00:1a.0`, port 1.1) with the **short Micro-USB cable**, no hub of the operator's and no intermediate hardware; the OptiPlex's chipset hub carries the same controller's other ports. A USB Wi-Fi adapter was plugged into the OptiPlex and is not used by Cue. Brightness is fixed at **35/255 with auto-brightness off, screen timeout never, stay-on-while-plugged = 3**; this is an owner decision (below). The tablet's Device Owner and dedicated state were **not re-verified read-only** in this PR (`device_owner.xml` is unreadable over ADB and `dumpsys device_policy` on API 21 prints no owner line); the display was the focused app and the device admin was enabled. Android reports **no charging current** on this ROM; no current is claimed anywhere below.
+
+**Test-configuration changes made during this PR (deliberate, operator-run, to be reviewed):** `sudo systemctl enable cue-display.service` on the OptiPlex (it is **disabled by default**; revert `sudo systemctl disable cue-display.service`), and `sudo usermod -aG cue-display "$USER"` so the agent's SSH account can open the tablet's device node for ADB measurement (revert `sudo gpasswd -d "$USER" cue-display`). Neither is a recommended default.
+
+### Physical connection
+
+```
+mains -> OptiPlex 9020 USFF -> EHCI controller 0000:00:1a.0, port 1.1 (kernel name 1-1.1 or 2-1.1, see D3)
+                                  -> short Micro-USB cable (data + power) -> ZenPad P01Z
+OptiPlex other USB: audio interface (Audient iD4), foot-controller keyboard, USB stick, Wi-Fi dongle (unused)
+```
+
+### Acceptance criteria (written before the runs)
+
+Power (profiles D, B, E): battery level never falls and the tablet stays USB powered; temperature below 45 C; no new USB disconnects or errors; Cue and adapter PIDs and restart counts unchanged; link up through every playback burst; only operator commands in the journal. Playback independence: playback continues, exactly the operator's commands appear, Cue PID and restarts unchanged, the display marks itself non-current while down and shows current state after. Lifecycle: Cue ready after every host start with no audio and no unintended command; the display shows fresh state, never READY or PLAYING held over; anything the operator must press is recorded as an operator action, not a failure.
+
+### Results
+
+| # | Row | Status | Evidence |
+|---|---|---|---|
+| 1 | Baseline recorded (host, Cue, tablet, port, battery, screen settings) | PASS, one gap (2026-12-21) | See Configuration. Not obtainable read-only: Device Owner state; charging current |
+| 2 | Profile D: sustained connection at full battery, idle, 30 samples at 1/min | PASS (2026-12-21 09:56-10:25) | Level 100 and status 5 (full) in all 30 samples, USB powered, 24.5-25.7 C, 4331-4344 mV, kernel disconnects and errors flat, Cue 746/0 and adapter 44972/0 |
+| 3 | Profiles B and E at brightness 35: 3 hours, 180 samples at 1/min, three playback bursts (GO x3, PREVIOUS x2, each cue ended naturally, about 7.5 minutes each) | PASS (2026-12-25 11:17-14:17) | Level 100, status 5, USB powered and screen awake in all 180 samples, no sample gaps, 22.5-23.3 C, 4323-4365 mV, kernel disconnects flat at 3 (an earlier deliberate cable pull), errors 0, Cue 680/0, adapter 552/0, tablet app PID unchanged, accessory present in every sample, no adapter warnings. **Battery was already full: no net charging is shown, only that USB power sustains the tablet at this brightness over a three-hour rehearsal-like period.** The run was 3 hours, not 4 |
+| 4 | Profile C: higher brightness | NOT RUN, owner decision (2026-12-25) | Brightness stays at 35/255; high-brightness USB power is **unqualified** and the configuration excludes it |
+| 5 | Playback independence: tablet cable pulled during cue 1 (2026-12-21) | PASS | One GO (13:02:01); disconnect 13:02:13; `display_connected` 13:02:51 (about 38 s, cable out about 30 s); audio continued uninterrupted and cue 1 ended naturally 13:09:33; no other command; Cue 746/0; the tablet showed CONNECTION LOST while out and PLAYING with progress after (operator observation; the first report of "ready" was a slip and was corrected by the operator). The live journal capture failed; the evidence was read from the journal afterwards |
+| 6 | Controller still operational after the reconnect | PASS | GO then STOP accepted (KEY_F1, KEY_F2) on cue 2; STOP re-armed the same cue |
+| 7 | Playback independence with a tablet reboot during cue 1 | PASS | Operator-initiated reboot; session kept playing (451.7 s cue), no command beyond the operator's PREVIOUS and GO, Cue 746/0, adapter 44972/0, display back in PLAYING (operator) about 33 s after the tablet's USB disconnect. About 35 s of adapter timeouts preceded the disconnect |
+| 8 | T1 tablet reboot while Cue idles (S6) | PASS | Reboot from Android settings: disconnect 13:15:29, Android 13:15:44, first AOA attempt timed out, accessory mode 13:16:02, stable 13:16:15; about 67 s from tap to live status; **no touch, no dialog** (operator); Cue 746/0 and no command |
+| 9 | T2 tablet asleep, cable connected | PASS with notes | Screen off by power button, stayed USB powered at 100 % and 24.5-26.5 C. A status change (NEXT) did **not** wake the screen; one press of the power button woke it with the correct state ("Connection lost" 1-2 s, then ready, cue 2 armed). One earlier wake needed two presses (operator report, cause unknown, not reproduced). While asleep the adapter reconnects every 6 s (connect, write timeout, retry): 87 journal lines and 44 disconnect warnings in about 4 minutes; Cue unaffected |
+| 10 | T3 tablet fully off, cable connected | PASS (recorded result) | An accidental Restart first (boot, no conclusion drawn). Real Power off: charging icon briefly then black (operator); the tablet re-enumerated as a non-Android charge state `0b05:7780` with no ADB and no accessory and **did not boot by itself in 2.5 minutes**. Power button: Android after about 15 s, `display_connected` about 34 s after the first USB event, about 40 s to live status (operator); no touch, no dialog. **USB power alone does not start this tablet** |
+| 11 | Host normal shutdown with the tablet running and mains connected | PASS (recorded result) | Poweroff completed 13:33:54. Tablet showed CONNECTION LOST after 1-2 s (operator), screen stayed on, **not charging** (operator reading of the charging indicator: the host's USB port is unpowered after poweroff, an inference), for the full 3 minutes |
+| 12 | Mains removed and restored with the host off | PASS (recorded result) | Tablet unchanged (it was already on its own battery). After mains returned the OptiPlex **stayed off**: no power-on after AC loss, the BIOS was not changed. Operator pressed the power button |
+| 13 | S1/S5 host start (cold start, and reboot) with the tablet running, adapter **disabled** (default) | PASS as designed | Boot 13:36:58, `cue` active 13:37:02, audio interface and controller ready, cached 10-cue setlist loaded, duplicate stick import suppressed, **no command and no audio**, Cue ready about 4 s after kernel start and about 25-30 s after the power button. Armed cue resets to cue 1 after a restart. The tablet stayed on CONNECTION LOST and no link formed because the adapter is disabled by default; charging resumed |
+| 14 | S5 reboot with the adapter **enabled**, tablet running | PASS (2026-12-21 13:40; repeated 2026-12-25 11:08) | Adapter started by itself, first AOA attempt succeeded, `display_connected` about 4 s after the kernel's boot start; no ADB command, no touch, no dialog; tablet kept charging through the reboot; Cue ready with no command and no audio. **Only when the USB bus numbering is the usual one: see D3** |
+| 15 | End-of-rehearsal sequence: shutdown, tablet power off, mains out, mains in, host power button, tablet power button (S3) | PARTIAL, blocked by D3 on that boot (2026-12-21 13:44-13:49) | Cue ready about 4 s after kernel start, no audio, no command. The tablet needed its power button; Android up about 15 s after the press. **The display never connected in this boot** because the kernel had swapped its USB bus numbers (D3); `display_absent` repeated every 30 s; the tablet showed CONNECTION LOST (operator). The hardware sequence itself is otherwise as in rows 10-13 |
+| 16 | S4, late attach: tablet cable pulled with Cue idle, replugged about 1 minute later (2026-12-25) | PASS, as an approximation of S4 | Cue unaffected (680/0, no command); `display_aoa_started` and `display_connected` within 4 s of the tablet enumerating; "ready" shown, no touch or dialog (operator). A true S4 (boot Cue with the cable out) was not run because a swapped boot would invalidate it |
+| 17 | S2: host starts while the tablet sleeps | NOT RUN | Needs a further host cycle that could land on a swapped boot |
+| 18 | Storage: tablet off, OptiPlex mains unplugged, about 3.9 days (2026-12-21 14:08 to 2026-12-25 10:53, host journal) | PARTIAL | The tablet **needed its power button** (operator). **Battery level after storage was not observed**, so no drain figure exists. This is one four-day data point, not a one-week or one-month result |
+| 19 | Cable lengths of about 2-3 m, 5 m and 10 m | **BLOCKED BY HARDWARE** | The operator has no longer cables; only the short cable is qualified. Next to test: a 2-3 m, a 5 m and a 10 m cable, each for AOA negotiation, stable status, reconnection and charging; a powered hub only if charging drops. No result is claimed |
+
+### Answers to the open questions in the brief
+
+1. **Can the OptiPlex power the ZenPad through a representative rehearsal?** Yes, at brightness 35/255: three hours with the battery full, cool and stable (row 3), over the short cable. It is **not** shown for higher brightness or longer cables, nor from a depleted battery.
+2. **Which cable arrangements carry data and power?** Only the existing short cable on the direct port.
+3. **Appliance power removed:** the tablet shows CONNECTION LOST within 1-2 s, stays on, and stops charging once the host has shut down (row 11). Cue is down by definition.
+4. **Appliance power returned:** the OptiPlex does not power on by itself; after the power button, Cue is ready in about 4 s of kernel time with no audio (row 13).
+5. **Can the tablet start automatically from each power state?** From running and from sleep it needs nothing (rows 8, 9, 14); from **off it needs its power button** and USB power does not start it (rows 10, 15, 18).
+6. **Unavoidable operator actions:** the OptiPlex power button; the tablet power button after the tablet was off; waking a sleeping tablet with its power button.
+7. and 8. See the procedures in [DISPLAY-HARDWARE-VALIDATION](DISPLAY-HARDWARE-VALIDATION.md) (power and lifecycle). They depend on D3 being understood.
+9. **Does playback remain independent of the tablet?** Yes in every test (rows 5-7, 14-16): Cue's PID and restart count never changed and no command came from the display path.
+
+### Operator decisions and accepted limits (2026-12-25)
+
+- Brightness is locked at 35/255, auto-brightness off, so that no battery-draining setting the operator cannot control is introduced; a very bright display is also unwanted on stage. High brightness is not qualified.
+- Cable length is blocked by hardware and carried forward.
+
 ## Defects found on the hardware
 
 | # | Defect | Status |
 |---|---|---|
 | D1 | After a cable pull, the app's reader thread (`cue-accessory-reader`) can stay blocked in the kernel's `acc_read`; closing the descriptor does not wake it, so `/dev/usb_accessory` stays busy and Android logs `could not open /dev/usb_accessory` on every adapter attempt. The tablet then stays in normal mode and the display stays at CONNECTION LOST until the app is force-stopped. Reproduced twice (pull during playback and a 3 s replug while idle); not reproduced with 10 s and 20 s idle pulls. Observed directly: the thread was listed in `acc_read` through `/proc` while the link was down. | FIXED in the app by `ReaderWatchdog` (branch `fix/display-stuck-accessory-reader`); see the retest below. Cue is never affected. |
 | D2 | While the app is not reading, the adapter cycles negotiate, `display_connected`, timeout and backoff (cap 5 s); `display_connected` is logged each time although nothing reads, and the volume is about 2 lines per 6 s. Bounded, but misleading and noisy. | OPEN, minor |
+| D3 | **The kernel numbers the OptiPlex's two EHCI controllers differently from boot to boot.** The tablet's physical port (controller `0000:00:1a.0`, port 1.1) was `1-1.1` in 5 of 8 boots in the journal and `2-1.1` in 3 (2026-12-19 22:14, 2026-12-21 13:46, 2026-12-25 10:55). `display.usb_port: "1-1.1"` and all three `KERNEL=="1-1.1"` udev rules in `71-cue-display.rules` are keyed on the bus number, so in a swapped boot the adapter logs `display_absent` every 30 s, never negotiates, the tablet's node is not given group `cue-display`, and the display stays at CONNECTION LOST. Cue Core is unaffected (audio and controller are found by identity). A stable identifier exists: `ID_PATH=pci-0000:00:1a.0-usb-0:1.1`. **Not fixed in this PR**; a proposal follows in [DISPLAY-HARDWARE-VALIDATION](DISPLAY-HARDWARE-VALIDATION.md). The cause of the swap is not established. | OPEN, **significant for unattended operation** (not for playback) |
 
 ## Separate qualifications that remain open (not closed by the rows above)
 
 | Item | Status |
 |---|---|
-| Sustained charging with the screen on (I12) | PARTIAL: 31 minutes charged slowly at low brightness (above); long-term, full-battery and heat behaviour NOT RUN |
-| Cable length and hub or extension reliability (I12) | NOT RUN |
-| Unattended start, tablet reboot, battery depletion and storage (I13), lock-screen behaviour | NOT RUN |
+| Sustained charging with the screen on (I12) | PARTIAL: 31 minutes charged slowly at low brightness (above); PR 17 added a 3-hour full-battery run at the same brightness (PASS, row 3: no net charge can be shown at 100 %); **higher brightness unqualified by owner decision**; depleted-battery recharge NOT RUN |
+| Cable length and hub or extension reliability (I12) | **BLOCKED BY HARDWARE** (PR 17 row 19): only the short cable is qualified |
+| Unattended start, tablet reboot, battery depletion and storage (I13), lock-screen behaviour | PARTIAL (PR 17): tablet reboot, sleep, off and host start/restart exercised; **display reconnect is unreliable after a host start because of D3**; S2, week and month storage and battery depletion NOT RUN; four-day storage observed without a battery reading |
 | Kiosk mode, device-owner provisioning, selective hiding | Implemented in PR 16, physical rows see M8b (M8b above). Launcher replacement and battery management stay out of scope |
 | Legibility at stage distance, mounting, glare | NOT RUN |
-| One-hour and multi-day soak of adapter and app | NOT RUN |
+| One-hour and multi-day soak of adapter and app | PARTIAL: a three-hour soak passed (PR 17 row 3); multi-day NOT RUN |

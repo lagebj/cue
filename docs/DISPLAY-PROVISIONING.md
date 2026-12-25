@@ -4,7 +4,7 @@
 
 Companion procedures: wired display [DISPLAY-HARDWARE-VALIDATION](DISPLAY-HARDWARE-VALIDATION.md), build [android/README](../android/README.md). Machines: **DEV** (builds the APK) and **OPTI** (the Dell, with the tablet on its cable and `adb`). Stop at the first unexpected result and record it.
 
-**What this does and does not promise.** Cue Display becomes the only interface of the tablet while Android runs, with a PIN-protected way back. It does **not** promise that the tablet powers on by itself when USB power returns, charging or battery behaviour, cable length or depletion recovery (PR 16).
+**What this does and does not promise.** Cue Display becomes the only interface of the tablet while Android runs, with a PIN-protected way back. It does **not** promise that the tablet powers on by itself when USB power returns, charging or battery behaviour, cable length or depletion recovery (PR 16). **PR 17 observed** (ACCEPTANCE "PR 17"): a tablet that is off is **not** started by USB power and needs its power button; one that is on or asleep reconnects with no touch (running, restarted or woken); the tablet's screen timeout is "never" and stay-on is set, so a tablet left on after the host shuts down keeps its screen lit from its own battery; brightness is locked at 35/255 by owner decision. Cable length and higher brightness remain unqualified.
 
 **Hazards, read first.**
 * The PIN is chosen on the tablet. There is no default and no reset. Without the PIN, recovery needs USB debugging (below); keep it available until the whole procedure has passed.

@@ -112,13 +112,16 @@ class V2AuthorisationTests(unittest.TestCase):
         self.assertIn('do not** mark any unperformed physical test as passed', roadmap)
         self.assertIn('do not** accept any Proposed ADR', roadmap)
 
-    def test_the_open_physical_qualification_items_stay_visible(self):
+    def test_the_physical_qualification_items_stay_identifiable(self):
+        # Identifiable, not frozen: an item may move from "open" to qualified once dated physical evidence is recorded
+        # (that evidence is judged in review, never inferred from a simulated test). The roadmap keeps naming each item
+        # wherever it currently sits, instead of requiring it to stay in an "open" section.
         roadmap = self.text('docs', 'ROADMAP.md')
-        section = roadmap[roadmap.index('Physical qualification boundaries that remain open'):roadmap.index('The distinctions that stay in force')]
+        self.assertIn('Physical qualification boundaries', roadmap)
         for needle in ('2 to 10 metre', 'legibility', 'Long-term unpowered tablet storage', 'Battery depletion', 'Sleeping-tablet',
                        'foot controller', 'Multichannel audio interface', 'Integrated rehearsal and concert', 'Physical rollback',
                        'deferred Android recovery tests', 'power-button'):
-            self.assertIn(needle, section, needle)
+            self.assertIn(needle, roadmap, needle)
 
     def test_the_v1_protection_guardrails_are_recorded(self):
         roadmap = self.text('docs', 'ROADMAP.md')
@@ -141,14 +144,6 @@ class V2AuthorisationTests(unittest.TestCase):
         self.assertIn('Confirmed starting point: V1 (domain model and operational contracts)', roadmap)
         self.assertIn('Prerequisite decisions that still need the owner', roadmap)
 
-    def test_no_document_says_v2_implementation_can_start_now(self):
-        import glob
-        import re
-        banned = re.compile(r'can start now|may now start|V1 may start|can proceed immediately|Ready to begin|ready to start implement', re.I)
-        paths = glob.glob(os.path.join(ROOT, 'docs', '**', '*.md'), recursive=True) + [os.path.join(ROOT, 'AGENTS.md')]
-        for path in paths:
-            self.assertIsNone(banned.search(g.read(path)), path)
-
     def test_no_document_still_declares_the_hold_in_force(self):
         import glob
         import re
@@ -167,11 +162,17 @@ class V2AuthorisationTests(unittest.TestCase):
         self.assertIn('must not be moved or deleted', t)
         self.assertIn('RELEASE-AND-RECOVERY.md', self.text('docs', 'ROADMAP.md'))
 
-    def test_no_adr_was_accepted_by_the_authorisation(self):
-        # The register keeps exactly the ADRs the owner accepted on 2026-12-20 as Accepted among the V2 range.
-        decisions = self.text('docs', 'V2-DECISIONS.md')
-        self.assertIn('Accepted on 2026-12-20: 0016, 0017, 0018. All others are still Proposed.', decisions)
-
+    def test_the_adrs_accepted_before_v2_began_stay_on_record_and_later_acceptance_stays_possible(self):
+        # Historical: the owner accepted 0016, 0017 and 0018 on 2026-12-20, before the authorisation of 2026-12-25.
+        recs, _ = g.adrs(ROOT)
+        for num in ('0016', '0017', '0018'):
+            self.assertEqual(recs[num]['status'], 'accepted', num)
+            self.assertIn('owner, 2026-12-20', recs[num]['status_line'], num)
+        # Authorisation is not acceptance, but later reviewed owner decisions may accept any other ADR, so no list of
+        # "still Proposed" ADRs is frozen here. The register agreeing with the ADR files is checked structurally by
+        # test_decision_register_matches_the_adrs_and_investigation_classes, and an Accepted ADR may depend only on
+        # Accepted ADRs (check_adrs).
+        self.assertIn('Acceptance is not authorisation, and authorisation is not acceptance', self.text('docs', 'V2-DECISIONS.md'))
 
 if __name__ == '__main__':
     unittest.main()

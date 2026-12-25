@@ -157,6 +157,29 @@ class DiscoveryTests(Base):
         self.source.deny.clear()
         self.wait_state('ready')
 
+    def test_wait_state_is_independent_of_the_publication_delay(self):
+        """Regression for the PR 19/20 intermittent failure: the controller updates its own status first and
+        publishes to the application afterwards. Delaying that publication must not let the permission-denied
+        assertions see a stale snapshot."""
+        publish = self.app.set_controller_status
+        delayed = []
+
+        def slow_publish(status):
+            if status.state == 'permission_denied':
+                delayed.append(status)
+                time.sleep(0.3)              # the window between "controller knows" and "app knows"
+            publish(status)
+        self.app.set_controller_status = slow_publish
+        h = self.source.plug()
+        self.source.deny.add(h.info.path)
+        self.start_controller(self.app, self.source)
+        self.wait_state('permission_denied')
+        self.assertTrue(delayed)
+        self.assertEqual(self.app.snapshot().controller.state, 'permission_denied')
+        self.assertIn('udev', self.app.snapshot().controller.detail)
+        self.source.deny.clear()
+        self.wait_state('ready')
+
     def test_discovery_failure_is_reported_and_retried(self):
         self.source.fail_candidates = OSError('sysfs unavailable')
         self.start_controller(self.app, self.source)

@@ -147,5 +147,17 @@ class ControllerHarness:
         return self.ctl.status.state
 
     def wait_state(self, state, timeout=5.0):
-        ok = wait_for(lambda: self.ctl.status.state == state, timeout)
-        self.assertTrue(ok, f'controller state {self.ctl.status.state!r} (wanted {state!r}): {self.ctl.status}')
+        """Wait until the controller reports `state` AND the application snapshot shows it.
+
+        The controller stores its status and only afterwards publishes it to the application
+        (`Controller._set`), so `ctl.status` leads `app.snapshot().controller`. Tests assert against the
+        snapshot, so the observable condition to wait for is the published one. That condition implies the
+        controller's own status has reached `state` (the snapshot is only ever fed from it).
+        """
+        def published():
+            c = self.app.snapshot().controller
+            return c is not None and c.state == state
+        ok = wait_for(published, timeout)
+        self.assertTrue(ok, f'controller state {self.ctl.status.state!r}, published '
+                            f'{getattr(self.app.snapshot().controller, "state", None)!r} (wanted {state!r}): '
+                            f'{self.ctl.status}')

@@ -1,6 +1,6 @@
 # V2 decision register
 
-Index of decisions for the V2 direction ([specification](specs/creative-performance-appliance.md), [reconciliation](specs/reconciliation.md)). **The ADR files are the authoritative record**; this table is a pointer and is checked against them by `tests/test_v2_features.py`. Accepted ADRs 0001–0015 govern the current appliance. ADRs numbered after 0015 start **Proposed** and are not authoritative until the owner accepts them. Accepted on 2026-12-20: 0016, 0017, 0018. All others are still Proposed.
+Index of decisions for the V2 direction ([specification](specs/creative-performance-appliance.md), [reconciliation](specs/reconciliation.md)). **The ADR files are the authoritative record**; this table is a pointer and is checked against them by `tests/test_v2_features.py`. Accepted ADRs 0001–0015 govern the current appliance. ADRs numbered after 0015 start **Proposed** and are not authoritative until the owner accepts them. Accepted on 2026-12-20, before V2 development was authorised: 0016, 0017, 0018. The authorisation of 2026-12-25 accepted none; any later acceptance is an owner decision recorded in the ADR's Status line and in the table below, which is authoritative for each ADR's current status.
 
 ## Decision layers
 

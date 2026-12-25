@@ -1,6 +1,6 @@
 # ADR 0032: Dedicated Android display device (Device Owner, lock-task, local maintenance, reversible hiding)
 
-Status: Proposed (V1 PR 16, owner-directed hardware integration; acceptance by the owner on merge). Behaviour is verified on the JVM against a fake policy port only. **Nothing here is verified on the ZenPad until the M8b rows of `docs/ACCEPTANCE.md` say so.** This ADR is **V1** work during the V2 implementation hold: it neither lifts nor depends on the hold and introduces no V2 abstraction. It amends ADR 0030 decision 8 (out of scope: device owner, hiding apps, launcher replacement, kiosk lock) for the Android side only; every other decision of ADR 0030 stands.
+Status: Proposed (V1 PR 16, owner-directed hardware integration; acceptance by the owner on merge). Behaviour is verified on the JVM against a fake policy port only. **Nothing here is verified on the ZenPad until the M8b rows of `docs/ACCEPTANCE.md` say so.** This ADR is **V1** work done during the former V2 implementation hold (lifted on 2026-12-25 by PR 20): it neither lifted nor depended on the hold and introduces no V2 abstraction. It amends ADR 0030 decision 8 (out of scope: device owner, hiding apps, launcher replacement, kiosk lock) for the Android side only; every other decision of ADR 0030 stands.
 
 ## Context
 

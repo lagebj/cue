@@ -66,34 +66,80 @@ class V2RepositoryTraceabilityTests(unittest.TestCase):
         self.assertTrue({phone, physical, ai} <= closure(final))
 
 
-class V2HoldTests(unittest.TestCase):
-    """The owner's V2 implementation hold must stay visible and consistent until the owner lifts it.
+class V2AuthorisationTests(unittest.TestCase):
+    """V2 development was authorised by the owner on 2026-12-25 (the former implementation hold is lifted).
 
-    These tests protect the wording, not the decision: lifting the hold is an owner edit of the ROADMAP section
-    (and of these expectations in the same reviewed change).
+    These tests protect the record and the distinctions around it, not the decision: authorisation is not acceptance of an ADR,
+    not hardware qualification and not readiness. Changing the authorisation record is an owner decision made through a reviewed change.
     """
 
     def text(self, *parts):
         return g.read(os.path.join(ROOT, *parts))
 
-    def test_hold_is_declared_for_agents_and_in_the_roadmap(self):
+    def test_authorisation_is_recorded_for_agents_and_in_the_roadmap(self):
         for doc in (('AGENTS.md',), ('docs', 'ROADMAP.md')):
             t = self.text(*doc)
-            self.assertIn('V2 IMPLEMENTATION HOLD', t, doc)
-            self.assertIn('explicitly', t, doc)
+            self.assertIn('V2 DEVELOPMENT IS AUTHORISED', t, doc)
+            self.assertIn('2026-12-25', t, doc)
+            self.assertNotIn('HOLD IS IN FORCE', t, doc)
+            self.assertNotIn('IMPLEMENTATION HOLD (owner decision, in force)', t, doc)
 
-    def test_acceptance_of_an_adr_is_not_authorisation(self):
+    def test_the_three_owner_decisions_and_every_readiness_condition_are_recorded(self):
         roadmap = self.text('docs', 'ROADMAP.md')
-        self.assertIn('Accepting an ADR is not authorisation to implement', roadmap)
-        self.assertIn('Acceptance is not authorisation', self.text('docs', 'V2-DECISIONS.md'))
+        for needle in ('Owner decisions recorded on 2026-12-25', '**Management device.**', '**Rollback risk.**',
+                       '**Baseline and commencement.**', 'Management device availability',
+                       'Management device qualification for commencing development', 'Identified V1 baseline',
+                       'Verified configuration backup', 'Accepted rollback risk', 'Explicit owner authorisation'):
+            self.assertIn(needle, roadmap, needle)
 
-    def test_the_management_device_is_the_first_condition_to_lift_the_hold(self):
-        # The owner decision of 2026-12-25 replaced the "dedicated smartphone" with the ZenPad: the condition (qualification of the
-        # device for its V1 display role) and the hold itself are unchanged.
+    def test_the_history_of_the_hold_is_preserved(self):
         roadmap = self.text('docs', 'ROADMAP.md')
-        self.assertRegex(roadmap, r'management device \(the ASUS ZenPad P01Z, the first mandatory hardware dependency')
-        self.assertIn('owner explicitly approves commencement', roadmap)
-        self.assertIn('V2 IMPLEMENTATION HOLD IS IN FORCE', roadmap)
+        self.assertIn('History: why the hold existed (preserved)', roadmap)
+        self.assertIn('PR 11', roadmap)
+        self.assertIn('to be preserved intact', roadmap)
+
+    def test_acceptance_of_an_adr_is_not_authorisation_and_authorisation_is_not_acceptance(self):
+        roadmap = self.text('docs', 'ROADMAP.md')
+        self.assertIn('Accepting an ADR is not authorisation to implement, and authorising development is not accepting an ADR', roadmap)
+        self.assertIn('Acceptance is not authorisation, and authorisation is not acceptance', self.text('docs', 'V2-DECISIONS.md'))
+        for needle in ('Authorisation to begin development', 'Acceptance of an architectural decision', 'Automated implementation evidence',
+                       'Physical hardware qualification', 'Operational readiness', 'Concert readiness'):
+            self.assertIn(needle, roadmap, needle)
+
+    def test_authorisation_does_not_claim_readiness_or_qualification(self):
+        roadmap = self.text('docs', 'ROADMAP.md')
+        self.assertIn('do not** declare the appliance concert-ready', roadmap)
+        self.assertIn('do not** mark any unperformed physical test as passed', roadmap)
+        self.assertIn('do not** accept any Proposed ADR', roadmap)
+
+    def test_the_open_physical_qualification_items_stay_visible(self):
+        roadmap = self.text('docs', 'ROADMAP.md')
+        section = roadmap[roadmap.index('Physical qualification boundaries that remain open'):roadmap.index('The distinctions that stay in force')]
+        for needle in ('2 to 10 metre', 'legibility', 'Long-term unpowered tablet storage', 'Battery depletion', 'Sleeping-tablet',
+                       'foot controller', 'Multichannel audio interface', 'Integrated rehearsal and concert', 'Physical rollback',
+                       'deferred Android recovery tests', 'power-button'):
+            self.assertIn(needle, section, needle)
+
+    def test_the_v1_protection_guardrails_are_recorded(self):
+        roadmap = self.text('docs', 'ROADMAP.md')
+        section = roadmap[roadmap.index('V1 protection guardrails'):roadmap.index('Management device and authority')]
+        for needle in ('original USB setlist workflow', 'Existing V1 YAML configuration', 'cache behaviour and storage limits',
+                       'HID semantics', 'independently of the management device', 'can never interrupt playback', 'fully offline',
+                       'incrementally', 'operational dependency of ordinary playback', 'recoverable across upgrades and rollback',
+                       'v1-baseline-2026-12-25', 'No permanent V1 maintenance branch'):
+            self.assertIn(needle, section, needle)
+
+    def test_the_management_device_is_a_replaceable_peripheral_without_authority(self):
+        roadmap = self.text('docs', 'ROADMAP.md')
+        self.assertRegex(roadmap, r'ASUS ZenPad P01Z\*\* \(Android 5\.0\.2, API 21, x86\)')
+        self.assertIn('replaceable management peripheral, not the owner of application state', roadmap)
+        self.assertIn('Android Open Accessory', roadmap)
+        self.assertIn('no networking dependency', roadmap)
+
+    def test_the_first_milestone_is_identified_and_its_prerequisite_decisions_are_listed(self):
+        roadmap = self.text('docs', 'ROADMAP.md')
+        self.assertIn('Confirmed starting point: V1 (domain model and operational contracts)', roadmap)
+        self.assertIn('Prerequisite decisions that still need the owner', roadmap)
 
     def test_no_document_says_v2_implementation_can_start_now(self):
         import glob
@@ -103,11 +149,28 @@ class V2HoldTests(unittest.TestCase):
         for path in paths:
             self.assertIsNone(banned.search(g.read(path)), path)
 
-    def test_release_and_recovery_strategy_exists_and_claims_nothing_was_done(self):
+    def test_no_document_still_declares_the_hold_in_force(self):
+        import glob
+        import re
+        stale = re.compile(r'hold is in force|hold lasts|while the hold|under the (V2 )?(implementation )?hold|subject to the V2 implementation hold', re.I)
+        paths = glob.glob(os.path.join(ROOT, 'docs', '**', '*.md'), recursive=True) + glob.glob(os.path.join(ROOT, 'features', '**', '*.feature'), recursive=True) + [os.path.join(ROOT, 'AGENTS.md')]
+        for path in paths:
+            m = stale.search(g.read(path))
+            self.assertIsNone(m, (path, m and m.group(0)))
+
+    def test_release_and_recovery_records_the_baseline_tag_and_keeps_rollback_not_run(self):
         t = self.text('docs', 'RELEASE-AND-RECOVERY.md')
-        self.assertIn('**Not created**', t)
+        self.assertIn('v1-baseline-2026-12-25', t)
+        self.assertIn('c5f6910', t)
         self.assertIn('NOT RUN', t)
+        self.assertIn('No permanent V1 maintenance branch', t)
+        self.assertIn('must not be moved or deleted', t)
         self.assertIn('RELEASE-AND-RECOVERY.md', self.text('docs', 'ROADMAP.md'))
+
+    def test_no_adr_was_accepted_by_the_authorisation(self):
+        # The register keeps exactly the ADRs the owner accepted on 2026-12-20 as Accepted among the V2 range.
+        decisions = self.text('docs', 'V2-DECISIONS.md')
+        self.assertIn('Accepted on 2026-12-20: 0016, 0017, 0018. All others are still Proposed.', decisions)
 
 
 if __name__ == '__main__':

@@ -8,6 +8,7 @@ Evidence level: documentation and code inspection, and the automated suite. No V
 
 | Date | Decision | Effect on this specification |
 |---|---|---|
+| 2026-12-25 | **V2 development authorised** by the owner (PR 20): the implementation hold is lifted, the remaining ZenPad qualification gaps and the unexercised-rollback risk are accepted, and the baseline tag `v1-baseline-2026-12-25` is authorised. Accepts no Proposed ADR and qualifies no hardware | Nothing in this specification changes status. Implementation is still governed by Accepted ADRs and planned scenarios; the first milestone is V1 (ROADMAP) |
 | 2026-12-25 | The ASUS ZenPad P01Z (Android 5.0.2, API 21, x86) is the intended management device for Cue going forward, including V2; no separate smartphone is acquired | Wherever the specification, ADR 0026, the V2 scenarios or the V2 hardware tables say "smartphone", "phone" or "Samsung S10", read "management device (ZenPad)". The wording is not rewritten here. API 21 and x86 are requirements of the initial V2 management application; the existing native application and AOA link are the starting point. The hold is unchanged. [ROADMAP](../ROADMAP.md) |
 
 ## 1. Existing behaviour that already satisfies V2 requirements

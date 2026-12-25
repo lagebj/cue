@@ -7,23 +7,87 @@
 5. Appliance lifecycle (M4; software implemented, physical acceptance per `docs/ACCEPTANCE.md`): headless mode, unprivileged systemd service, installer, automatic USB audio interface selection, power-button shutdown, offline operation, diagnostics and `docs/QUICKSTART.md`.
 6. Operational status (M5; software implemented, physical acceptance per `docs/ACCEPTANCE.md`): versioned read-only status file in `/run/cue`, terminal reference dashboard, readiness and freshness model, visible failed imports, fixtures and `docs/DISPLAY.md` for a future USB display (ADR 0015). No display hardware or transport is part of M5.
 7. Appliance qualification (M7A; partially complete, 2026-12-19): deployment of `a37908f`, M2 and M3 behaviour with the spare keyboard, the iD4, M5 status, three offline cold boots and USB import and cache scenarios were executed on the OptiPlex; remaining tests are recorded as operator-accepted risk or blocked by hardware in `docs/ACCEPTANCE.md`. Two inherited defects were corrected (indeterminate ALSA reads, managed controller udev rule).
-8. Physical display integration (M8; **software implemented in PR 12 (ADR 0030); physical validation PARTIAL (2026-12-20: app, AOA, rendering, live status and HID following verified on the ZenPad; defect D1, recovery after some cable pulls, fixed and retested on the tablet; other rows still NOT RUN)**; first priority of the V1 hardware work during the V2 hold, see below): an optional independent USB adapter (`cue.display`, Android Open Accessory), a native Android display app (`android/`; current candidate an ASUS ZenPad P01Z, not a permanent requirement), an operator runbook ([DISPLAY-HARDWARE-VALIDATION](DISPLAY-HARDWARE-VALIDATION.md)) and ACCEPTANCE M8 rows. Hardware results and open defects: ACCEPTANCE M8. Dedicated-device provisioning (Device Owner, kiosk, maintenance PIN, reversible hiding; PR 16, [ADR 0032](adr/0032-dedicated-android-display-device.md), [DISPLAY-PROVISIONING](DISPLAY-PROVISIONING.md)) is implemented and was exercised on the ZenPad on 2026-12-20 (ownership removal and operation without ADB not run; ACCEPTANCE M8b). PR 17 (2026-12-21, 2026-12-25) then qualified USB power for a three-hour rehearsal-like run at a locked brightness of 35/255 and the tablet and host lifecycle on the short cable (ACCEPTANCE "PR 17"): a tablet that is off needs its power button, and **defect D3 (the display did not always reconnect after a host start because the kernel renumbers the USB buses) was fixed in PR 18 and accepted by the owner on 2026-12-25, verified on two boots only**. Cable reach is blocked by hardware, higher brightness is excluded by owner decision, week and month storage, depletion and mounting remain unqualified, and the milestone is **not complete**.
+8. Physical display integration (M8; **software implemented in PR 12 (ADR 0030); physical validation PARTIAL (2026-12-20: app, AOA, rendering, live status and HID following verified on the ZenPad; defect D1, recovery after some cable pulls, fixed and retested on the tablet; other rows still NOT RUN)**; first priority of the V1 hardware work alongside V2 development, see below): an optional independent USB adapter (`cue.display`, Android Open Accessory), a native Android display app (`android/`; current candidate an ASUS ZenPad P01Z, not a permanent requirement), an operator runbook ([DISPLAY-HARDWARE-VALIDATION](DISPLAY-HARDWARE-VALIDATION.md)) and ACCEPTANCE M8 rows. Hardware results and open defects: ACCEPTANCE M8. Dedicated-device provisioning (Device Owner, kiosk, maintenance PIN, reversible hiding; PR 16, [ADR 0032](adr/0032-dedicated-android-display-device.md), [DISPLAY-PROVISIONING](DISPLAY-PROVISIONING.md)) is implemented and was exercised on the ZenPad on 2026-12-20 (ownership removal and operation without ADB not run; ACCEPTANCE M8b). PR 17 (2026-12-21, 2026-12-25) then qualified USB power for a three-hour rehearsal-like run at a locked brightness of 35/255 and the tablet and host lifecycle on the short cable (ACCEPTANCE "PR 17"): a tablet that is off needs its power button, and **defect D3 (the display did not always reconnect after a host start because the kernel renumbers the USB buses) was fixed in PR 18 and accepted by the owner on 2026-12-25, verified on two boots only**. Cable reach is blocked by hardware, higher brightness is excluded by owner decision, week and month storage, depletion and mounting remain unqualified, and the milestone is **not complete**.
 9. Stage qualification (V1, unfinished; tracked as V0 below): extended USB cable, feedback/display, level and noise checks, effects bypass, rack integration and rehearsal stress testing.
 
 Do not purchase hardware to complete milestones 1–2. Do not declare stage-ready until hardware and failure tests pass.
 
-## V2 implementation hold (owner decision)
+## V2 development authorisation (owner decision, 2026-12-25)
 
-**Status: V2 IMPLEMENTATION HOLD IS IN FORCE.** The owner has postponed all V2 implementation until the necessary physical hardware is available and qualified, in the first place the management device. *(Wording updated 2026-12-25 by the owner's instruction: the management device is the ASUS ZenPad P01Z, already in hand; see "Management device" below. The hold itself is unchanged.)* The V2 specification, ADRs, scenarios, dependency model and investigation register are preserved as the plan; nothing is discarded.
+**Status: V2 DEVELOPMENT IS AUTHORISED (owner decision, 2026-12-25; effective when PR 20 is merged).** The V2 implementation hold that existed from PR 11 until this change is lifted. This section is the single operational record; an agent never changes it on its own.
 
-- **Accepting an ADR is not authorisation to implement.** ADRs 0016, 0017 and 0018 are Accepted (2026-12-20); that records a decision, it does not lift the hold. Authorisation is a separate, explicit owner act.
-- **While the hold is in force, nothing for V2 is implemented or investigated:** no V2 runtime code, schema or tests of V2 behaviour, no experimental dependencies, no investigations from [INVESTIGATIONS](INVESTIGATIONS.md), no scenario promoted to `implemented`, no release, tag, deployment or change to the appliance. Allowed: correcting documentation, recording owner decisions as ADRs, and all V1 work (defect fixes, qualification, hardware integration) that the owner directs.
-- **To lift the hold, all of the following** (an agent never lifts it or edits this status on its own):
-  1. **The management device (the ASUS ZenPad P01Z, the first mandatory hardware dependency; availability resolved by the owner decision of 2026-12-25)** has been qualified for its V1 role as the wired status display: USB data and power, lifecycle and recovery, with dated evidence in [ACCEPTANCE](ACCEPTANCE.md). Until then no V2 work is authorised.
-  2. The V1 baseline is identified, the configuration backup is documented and verified, and the rollback is either exercised or its risk explicitly accepted by the owner ([RELEASE-AND-RECOVERY](RELEASE-AND-RECOVERY.md)).
-  3. The owner explicitly approves commencement of V2 work, in writing, by changing this section through a reviewed change.
-- **Other hardware keeps its own scope:** the physical foot pedal is a prerequisite for pedal-dependent operation (V0, capture, concert use) and the qualified four-output interface for physical multichannel playback (V6); neither is a condition for lifting the hold itself, and neither may be claimed qualified before its evidence exists ([V2-QUALIFICATION](V2-QUALIFICATION.md)).
-- **The dependency model below stays as it is.** The hold is an overarching operational decision, not a technical coupling: after it is lifted, independent software milestones remain independent of the management device, pedal and interface exactly as the table says.
+### Owner decisions recorded on 2026-12-25
+
+1. **Management device.** The ASUS ZenPad P01Z is the intended management device for V2. The remaining physical qualification gaps (listed below) are **accepted** for the purpose of commencing V2 development.
+2. **Rollback risk.** The risk of an unexercised physical rollback is **accepted**, given the verified recovery archive and the documented recovery procedures ([RELEASE-AND-RECOVERY](RELEASE-AND-RECOVERY.md)).
+3. **Baseline and commencement.** Creation of the V1 baseline tag `v1-baseline-2026-12-25` and the commencement of V2 development are **authorised**.
+
+These decisions authorise V2 *development*. They **do not** declare the appliance concert-ready, **do not** mark any unperformed physical test as passed, and **do not** accept any Proposed ADR.
+
+### History: why the hold existed (preserved)
+
+On 2026-12-20 (PR 11) the owner placed a hold on all V2 implementation, benchmarking, investigation, dependencies, schemas, V2 tests, scenario promotion, releases, tags and deployments, because the V1 appliance was not yet qualified and the plan (specification, ADRs, scenarios, dependency model, investigations) was to be preserved intact rather than eroded by premature work. Its lift conditions were: (1) the management device available and qualified for its V1 display role, (2) the V1 baseline identified, the configuration backup documented and verified, and the rollback exercised or its risk explicitly accepted, and (3) the owner's explicit written approval by a reviewed change to this section. On 2026-12-25 the owner's decision made the ZenPad the management device (resolving availability) and PR 19 established the baseline, backup and recovery material.
+
+### How each readiness condition was satisfied or accepted
+
+| Condition | Resolution | Basis |
+|---|---|---|
+| Management device availability | **Satisfied** | Owner decision 2026-12-25: the ZenPad P01Z is in hand and is the management device; no separate smartphone is needed |
+| Management device qualification for commencing development | **Partially evidenced; remaining gaps explicitly accepted by the owner** (decision 1) | Dated evidence in [ACCEPTANCE](ACCEPTANCE.md) M8, M8b and PR 17 (display, AOA link, dedicated mode, three-hour power run on the short cable, lifecycle, D3 fixed); open gaps are listed below and are *not* qualified |
+| Identified V1 baseline | **Satisfied** | PR 19 ([RELEASE-AND-RECOVERY](RELEASE-AND-RECOVERY.md) section 1) and the annotated tag `v1-baseline-2026-12-25` on `c5f6910` (PR 20) |
+| Verified configuration backup | **Satisfied**, one off-appliance copy | RELEASE-AND-RECOVERY section 3: taken on the appliance and verified on and off it; a second independent copy remains an owner action |
+| Accepted rollback risk | **Explicitly accepted** (decision 2) | Rollback A to G has **NOT RUN**; the recovery archive and procedures (sections 6 to 8) are the mitigation, not evidence of a rollback |
+| Explicit owner authorisation | **Given** (decision 3) | This reviewed change |
+
+### Physical qualification boundaries that remain open
+
+The owner's acceptance permits software development to proceed. It does not qualify any hardware configuration. These stay **unresolved** and keep their own evidence rows (ACCEPTANCE, [V2-QUALIFICATION](V2-QUALIFICATION.md)); none may be claimed as passed before dated evidence exists:
+
+- USB data and power over the intended 2 to 10 metre distance (I12; blocked by hardware).
+- Display legibility at the intended operating position.
+- Long-term unpowered tablet storage.
+- Battery depletion and recovery (I13).
+- Sleeping-tablet behaviour at host startup.
+- Physical foot controller characteristics (the spare keyboard is the only qualified HID).
+- Multichannel audio interface capability (V1 qualified only the iD4 stereo path).
+- Integrated rehearsal and concert qualification (V12).
+- Physical rollback execution (RELEASE-AND-RECOVERY section 8, NOT RUN).
+- The previously deferred Android recovery tests (ACCEPTANCE M8b: D2 ownership removal, stage G, the 3-per-minute guard hold, PIN reset).
+
+The **manual tablet power-button requirement** is an accepted operational constraint, not a defect.
+
+### The distinctions that stay in force
+
+| Concept | What records it |
+|---|---|
+| Authorisation to begin development | This section (owner, 2026-12-25) |
+| Acceptance of an architectural decision | The ADR's `Status:` line, by the owner ([V2-DECISIONS](V2-DECISIONS.md)); Proposed ADRs stay Proposed |
+| Automated implementation evidence | Tests, and scenarios tagged `@status:implemented` with resolving `@test` |
+| Physical hardware qualification | Dated records in ACCEPTANCE |
+| Operational readiness | The owner's declaration (V12) |
+| Concert readiness | The owner's separate declaration (V12) |
+
+**Accepting an ADR is not authorisation to implement, and authorising development is not accepting an ADR.** Implementation of a capability still starts from an Accepted contract ADR and planned scenarios; if neither exists, the first task is to obtain the decision. Technology choices (audio engine, synthesis engine, plugin hosting, panning law, ML runtime, database, archive container) still require their investigation and ADR. An agent never marks a scenario implemented without a resolving test.
+
+### V1 protection guardrails (apply to every V2 change)
+
+- The original USB setlist workflow stays supported: root-level audio files on the stick, sorted by the existing filename rules, no manifest or display interaction needed.
+- Existing V1 YAML configuration stays valid; new settings are optional with V1-equivalent defaults.
+- Existing cache behaviour and storage limits are preserved (`cache.*` keys, transactional import, last-valid fallback, no import interrupts playback).
+- Existing HID semantics are not broken (press edges, held-button suppression, one GO plays one cue, STOP re-arms, no wrapping, navigation ignored during playback).
+- Cue Core operates independently of the management device; display or management-device failure can never interrupt playback.
+- The appliance stays fully offline in normal operation; boot, recovery and reconnection never start audio.
+- V2 capabilities arrive incrementally in small reviewed PRs; creative functionality never becomes an operational dependency of ordinary playback, and PERFORMANCE plays approved bytes only.
+- Existing data stays recoverable across upgrades and rollback: Core, adapter and APK remain independently updatable and recoverable ([RELEASE-AND-RECOVERY](RELEASE-AND-RECOVERY.md) section 10).
+- The V1 recovery baseline stays identifiable and accessible: the tag `v1-baseline-2026-12-25` must not be moved or deleted, and the recovery set must be refreshed before any change to installed code, configuration or APK.
+- **No permanent V1 maintenance branch.** None is justified by a concrete maintenance need; the tag plus the independent component recovery material are the initial fallback. Create a branch from the tag only when a real V1 maintenance need arises, and record why.
+
+### Management device and authority
+
+The management device is the **ASUS ZenPad P01Z** (Android 5.0.2, API 21, x86), reached by the existing native Android application (`android/`) over Android Open Accessory, with no networking dependency. It is a **replaceable management peripheral, not the owner of application state**: authoritative operational state, asset storage, audio processing and creative computation belong on the OptiPlex (ADR 0016, 0017); the device provides interaction, presentation and deliberate operator commands. Any V2 change to the existing read-only communication boundary (ADR 0015, ADR 0030) requires its reviewed ADR first (ADR 0023 and 0026 are Proposed).
+
+- **Other hardware keeps its own scope:** the physical foot pedal is a prerequisite for pedal-dependent operation (V0, capture, concert use) and the qualified four-output interface for physical multichannel playback (V6); neither may be claimed qualified before its evidence exists ([V2-QUALIFICATION](V2-QUALIFICATION.md)).
+- **The dependency model below stays as it is.** Authorisation is an overarching operational decision, not a technical coupling: independent software milestones remain independent of the management device, pedal and interface exactly as the table says.
 
 Naming: milestones **V0–V12** belong to the V2 programme; "V1 appliance" means the shipped M1–M9 product. V0 below is the remaining qualification of the V1 appliance.
 
@@ -34,10 +98,10 @@ Naming: milestones **V0–V12** belong to the V2 programme; "V1 appliance" means
 - **Boundary:** the ZenPad is the current target, not a permanent dependency of Cue Core. Cue behaviour stays independent of the OS, transport and device identity; a different management device remains possible by the same optional-peripheral boundary (ADR 0030).
 - **Requirements for the initial V2 management application:** API 21 (Android 5.0) and x86 compatibility; the existing native Android application (`android/`, plain Java, no network, no Google dependency) and the Android Open Accessory link are the starting point, not a clean slate.
 - **Not decided here:** any V2 protocol, UI or feature. The V2 ADRs (for example 0026, still Proposed) and the specification keep their status; where they say "smartphone" or "Samsung S10" they now mean the management device (see [reconciliation](specs/reconciliation.md)).
-- **No V2 runtime functionality was introduced and the V2 implementation hold is not lifted.**
-- **Baseline and recovery (PR 19, 2026-12-25):** the deployed V1 baseline, the first verified configuration backup, the recovery material and a per-condition readiness assessment are in [RELEASE-AND-RECOVERY](RELEASE-AND-RECOVERY.md) (sections 1 to 3 and 9) and [ACCEPTANCE](ACCEPTANCE.md) "PR 19". Rollback is not exercised and no tag exists; that is for the owner to decide.
+- **No V2 runtime functionality was introduced by the management-device decision itself.** (Development was authorised later the same day; see "V2 development authorisation" above.)
+- **Baseline and recovery (PR 19, 2026-12-25):** the deployed V1 baseline, the first verified configuration backup, the recovery material and a per-condition readiness assessment are in [RELEASE-AND-RECOVERY](RELEASE-AND-RECOVERY.md) (sections 1 to 3 and 9) and [ACCEPTANCE](ACCEPTANCE.md) "PR 19". Rollback is not exercised; the owner accepted that risk and authorised the baseline tag `v1-baseline-2026-12-25` in PR 20.
 
-### V1 hardware integration priorities (the active workstream during the hold)
+### V1 hardware integration priorities (the V0 qualification workstream; runs in parallel with V2 development)
 
 In this order; each is a physical qualification recorded in ACCEPTANCE, none is claimed done:
 
@@ -48,11 +112,11 @@ In this order; each is a physical qualification recorded in ACCEPTANCE, none is 
 5. **Audio interface qualification:** second-interface behaviour and any replacement interface (the four-output interface later, for V6).
 6. **Remaining headless operation and rehearsal tests:** headless boot, one-hour and multi-day runs, power loss, long cables (the operator-accepted risks in ACCEPTANCE).
 
-The hold itself does not authorise running I12/I13 as V2 investigations; what the owner directs for V1 qualification of the management device is V1 work.
+Running I12/I13 is physical qualification that needs the operator and the hardware; the authorisation to develop V2 does not schedule it, and none of it is claimed done.
 
-## V2: creative and performance appliance (proposed, owner review pending)
+## V2: creative and performance appliance (development authorised; ADRs remain Proposed until the owner accepts them)
 
-**Under the V2 implementation hold above, none of this is authorised to start.** Source: [specification](specs/creative-performance-appliance.md) §14, reconciled with the milestones above and the actual technical dependencies. IDs **V0–V12** avoid colliding with M1–M9. Decisions are Proposed ([V2-DECISIONS](V2-DECISIONS.md)); no V2 milestone has started and none may weaken a V1 guarantee.
+**V2 development is authorised (PR 20), milestone by milestone, in the order the dependencies allow; nothing here is implemented yet and no milestone has started.** Source: [specification](specs/creative-performance-appliance.md) §14, reconciled with the milestones above and the actual technical dependencies. IDs **V0–V12** avoid colliding with M1–M9. Decisions are Proposed ([V2-DECISIONS](V2-DECISIONS.md)); no V2 milestone has started and none may weaken a V1 guarantee.
 
 This is a **dependency model, not a waterfall**. A milestone may start as soon as its own prerequisites hold; independent milestones and investigations run in parallel. `tests/test_v2_features.py` checks that dependencies exist, are acyclic, that hardware-free milestones have no hardware gate, and the mandatory constraints below.
 
@@ -97,6 +161,19 @@ This is a **dependency model, not a waterfall**. A milestone may start as soon a
 | Rehearsal space | V1-V6, V7 and V8 on fixtures, V9 rendering, V10; only A15, A30, A38 and V12 need it |
 | OptiPlex access | V1-V5 and V8-V10 in the devcontainer; V0, V6, V11, V12 and isolation, power-loss and model benchmarks need it |
 
-### Scope to propose when the hold is lifted
+### First V2 software milestone
 
-When (and only when) the owner lifts the hold, the proposed first scope is **V1** (domain model and operational contracts), since ADR 0016, 0017 and 0018 are Accepted and it needs no hardware. That is a recommendation for the owner to confirm at that time, not an instruction. Software investigations (I06, I08-I11, I15) and V3 are independent and could run in parallel once authorised. Until then no V2 work proceeds.
+**Confirmed starting point: V1 (domain model and operational contracts).** It still has no prerequisites in the dependency model, needs no hardware, and its contract ADRs 0016, 0017 and 0018 are Accepted (2026-12-20). Software investigations (I06, I08 to I11, I15) and V3 are independent and may run in parallel, one PR at a time, once the owner directs them.
+
+Recommended scope of the first implementation PR (an in-memory domain model plus a legacy adapter, with the Accepted ADRs and the planned scenarios "Mode changes are explicit, idle-only and never start audio" and "Profile selection between USB-only and prepared show is explicit and idle-only" of `features/v2/appliance-modes.feature` as the starting contract, and equivalence tests proving every existing cue behaviour unchanged). Not in it: persistence of creative data, a serialised manifest, composite scheduling, worker isolation, any transport or UI.
+
+**Prerequisite decisions that still need the owner** (none blocks the scope above; each blocks the work named):
+
+| Decision | Blocks | Why |
+|---|---|---|
+| Whether a serialised manifest schema is in V1 scope or waits for ADR 0020 and I15 | The "manifest schema" part of V1 | ADR 0017 fixes the model, but the persisted form and its compatibility surface belong to storage ADR 0020 (Proposed) |
+| ADR 0025 (workload isolation), Proposed | The scenarios "A creative worker cannot enter or affect PERFORMANCE" and "Playback is unaffected when every creative and AI worker is absent or crashed" | They are `@status:planned` against a Proposed ADR and need acceptance before implementation |
+| ADR 0019 (buses and composite scheduling), Proposed | Layer and offset scenarios of `composite-cues.feature` (V5) | V1 may model layers as data only if the owner accepts it; scheduling is V5 |
+| ADR 0023 (controller protocol) and 0026 (transport), Proposed | Any change to the read-only display boundary (V2, V11) | The boundary changes only after its reviewed ADR |
+
+Until each of those is accepted by the owner, the dependent scenarios stay `planned` or `proposed` and nothing implements them.

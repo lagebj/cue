@@ -18,7 +18,7 @@ One source of truth per concern; link, do not copy.
 
 Requirement (spec acceptance row `Axx`, or ID `SP-`/`AI-`) → scenario (`@spec:`) → governing decision (`@adr:` or, while unresolved, `@decision:` → ADR) → tests (`@test:`, implemented only) → acceptance evidence (hardware scenarios → ACCEPTANCE record).
 
-**V2 implementation hold:** the specification, ADRs and scenarios are a preserved plan. Accepting an ADR does not authorise implementation; see the hold in [ROADMAP](../ROADMAP.md).
+**V2 development is authorised** (owner decision 2026-12-25; the earlier hold is lifted, history in [ROADMAP](../ROADMAP.md)). The specification, ADRs and scenarios remain the plan, and authorisation is not acceptance: Proposed ADRs stay Proposed until the owner accepts them, no scenario is implemented without a resolving test, and physical qualification is separate evidence.
 
 ## Scenario lifecycle (`features/v2/`)
 

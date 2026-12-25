@@ -109,9 +109,11 @@ class HidingAllowlist(unittest.TestCase):
 
 
 class GovernanceDoesNotMove(unittest.TestCase):
-    def test_the_v2_hold_text_is_unchanged(self):
+    def test_the_v2_authorisation_record_is_present_and_the_hold_history_kept(self):
+        # PR 20 replaced the hold by the owner's authorisation of 2026-12-25; the dedicated-device work must not move either record
         roadmap = open(os.path.join(ROOT, 'docs', 'ROADMAP.md')).read()
-        self.assertIn('**Status: V2 IMPLEMENTATION HOLD IS IN FORCE.**', roadmap)
+        self.assertIn('**Status: V2 DEVELOPMENT IS AUTHORISED', roadmap)
+        self.assertIn('History: why the hold existed (preserved)', roadmap)
 
     def test_the_host_adapter_and_core_are_not_touched_by_dedicated_mode(self):
         # the Android side must stay a read-only receiver: no playback or control vocabulary in the app sources

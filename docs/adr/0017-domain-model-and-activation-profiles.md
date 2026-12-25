@@ -1,6 +1,6 @@
 # ADR 0017: Introduce a song, setlist and library model with the appliance as authority and an explicit USB-only versus prepared-show profile
 
-Status: Accepted (owner, 2026-12-20). Not implemented; implementation is subject to the V2 implementation hold (docs/ROADMAP.md).
+Status: Accepted (owner, 2026-12-20). Not implemented; V2 development was authorised on 2026-12-25 (docs/ROADMAP.md), which does not change this status.
 
 Proposal reference: P04, P11 (spec §5). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md).
 

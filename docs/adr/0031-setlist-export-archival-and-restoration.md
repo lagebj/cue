@@ -1,6 +1,6 @@
 # ADR 0031: Provide transactional setlist export, revision-aware backup evidence, explicit archival and silent restoration
 
-Status: Proposed (V2; owner approval required). Nothing implemented; subject to the V2 implementation hold (docs/ROADMAP.md).
+Status: Proposed (V2; owner approval required). Nothing implemented; V2 development is authorised (docs/ROADMAP.md, 2026-12-25), which does not accept this ADR.
 
 Proposal reference: P14 (spec §11.4). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md).
 

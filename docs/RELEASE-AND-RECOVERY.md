@@ -1,6 +1,6 @@
 # Release and recovery for the V1 appliance
 
-Purpose: before any V2 work begins (see the V2 implementation hold in [ROADMAP](ROADMAP.md)), the working V1 appliance must be identified, its configuration backed up and verified, and its rollback understood. **PR 19 (2026-12-25) established the deployed baseline, took and verified the first configuration backup and rebuilt the Android app from the recovery material.** What has been exercised and what has not is stated in section 11; **no rollback has been run** and **no tag or release exists**. Nothing here lifts the hold.
+Purpose: before V2 work began (the V2 implementation hold that this document served was lifted by the owner on 2026-12-25, see [ROADMAP](ROADMAP.md)), the working V1 appliance must be identified, its configuration backed up and verified, and its rollback understood. **PR 19 (2026-12-25) established the deployed baseline, took and verified the first configuration backup and rebuilt the Android app from the recovery material.** What has been exercised and what has not is stated in section 11; **no rollback has been run**. PR 19 created no tag; **PR 20 (2026-12-25) created the annotated tag `v1-baseline-2026-12-25` on `c5f6910` at the owner's direction** (section 10). No release exists. The sections below keep their PR 19 wording as the historical record; where a line says "the hold is not lifted" or "Not created", section 12 records what changed.
 
 ## 1. The deployed baseline (read on the appliance, 2026-12-25)
 
@@ -163,7 +163,7 @@ Each scenario starts with **no cue playing** and, for those that restart a servi
 
 ## 8. Optional physical rollback test plan (NOT RUN)
 
-Only with explicit owner approval, with **no audio playing** and the stage idle. None of this is done in PR 19, and the hold does not depend on it unless the owner chooses so (section 9).
+Only with explicit owner approval, with **no audio playing** and the stage idle. None of this is done in PR 19, and V2 development does not depend on it (the owner accepted the risk, section 12).
 
 1. Take and verify a fresh backup (section 3).
 2. **A, mechanism test:** from `~/cue-a37908f` (the same revision as installed) run `sudo deployment/install.sh`, restart `cue.service` while idle, run `--diagnose` and `status_view --once`, confirm no audio. This exercises the replace-and-restart path without changing behaviour.
@@ -174,7 +174,7 @@ Only with explicit owner approval, with **no audio playing** and the stage idle.
 
 If the owner **declines** this plan, the accurate record is: rollback was never exercised, the procedures are documented and unproven, the backup is verified, and the owner accepts the risk that a first real rollback will meet a surprise. The operator-accepted risk of 2026-12-19 (Core rollback not run) remains in force until the owner replaces it.
 
-## 9. V2 readiness assessment (the hold is not lifted)
+## 9. V2 readiness assessment (PR 19 record; the hold has since been lifted, see section 12)
 
 This section assesses the four conditions in [ROADMAP](ROADMAP.md) one by one. It adds **no new gate** and does not change the hold; **only the owner lifts it**, by changing the ROADMAP section through a reviewed change.
 
@@ -183,7 +183,7 @@ This section assesses the four conditions in [ROADMAP](ROADMAP.md) one by one. I
 | 1. Management device qualified for its V1 display role | **Availability resolved** (the ZenPad is the management device, owner decision 2026-12-25). **Qualification PARTIAL:** the display, AOA link, dedicated mode, three-hour power run at brightness 35/255 on the short cable, tablet and host lifecycle and the D3 fix (two boots, accepted) have dated evidence. Open: cable length (long USB, blocked by hardware), higher brightness (excluded by decision), week and month storage, battery depletion and recovery, the sleeping-tablet host start | whether the recorded evidence satisfies the condition as written, or which open items are accepted risks |
 | 2. Baseline identified, configuration backup documented and verified, rollback exercised or risk accepted | **Baseline identified** (section 1). **Backup documented, taken and verified** (section 3), recovery set held in one off-appliance location. **Rollback not exercised** | the second copy of the set; whether to run section 8 or accept the risk; approval of the tag (section 10); the BIOS settings written down |
 | 3. Rollback exercised or owner-accepted | **NOT RUN.** No acceptance beyond the operator-accepted risk of 2026-12-19 | the decision |
-| 4. Explicit owner authorisation | **Not given.** The hold is in force | the reviewed ROADMAP change |
+| 4. Explicit owner authorisation | **Not given at PR 19.** Given on 2026-12-25 in PR 20 | the reviewed ROADMAP change (done in PR 20) |
 
 **Remaining qualification gaps** (none of them was run in PR 19, and none is made a new condition): long-distance USB; long-term storage of the tablet; battery depletion and recovery; the operator's startup and shutdown actions as a written, rehearsed routine; the physical controller (the foot pedal; only a spare keyboard has been qualified); and a multichannel audio interface (V1 qualified only the iD4's stereo path). Hardware availability, formerly the blocker for the management device, is no longer one.
 
@@ -195,7 +195,7 @@ This section assesses the four conditions in [ROADMAP](ROADMAP.md) one by one. I
 
 ## 10. Baseline identification and a simple maintenance strategy
 
-**Tag (proposal; owner approval required; Not created).** An annotated tag on the commit that holds this recovery documentation, for example `v1-baseline-2026-12-25`, whose message names the independently deployed components:
+**Tag (proposal at PR 19, **Not created** then; created in PR 20, see section 12).** An annotated tag on the commit that holds this recovery documentation, for example `v1-baseline-2026-12-25`, whose message names the independently deployed components:
 
 ```
 Cue V1 recovery baseline, 2026-12-25
@@ -206,9 +206,9 @@ cert:     sha256 a0bb862b...70b5 (development key, not in Git)
 debian:   13.8, kernel 7.3.4+deb13-amd64
 ```
 
-A tag identifies a source revision, **not** the three deployed ones; the message is what carries the component list. Creating it, a release or a deployment is an owner action under the hold.
+A tag identifies a source revision, **not** the three deployed ones; the message is what carries the component list. Creating it, a release or a deployment remains an owner-directed action.
 
-**Maintenance strategy for V1 (during the hold and after):**
+**Maintenance strategy for V1 (during V2 development and after):**
 
 1. Change the appliance only from a clean checkout of a merged revision, by the operator, when idle.
 2. Run `backup-appliance.sh create` and `verify` **before** any change, and copy the result to the off-appliance location.
@@ -223,8 +223,27 @@ A tag identifies a source revision, **not** the three deployed ones; the message
 | Deployed baseline identified | **Done 2026-12-25** (section 1); read-only inspection plus the operator's `sudo` backup |
 | Configuration backup taken and verified | **Done 2026-12-25**: on the appliance and off it (section 3); one off-appliance copy |
 | APK recovered and rebuilt from the recovery set | **Done 2026-12-25**: byte-identical to the installed APK |
-| Baseline tag, bundle or archive in a release | tag **Not created** (needs owner approval); the bundle and source archive exist in the recovery set, outside Git |
+| Baseline tag, bundle or archive in a release | tag **created in PR 20** (section 12); no release; the bundle and source archive exist in the recovery set, outside Git |
 | Rollback A to G exercised on the appliance | **NOT RUN** (operator-accepted risk, 2026-12-19, for Core; the plan is section 8) |
 | Restore over the active install | **NOT RUN** (deliberately) |
 | Second off-appliance copy; BIOS settings captured | **Not done** (owner actions) |
 | Release published or deployed | **None** |
+
+## 12. Baseline closure and V2 authorisation (PR 20, 2026-12-25)
+
+**Owner decisions (2026-12-25):** the ZenPad P01Z is the intended management device and its remaining physical qualification gaps are accepted to commence V2 development; the risk of an unexercised physical rollback is accepted given the verified recovery archive and these procedures; the baseline tag and the commencement of V2 development are authorised. The authoritative record, history, condition-by-condition resolution and guardrails are in [ROADMAP](ROADMAP.md). This does not make the appliance concert-ready and marks no unperformed test as passed.
+
+**Baseline tag.** Annotated tag `v1-baseline-2026-12-25`, object `eb8a1b75` (the tag object id as pushed), pointing at `c5f6910` (the merged PR 19 commit that holds this documentation). It did not exist locally or on `origin` before creation and was pushed once, never forced. Its message carries the component list from section 1 (Core `a37908f`, adapter `523ca58` source, the APK identity and SHA-256, the signing certificate's public fingerprint, Debian 13.8, kernel 7.3.4+deb13-amd64) and points to these documents. It contains no key, password, device configuration or archive. The tag **must not be moved or deleted**; a correction is a new tag with a new name.
+
+**What the tag is not:** it identifies a source revision, not the three independently deployed components; it is not a release and nothing was deployed; the recovery set (82 MB, one copy, outside Git) is separate and its second copy is still an owner action.
+
+**Fallback.** The tag and the independent component recovery material (sections 2, 5 and 7) are the initial fallback. No permanent V1 maintenance branch is created: none is justified by a concrete maintenance need. If one arises, branch from the tag and record the reason.
+
+| Item | Status after PR 20 |
+|---|---|
+| V1 baseline tag | **Created and verified** (local and `origin` resolve to `c5f6910`) |
+| Rollback A to G on the appliance | **NOT RUN, risk accepted by the owner** |
+| Restore over the active install | **NOT RUN** (deliberately) |
+| Second off-appliance copy; BIOS settings captured | **Not done** (owner actions, unchanged) |
+| Release published or deployed | **None** |
+

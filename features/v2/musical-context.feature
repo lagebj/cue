@@ -38,13 +38,14 @@ Feature: Musical context awareness and harmonic strategies
   Scenario: An operator override takes precedence over an inferred context
     Given an inferred tonal centre and an explicit operator root
     When the context is resolved
-    Then the operator's value applies and the inferred value remains visible as advice
+    Then the operator's value applies and the inferred value remains visible as advice with its source and confidence
 
   @status:proposed @spec:A71 @spec:§8.7.3 @decision:0024
   Scenario: Different passages of one song may use different harmonic contexts
-    Given a song profile and a cue override with a different tonal centre
+    Given an explicit song profile and an explicit cue or passage constraint with a different tonal centre
     When the contexts are resolved
-    Then each passage uses the most specific applicable context and the profile does not force one tonality
+    Then the passage uses its explicit constraint and the rest of the song keeps the profile
+    And the song profile does not force one tonality on every passage
 
   @status:proposed @spec:A71 @spec:§8.7.4 @decision:0024
   Scenario: Different layers may use different harmonic strategies
@@ -82,3 +83,60 @@ Feature: Musical context awareness and harmonic strategies
     Given ambiguous tonal evidence and a request to match the key
     When the interpreter responds
     Then it reports the uncertainty or asks the operator, and does not assert a scale
+
+  @status:proposed @spec:A82 @spec:§8.7.3 @decision:0024
+  Scenario: An explicit song-level context outranks a conflicting inferred passage context
+    Given an explicit song-level scale and an inferred passage-level scale that disagrees with it
+    When the passage context is resolved
+    Then the explicit song-level scale applies and the inferred passage scale is shown only as advice
+
+  @status:proposed @spec:A82 @spec:§8.7.3 @decision:0024
+  Scenario: Explicit layer and passage constraints apply in order of specificity
+    Given explicit song, passage and layer constraints for the same field
+    When the layer's context is resolved
+    Then the layer constraint applies, then the passage constraint where the layer has none, then the song constraint
+
+  @status:proposed @spec:A82 @spec:§8.7.3 @decision:0024
+  Scenario: Precedence is applied per field
+    Given an explicit tension setting and an inferred observed pitch collection
+    When the context is resolved
+    Then the explicit tension applies and the inferred pitch collection is still used for the field the operator did not set
+
+  @status:proposed @spec:A82 @spec:§8.7.3 @decision:0024
+  Scenario: Incompatible explicit constraints are visible and same-level conflicts refuse generation
+    Given an explicit scale and an explicit custom pitch collection at different levels that exclude each other
+    And two conflicting explicit scales at the same level
+    When the contexts are resolved
+    Then the incompatibility is shown with both sources and the higher-precedence explicit value applies meanwhile
+    And generation that depends on the same-level conflict is refused until the operator chooses
+
+  @status:proposed @spec:A82 @spec:§8.7.8 @decision:0024
+  Scenario: A context change never alters a locked layer
+    Given a locked rendered layer and a later change of the song or cue context
+    When the change is applied
+    Then the locked stem keeps its bytes and the layer is flagged with the fields in which its rendering context differs
+    And nothing is regenerated automatically
+
+  @status:proposed @spec:A82 @spec:§8.7.8 @spec:§8.6.3 @decision:0024
+  Scenario: Only the layers the operator selects are regenerated after a context change
+    Given a context change that makes several unlocked layers stale
+    When the operator retains one layer, and unlocks and regenerates another
+    Then only the regenerated layer changes and unrelated layers keep their bytes and identity
+
+  @status:proposed @spec:A82 @spec:§8.7.8 @decision:0024
+  Scenario: A context change invalidates dependent draft processing without regenerating
+    Given unlocked draft layers that used the changed field
+    When the context changes
+    Then those layers are marked stale as dependent invalidation and none is regenerated until requested
+
+  @status:proposed @spec:A82 @spec:§8.7.8 @decision:0024 @adr:0017
+  Scenario: A context change on a published arrangement creates a draft only
+    Given a published cue and its immutable build
+    When the operator changes the musical context of the cue
+    Then a draft is created and the published revision, its build and its stems are unchanged
+
+  @status:proposed @spec:A82 @spec:§8.7.8 @spec:AI-13 @decision:0027
+  Scenario: No AI operation bypasses precedence or locks
+    Given a locked layer, an explicit operator constraint and an AI suggestion that conflicts with both
+    When the AI proposes a context change and a regeneration
+    Then the proposal is validated through the same commands, the explicit constraint outranks the suggestion and the locked layer is not unlocked, replaced or regenerated

@@ -14,6 +14,8 @@ Evidence level: documentation and code inspection, and the automated suite. No V
 
 | 2026-12-25 | **Second owner-directed refinement: advanced synthesis and the atmospheric sound palette** (spec §8.8). Synthesis is first-class beside sampled instruments; Surge XT is the primary candidate engine, Yoshimi and Cardinal alternatives; no engine is selected; a managed synthesis-asset category of about 1 GiB is added | Spec §8.8, ADR 0033 extended (Proposed), ADR 0020, 0024, 0027 refined, I23 to I25, conflicts C18 and C19 below. Nothing is installed, selected or implemented |
 
+| 2026-12-25 | **Consolidation and review remediation (F01 to F05)** of the instrument, layer, context and synthesis refinements: staged candidate, qualification, selection and provisioning lifecycle (spec §8.9); explicit-over-inferred musical-context precedence and context-change rules (§8.7.3, §8.7.8); one operation admission matrix (§10.4); acceptance-row ownership by milestone (ROADMAP); profile and dependency versioning (§8.8.9); obsolete Samsung S10 wording corrected | No Proposed ADR accepted; nothing implemented, installed or qualified |
+
 ## 1. Existing behaviour that already satisfies V2 requirements
 
 | V2 requirement | Existing contract | Evidence |
@@ -79,7 +81,7 @@ These are not changed by this PR and may change later only through an accepted A
 | C15 | §11.4 and §1.2.15: export, archival and restoration as a first-class capability, with backup evidence bound to immutable revisions | Earlier §11.4 text described a generic export; ADR 0017 says created audio is never written to the stick; ADR 0020 has no export, archival or backup-evidence contract | Generic wording is replaced by one definition; the stick stays read-only and a separate writable backup device is added; retention classes refine ADR 0020 without amending it | ADR 0031 (Proposed; extends ADR 0017 and 0020, amends none) |
 | C16 | §11.1 one shared "Models and instruments" budget of 8 GiB (spec v0.3, ADR 0020 text) | Owner direction 2026-12-25: instrument library target 5 to 8 GiB with an initial ceiling of 10 GiB, AI models budgeted separately | The summed ceilings change (58 GiB plus the 15 GiB reserve, against about 119 GiB on the 128 GB SSD); instruments must never be evicted by cleanup | Spec §11.1 reconciliation, ADR 0020 and ADR 0033 (Proposed); real capacity to be verified before approval (I15) |
 | C17 | §8.3 "one sampled keyboard or bell" as an example palette; AGENTS.md "keep audio processing external" | Owner direction: sampled acoustic instruments are first-class; rendering them is audio processing inside the appliance | Same lifting as C09, per capability and only on acceptance | ADR 0033 (Proposed), ADR 0024 |
-| C18 | §11.1 summed ceilings of 58 GiB plus the 15 GiB reserve (first refinement) | A synthesis-asset category of about 1 GiB is added | Sum becomes 59 GiB plus the reserve = 74 GiB against about 119 GiB; verify on the real SSD | Spec §11.1, ADR 0020 and ADR 0033 (Proposed) |
+| C18 | §11.1 summed ceilings of 58 GiB plus the 15 GiB reserve (first refinement) | A synthesis-asset category of about 1 GiB is added, giving three separate categories (sampled instruments, synthesis assets, AI models) in place of the former shared allowance | Sum becomes 59 GiB plus the reserve = 74 GiB against about 119 GiB; verify on the real SSD | Spec §11.1, ADR 0020 and ADR 0033 (Proposed) |
 | C19 | A GPL-family synthesiser engine (Surge XT is understood to be GPL-3) versus AGENTS.md: no new runtime dependency without an ADR, and the repository licence | Whether Cue may link, ship or only invoke the engine as a separate worker is a licence and architecture question | Licence assessment is part of I23; the engine runs as an isolated creative worker only (ADR 0025), never in the playback path | ADR 0033 and a later technology ADR |
 
 ## 5. Decisions requiring owner approval
@@ -93,14 +95,14 @@ These are not changed by this PR and may change later only through an accepted A
 | Four independent physical outputs on a replaceable USB interface under Linux | Qualified four-output interface (UMC1820 retest or other) | Unqualified; iD4 is stereo only |
 | Bus-to-jack mapping, shared clock, loopback latency | Interface plus measurement rig | NOT RUN |
 | Real foot pedal event codes, bounce, boot enumeration (GRUB held-key stall) | Physical pedal | NOT RUN (spare keyboard only) |
-| Phone power and data at 2–10 m, AOA or serial, kiosk lifecycle, storage | Galaxy S10, cables, time | NOT RUN |
+| Management-device power and data at 2–10 m, AOA or serial, kiosk lifecycle, storage | ZenPad P01Z (the Galaxy S10 of earlier drafts is superseded), cables, time | PARTIAL on the short cable (ACCEPTANCE M8, PR 17); the rest NOT RUN |
 | Isolated DI sends from the rehearsal rig, feedback safety | Rehearsal space access | NOT RUN |
 | CPU headroom for synthesis, effects and a local model on the OptiPlex 9020 | OptiPlex measurements | NOT RUN |
 | Stereo image, mono compatibility and positions in a room | Band and rehearsal PA | NOT RUN |
 
 ## 7. Technical investigations before choosing solutions
 
-See [INVESTIGATIONS](../INVESTIGATIONS.md) (I01–I22, each classed `software` or `hardware`; only software ones gate a contract). Audio engine, synthesis engine, sampler and instrument format (SFZ and sfizz are only candidates to investigate: I18, I19, I20), plugin hosting, panning law, ML runtime, phone OS, USB accessory transport and storage technology are deliberately unchosen.
+See [INVESTIGATIONS](../INVESTIGATIONS.md) (I01–I25, each classed `software` or `hardware`; only software ones gate a contract). Audio engine, synthesis engine, sampler and instrument format (SFZ and sfizz are only candidates to investigate: I18, I19, I20), plugin hosting, panning law, ML runtime, phone OS, USB accessory transport and storage technology are deliberately unchosen.
 
 ## 8. Defects noticed while reconciling
 

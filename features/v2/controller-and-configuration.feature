@@ -37,8 +37,8 @@ Feature: Dedicated controller lifecycle and validated configuration
     Then stale status is never live or ready, replayed or reordered messages do not refresh it, malformed payloads are invalid and unsupported versions are incompatible
 
   @status:hardware @spec:A27 @adr:0026
-  Scenario: The dedicated S10 survives startup, reconnect and sustained charging at 2 m and 10 m
-    Given the qualified phone and cable
+  Scenario: The dedicated ZenPad survives startup, reconnect and sustained charging at 2 m and 10 m
+    Given the qualified management device (ZenPad P01Z) and cable
     When the rehearsal-length workload runs and the phone is reconnected
     Then power and data hold and recovery from depletion is documented
 
@@ -65,3 +65,30 @@ Feature: Dedicated controller lifecycle and validated configuration
     Given the full rig with no network, keyboard or monitor
     When repeated GO and STOP are performed with external FX on Bus B and the phone unplugged
     Then the show plays normally and the appliance shuts down cleanly
+
+  @status:proposed @spec:A83 @spec:§10.4 @decision:0023
+  Scenario: Creative operations are admitted only in CREATIVE and refused elsewhere with stable reasons
+    Given the operation admission matrix
+    When selecting a source, editing layers, locking, changing musical context, generating or auditioning is requested in PERFORMANCE or MANAGEMENT
+    Then each request is refused with a stable reason code and nothing changes
+    And the same request in CREATIVE is validated and admitted
+
+  @status:proposed @spec:A83 @spec:§10.4 @decision:0023 @decision:0033
+  Scenario: Provisioning, removal and replacement of instruments and synthesis assets need MANAGEMENT while idle
+    Given an installed instrument and an installed synthesis engine
+    When provisioning, removal or replacement is requested in CREATIVE, in PERFORMANCE or while a cue is active
+    Then it is refused with a stable reason code and the installed assets are unchanged
+    And in MANAGEMENT while idle the consequences are shown before the operator confirms
+
+  @status:proposed @spec:A83 @spec:§10.4 @decision:0023
+  Scenario: Read-only inspection authorises no mutation
+    Given a controller session that may inspect the catalogue, the layers, the context and storage
+    When it sends a mutating command that the matrix does not admit in the current mode
+    Then the command is refused and the earlier inspection granted no right to mutate
+
+  @status:proposed @spec:A83 @spec:§10.4 @decision:0023
+  Scenario: No controller or transport offers a path around appliance-side validation
+    Given the terminal, the keyboard adapter and the simulated management device
+    When the same command with an invalid identity, a stale revision or an unsupported capability is sent through each
+    Then each is refused identically by the appliance with the same stable reason code
+    And a control hidden or disabled on the device is never the enforcement

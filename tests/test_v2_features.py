@@ -319,5 +319,120 @@ class SynthesisAndAtmosphericPaletteRefinementTests(unittest.TestCase):
         self.assertNotIn('V10', g.closure(ms, 'V9'))
 
 
+
+class ConsolidatedSpecificationStructureTests(unittest.TestCase):
+    """Structural consistency of the consolidated refinements (F01 to F05). Checks structure, not exact prose, and is
+    lifecycle-aware: it never pins an ADR's or a scenario's status."""
+
+    def text(self, *parts):
+        return g.read(os.path.join(ROOT, *parts))
+
+    def test_every_new_acceptance_row_has_one_existing_software_owner_that_depends_on_no_later_milestone(self):
+        import re
+        ms = g.milestones(ROOT)
+        rows = g.table(os.path.join(ROOT, 'docs', 'ROADMAP.md'), 'Acceptance row')
+        owned = {r['acceptance row']: r for r in rows}
+        spec_rows, _ = g.spec_ids(self.text('docs', 'specs', 'creative-performance-appliance.md'))
+        expected = {'A%d' % n for n in range(56, 86)}
+        self.assertLessEqual(expected, spec_rows)
+        self.assertEqual(sorted(expected - set(owned)), [])
+        for a, r in owned.items():
+            owner = re.match(r'V\d+', r['software contract owner'])
+            self.assertTrue(owner and owner.group(0) in ms, a)
+            for ext in re.findall(r'V\d+', r['extended by']):
+                self.assertIn(ext, ms, a)
+            # an owner never depends on its extender (nothing requires a later milestone)
+            for ext in re.findall(r'V\d+', r['extended by']):
+                self.assertNotIn(ext, g.closure(ms, owner.group(0)), a)
+
+    def test_every_v2_feature_file_is_referenced_by_a_milestone_and_no_milestone_names_a_missing_file(self):
+        import glob
+        import re
+        ms = g.milestones(ROOT)
+        names = {os.path.splitext(os.path.basename(f))[0] for f in glob.glob(os.path.join(ROOT, 'features', 'v2', '*.feature'))}
+        named = set()
+        for r in ms.values():
+            named |= {n for n in names if re.search(r'(?<![\w-])' + re.escape(n) + r'(?![\w-])', r['scenarios'])}
+        self.assertEqual(sorted(names - named), [])
+        self.assertIn('synthesis-palette', named)
+
+    def test_foundational_milestones_do_not_depend_on_advanced_or_ai_milestones(self):
+        ms = g.milestones(ROOT)
+        for m in ('V7', 'V8'):
+            self.assertFalse({'V9', 'V10', 'V11', 'V12'} & g.closure(ms, m), m)
+
+    def test_adr_and_roadmap_investigation_references_exist_and_gates_are_software(self):
+        import re
+        inv = g.investigations(ROOT)
+        recs, _ = g.adrs(ROOT)
+        for num, r in recs.items():
+            for i in set(re.findall(r'\bI\d\d\b', r['text'])):
+                self.assertIn(i, inv, 'ADR %s names %s' % (num, i))
+        for doc in ('docs/ROADMAP.md', 'docs/V2-DECISIONS.md', 'docs/V2-QUALIFICATION.md', 'docs/specs/creative-performance-appliance.md'):
+            for i in set(re.findall(r'\bI\d\d\b', self.text(*doc.split('/')))):
+                self.assertIn(i, inv, '%s names %s' % (doc, i))
+
+    def test_the_admission_matrix_lists_every_required_operation_in_the_right_mode(self):
+        spec = self.text('docs', 'specs', 'creative-performance-appliance.md')
+        import re
+        matrix = {}
+        for line in spec.splitlines():
+            cells = [c.strip() for c in line.strip().strip('|').split('|')]
+            if line.startswith('|') and len(cells) == 3 and cells[0] not in ('Operation', '---'):
+                matrix[cells[0].lower()] = cells[1]
+        def mode(fragment):
+            hits = [v for k, v in matrix.items() if fragment in k]
+            self.assertEqual(len(hits), 1, fragment)
+            return hits[0]
+        for frag in ('select an instrument or synthesis profile', 'lock or unlock', 'change musical context',
+                     'generate, regenerate', 'creative audition'):
+            self.assertTrue(mode(frag).startswith('CREATIVE'), frag)
+        for frag in ('provision factory instruments', 'provision synthesis engines', 'remove or replace installed instruments',
+                     'remove or replace installed synthesis engines'):
+            self.assertTrue(mode(frag).startswith('MANAGEMENT, idle'), frag)
+        self.assertTrue(mode('playback of approved cues').startswith('PERFORMANCE'))
+        self.assertIn('authorises no mutation', spec)
+
+    def test_storage_ceilings_add_up_and_name_three_separate_categories(self):
+        import re
+        spec = self.text('docs', 'specs', 'creative-performance-appliance.md')
+        m = re.search(r'((?:\d+ \([^)]*\) \+ )+\d+ \([^)]*\)) = (\d+) GiB, plus the (\d+) GiB reserve = (\d+) GiB', spec)
+        self.assertTrue(m)
+        addends = [int(x) for x in re.findall(r'(\d+) \(', m.group(1))]
+        self.assertEqual(sum(addends), int(m.group(2)))
+        self.assertEqual(int(m.group(2)) + int(m.group(3)), int(m.group(4)))
+        for cat in ('instruments', 'synthesis assets', 'models'):
+            self.assertIn(cat, m.group(1))
+        self.assertIn('three separate categories', spec)
+
+    def test_the_candidate_lifecycle_stages_are_defined_and_used_consistently(self):
+        spec = self.text('docs', 'specs', 'creative-performance-appliance.md')
+        for stage in ('Candidate investigation', 'Hardware qualification', 'Technology selection', 'Production provisioning'):
+            self.assertIn(stage, spec)
+        for doc in ('docs/V2-DECISIONS.md', 'docs/INVESTIGATIONS.md', 'docs/V2-QUALIFICATION.md'):
+            self.assertIn('8.9', self.text(*doc.split('/')), doc)
+        adr = g.adrs(ROOT)[0]['0033']['text']
+        self.assertIn('Production provisioning', adr)
+        self.assertIn('Candidate investigation', adr)
+
+    def test_obsolete_device_wording_survives_only_as_history(self):
+        for doc in ('docs/specs/creative-performance-appliance.md', 'docs/V2-DECISIONS.md', 'docs/INVESTIGATIONS.md',
+                    'docs/V2-QUALIFICATION.md'):
+            for n, line in enumerate(self.text(*doc.split('/')).splitlines(), 1):
+                if 'S10' in line:
+                    self.assertRegex(line, r'(?i)formerly|superseded|earlier|history|historical|replaced', '%s:%d' % (doc, n))
+        import glob
+        for f in glob.glob(os.path.join(ROOT, 'features', 'v2', '*.feature')):
+            self.assertNotIn('S10', g.read(f), f)
+
+    def test_the_musical_context_reference_in_the_adr_points_at_the_musical_context_section(self):
+        import re
+        adr = g.adrs(ROOT)[0]['0024']['text']
+        ctx = [l for l in adr.splitlines() if 'Musical context.' in l][0]
+        self.assertRegex(ctx, r'spec §8\.7')
+        spec = self.text('docs', 'specs', 'creative-performance-appliance.md')
+        self.assertRegex(spec, r'(?m)^### 8\.7 Musical context')
+
+
 if __name__ == '__main__':
     unittest.main()

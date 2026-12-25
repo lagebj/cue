@@ -62,3 +62,28 @@ Feature: Factory instrument library, capability catalogue and offline provisioni
     When clean audition WAVs of original reference phrases are rendered at comparable levels and auditioned by the band
     Then loading, rendering and articulation, resource use, licence and musical quality are recorded separately per instrument
     And unqualified instruments and identified gaps are listed honestly in ACCEPTANCE
+
+  @status:proposed @spec:A84 @spec:§8.9 @decision:0033
+  Scenario: A candidate is evaluated in isolation without becoming a dependency
+    Given a candidate renderer and a candidate instrument evaluated in the devcontainer with licence-clean fixtures
+    When the evaluation finishes
+    Then nothing is committed, nothing is installed on the appliance and no recipe or catalogue entry depends on the candidate
+    And the candidate was not selected or provisioned in order to be evaluated
+
+  @status:proposed @spec:A84 @spec:§8.9 @decision:0033
+  Scenario: Contract and fixture work does not wait for a candidate or hardware evidence
+    Given no renderer is selected and no hardware evaluation has run
+    When the catalogue, the capability validation and the layer model are exercised against a fake renderer
+    Then they behave as specified and none is blocked by selection or by an OptiPlex result
+
+  @status:proposed @spec:A84 @spec:§8.9 @decision:0033
+  Scenario: Only qualified, selected and provisioned items are offered as available
+    Given instruments that are a candidate, unqualified, a gap, qualified but not provisioned, and qualified and provisioned
+    When the catalogue is listed to the operator
+    Then only the last is offered as available and the others show their status and reason without substitution
+
+  @status:hardware @spec:A84 @spec:§8.9 @adr:0033
+  Scenario: Temporary evaluation on the OptiPlex leaves the V1 baseline and the installed Cue unchanged
+    Given an operator-authorised temporary evaluation of a candidate in a scratch location on the OptiPlex
+    When it measures resources, footprint, isolation and impact on existing playback and is then removed
+    Then the installed Cue, its configuration, the recovery set and the V1 baseline tag are unchanged and no audio played without the operator

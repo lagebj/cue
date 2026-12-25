@@ -5,10 +5,11 @@
 Feature: Advanced synthesis, curated atmospheric profiles and unified layers
 
   @status:proposed @spec:A74 @spec:§8.8.2 @decision:0033
-  Scenario: No synthesiser engine is committed before qualification
+  Scenario: No synthesiser engine is exposed as production-ready before qualification and selection
     Given the candidate engines Surge XT, Yoshimi and Cardinal and the qualification criteria
-    When an engine has not passed qualification
-    Then it is not provisioned, not listed as available and not a dependency of any layer or recipe
+    When an engine has not passed qualification and been selected by its technology ADR
+    Then it is not provisioned for production, not listed as available and not a dependency of any layer or recipe
+    And it may still be evaluated in isolation as a candidate
     And one qualified engine is preferred to several partially integrated engines
 
   @status:proposed @spec:A74 @spec:§8.8.2 @decision:0033
@@ -107,6 +108,43 @@ Feature: Advanced synthesis, curated atmospheric profiles and unified layers
 
   @status:hardware @spec:A81 @spec:§8.8.2 @adr:0033
   Scenario: The engine's resource use and the atmospheric categories are measured and auditioned on the OptiPlex
-    Given the qualified engine provisioned on the OptiPlex and the rehearsal rig
+    Given the engine under evaluation on the OptiPlex (temporarily, or provisioned once selected) and the rehearsal rig
     When each atmospheric category is rendered with the band's reference material and auditioned
     Then CPU, RAM, throughput and restraint against the band are recorded per category in ACCEPTANCE
+
+  @status:proposed @spec:A76 @spec:§8.8.4 @decision:0033
+  Scenario: Static profiles carry intrinsic evolution without programmable automation
+    Given a static synthesis profile whose preset has built-in modulation and timbral movement
+    When the profile is rendered with only its bounded static controls
+    Then the intrinsic evolution stays within the profile's bounds
+    And no programmable automation subsystem is required
+
+  @status:proposed @spec:A85 @spec:§8.8.9 @decision:0033
+  Scenario: Profile identity, definition, mapping, engine and preset versions are distinct and recorded
+    Given a rendered layer from a profile
+    When its record is inspected
+    Then it lists the stable profile identity, the profile definition version, the engine-specific mapping version, the engine version, the preset version with asset digests, the resolved parameters, the context and seed and the stem digest
+
+  @status:proposed @spec:A85 @spec:§8.8.9 @decision:0033
+  Scenario: An upgrade never changes what an existing recipe resolves to
+    Given a recipe authored against one preset, mapping and engine version and a newer version of each installed
+    When the recipe is resolved without the operator moving it
+    Then it still resolves to the versions it was authored with and not to a materially different sound
+
+  @status:proposed @spec:A85 @spec:§8.8.9 @decision:0033
+  Scenario: Missing original dependencies leave stems usable and limit regeneration visibly
+    Given a layer whose original engine version or preset is no longer installed
+    When the operator inspects or plays the layer and asks to regenerate it
+    Then the existing stem remains usable and the missing dependencies and the limits on regeneration are shown
+
+  @status:proposed @spec:A85 @spec:§8.8.9 @decision:0033 @decision:0024
+  Scenario: Regeneration with updated dependencies is an explicit new candidate
+    Given a layer with unavailable original dependencies and newer dependencies installed
+    When the operator explicitly requests regeneration
+    Then a new candidate is created that can be auditioned and compared and the original stem is not replaced
+
+  @status:proposed @spec:A85 @spec:§8.8.9 @decision:0033
+  Scenario: Approved and published audio is unaffected by upgrades and removals
+    Given an approved stem and a published build rendered with an engine and preset
+    When the engine, mapping or preset is upgraded, replaced or removed
+    Then the approved and published stems keep their bytes and remain playable

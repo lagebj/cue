@@ -14,7 +14,7 @@ Technology and qualification: the physical phone, wired transport, power, cablin
 
 ## Context
 
-The Galaxy S10 is the primary candidate display. Transport, charging at 2-10 m, kiosk provisioning and lifecycle are unqualified.
+The ZenPad P01Z is the intended management device (owner decision 2026-12-25; the Galaxy S10 of the original text is superseded). Transport, charging at 2-10 m, kiosk provisioning and lifecycle are unqualified.
 
 ## Proposal
 
@@ -24,14 +24,14 @@ The Galaxy S10 is the primary candidate display. Transport, charging at 2-10 m, 
 
 ## Acceptance gates
 
-- **Contract gate (no hardware):** Owner decision to pursue the S10.
+- **Contract gate (no hardware):** Owner decision on the transport and lifecycle contract for the management device.
 - **Technology gate:** Transport selection after I12, I13.
 - **Qualification (separate, never a contract gate):** Entire ADR: A27 on the real phone, cables and time.
 
 ## Alternatives
 
 - Android over Wi-Fi (rejected: offline principle)
-- Alternative display hardware (owner decision if the S10 fails)
+- Alternative display hardware (owner decision if the management device fails)
 
 ## Consequences
 

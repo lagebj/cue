@@ -661,3 +661,30 @@ No ADB command, touch, dialog or replug was needed in either boot. The operator'
 | Kiosk mode, device-owner provisioning, selective hiding | Implemented in PR 16, physical rows see M8b (M8b above). Launcher replacement and battery management stay out of scope |
 | Legibility at stage distance, mounting, glare | NOT RUN |
 | One-hour and multi-day soak of adapter and app | PARTIAL: a three-hour soak passed (PR 17 row 3); multi-day NOT RUN |
+
+## PR 19 V1 baseline and recovery capability (2026-12-25)
+
+**Status: PARTIAL, run with the operator present.** The deployed baseline was identified, the first configuration backup was taken and verified (on and off the appliance) and the Android app was rebuilt from the recovery material. **No rollback was run** and **no tag or release was created**. Nothing here is a V2 activity and the hold is unchanged. Strategy, scenarios A to G and the exact component revisions: [RELEASE-AND-RECOVERY](RELEASE-AND-RECOVERY.md).
+
+Environment: the OptiPlex (Debian 13.8, kernel 7.3.4+deb13-amd64) over read-only SSH by the agent; `sudo` steps run by the operator; the ZenPad queried over ADB through the OptiPlex (read only); verification of the copy in the development container. Script `deployment/backup-appliance.sh` at checksum `7dd1fd01…709e`.
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Installed Core against git | PASS: `/opt/cue/VERSION` `a37908f`; 24 Python files byte-identical to `a37908f` and to `main` `523ca58` |
+| 2 | Installed display adapter against git | PASS with a gap: files byte-identical to `main` `523ca58`; **no `VERSION` file** in `/opt/cue-display`, so the revision is known only by comparison |
+| 3 | Installed APK identified | PASS: `local.cue.display` 1.0 (1), minSdk and targetSdk 21, 55,953 bytes, SHA-256 `a118b7e7…079f`; signing certificate SHA-256 `a0bb862b…70b5` |
+| 4 | APK reproducible from `main` | PASS: `android/build.sh reproduce` twice, then again from a clone of the git bundle with only the recovery-set toolchain files and key: identical to the installed APK each time; the toolchain step did not download |
+| 5 | Installed units, polkit, logind and sleep files against the repository | PASS: identical (the display unit equals its template with the installer's substitutions); the generated display rules and enablement links present as documented |
+| 6 | Backup `create` on the appliance | PASS on the second attempt. **The first attempt failed because of a defect in the script** (empty root prefix outside the test hook; the scratch-root tests could not see it); fixed, a regression test added, and the incomplete directory removed by the operator before the successful run (14:21:49 UTC) |
+| 7 | Backup `verify` on the appliance (root) | PASS: integrity ok; restore into a temporary directory equals the recorded files in contents, permissions and ownership; equals the live system |
+| 8 | Copy outside the appliance and verification there | PASS: 10 of 10 checksums, 83 archive entries; all 72 recorded files match after extraction; the copy is in the git-ignored recovery folder |
+| 9 | Restore over the active install | **NOT RUN** (deliberately) |
+| 10 | Free space and storage | 102 GB free before the backup; cache 119 MiB (two generations), not archived, not changed; the backup 164 KB; recovery set 82 MB |
+| 11 | USB setlist stick untouched | PASS by design and by inspection: the script does not mount or read the stick; Cue's own read-only handling is covered by existing tests (see RELEASE-AND-RECOVERY section 6) |
+| 12 | Rollback scenarios A to G | **NOT RUN**; the optional physical plan is in RELEASE-AND-RECOVERY section 8 and needs the owner's approval |
+| 13 | Device Owner state and maintenance recovery | **Not re-read** (`device_owner.xml` is unreadable over ADB on API 21); the PIN reset and Device Owner removal remain unexercised by the operator's decision |
+| 14 | BIOS and UEFI option values | **Not captured** (not readable without root tooling); only "UEFI boot" and "no power-on after AC loss" are known |
+
+**Findings.** (1) Core and adapter are deployed from different revisions, as designed, and the adapter has no version stamp. (2) The APK signing key is a local development key protected by a password that is written in `android/build.sh`; its file was world-readable until 2026-12-25 (now mode 0600). With Device Owner provisioned, losing the key means the app cannot be updated in place. (3) The only off-appliance copy of the recovery set is one folder on the owner's machine. **Owner decisions of 2026-12-25:** the recovery set is held in the workspace's git-ignored folder, and the signing key is included in it (so the set is sensitive and has to be kept encrypted by the owner).
+
+**Not covered by this PR:** a rollback, a replacement install, a disk image, installation media, the BIOS settings and a second off-appliance copy.

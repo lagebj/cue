@@ -35,6 +35,7 @@ Naming: milestones **V0–V12** belong to the V2 programme; "V1 appliance" means
 - **Requirements for the initial V2 management application:** API 21 (Android 5.0) and x86 compatibility; the existing native Android application (`android/`, plain Java, no network, no Google dependency) and the Android Open Accessory link are the starting point, not a clean slate.
 - **Not decided here:** any V2 protocol, UI or feature. The V2 ADRs (for example 0026, still Proposed) and the specification keep their status; where they say "smartphone" or "Samsung S10" they now mean the management device (see [reconciliation](specs/reconciliation.md)).
 - **No V2 runtime functionality was introduced and the V2 implementation hold is not lifted.**
+- **Baseline and recovery (PR 19, 2026-12-25):** the deployed V1 baseline, the first verified configuration backup, the recovery material and a per-condition readiness assessment are in [RELEASE-AND-RECOVERY](RELEASE-AND-RECOVERY.md) (sections 1 to 3 and 9) and [ACCEPTANCE](ACCEPTANCE.md) "PR 19". Rollback is not exercised and no tag exists; that is for the owner to decide.
 
 ### V1 hardware integration priorities (the active workstream during the hold)
 

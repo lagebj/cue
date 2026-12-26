@@ -173,7 +173,7 @@ def _build():
     add('config', 'config.apply', ['proposal_id'], expects=('config',), confirm=True)
     add('config', 'config.discard')
     add('config', 'config.rollback', expects=('config',), confirm=True)
-    add('inspect_core', 'inspect.status inspect.operations inspect.config')
+    add('inspect_core', 'inspect.status inspect.operations inspect.config inspect.normalization')
     add('inspect', 'inspect.catalogue inspect.registry inspect.layers inspect.context inspect.sessions '
                    'inspect.library inspect.storage', optional=['draft_id'])
     add('instrument_select', 'layer.select_instrument', ['layer_id', 'instrument_id'])

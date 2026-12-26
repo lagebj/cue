@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 import yaml
 
+from .normalization import NormalizationPolicy
 from .setlist import SUPPORTED_FORMATS
 
 
@@ -123,6 +124,7 @@ class Config:
     usb: UsbConfig = UsbConfig()
     controller: ControllerConfig | None = None   # None: no controller section (terminal-only)
     status: StatusConfig = StatusConfig()
+    normalization: NormalizationPolicy = NormalizationPolicy()   # disabled: unity gain (ADR 0003, ADR 0022)
 
 
 def load(path: str) -> Config:
@@ -165,7 +167,8 @@ def parse(data, base_dir: str = '.') -> Config:
     if not isinstance(data, dict):
         raise ConfigError(['configuration must be a YAML mapping'])
     for k in data:
-        if k not in ('setlist', 'audio', 'playback', 'logging', 'cache', 'usb', 'controller', 'status'):
+        if k not in ('setlist', 'audio', 'playback', 'logging', 'cache', 'usb', 'controller', 'status',
+                     'normalization'):
             problems.append(f'unknown top-level property "{k}"')
     sl = _section(data, 'setlist', {'source_mode', 'source_directory', 'supported_formats'}, problems, True)
     ca = _section(data, 'cache', {'directory', 'max_total_bytes', 'max_setlist_bytes', 'min_free_bytes',
@@ -176,6 +179,7 @@ def parse(data, base_dir: str = '.') -> Config:
     pb = _section(data, 'playback', {'start_timeout_seconds', 'stop_timeout_seconds'}, problems)
     lg = _section(data, 'logging', {'level', 'format'}, problems)
 
+    nm = _section(data, 'normalization', {'enabled', 'target_lufs', 'true_peak_ceiling_dbtp', 'bypass'}, problems)
     stt = _section(data, 'status', {'enabled', 'file', 'interval_seconds', 'allow_non_volatile'}, problems)
     status = _status(stt, problems)
 
@@ -238,12 +242,36 @@ def parse(data, base_dir: str = '.') -> Config:
     cache = _cache(ca, mode, src, base_dir, problems)
     usb = _usb(us, mode, problems)
     controller = _controller(data.get('controller'), problems)
+    norm = _normalization(nm, mode, problems)
     if problems:
         raise ConfigError(problems)
     return Config(src, tuple(f.lower() for f in fmts),
                   AudioConfig(backend, device.strip() if isinstance(device, str) and device.strip() else None, rate, chans,
                               selection if selection in ('explicit', 'auto_usb') else 'explicit'),
-                  float(start_t), float(stop_t), level, fmt, mode, cache, usb, controller, status)
+                  float(start_t), float(stop_t), level, fmt, mode, cache, usb, controller, status, norm)
+
+
+def _normalization(sec: dict, mode: str, problems: list[str]) -> NormalizationPolicy:
+    """Optional, attenuation-only loudness policy (ADR 0022). Absent or `enabled: false` means unity playback.
+    Validation is the policy's own (finite numbers in range, plain filenames); values are never coerced."""
+    d = NormalizationPolicy()
+    enabled = sec.get('enabled', d.enabled)
+    target = sec.get('target_lufs', d.target_lufs)
+    ceiling = sec.get('true_peak_ceiling_dbtp', d.true_peak_ceiling_dbtp)
+    bypass = sec.get('bypass', [])
+    if not isinstance(bypass, list):
+        problems.append('"normalization.bypass" must be a list of filenames')
+        bypass = []
+    policy = NormalizationPolicy(enabled, target, ceiling, tuple(bypass))
+    found = policy.problems()
+    problems.extend(found)
+    if found:
+        return d
+    if enabled and mode == 'directory':
+        problems.append('"normalization.enabled" requires source_mode "simulated_usb" or "usb": measurements and '
+                        'gains belong to the cached setlist')
+        return d
+    return NormalizationPolicy(enabled, float(target), float(ceiling), tuple(bypass))
 
 
 def _status(sec: dict, problems: list[str]) -> StatusConfig:

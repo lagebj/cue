@@ -43,7 +43,7 @@ RESTART, IDLE = 'restart', 'idle'    # effect classes; IDLE (hot, idle-only) has
 class Setting:
     key: str
     effect: str          # RESTART | IDLE
-    kind: str            # 'int' | 'float' | 'enum'
+    kind: str            # 'int' | 'float' | 'enum' | 'bool'
     lo: float | None = None
     hi: float | None = None
     choices: tuple = ()
@@ -63,6 +63,12 @@ MANAGED = {s.key: s for s in (
     Setting('usb.mount_timeout_seconds', RESTART, 'float', 5.0, 300.0, why='read when the USB watcher starts'),
     Setting('usb.import_timeout_seconds', RESTART, 'float', 60.0, 14400.0, why='read when the USB watcher starts'),
     Setting('status.interval_seconds', RESTART, 'float', 0.1, 1.0, why='read when the publisher starts'),
+    # ADR 0022: the level policy is read once at start; gains are re-planned for the active setlist while idle and
+    # applied to a staged setlist only at its idle activation. The bypass list stays protected (deliberate YAML edit).
+    Setting('normalization.enabled', RESTART, 'bool', why='read at start; opt-in, unity by default'),
+    Setting('normalization.target_lufs', RESTART, 'float', -50.0, 0.0, why='read at start; attenuation only'),
+    Setting('normalization.true_peak_ceiling_dbtp', RESTART, 'float', -20.0, 0.0,
+            why='read at start; attenuation only'),
 )}
 
 
@@ -291,6 +297,8 @@ class ConfigService:
             s, v = MANAGED[key], changes[key]
             if s.kind == 'enum':
                 ok = type(v) is str and v in s.choices
+            elif s.kind == 'bool':
+                ok = type(v) is bool
             elif s.kind == 'int':
                 ok = type(v) is int and s.lo <= v <= s.hi
             else:

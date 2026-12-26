@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Amended by ADR 0022 (V3, 2026-12-26) for explicitly enabled normalisation only: the decision below is unchanged for every configuration without an enabled policy, and this text is kept as the historical record.
+
 ## Context
 
 Cue feeds FOH or a recording rig. An accidental software volume or loudness change would alter what the rig receives without the operator noticing, and processing belongs outside the appliance.

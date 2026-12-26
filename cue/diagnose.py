@@ -10,6 +10,7 @@ import sys
 from .audio import AudioResolver, discover_usb_interfaces
 from .cache import CacheError, CacheStore
 from .hid import EvdevSource, matches
+from .normalization import decide
 
 
 def report(cfg, version: str, out=sys.stdout, proc: str = '/proc/asound', sys_sound: str = '/sys/class/sound',
@@ -49,6 +50,15 @@ def report(cfg, version: str, out=sys.stdout, proc: str = '/proc/asound', sys_so
                 for d in found:
                     say(f'  {d.path}  "{d.name}"  phys {d.phys or "-"}')
 
+    # -- level policy (ADR 0022): read only; nothing is measured here
+    pol = cfg.normalization
+    if not pol.enabled:
+        say('level policy: disabled (unity gain; nothing is measured)')
+    else:
+        say(f'level policy: ENABLED target {pol.target_lufs:g} LUFS, true-peak ceiling {pol.true_peak_ceiling_dbtp:g} '
+            f'dBTP, attenuation only, revision {pol.revision}'
+            + (f', {len(pol.bypass)} bypassed' if pol.bypass else ''))
+
     # -- cache (read only: no lock, no recovery)
     if cfg.source_mode == 'directory':
         say('cache: not used (source_mode directory)')
@@ -72,3 +82,18 @@ def report(cfg, version: str, out=sys.stdout, proc: str = '/proc/asound', sys_so
         say(f'  free space: {free.f_bavail * free.f_frsize / 2**30:.1f} GiB')
     except OSError:
         pass
+    if pol.enabled and state.active:
+        try:
+            man = store.read_manifest(state.active)
+        except CacheError as e:
+            say(f'  level policy: active manifest unreadable: {e}')
+            return
+        say('  stored gains of the active setlist (from stored measurements only; the running service decides):')
+        for f in man.files[:64]:
+            d = decide(f.name, store.measurements.peek(f.sha256), pol)
+            if d.state.value in ('applied', 'unity'):
+                say(f'    {f.name}: {d.state.value} {d.gain_db:+.2f} dB  ({d.lufs:g} LUFS, {d.true_peak_dbtp:g} dBTP)')
+            else:
+                say(f'    {f.name}: {d.state.value}' + (f' ({d.reason})' if d.reason else ''))
+        if len(man.files) > 64:
+            say(f'    ... and {len(man.files) - 64} more')

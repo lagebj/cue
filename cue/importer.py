@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 
 from . import logs
 from .cache import CacheError, CacheFull, CacheStore, FileEntry, Manifest, Transaction, estimate_cost, is_nospace
+from .normalization import Asset, GainPlan
 from .setlist import Discovery, discover
 from .status import ImportStatus
 from .validate import Validator, validate_discovery
@@ -30,6 +31,14 @@ class Cancelled(Exception):
 
 class ImportFailure(Exception):
     pass
+
+
+class PolicyRefused(ImportFailure):
+    """The enabled level policy cannot be satisfied by this candidate (ADR 0022): it is never activated."""
+
+    def __init__(self, plan):
+        self.plan = plan
+        super().__init__('activation refused by the level policy: ' + plan.refusal())
 
 
 class Control:
@@ -53,6 +62,16 @@ class Control:
         if self.deadline and time.monotonic() > self.deadline:
             raise ImportFailure('import timed out')
 
+    def stop_reason(self) -> str | None:
+        """Why work should stop now, without raising (for a subprocess supervisor); None: carry on."""
+        if self.cancel.is_set():
+            return 'import cancelled'
+        if not self.alive():
+            return 'source removed during import'
+        if self.deadline and time.monotonic() > self.deadline:
+            return 'import timed out'
+        return None
+
     def gate(self) -> None:
         """Block while playback is active so import I/O and CPU never compete with a live cue."""
         self.check()
@@ -74,6 +93,7 @@ class Candidate:
     tx: Transaction | None          # None when an existing previous generation is reused
     total_bytes: int
     reuse_previous: bool = False
+    plan: GainPlan | None = None    # gains pinned to this candidate (None: normalisation off)
 
 
 @dataclass(frozen=True)
@@ -84,6 +104,7 @@ class ImportResult:
     fingerprint: str | None = None
     deferred: bool = False
     warnings: tuple[str, ...] = ()
+    plan: GainPlan | None = None    # the gain plan: a refused candidate's, or the active setlist's when unchanged
 
 
 def _open_source(path: str):
@@ -102,8 +123,9 @@ def fingerprint(entries: list[tuple[str, int, str]]) -> str:
 
 
 class Importer:
-    def __init__(self, store: CacheStore, validator: Validator, formats, on_status=None, fault=None):
+    def __init__(self, store: CacheStore, validator: Validator, formats, on_status=None, fault=None, planner=None):
         self.store, self.validator, self.formats = store, validator, formats
+        self.planner = planner      # GainPlanner when a level policy is enabled; None: no analysis of any kind
         self.on_status = on_status or (lambda s: None)
         self.fault = fault or (lambda n: None)
         self._busy = threading.Lock()
@@ -132,7 +154,7 @@ class Importer:
             if isinstance(e, Cancelled):
                 res = ImportResult('cancelled', str(e))
             elif isinstance(e, (ImportFailure, CacheFull)):
-                res = ImportResult('failed', str(e))
+                res = ImportResult('failed', str(e), plan=getattr(e, 'plan', None))
             else:
                 res = ImportResult('failed', f'storage error: {getattr(e, "strerror", None) or e}')
         finally:
@@ -178,12 +200,17 @@ class Importer:
         st = self.store.state
         if fp == st.active and not self.store.check_generation(fp):
             logs.event(logging.INFO, 'import_duplicate_suppressed', fingerprint=fp, matches='active')
+            # same content, but the level policy may differ from the one the active gains were made under
+            plan = self._plan(fp, self.store.audio_dir(fp), zip([c.filename for c in d.cues], digests), control)
             return ImportResult('unchanged', 'identical to the active setlist', fingerprint=fp,
-                                deferred=control.deferred, warnings=d.warnings)
+                                deferred=control.deferred, warnings=d.warnings, plan=plan)
         if fp == st.previous and not self.store.check_generation(fp, checksums=True):
             disc = self.store.load_discovery(fp)
             logs.event(logging.INFO, 'import_reuses_previous', fingerprint=fp)
-            return ImportResult('ready', None, Candidate(fp, disc, None, None, total, True), fp,
+            plan = self._plan(fp, self.store.audio_dir(fp), zip([c.filename for c in d.cues], digests), control)
+            if plan is not None and not plan.satisfied:
+                raise PolicyRefused(plan)
+            return ImportResult('ready', None, Candidate(fp, disc, None, None, total, True, plan), fp,
                                 control.deferred, d.warnings)
 
         self._emit('reserving', total=total)
@@ -226,6 +253,9 @@ class Importer:
             shown = ', '.join(r.filename for r in bad[:3]) + (f' and {len(bad) - 3} more' if len(bad) > 3 else '')
             raise ImportFailure(f'audio validation failed: {shown} (details in the journal)')
         self.fault('after_validation')
+        plan = self._plan(fp, tx.audio, zip([c.filename for c in valid.cues], digests), control)
+        if plan is not None and not plan.satisfied:
+            raise PolicyRefused(plan)       # never activated, never at silent unity; the active setlist is untouched
 
         final = self.store.audio_dir(fp)
         cues = tuple(replace(c, path=os.path.join(final, c.filename)) for c in valid.cues)
@@ -233,9 +263,18 @@ class Importer:
         disc = Discovery(final, cues, d.warnings, d.ignored)
         logs.event(logging.INFO, 'import_ready', transaction=tx.id, fingerprint=fp, cues=len(cues))
         txs.clear()   # ownership passes to the Candidate
-        return ImportResult('ready', None, Candidate(fp, disc, man, tx, total), fp, control.deferred, d.warnings)
+        return ImportResult('ready', None, Candidate(fp, disc, man, tx, total, False, plan), fp, control.deferred,
+                            d.warnings)
 
     # ------------------------------------------------------------------
+    def _plan(self, fp, audio_dir, named_digests, control):
+        """The gain plan of the files in `audio_dir` (their content digests were verified by this import).
+        None when no level policy is enabled: then nothing is measured, read or stored."""
+        if self.planner is None:
+            return None
+        assets = [Asset(n, os.path.join(audio_dir, n), h) for n, h in named_digests]
+        return self.planner.plan(fp, assets, control)
+
     def _digest(self, path, size, control, progress, advise=False) -> str:
         h, n = hashlib.sha256(), 0
         try:

@@ -116,7 +116,7 @@ Running I12/I13 is physical qualification that needs the operator and the hardwa
 
 ## V2: creative and performance appliance (development authorised; ADRs remain Proposed until the owner accepts them)
 
-**V2 development is authorised (PR 20), milestone by milestone, in the order the dependencies allow; nothing here is implemented yet and no milestone has started.** Source: [specification](specs/creative-performance-appliance.md) §14, reconciled with the milestones above and the actual technical dependencies. IDs **V0–V12** avoid colliding with M1–M9. Decisions are Proposed ([V2-DECISIONS](V2-DECISIONS.md)); no V2 milestone has started and none may weaken a V1 guarantee.
+**V2 development is authorised (PR 20), milestone by milestone, in the order the dependencies allow; only the V1 foundations are implemented (see "V1 progress" below) and every other milestone has not started.** Source: [specification](specs/creative-performance-appliance.md) §14, reconciled with the milestones above and the actual technical dependencies. IDs **V0–V12** avoid colliding with M1–M9. Decisions are Proposed ([V2-DECISIONS](V2-DECISIONS.md)) unless Accepted; V1 is the only V2 milestone started and none may weaken a V1 guarantee.
 
 This is a **dependency model, not a waterfall**. A milestone may start as soon as its own prerequisites hold; independent milestones and investigations run in parallel. `tests/test_v2_features.py` checks that dependencies exist, are acyclic, that hardware-free milestones have no hardware gate, and the mandatory constraints below.
 
@@ -202,6 +202,10 @@ Each row has one software contract owner (fixtures and fake renderer or engine; 
 | A101 | Authored creative cue preview on the V5 scheduling semantics, integrated at checkpoint IC1 (OD-02) | V5 | V7 (creative arrangements, via IC1) | Physical routing (A35, V6, V12) |
 | A102 | Foreground-only STOP and explicit background and pending job cancellation (OD-03) | V7 | | Physical pedal (A93, V12, I27) |
 | A103 | Explicit stereo audition route and temporary stereo composite preview; strict performance boundary (OD-04) | V7 | V9 (spatial audition) | Physical stereo-only interface (A35, I27, V12) |
+
+### V1 progress (domain model and operational contracts)
+
+**Status: foundations implemented as logical contracts and simulation, in review (first V2 PR, 2026-12-26).** Details and boundaries: [DOMAIN-MODEL](DOMAIN-MODEL.md). Implemented: the immutable library, song, draft, revision, setlist, cue, layer, asset and build model (ADR 0017, 0034); a logical manifest with validation; the legacy USB adapter proved against the real discovery; USB-only versus prepared-show profile contracts and reconciliation outcomes on fixtures; the mode mechanism with PERFORMANCE the only enabled mode (ADR 0016); and a simulated prepared-cue state contract proved identical to the deployed engine for legacy cues (ADR 0018). Not implemented: persistence, prepared-show activation, any creative entity, scheduling or audio. Implemented domain contracts do not mean implemented creative functionality, persistent prepared shows, physical composite playback or concert readiness; the planned scenarios they lay foundations for stay planned. After review PR #24 was strengthened: strict type-safe manifest validation with deep immutability, pinned-build integrity on serialisation, readiness judged on the real dependency closure, a normalised mode boundary and an acknowledged hard abort in the prepared-cue simulation; repeated song references in a setlist are allowed. The playback backend, YAML configuration, HID mapping, deployment and recovery baseline are unchanged. Durable choices (identifier scheme, digest algorithm, manifest serialisation) remain undecided and are listed in DOMAIN-MODEL for the owner.
 
 ### Integration checkpoints
 

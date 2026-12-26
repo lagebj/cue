@@ -10,7 +10,7 @@ USB HID pedal -> evdev adapter -> cue commands -> cue engine. Operational state 
 
 ## V2 direction
 
-Proposed (not accepted, not implemented): [V2 specification](specs/creative-performance-appliance.md) and the Proposed V2 ADRs ([register](V2-DECISIONS.md)). The sections below describe the shipped appliance.
+Proposed (not accepted, not implemented): [V2 specification](specs/creative-performance-appliance.md) and the Proposed V2 ADRs ([register](V2-DECISIONS.md)). The sections below describe the shipped appliance. **V1 foundations (Accepted ADR 0016, 0017, 0018, 0034):** `cue/modes.py` (pure mode, admission and control-epoch mechanism owned by `CueApp`; PERFORMANCE only) and `cue/domain/` (immutable logical model, manifest, legacy USB adapter, profile contracts and a simulated prepared-cue state contract), documented in [DOMAIN-MODEL](DOMAIN-MODEL.md). `cue/domain` is imported by no runtime module and the playback path is unchanged.
 
 ## Boundaries
 

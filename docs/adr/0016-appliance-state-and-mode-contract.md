@@ -2,6 +2,8 @@
 
 Status: Accepted (owner, 2026-12-20). Not implemented; V2 development was authorised on 2026-12-25 (docs/ROADMAP.md), which does not change this status.
 
+Implementation (V1 milestone, 2026-12-26): logical foundations only, see [DOMAIN-MODEL](../DOMAIN-MODEL.md); this does not change the status above and the deployed appliance behaviour is unchanged.
+
 Proposal reference: P-state (spec §3, §4). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md).
 
 ## Decision scope

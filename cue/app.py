@@ -10,6 +10,7 @@ import time
 from dataclasses import dataclass
 
 from . import logs
+from .modes import Mode, ModeState
 from .setlist import Cue, Discovery
 from .state import CueEngine, State
 from .status import AudioStatus, ControllerStatus, ImportOutcome, ImportStatus, StorageStatus
@@ -49,6 +50,7 @@ class Outcome:
 class CueApp:
     def __init__(self, player=None):
         self.engine = CueEngine()
+        self._modes = ModeState()   # ADR 0016: PERFORMANCE only; boot is always silent PERFORMANCE
         self.player = player  # needs play(session, path), stop(session)
         self._lock = threading.RLock()
         self._cues: tuple[Cue, ...] = ()
@@ -166,12 +168,39 @@ class CueApp:
             self._controller = status
             self._changed()
 
+    # -- modes (ADR 0016) -----------------------------------------------------------
+    @property
+    def mode(self) -> Mode:
+        with self._lock:
+            return self._modes.mode
+
+    @property
+    def control_epoch(self) -> int:
+        with self._lock:
+            return self._modes.epoch
+
+    def request_mode(self, target) -> Outcome:
+        """Explicit idle-only mode change. Only PERFORMANCE is enabled, so every request is refused today;
+        the mechanism (epoch, admission, quiescence) exists for the milestones that add CREATIVE/MANAGEMENT.
+        Never starts audio and never alters the cue state."""
+        with self._lock:
+            d = self._modes.request(target, audio_active=self.engine.active)
+            if not d.accepted:
+                logs.event(logging.INFO, 'mode_request_refused', mode=repr(target)[:40], reason=d.reason)
+            return Outcome(d.accepted, d.reason or 'MODE_CHANGED')
+
     # -- commands ----------------------------------------------------------------
-    def execute(self, command: str) -> Outcome:
+    def execute(self, command: str, epoch: int | None = None) -> Outcome:
+        """`epoch` (optional) is the control epoch in force when the physical edge occurred; a command from an
+        earlier epoch is rejected before it reaches the engine. Omitted, it means "now"."""
         command = command.lower()
         if command not in COMMANDS:
             return Outcome(False, f'unknown command: {command}')
         with self._lock:
+            adm = self._modes.admit(command, edge_epoch=self._modes.epoch if epoch is None else epoch)
+            if not adm.accepted:
+                logs.event(logging.INFO, 'command_not_admitted', command=command, reason=adm.reason)
+                return Outcome(False, adm.reason)
             e = self.engine
             before = (e.state, e.index)
             if command == 'go' and e.state == State.READY and self.audio_gate and not self._shutdown:

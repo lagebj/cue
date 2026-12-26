@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 from cue.store import errors as E
+from cue.store import fsio
 from cue.store import layout as L
 from cue.store.store import Store
 from tests.storerig import Rig, audio, baseline, die_at, rd, run_child, second_build, shared_for, sha
@@ -119,6 +120,8 @@ class UnderstandingTests(Base):
         os.unlink(path(r, L.OBJECTS, retained))
         dig = orphan(r)
         res = stage_residue(r)
+        allocated_before = fsio.physical_bytes(res)                          # measured, never assumed (tmpfs differs)
+        self.assertTrue(os.path.isdir(res))                                  # the residue exists
         st = r.reopen()
         rep = st.report
         self.assertIn(E.OBJECT_MISSING, codes(st))
@@ -127,7 +130,7 @@ class UnderstandingTests(Base):
         self.assertEqual(rep.objects_removed, 0)
         self.assertFalse(os.path.exists(res))                                # abandoned staging is safe residue
         self.assertEqual(rep.staging_removed, 1)
-        self.assertEqual(rep.bytes_freed, 4096 + 4096)                        # the directory and the file, as allocated
+        self.assertEqual(rep.bytes_freed, allocated_before)                   # exactly what the filesystem had allocated
 
     def test_an_unreadable_intent_is_kept_and_blocks_all_cleanup(self):
         r = self.make()
@@ -193,7 +196,7 @@ class UnderstandingTests(Base):
         put(stray, rd(self.manifest(self.b1)), 0o444)
         st = r.reopen()
         self.assertTrue(os.path.isfile(stray))
-        self.assertIn(E.STRAY_ENTRY, codes(st))
+        self.assertIn(E.UNEXPLAINED_MANIFEST, codes(st))      # a manifest may encode retention: not a harmless stray
 
 
 class InterruptedPublicationTests(Base):
@@ -270,6 +273,105 @@ class CleanupFailureTests(Base):
         self.assertFalse(os.path.exists(res))
         self.assertEqual((rep.staging_removed, rep.objects_removed, rep.builds_removed), (1, 0, 0))
         self.assertTrue(rep.collection_refused)
+
+
+class UnexplainedManifestTests(Base):
+    """PR 28 second review F02a: a manifest nothing explains may encode retention. The audio it names is not provably
+    unreferenced, so it is neither collected nor reported as understood; a harmless stray file is a different thing."""
+
+    def inactive_build_with_unique_audio(self):
+        """The older catalog is restored after a second build (with its own audio) was published: that build's manifest
+        and audio object are on disk, but no catalog record and no intent explains them."""
+        r = self.make()
+        old = rd(path(r, L.CATALOG))
+        r.store.commit_library(
+            sources=[r.source(7, 'extra.wav')],
+            edit=lambda lib, new: __import__('tests.storerig', fromlist=['x'])._with_song(
+                lib, __import__('tests.storerig', fromlist=['x']).one_cue_song('extra', 'Extra', new[0].asset_id)
+            ).with_setlist(__import__('cue.domain.model', fromlist=['x']).Setlist('second', 'Second', ('alpha', 'extra'))))
+        b2 = r.store.publish_build('second')
+        new = rd(path(r, L.CATALOG))
+        r.store.close()
+        put(path(r, L.CATALOG), old)
+        return r, b2, old, new, sha(audio(7))
+
+    def test_an_older_catalog_beside_a_newer_inactive_manifest_keeps_its_unique_audio(self):
+        r, b2, old, new, dig = self.inactive_build_with_unique_audio()
+        res = stage_residue(r)
+        st = r.reopen()
+        self.assertTrue(os.path.isfile(path(r, L.OBJECTS, dig)))               # potentially meaningful content survives
+        self.assertTrue(os.path.isfile(self.manifest(b2)))                      # evidence kept, never adopted or rewritten
+        self.assertIn(E.UNEXPLAINED_MANIFEST, codes(st))
+        self.assertEqual(rd(path(r, L.CATALOG)), old)                           # the catalog is not "fixed" to hide it
+        self.assertEqual(st.selection.active, self.b1)                          # nothing activated automatically
+        self.assertEqual(st.report.objects_removed, 0)
+        self.assertTrue(st.report.collection_refused)
+        self.assertFalse(os.path.exists(res))                                   # proven technical residue still goes
+        from cue.store.view import inventory_from_snapshot, library_view, retention_understood
+        self.assertFalse(retention_understood(st.snapshot())[0])                # the operator view agrees with the collector
+        self.assertIsNone(inventory_from_snapshot(st.snapshot()))
+        self.assertFalse(library_view(st.snapshot())['retention']['understood'])
+        for _ in range(2):
+            r.reopen()
+            self.assertTrue(os.path.isfile(path(r, L.OBJECTS, dig)))
+
+    def test_collection_resumes_only_when_the_discrepancy_is_explicitly_resolved(self):
+        r, b2, old, new, dig = self.inactive_build_with_unique_audio()
+        st = r.reopen()
+        self.assertTrue(os.path.isfile(path(r, L.OBJECTS, dig)))
+        st.close()
+        put(path(r, L.CATALOG), new)                                            # the operator restores the newer catalog
+        st = r.reopen()
+        self.assertEqual((st.snapshot().state, st.verify()), ('ready', []))
+        self.assertTrue(os.path.isfile(path(r, L.OBJECTS, dig)))                # now explained and retained, not collected
+        self.assertEqual(len(st.catalog.builds), 2)
+
+    def test_removing_the_unexplained_manifest_by_hand_lets_the_orphan_object_be_collected(self):
+        r, b2, old, new, dig = self.inactive_build_with_unique_audio()
+        st = r.reopen()
+        st.close()
+        os.chmod(self.manifest(b2), 0o600)
+        os.unlink(self.manifest(b2))                                            # an explicit operator act
+        st = r.reopen()
+        self.assertFalse(os.path.exists(path(r, L.OBJECTS, dig)))               # proven unreferenced now
+        self.assertEqual(st.snapshot().state, 'ready')
+
+    def test_an_unreadable_or_unsupported_unexplained_manifest_blocks_collection_too(self):
+        for blob in (b'\x00garbage', b'{"format":99,"kind":"build"}', b'{}'):
+            with self.subTest(blob[:12]):
+                r = self.make()
+                r.store.close()
+                stray = path(r, L.BUILDS, L.new_id() + '.json')
+                put(stray, blob, 0o444)
+                dig = orphan(r)
+                st = r.reopen()
+                self.assertIn(E.UNEXPLAINED_MANIFEST, codes(st))
+                self.assertTrue(os.path.isfile(st.objects.path(dig)))
+                self.assertEqual(rd(stray), blob)
+                r.cleanup()
+
+    def test_several_unexplained_manifests_sharing_content_all_protect_it(self):
+        r, b2, old, new, dig = self.inactive_build_with_unique_audio()
+        twin = path(r, L.BUILDS, L.new_id() + '.json')
+        put(twin, rd(self.manifest(b2)), 0o444)
+        st = r.reopen()
+        self.assertEqual(sum(1 for p in st.snapshot().problems if p.code == E.UNEXPLAINED_MANIFEST), 2)
+        os.chmod(self.manifest(b2), 0o600)
+        os.unlink(self.manifest(b2))
+        st = r.reopen()                                                         # one explanation removed: still uncertain
+        self.assertTrue(os.path.isfile(path(r, L.OBJECTS, dig)))
+        self.assertEqual(sum(1 for p in st.snapshot().problems if p.code == E.UNEXPLAINED_MANIFEST), 1)
+
+    def test_an_ordinary_stray_file_is_reported_but_does_not_block_collection(self):
+        r = self.make()
+        r.store.close()
+        put(path(r, L.BUILDS, 'notes.txt'), b'hello')
+        dig = orphan(r)
+        st = r.reopen()
+        self.assertIn(E.STRAY_ENTRY, codes(st))
+        self.assertNotIn(E.UNEXPLAINED_MANIFEST, codes(st))
+        self.assertFalse(os.path.exists(st.objects.path(dig)))                  # harmless strays are not musical roots
+        self.assertTrue(os.path.isfile(path(r, L.BUILDS, 'notes.txt')))
 
 
 if __name__ == '__main__':

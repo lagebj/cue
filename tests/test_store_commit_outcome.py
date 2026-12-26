@@ -12,6 +12,7 @@ import unittest
 from unittest import mock
 
 from cue.store import errors as E
+from cue.store import fsio
 from cue.store import layout as L
 from cue.store.errors import StoreError
 from tests.storerig import Hook, Rig, audio, baseline, rd, second_build, sha
@@ -270,9 +271,10 @@ class AfterDurableCommitCleanupTests(OutcomeBase):
                 sc.effect(self, st, self.ctx)
                 self.assertIn(E.CLEANUP_FAILED, {p.code for p in st.snapshot().problems})
                 self.assertEqual(len(listing(self.r, L.STAGING)), 1)
+                allocated = fsio.physical_bytes(os.path.join(self.r.root, L.STAGING, listing(self.r, L.STAGING)[0]))
                 rep = st.recover()
                 self.assertEqual(rep.staging_removed, 1)
-                self.assertGreater(rep.bytes_freed, 0)
+                self.assertGreaterEqual(rep.bytes_freed, allocated)       # as measured: tmpfs may report 0 for a directory
                 self.assertEqual(listing(self.r, L.STAGING), [])
                 self.assertEqual(st.verify(), [])
                 self.r.cleanup()

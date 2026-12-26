@@ -171,6 +171,7 @@ class Store:
         self._uncertain: dict | None = None    # a commit that may have happened and is not yet reconciled
         self._prepared: dict = {}              # build_id -> PublishedBuild verified in THIS session (closure hashed)
         self._damaged: dict = {}               # build_id -> tuple(problem codes) found by inspection or verification
+        self._bad_digests: dict = {}           # content digest -> problem code: integrity is a property of CONTENT
         self._support: dict = {}       # build_id -> (manifest sha256, playback support): immutable, so cacheable
 
     # -- paths -----------------------------------------------------------------------------------------------
@@ -332,10 +333,11 @@ class Store:
                 rep.problems = tuple(self._problems)
                 self._publish_snapshot()
                 return rep
+            self._read_intents()
+            self._derive_uncertainty()
             if self._uncertain:
                 self._problems.append(Problem(E.COMMIT_UNCONFIRMED, self._uncertain.get('label', ''),
                                               'a commit is visible but its durability is not confirmed'))
-            self._read_intents()
             self._structural_problems()
             why_roots = self._understood()                                      # 2. roots
             why_objects = self._objects_not_understood()
@@ -371,6 +373,23 @@ class Store:
                 self._problems.append(Problem(E.PENDING_UNREADABLE, n[:40], getattr(e, 'message', str(e))))
                 continue
             self._intents.append(it)
+
+    def _derive_uncertainty(self) -> None:
+        """Uncertainty is carried by EVIDENCE, not by the memory of a process. A pending intent whose effect is visible
+        is a potentially committed transaction: the visible catalog or selection does not prove it is durable. Before
+        any of its evidence may be cleared, the metadata directories are synchronised and that must succeed. If it
+        fails the transaction stays unresolved: intent kept, cleanup refused, writes refused, until `reconcile()`."""
+        if self._uncertain:
+            return
+        visible = [it for it in self._intents if self._intent_committed(it)]
+        if not visible:
+            return
+        try:
+            self._sync_metadata()
+        except OSError as e:
+            it = visible[0]
+            self._uncertain = {'txn': it.txn, 'label': 'recovery.' + it.kind, 'kind': it.kind,
+                               'cause': str(e), 'selection': it.kind in ('activate', 'rollback')}
 
     def _intent_committed(self, it: S.Intent) -> bool:
         if it.kind in ('commit', 'publish'):
@@ -468,6 +487,14 @@ class Store:
                         codes.append(E.OBJECT_MISSING)
                     elif info is not None and found[d] != info.size:
                         codes.append(E.OBJECT_SIZE)
+            for d in rec.digests:                       # structural findings are findings about CONTENT too
+                if d not in found:
+                    self._bad_digests[d] = E.OBJECT_MISSING
+                elif d in self.catalog.objects and found[d] != self.catalog.objects[d].size:
+                    self._bad_digests[d] = E.OBJECT_SIZE
+                elif self._bad_digests.get(d) in (E.OBJECT_MISSING, E.OBJECT_SIZE):
+                    self._bad_digests.pop(d)        # present and the right size again; only a hash re-proves it
+            codes += [self._bad_digests[d] for d in rec.digests if d in self._bad_digests]
             if codes:
                 damage[rec.build_id] = tuple(sorted(set(codes)))
         self._damaged = damage
@@ -494,8 +521,11 @@ class Store:
             if not (L.is_uuid(ident) and fsio.kind(os.path.join(bdir, n)) == 'file'):
                 self._problems.append(Problem(E.STRAY_ENTRY, f'builds/{n[:40]}', 'unexpected entry'))
             elif ident not in named and ident not in evidenced:
-                self._problems.append(Problem(E.STRAY_ENTRY, f'builds/{ident}',
-                                              'a manifest no catalog record or transaction accounts for; kept'))
+                # Not harmless: a manifest may name musical content. Its meaning is unknown, so the content it may name
+                # is not provably unreferenced. Kept, never adopted, never activated, never used to rewrite the catalog.
+                self._problems.append(Problem(E.UNEXPLAINED_MANIFEST, f'builds/{ident}',
+                                              'a published-build manifest no catalog record or transaction accounts '
+                                              'for; kept, and the content it may name is not collected'))
 
     def _state_from_problems(self) -> None:
         self.state = DEGRADED if self._problems else READY
@@ -504,7 +534,7 @@ class Store:
         if self.auto_collect:
             try:
                 self.shared.collect()
-            except OSError:
+            except Exception:
                 pass
             if not self.shared.ledger.unresolved():
                 self._problems = [p for p in self._problems if p.code != E.ACCOUNTING_UNRESOLVED]
@@ -526,7 +556,8 @@ class Store:
     def _objects_not_understood(self) -> str | None:
         """Objects are collected only when every retained object is present and the right size: a retained object that
         is missing or damaged may be recoverable content, and an unreferenced one must then not be removed."""
-        bad = [p for p in self._problems if p.code in (E.OBJECT_MISSING, E.OBJECT_SIZE, E.OBJECT_CORRUPT)]
+        bad = [p for p in self._problems if p.code in (E.OBJECT_MISSING, E.OBJECT_SIZE, E.OBJECT_CORRUPT,
+                                                       E.UNEXPLAINED_MANIFEST)]
         return f'{bad[0].code} {bad[0].subject}' if bad else None
 
     def references(self) -> dict:
@@ -654,8 +685,17 @@ class Store:
         self.fault('staging.created')
         return txn, sdir
 
-    def _end_staging(self, sdir: str) -> int:
-        """Remove this transaction's staging; the bytes still on disk if that fails (never raises)."""
+    @staticmethod
+    def _measure(*paths):
+        """Allocated bytes of paths, or None when they cannot be measured (unknown is never zero)."""
+        try:
+            return sum(fsio.physical_bytes(p) for p in paths)
+        except Exception:
+            return None
+
+    def _end_staging(self, sdir: str):
+        """Remove this transaction's staging; the bytes still on disk if that fails, None when they cannot be measured.
+        Total: it never raises."""
         try:
             self.fault('staging.removing')
             fsio.remove_tree(sdir)
@@ -663,28 +703,54 @@ class Store:
             self.fault('staging.removed')
             return 0
         except Exception as e:
-            if isinstance(e, OSError):
-                self._cleanup_failed('staging', e)
-            return fsio.physical_bytes(sdir)
+            self._note_cleanup_failure('staging', e)
+            return self._measure(sdir)
 
-    def _after_commit(self, txn: str, sdir: str) -> int:
-        """Housekeeping AFTER a confirmed commit: clear the intent and remove staging. It can only leave residue behind
-        (reported as CLEANUP_FAILED and returned in bytes, to be accounted); it can never undo or report as failed a
-        commit that is durable."""
-        left = 0
+    def _note_cleanup_failure(self, what: str, e: Exception) -> None:
+        try:
+            self._cleanup_failed(what, e if isinstance(e, OSError) else OSError(str(e)))
+        except Exception:
+            pass
+
+    def _after_commit(self, txn: str, sdir: str):
+        """Housekeeping AFTER a confirmed commit: clear the intent and remove staging. TOTAL: it cannot raise, and it
+        can only leave residue behind (reported as CLEANUP_FAILED and returned in bytes, to be accounted; None when
+        the residue cannot even be measured, which keeps the whole admitted footprint accounted). It is called only
+        after the transaction's try-block has ended, so no pre-commit handler can ever see what it does."""
         try:
             self._clear_intent(txn)
+            left = 0
         except Exception as e:
-            if isinstance(e, OSError):
-                self._cleanup_failed('pending', e)
-            left += fsio.physical_bytes(self._p(L.PENDING, txn + '.json'))
-        return left + self._end_staging(sdir)
+            self._note_cleanup_failure('pending', e)
+            left = self._measure(self._p(L.PENDING, txn + '.json'))
+        staged = self._end_staging(sdir)
+        return None if left is None or staged is None else left + staged
 
-    def _settle(self, adm, outcomes) -> None:
-        """Settle the ledger after a durable commit and look at the answer: a refused report was already accounted by
-        the ledger as unresolved residue, and is surfaced until a reading and a scan have reconciled it."""
-        if not adm.finish(outcomes):
+    def _settle(self, adm, outcomes, left=0) -> None:
+        """Settle the ledger after a durable commit and look at the answer. TOTAL. Residue of unknown size
+        (`left is None`) or a refused or failing settlement leaves the whole admitted footprint accounted and is
+        surfaced as ACCOUNTING_UNRESOLVED until a reading and a scan have reconciled it."""
+        try:
+            if left is None:
+                adm.fail(None)
+                ok = False
+            else:
+                ok = adm.finish([(a, r + left if k == len(outcomes) - 1 else r) for k, (a, r) in enumerate(outcomes)])
+        except Exception:
+            ok = False
+        if not ok:
             self._problems.append(Problem(E.ACCOUNTING_UNRESOLVED, 'ledger', 'storage accounting awaits reconciliation'))
+
+    def _diagnostics(self) -> None:
+        """Reconcile usage and publish the diagnostic snapshot. TOTAL, and strictly after the transaction: a failure
+        here can degrade what the operator is shown, never what was committed."""
+        self._collect_usage()
+        if self.state == READY and self._problems:
+            self.state = DEGRADED
+        try:
+            self._publish_snapshot()
+        except Exception as e:
+            self._note_cleanup_failure('diagnostics', e)
 
     def _commit_point(self, final: str, data: bytes, sdir: str, label: str, mode: int = 0o600) -> None:
         """THE commit point of a transaction. Returns when the rename happened and its durability is confirmed. Raises
@@ -701,15 +767,21 @@ class Store:
         """A commit that may be durable but is not confirmed. NO cleanup runs (the objects, manifests, intent and
         staging are exactly what the visible commit needs). Authoritative state is re-read from disk; the store refuses
         further mutation until `reconcile`; the whole admitted footprint stays accounted. Returns the error to raise."""
-        self._uncertain = {'txn': txn, 'label': u.cu.label, 'kind': kind, 'cause': str(u.cu.cause)}
-        adm.fail(None)
-        self._load_committed()
+        self._uncertain = {'txn': txn, 'label': u.cu.label, 'kind': kind, 'cause': str(u.cu.cause),
+                           'selection': kind in ('activate', 'rollback')}
+        try:
+            adm.fail(None)
+        except Exception:
+            pass
+        try:
+            self._load_committed()
+        except Exception:
+            self.catalog = self.selection = None          # unknown, never assumed: reported as visible='unknown'
         after = (self.catalog.generation if self.catalog else None, self.selection.seq if self.selection else None)
         visible = ('unknown' if self.catalog is None else 'committed' if after != before else 'not_committed')
         self._problems.append(Problem(E.COMMIT_UNCONFIRMED, u.cu.label, 'a commit is visible but not confirmed durable'))
         self.state = DEGRADED if self.catalog is not None else UNAVAILABLE
-        self._collect_usage()
-        self._publish_snapshot()
+        self._diagnostics()
         return StoreError(E.COMMIT_UNCERTAIN, f'the {kind} may have been committed but its durability is not confirmed: '
                           f'call reconcile() before writing again ({visible})',
                           {'visible': visible, 'transaction': txn, 'boundary': u.cu.label,
@@ -811,14 +883,20 @@ class Store:
             if not self.shared.ledger.policy.categories.get(category):
                 raise StoreError(E.STORAGE_REFUSED, 'unknown storage category', {'reasons': ['CATEGORY_UNKNOWN']})
             srcs = self._plan_sources(sources, cat)
-            modes, final_novel, temp_extra = self._plan_writes(srcs, cat)
+            modes, final_novel, temp_extra, repairs = self._plan_writes(srcs, cat)
             old_cat = len(S.encode_catalog(cat))
             est_cat = self._estimate_catalog(old_cat, len(srcs) + 4)
             fin = final_novel + max(0, L.alloc(est_cat) - L.alloc(old_cat))
             peak = fin + temp_extra + L.alloc(est_cat) + 4 * L.ALLOC_BLOCK
             req = Request(category, fin, peak, 'temporary')
+            # a repair grows the category the object is RECORDED in, which may not be the one this call names
+            extra_cats = sorted(c for c, n in repairs.items() if c != category and n)
+            reqs = [req] + [Request(c, repairs[c], repairs[c], 'temporary') for c in extra_cats]
+            if repairs.get(category):
+                reqs[0] = req = Request(category, fin + repairs[category], peak + repairs[category], 'temporary')
+                fin = req.final_bytes
             before = (cat.generation, self.selection.seq if self.selection else 0)
-            with Admission(self.shared, [req]) as adm:
+            with Admission(self.shared, reqs) as adm:
                 txn, sdir = self._begin()
                 created: list = []
                 try:
@@ -841,6 +919,7 @@ class Store:
                     adm.recheck(0, self._remaining(adm, written))
                     new_objects = {}
                     actual = 0
+                    grown: dict = {}
                     for s, st in staged:
                         if st.path is None:                     # verified against an intact retained object: no write
                             new_objects[st.digest] = (st.size, 'reused')
@@ -851,32 +930,37 @@ class Store:
                         new_objects[st.digest] = (st.size, res)
                         if res != 'reused':
                             created.append(st.digest)
-                            actual += max(0, L.alloc(st.size) - old_phys)
+                            owner = cat.objects[st.digest].category if st.digest in cat.objects else category
+                            grown[owner] = grown.get(owner, 0) + max(0, L.alloc(st.size) - old_phys)
+                    actual = grown.get(category, 0)
                     if staged:
                         self.objects.sync()
                     new_cat = self._assemble(cat, staged, edit, pins_add, pins_remove, extensions, category)
                     data = S.encode_catalog(new_cat)
                     self._check_readable(data, S.decode_catalog, self.store_id)
                     need = max(0, L.alloc(len(data)) - L.alloc(old_cat))
-                    peak_needed = final_novel + temp_extra + need + L.alloc(len(data)) + 4 * L.ALLOC_BLOCK
-                    if final_novel + need > adm.requests[0].final_bytes or peak_needed > adm.requests[0].peak_bytes:
-                        adm.expand(0, Request(category, final_novel + need, peak_needed, 'temporary'))   # explicit
+                    own = repairs.get(category, 0)
+                    peak_needed = final_novel + own + temp_extra + need + L.alloc(len(data)) + 4 * L.ALLOC_BLOCK
+                    if (final_novel + own + need > adm.requests[0].final_bytes
+                            or peak_needed > adm.requests[0].peak_bytes):
+                        adm.expand(0, Request(category, final_novel + own + need, peak_needed, 'temporary'))   # explicit
                     adm.recheck(0, L.alloc(len(data)) + 2 * L.ALLOC_BLOCK)       # immediately before the final write
                     self.fault('catalog.before')
                     self._commit_point(self._p(L.CATALOG), data, sdir, 'catalog')
-                    self.catalog = new_cat
-                    left = self._after_commit(txn, sdir)
-                    self._settle(adm, [(actual + need, left)])
                 except _Uncertain as u:
                     raise self._uncertain_outcome(u, txn, 'library commit', adm, before) from u
-                except Exception as e:
+                except Exception as e:                  # PRE-commit only: the try-block ends at the commit point
                     res = self._failed_residue(txn, sdir, created)
                     adm.fail([res])
                     if isinstance(e, OSError):
                         raise self._wrap_oserror(e) from e
                     raise
-            self._collect_usage()
-            self._publish_snapshot()
+                # ---- committed and durable: nothing below can reach a pre-commit handler, and none of it raises
+                self.catalog = new_cat
+                left = self._after_commit(txn, sdir)
+                outcomes = [(actual + need, 0)] + [(grown.get(c, 0), 0) for c in extra_cats]
+                self._settle(adm, outcomes, left)
+            self._diagnostics()
             return self.catalog
 
     def _remaining(self, adm, written: int) -> int:
@@ -889,13 +973,18 @@ class Store:
         return left
 
     def _plan_writes(self, srcs: list, cat: S.Catalog) -> tuple:
-        """How each source is written and what that costs: ('stage' | 'hash') per source, the FINAL retained bytes, and
-        the TEMPORARY bytes of staging. A source whose expected identity is already retained and intact (or is staged
-        earlier in this transaction) is only hashed, so deduplication demonstrably avoids the write. Every staged copy is
-        a temporary requirement (charged to the temporary category and the reserve) AND, unless it only repairs or
-        duplicates, a final one: until commit settles it, a staged file that will be renamed into place is therefore
-        counted twice, deliberately conservative. An unknown identity is charged as final and settled to the truth."""
-        modes, final, temp, seen = [], 0, 0, set()
+        """How each source is written and what that costs: ('stage' | 'hash') per source, the FINAL retained bytes of
+        new content, the TEMPORARY bytes of staging, and the final growth of REPAIRS by the category the repaired object
+        is recorded in. A source whose expected identity is retained and intact (or is staged earlier in this
+        transaction) is only hashed, so deduplication demonstrably avoids the write. A staged copy is a temporary
+        requirement (charged to the temporary category and the reserve) AND, unless it replaces, a final one: until
+        commit settles it, a staged file that will be renamed into place is counted twice, deliberately conservative.
+
+        A repair is charged for what the filesystem will actually allocate: the recorded identity says nothing about
+        what is on disk. The replacement needs its whole allocation as staging; its final growth is the replacement
+        allocation minus the allocation already measured for the damaged file (all of it when the file is missing,
+        none when a same-size file merely has the wrong content)."""
+        modes, final, temp, seen, repairs = [], 0, 0, set(), {}
         for s in srcs:
             d, mode = s.expected_digest, 'stage'
             if d is not None and d in seen:
@@ -905,7 +994,11 @@ class Store:
                 if info.size == s.size and self.objects.verify(d, s.size) is None:
                     mode = 'hash'
                 else:
-                    temp += L.alloc(s.size)                    # repair: the staged copy coexists with the damaged one
+                    dest = self.objects.path(d)
+                    have = fsio.physical_bytes(dest) if fsio.kind(dest) == 'file' else 0
+                    temp += L.alloc(s.size)                    # the replacement is staged beside the damaged object
+                    grow = max(0, L.alloc(s.size) - have)
+                    repairs[info.category] = repairs.get(info.category, 0) + grow
                     seen.add(d)
                     modes.append('stage')
                     continue
@@ -915,7 +1008,7 @@ class Store:
                 final += L.alloc(s.size)
                 temp += L.alloc(s.size)                        # the staged copy is a temporary requirement of its own
             modes.append(mode)
-        return modes, final, temp
+        return modes, final, temp, repairs
 
     def _plan_sources(self, sources, cat: S.Catalog) -> list:
         out, ids = [], set()
@@ -1078,9 +1171,6 @@ class Store:
                     adm.recheck(1, reqs[1].peak_bytes)
                     self.fault('catalog.before')
                     self._commit_point(self._p(L.CATALOG), cdata, sdir, 'catalog')
-                    self.catalog = new_cat
-                    left = self._after_commit(txn, sdir)
-                    self._settle(adm, [(L.alloc(len(data)), 0), (cdelta, left)])
                 except _Uncertain as u:
                     raise self._uncertain_outcome(u, txn, 'build publication', adm, before) from u
                 except Exception as e:
@@ -1100,8 +1190,11 @@ class Store:
                     if isinstance(e, OSError):
                         raise self._wrap_oserror(e) from e
                     raise
-            self._collect_usage()
-            self._publish_snapshot()
+                # ---- committed and durable: nothing below can reach a pre-commit handler, and none of it raises
+                self.catalog = new_cat
+                left = self._after_commit(txn, sdir)
+                self._settle(adm, [(L.alloc(len(data)), 0), (cdelta, 0)], left)
+            self._diagnostics()
             return bid
 
     def _closure_problems(self, build, sizes: dict) -> list:
@@ -1166,16 +1259,22 @@ class Store:
         if pb is None:
             raise StoreError(E.BUILD_UNKNOWN if prob.code == E.BUILD_MISSING and self.catalog.build(build_id) is None
                              else E.ACTIVATION_REFUSED, prob.message, {'reason': prob.code})
-        present = {}
+        present, bad = {}, {}
         for a in pb.build.assets:
             d = a.digest.value
-            if self.objects.verify(d, pb.objects[d]) is None:
+            code = self.objects.verify(d, pb.objects[d])
+            if code is None:
                 present[a.asset_id] = a.digest
-            elif fsio.kind(self.objects.path(d)) == 'file':
+                self._bad_digests.pop(d, None)
+                continue
+            bad[d] = code
+            if fsio.kind(self.objects.path(d)) == 'file':
                 try:
                     present[a.asset_id] = ContentDigest('sha256', fsio.sha256_path(self.objects.path(d))[0])
                 except (OSError, StoreError):
                     pass
+        if bad:
+            self._note_damage(bad)                  # every build sharing this content is affected, not only this one
         ready = selected_build_readiness(pb.build, present)
         if not ready.ready:
             raise StoreError(E.ACTIVATION_REFUSED, f'the build cannot be selected: {ready.reason}',
@@ -1198,16 +1297,17 @@ class Store:
                     raise StoreError(E.NOT_IDLE, 'selection is refused while a cue is playing or the state is unknown')
                 self.fault('selection.before')
                 self._commit_point(self._p(L.SELECTION), data, sdir, 'selection')
-                self.selection = new
-                left = self._after_commit(txn, sdir)
-                self._settle(adm, [(0, left)])
             except _Uncertain as u:
                 raise self._uncertain_outcome(u, txn, kind, adm, before) from u
-            except Exception as e:
+            except Exception as e:                      # PRE-commit only: the try-block ends at the commit point
                 adm.fail([self._failed_residue(txn, sdir, [])])
                 if isinstance(e, OSError):
                     raise self._wrap_oserror(e) from e
                 raise
+            # ---- committed and durable: nothing below can reach a pre-commit handler, and none of it raises
+            self.selection = new
+            left = self._after_commit(txn, sdir)
+            self._settle(adm, [(0, 0)], left)
 
     def activate(self, build_id: str, *, idle) -> dict:
         """Explicit, idle-only selection of a published build. Verifies the complete closure (reads every asset), then
@@ -1226,8 +1326,7 @@ class Store:
             self._mark_prepared(pb)
             new = S.Selection(self.store_id, sel.seq + 1, bid, sel.active)
             self._commit_selection('activate', new, bid, [a.digest.value for a in pb.build.assets], idle)
-            self._collect_usage()
-            self._publish_snapshot()
+            self._diagnostics()
             return self._selection_result(new, pb)
 
     def rollback(self, *, idle) -> dict:
@@ -1245,8 +1344,7 @@ class Store:
             self._mark_prepared(pb)
             new = S.Selection(self.store_id, sel.seq + 1, sel.previous, sel.active)
             self._commit_selection('rollback', new, sel.previous, [a.digest.value for a in pb.build.assets], idle)
-            self._collect_usage()
-            self._publish_snapshot()
+            self._diagnostics()
             return self._selection_result(new, pb)
 
     @staticmethod
@@ -1256,6 +1354,21 @@ class Store:
                 'prepared': True, 'playback_ready': ok, 'audio_started': False}
 
     # -- preparation: the boundary between "valid on disk once" and "ready now" ------------------------------------
+    def _note_damage(self, bad: dict) -> None:
+        """Record an integrity observation about content identities and propagate it to EVERY published build that
+        depends on them: their preparation is withdrawn and they are reported damaged, whichever build was being
+        inspected when the damage was found. A repair never restores preparation: only a fresh `prepare` does."""
+        self._bad_digests.update(bad)
+        for rec in self.catalog.builds:
+            hit = {self._bad_digests[d] for d in rec.digests if d in self._bad_digests}
+            if hit:
+                self._damaged[rec.build_id] = tuple(sorted(hit | set(self._damaged.get(rec.build_id, ()))))
+                self._prepared.pop(rec.build_id, None)
+        try:
+            self._publish_snapshot()
+        except Exception as e:
+            self._note_cleanup_failure('diagnostics', e)
+
     def _mark_prepared(self, pb) -> None:
         self._prepared[pb.build_id] = pb
         self._damaged.pop(pb.build_id, None)
@@ -1274,7 +1387,8 @@ class Store:
                 pb = self._validate_for_selection(bid)
             except StoreError as e:
                 self._prepared.pop(bid, None)
-                self._damaged[bid] = (str(e.detail.get('reason') or e.code),)
+                if bid not in self._damaged:
+                    self._damaged[bid] = (str(e.detail.get('reason') or e.code),)
                 self._publish_snapshot()
                 raise
             self._mark_prepared(pb)
@@ -1287,6 +1401,9 @@ class Store:
         'damaged' with the stable problem codes. Pure in-memory read."""
         if build_id in self._damaged:
             return 'damaged', self._damaged[build_id]
+        if self._uncertain and self._uncertain.get('selection') and self.selection \
+                and build_id == self.selection.active:
+            return 'unreconciled', ('SELECTION_UNRECONCILED',)       # the selection's durability is not confirmed
         if build_id in self._prepared:
             return 'prepared', ()
         return 'unverified', ('NOT_PREPARED',)
@@ -1332,12 +1449,14 @@ class Store:
             if self.catalog is None:
                 return list(self._problems)
             out = [p for p in self._problems if p.code in (E.UNSAFE_LAYOUT, E.CATALOG_CORRUPT, E.SELECTION_CORRUPT,
-                                                           E.PENDING_UNREADABLE, E.STRAY_ENTRY, E.COMMIT_UNCONFIRMED)]
+                                                           E.PENDING_UNREADABLE, E.STRAY_ENTRY, E.UNEXPLAINED_MANIFEST,
+                                                           E.COMMIT_UNCONFIRMED)]
             bad_objects = {}
             for d, info in sorted(self.catalog.objects.items()):
                 code = self.objects.verify(d, info.size)
                 if code:
                     bad_objects[d] = code
+            self._bad_digests = dict(bad_objects)       # a full hash pass is the authoritative integrity observation
             for rec in self.catalog.builds:
                 _, prob = self._load_build(rec.build_id)
                 codes = [prob.code] if prob else []
@@ -1356,7 +1475,7 @@ class Store:
                         out.append(Problem(E.SELECTION_DANGLING, role, 'names a build the catalog does not hold'))
             for d, code in bad_objects.items():
                 out.append(Problem(code, d[:16], 'retained object'))
-            self._problems = list({p: p for p in self._problems + [q for q in out if q.code not in (E.STRAY_ENTRY,)]}.values())
+            self._problems = list({p: p for p in self._problems + [q for q in out if q.code not in (E.STRAY_ENTRY, E.UNEXPLAINED_MANIFEST)]}.values())
             self._state_from_problems()
             self._publish_snapshot()
             return out

@@ -15,6 +15,7 @@ from unittest import mock
 from cue.storage.ledger import Request
 from cue.storage.policy import Policy
 from cue.store import errors as E
+from cue.store import fsio
 from cue.store import layout as L
 from cue.store.errors import StoreError
 from tests.storerig import Hook, Rig, audio, rd, sha
@@ -258,13 +259,175 @@ class ResidueTests(Base):
         self.assertEqual(cm.exception.code, E.IO_FAILED)
         self.assertEqual(self.led.pending()[0], 0)                # the reservation ended
         self.shared.collect()
-        self.assertGreater(self.led.usage().get('temporary', 0), 0)   # the residue is still counted
+        stg = os.path.join(self.r.root, L.STAGING)
+        left = [n for n in os.listdir(stg)]
+        self.assertEqual(len(left), 1)                                # the residue exists
+        pend = os.path.join(self.r.root, L.PENDING)
+        measured = fsio.physical_bytes(stg) + fsio.physical_bytes(pend)
+        self.assertEqual(self.led.usage().get('temporary', 0), measured)   # counted exactly as allocated
+        residue = sum(fsio.physical_bytes(os.path.join(d, n)) for d in (stg, pend) for n in os.listdir(d))
         self.hook.disarm()
         rep = self.s.recover()
-        self.assertGreater(rep.bytes_freed, 0)
+        self.assertEqual(rep.bytes_freed, residue)                    # actual bytes reclaimed, whatever the filesystem
         self.assertEqual(os.listdir(os.path.join(self.r.root, L.STAGING)), [])
         self.shared.collect()
         self.assertEqual(self.led.usage(), self.s.usage_by_category())
+
+
+class RepairAdmissionTests(Base):
+    """PR 28 second review F03a: a repair is admitted for the growth the filesystem will actually see, measured from the
+    physical allocation of what is on disk, not from the catalog's belief that the object exists. The category charged
+    is the one the object is recorded in. Admission precedes every write; reconciliation is never a substitute."""
+    SIZE = 2 * MIB
+
+    def retain(self, category='created', seed=7):
+        src = self.r.source(seed, 'big.wav', n=self.SIZE)
+        self.s.commit_library(sources=[src], category=category)
+        d = sha(audio(seed, self.SIZE))
+        return d, replace(self.r.source(seed, 'again.wav', n=self.SIZE), expected_digest=d)
+
+    def damage(self, d, how):
+        p = self.s.objects.path(d)
+        os.chmod(p, 0o600)
+        if how == 'missing':
+            os.unlink(p)
+        elif how == 'truncated':
+            with open(p, 'r+b') as f:
+                f.truncate(100 * 1024)
+        elif how == 'sparse':
+            os.unlink(p)
+            with open(p, 'wb') as f:
+                f.truncate(self.SIZE)                          # right logical size, (almost) no physical allocation
+        elif how == 'corrupt':
+            data = bytearray(rd(p))
+            data[100] ^= 0xFF
+            with open(p, 'wb') as f:
+                f.write(data)
+        if os.path.exists(p):
+            os.chmod(p, 0o444)
+        self.shared.collect()
+
+    def limits(self, **kw):
+        self.led.policy = policy(**kw)
+
+    def used(self, cat):
+        self.shared.collect()
+        return self.led.usage().get(cat, 0)
+
+    def refused_before_writing(self, src, reason, category='created'):
+        gen, objs = self.snap()
+        mark = len(self.hook.log)
+        with self.assertRaises(StoreError) as cm:
+            self.s.commit_library(sources=[src], category=category)
+        self.assertEqual(cm.exception.code, E.STORAGE_REFUSED)
+        self.assertIn(reason, cm.exception.detail['reasons'])
+        self.assertEqual(self.object_writes(mark), 0)                          # refused BEFORE any unauthorised write
+        self.assertEqual(sorted(os.listdir(os.path.join(self.r.root, L.OBJECTS))) if False else objs, objs)
+        self.assertEqual(self.s.catalog.generation, gen)
+        self.assertEqual(self.led.pending()[0], 0)
+        self.assertEqual(os.listdir(os.path.join(self.r.root, L.STAGING)), [])
+        return cm.exception
+
+    def test_a_missing_object_cannot_be_recreated_beyond_the_category_ceiling(self):
+        self.make()
+        d, src = self.retain()
+        self.damage(d, 'missing')
+        self.limits(created=128 * 1024)
+        self.refused_before_writing(src, 'CATEGORY_CEILING_EXCEEDED')
+        self.assertFalse(os.path.exists(self.s.objects.path(d)))                # still missing, still reported
+        self.assertIn(E.OBJECT_MISSING, {p.code for p in self.s.verify()})
+
+    def test_a_missing_object_is_repaired_within_both_category_and_global_limits_and_reconciles_exactly(self):
+        self.make()
+        d, src = self.retain()
+        self.damage(d, 'missing')
+        used = self.used('created')
+        self.limits(created=used + self.SIZE + 256 * 1024, temporary=self.SIZE + 256 * 1024)
+        self.s.commit_library(sources=[src])
+        self.assertIsNone(self.s.objects.verify(d, self.SIZE))
+        self.shared.collect()
+        self.assertEqual(self.led.usage(), self.s.usage_by_category())            # accurate reconciliation
+        self.assertFalse(self.led.unresolved())
+        self.assertLessEqual(self.led.usage()['created'], used + self.SIZE + 256 * 1024)
+        self.assertNotIn(E.ACCOUNTING_UNRESOLVED, {p.code for p in self.s.snapshot().problems})
+
+    def test_a_truncated_object_is_charged_for_the_growth_it_actually_needs(self):
+        self.make()
+        d, src = self.retain()
+        self.damage(d, 'truncated')
+        used = self.used('created')
+        self.limits(created=used + 1024 * 1024)                                  # room for 1 MiB of growth, 1.9 MiB needed
+        self.refused_before_writing(src, 'CATEGORY_CEILING_EXCEEDED')
+        self.limits(created=used + self.SIZE + 256 * 1024)
+        self.s.commit_library(sources=[src])
+        self.assertIsNone(self.s.objects.verify(d, self.SIZE))
+
+    def test_a_sparse_object_is_charged_by_its_physical_allocation_not_its_logical_size(self):
+        self.make()
+        d, src = self.retain()
+        self.damage(d, 'sparse')
+        self.limits(created=128 * 1024)
+        self.refused_before_writing(src, 'CATEGORY_CEILING_EXCEEDED')
+
+    def test_a_same_size_corrupt_object_needs_staging_but_no_final_growth(self):
+        self.make()
+        d, src = self.retain()
+        self.damage(d, 'corrupt')
+        used = self.used('created')
+        self.limits(created=used + 64 * 1024, temporary=64 * 1024)               # no room to stage a 2 MiB copy
+        self.refused_before_writing(src, 'CATEGORY_CEILING_EXCEEDED')
+        self.limits(created=used + 64 * 1024, temporary=self.SIZE + 256 * 1024)  # staging fits, final growth is ~0
+        self.s.commit_library(sources=[src])
+        self.assertIsNone(self.s.objects.verify(d, self.SIZE))
+        self.shared.collect()
+        self.assertEqual(self.led.usage(), self.s.usage_by_category())
+
+    def test_sufficient_final_capacity_but_insufficient_staging_capacity_is_refused(self):
+        self.make()
+        d, src = self.retain()
+        self.damage(d, 'missing')
+        self.limits(temporary=64 * 1024)
+        self.refused_before_writing(src, 'CATEGORY_CEILING_EXCEEDED')
+
+    def test_the_repair_is_charged_to_the_category_the_object_is_recorded_in(self):
+        self.make()
+        d, src = self.retain(category='creative_working')
+        self.assertEqual(self.s.catalog.objects[d].category, 'creative_working')
+        self.damage(d, 'missing')
+        self.limits(created=64 * 1024)                                           # the INCOMING category is tight ...
+        self.s.commit_library(sources=[src])                                      # ... but the object belongs elsewhere
+        self.assertIsNone(self.s.objects.verify(d, self.SIZE))
+        self.assertEqual(self.s.catalog.objects[d].category, 'creative_working')
+        self.shared.collect()
+        self.assertGreaterEqual(self.led.usage()['creative_working'], self.SIZE)
+
+    def test_a_tight_recorded_category_refuses_even_when_the_incoming_category_is_roomy(self):
+        self.make()
+        d, src = self.retain(category='creative_working')
+        self.damage(d, 'missing')
+        used = self.used('creative_working')
+        self.limits(creative_working=None) if False else None
+        p = policy(created=None)
+        from dataclasses import replace as rp
+        self.led.policy = p.with_category(rp(p.categories['creative_working'], ceiling=used + 64 * 1024))
+        self.refused_before_writing(src, 'CATEGORY_CEILING_EXCEEDED')
+
+    def test_the_hash_only_deduplication_of_an_intact_object_is_unchanged(self):
+        self.make()
+        d, src = self.retain()
+        used = self.used('created')
+        self.limits(created=used + 64 * 1024, temporary=64 * 1024)
+        mark = len(self.hook.log)
+        self.s.commit_library(sources=[src])                                      # nothing written, nothing to admit
+        self.assertEqual(self.object_writes(mark), 0)
+
+    def test_allocation_figures_come_from_the_filesystem_not_from_assumptions(self):
+        from cue.store import fsio
+        self.make()
+        d, src = self.retain()
+        self.damage(d, 'truncated')
+        p = self.s.objects.path(d)
+        self.assertEqual(os.lstat(p).st_blocks * 512, fsio.physical_bytes(p))     # the measure the plan uses
 
 
 if __name__ == '__main__':

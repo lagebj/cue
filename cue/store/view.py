@@ -11,7 +11,7 @@ from .store import Snapshot
 
 # Problems that mean the retention graph is NOT fully understood: no reclaimable figure may then be offered.
 RETENTION_UNCERTAIN = (E.PENDING_UNREADABLE, E.BUILD_CORRUPT, E.BUILD_MISSING, E.SELECTION_DANGLING, E.SELECTION_CORRUPT,
-                       E.UNSAFE_LAYOUT, E.CATALOG_CORRUPT, E.CATALOG_UNSUPPORTED, E.COMMIT_UNCONFIRMED)
+                       E.UNSAFE_LAYOUT, E.CATALOG_CORRUPT, E.CATALOG_UNSUPPORTED, E.COMMIT_UNCONFIRMED, E.UNEXPLAINED_MANIFEST)
 # What each kind of derived root is called to an operator (never a path or an identity).
 _ROOT_NAMES = (('pin', 'pinned'), ('pending:', 'in_transaction'), ('build:', 'in_published_build'),
                ('active', 'selected'), ('previous', 'selected'), ('capture:', 'retained_capture'),

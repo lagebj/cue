@@ -235,6 +235,7 @@ class Response:
     epoch: int | None = None
     state_revision: int | None = None
     config_revision: str | None = None
+    domain_revision: int | None = None   # None: this appliance has no domain capability (never a fictional value)
     state: Mapping = field(default_factory=lambda: MappingProxyType({}))
     result: Mapping = field(default_factory=lambda: MappingProxyType({}))
     duplicate_of: str | None = None   # for DUPLICATE_REQUEST: the outcome of the first, only execution
@@ -244,7 +245,71 @@ class Response:
              'request': self.request, 'seq': self.seq, 'operation': self.operation, 'outcome': self.outcome,
              'reason': self.reason, 'detail': safe_text(self.detail), 'mode': self.mode, 'epoch': self.epoch,
              'state_revision': self.state_revision, 'config_revision': self.config_revision,
+             'domain_revision': self.domain_revision,
              'state': thaw(self.state), 'result': thaw(self.result)}
         if self.duplicate_of is not None:
             m['duplicate_of'] = self.duplicate_of
         return m
+
+
+# -- snapshot validation (receiver side) ---------------------------------------------------------------------
+_MODES = ('performance', 'creative', 'management')
+_STATES = ('empty', 'ready', 'starting', 'playing', 'stopping', 'complete', 'error')
+
+
+def _int(v, lo=0) -> bool:
+    return type(v) is int and lo <= v <= MAX_INT
+
+
+def _opt_int(v) -> bool:
+    return v is None or _int(v)
+
+
+def _opt_str(v, limit=256) -> bool:
+    return v is None or (type(v) is str and len(v) <= limit)
+
+
+def _id_list(v) -> bool:
+    return type(v) is list and all(type(i) is str and len(i) <= 64 for i in v)
+
+
+def validate_snapshot(message) -> str | None:
+    """None when `message` is a well-formed controller snapshot of a supported version; else 'invalid' or
+    'incompatible' (an unsupported version is never confused with a malformed message). Structure and types are
+    checked completely BEFORE anything is retained or presented, so no accepted snapshot can make presentation
+    raise. Size and depth bounds are the caller's `measure(message, SNAPSHOT)`."""
+    if type(message) is not dict or message.get('protocol') != PROTOCOL or message.get('type') != 'snapshot' \
+            or type(message.get('version')) is not int:
+        return 'invalid'
+    if message['version'] not in SUPPORTED_VERSIONS:
+        return 'incompatible'
+    m = message
+    if not (valid_id(m.get('instance')) and valid_id(m.get('session')) and _int(m.get('seq'), 1)
+            and _int(m.get('epoch')) and _int(m.get('state_revision')) and m.get('mode') in _MODES
+            and (m.get('config_revision') is None or (type(m['config_revision']) is str
+                                                      and re.fullmatch(r'[0-9a-f]{8,32}', m['config_revision'])))
+            and type(m.get('safely_idle')) is bool):
+        return 'invalid'
+    a = m.get('appliance')
+    if type(a) is not dict or a.get('state') not in _STATES or not _opt_int(a.get('position')) \
+            or not _opt_int(a.get('total')) or not _opt_str(a.get('filename')) \
+            or not _opt_str(a.get('next_filename')) or not _opt_str(a.get('error'), 160):
+        return 'invalid'
+    d = m.get('domain')
+    if type(d) is not dict or type(d.get('supported')) is not bool or not _opt_int(d.get('revision')) \
+            or (d['supported'] is False and d.get('revision') is not None):
+        return 'invalid'
+    caps = m.get('capabilities')
+    if type(caps) is not dict or not all(type(k) is str and type(v) is bool for k, v in caps.items()):
+        return 'invalid'
+    ops = m.get('operations')
+    if type(ops) is not dict or not _id_list(ops.get('admitted')) or type(ops.get('refused')) is not dict \
+            or not all(type(k) is str and _id_list(v) for k, v in ops['refused'].items()):
+        return 'invalid'
+    act = m.get('activity')
+    if type(act) is not dict or type(act.get('supported', True)) is not bool:
+        return 'invalid'
+    c = m.get('config')
+    if type(c) is not dict or type(c.get('supported')) is not bool or not _opt_str(c.get('revision'), 32):
+        return 'invalid'
+    return None

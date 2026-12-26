@@ -21,7 +21,10 @@ class Session:
     id: str
     label: str
     grants: frozenset
-    last_seq: int = 0
+    last_seq: int = 0            # highest sequence number RESERVED (replay and flood protection)
+    admitted_seq: int = 0        # highest sequence number that reached the admission point (ordering of effects)
+    pending_confirmation: int | None = None   # nonce of the one outstanding confirmation, single use
+    confirm_nonce: int = 0
     outstanding: int = 0
     snapshot_seq: int = 0
     history: OrderedDict = field(default_factory=OrderedDict)   # request id -> (outcome, reason)
@@ -38,6 +41,7 @@ class SessionTable:
         self._lock = threading.Lock()
         self._live: dict[str, Session] = {}
         self._rng = rng or (lambda: secrets.token_hex(8))
+        self._opened = 0     # monotonic: a session identity is never reused during the life of the process
 
     def __len__(self):
         with self._lock:
@@ -48,13 +52,11 @@ class SessionTable:
         with self._lock:
             if len(self._live) >= MAX_LIVE:
                 return None
-            for _ in range(8):
-                sid = 's-' + self._rng()
-                if sid not in self._live:
-                    s = Session(sid, label, frozenset(grants))
-                    self._live[sid] = s
-                    return s
-            return None
+            self._opened += 1
+            sid = f's-{self._opened:x}-{self._rng()}'
+            s = Session(sid, label, frozenset(grants))
+            self._live[sid] = s
+            return s
 
     def close(self, sid: str) -> bool:
         with self._lock:
@@ -88,6 +90,38 @@ class SessionTable:
             while len(s.history) > HISTORY:
                 s.history.popitem(last=False)
             return s
+
+    def admit(self, sess: Session, seq: int) -> Refusal | None:
+        """The ordering and ownership decision at the admission point, taken by the caller under the appliance
+        arbitration lock. Reservation of a request's identity does NOT authorise execution: the request must still
+        belong to a LIVE session (the very object that reserved it, so a reused identity could never match) and no
+        later request of the session may already have been admitted. A superseded request is refused, never
+        executed late and out of order."""
+        with self._lock:
+            if self._live.get(sess.id) is not sess:
+                return Refusal('SESSION_INVALID')
+            if seq < sess.admitted_seq:
+                return Refusal('OUT_OF_ORDER_REQUEST')
+            sess.admitted_seq = seq
+            return None
+
+    def issue_confirmation(self, sess: Session) -> int | None:
+        """The single outstanding confirmation of a session (a newer one supersedes the older). Returns its nonce."""
+        with self._lock:
+            if self._live.get(sess.id) is not sess:
+                return None
+            sess.confirm_nonce += 1
+            sess.pending_confirmation = sess.confirm_nonce
+            return sess.pending_confirmation
+
+    def consume_confirmation(self, sess: Session, nonce: int) -> bool:
+        """Single use: a confirmation is valid once, for the nonce currently outstanding, and is spent even when a
+        later check refuses the request."""
+        with self._lock:
+            if self._live.get(sess.id) is not sess or sess.pending_confirmation != nonce:
+                return False
+            sess.pending_confirmation = None
+            return True
 
     def complete(self, sid: str, request: str, outcome: str, reason: str | None) -> None:
         with self._lock:

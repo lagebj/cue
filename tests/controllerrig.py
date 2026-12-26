@@ -62,9 +62,15 @@ class SimulatedCreative(CapabilityProvider):
         self.route = None
         self.audio_starts = 0
         self.fail_quiesce = False
+        self.armed_slots, self.sessions_armed, self.kinds = set(), set(), {}
+        self.active_session = None
+        self.owned = []            # (provider call, was the appliance arbitration lock held by the caller?)
+        self.leak_after_quiesce = False
+        self.quiesce_hold, self.quiesce_entered = None, threading.Event()
+        self.advance = True        # False: operations do not advance the domain revision (confirmation replay tests)
         self.app = None            # set by a test that wants the mode recorded at execution time
         self.modes = []
-        self.hold = None          # optional threading.Event the next handle() waits for (race tests)
+        self.hold = None          # optional threading.Event the next prepare() waits for (race tests)
         self.entered = threading.Event()
         self._n = 0
 
@@ -74,7 +80,12 @@ class SimulatedCreative(CapabilityProvider):
     def domain_revision(self):
         return self.rev
 
+    def _probe(self, name):
+        if self.app is not None:
+            self.owned.append((name, self.app._lock._is_owned()))
+
     def consequences(self, operation, payload):
+        self._probe('consequences')
         return f'{operation} changes installed material; nothing is deleted until you confirm.'
 
     def activity(self):
@@ -83,19 +94,35 @@ class SimulatedCreative(CapabilityProvider):
                 'cancelling': sorted(self.cancelling)}
 
     def quiesce(self):
+        self._probe('quiesce')
+        self.quiesce_entered.set()
+        if self.quiesce_hold is not None:
+            self.quiesce_hold.wait(5)
         if self.fail_quiesce:
             return False
         self.foreground, self.background, self.pending, self.cancelling = None, [], [], set()
+        if self.leak_after_quiesce:      # creative work that started right after the cancel-and-join finished
+            self.foreground = {'kind': 'capture', 'id': 'late'}
         return True
 
     def _id(self, prefix):
         self._n += 1
         return f'{prefix}-{self._n}'
 
-    def handle(self, operation, payload):
+    def prepare(self, operation, payload):
+        """The SLOW step: runs outside every appliance lock and has no visible effect on the fake."""
+        self._probe('prepare')
         self.entered.set()
         if self.hold is not None:
             self.hold.wait(5)
+        return None
+
+    def is_quiescent(self):
+        return self.foreground is None and not self.background and not self.cancelling
+
+    def handle(self, operation, payload, prepared=None):
+        """The QUICK commit, run under the appliance arbitration lock."""
+        self._probe('handle')
         p = dict(payload)
         self.calls.append((operation, p))
         self.modes.append(self.app.mode if self.app else None)
@@ -114,12 +141,24 @@ class SimulatedCreative(CapabilityProvider):
             if p['name'] in self.names:
                 return Handled('rejected', 'NAME_CONFLICT')
             self.names.add(p['name'])
-        elif operation in ('session.arm', 'slot.arm'):
-            self.armed = p.get('slot_id') or p['session_id']
+        elif operation == 'session.create':
+            self.kinds[p.get('name', 'session')] = p.get('kind', 'planned')
+        elif operation == 'session.arm':
+            self.sessions_armed.add(p['session_id'])
+            self.active_session = p['session_id']
+            self.armed = p['session_id']
+        elif operation == 'slot.arm':
+            if p['session_id'] not in self.sessions_armed:
+                return Handled('rejected', 'SESSION_STATE_INVALID')
+            self.armed_slots.add(p['slot_id'])
+            self.armed = p['slot_id']
         elif operation == 'capture.start':
             if self.foreground:
                 return Handled('rejected', 'SESSION_STATE_INVALID')
-            if self.armed is None and 'slot_id' not in p:
+            if 'slot_id' in p:
+                if p['slot_id'] not in self.armed_slots:
+                    return Handled('rejected', 'NOT_ARMED')
+            elif self.armed is None:
                 return Handled('rejected', 'NOT_ARMED')
             self.foreground = {'kind': 'capture', 'id': self._id('cap')}
         elif operation == 'capture.stop':
@@ -127,6 +166,9 @@ class SimulatedCreative(CapabilityProvider):
                 return Handled('rejected', 'SESSION_STATE_INVALID')
             self.foreground = None
         elif operation == 'generation.queue':
+            batch = self.kinds.get(self.active_session, 'planned') == 'planned'
+            if self.foreground and self.foreground['kind'] == 'capture' and batch:
+                return Handled('rejected', 'OPERATION_STATE_INVALID')    # never while a capture is active in a batch session
             if len(self.pending) >= 4:
                 return Handled('rejected', 'QUEUE_FULL')
             job = self._id('job')
@@ -174,7 +216,7 @@ class SimulatedCreative(CapabilityProvider):
                 self.foreground = None
         elif operation == 'instrument.remove' and p['asset_id'] == 'in-use':
             return Handled('rejected', 'ASSET_REFERENCED')
-        if row not in ('audition', 'route', 'capture', 'cancel'):
+        if row not in ('audition', 'route', 'capture', 'cancel') and self.advance:
             self.rev += 1
         return Handled('accepted')
 
@@ -254,16 +296,23 @@ class SimulatedController:
         self.sent = []
 
     def connect(self):
+        """The session, epoch and context are learned only from a welcome the receiver ACCEPTED."""
         w = self.core.connect(self.label, sink=self.sink)
         if w.get('type') != 'welcome':
             return w
-        self.session, self.seq, self.n = w['session'], 0, 0
-        self.take(w['snapshot'])
+        v = self.link.establish(w)
+        if v.link == 'live' and v.snapshot['session'] == w['session']:
+            self.session, self.seq, self.n = w['session'], 0, 0
+            self.snapshot, self.epoch = v.snapshot, v.snapshot['epoch']
         return w
 
     def take(self, snap):
-        self.snapshot, self.epoch = snap, snap['epoch']
-        return self.link.update(snap)
+        """Adopt a snapshot only if the link accepted it as the current stream's newest."""
+        v = self.link.update(snap)
+        if v.snapshot is not None and v.snapshot['session'] == snap.get('session') \
+                and v.snapshot['seq'] == snap.get('seq') and v.link == 'live':
+            self.snapshot, self.epoch = v.snapshot, v.snapshot['epoch']
+        return v
 
     def refresh(self):
         return self.take(self.core.snapshot(self.session))
@@ -284,8 +333,8 @@ class SimulatedController:
         m = self.message(operation, payload, **kw)
         self.sent.append(m)
         r = self.core.submit(m)
-        if r.epoch is not None:
-            self.epoch = r.epoch
+        if r.epoch is not None and r.session == self.session and r.reason not in ('SESSION_INVALID',):
+            self.epoch = r.epoch      # the appliance's own answer for THIS session carries its authoritative epoch
         return r
 
     def confirm(self, operation, payload=None, **kw):

@@ -55,6 +55,7 @@ class CueApp:
         self._modes = modes if modes is not None else ModeState()
         self.player = player  # needs play(session, path), stop(session)
         self._lock = threading.RLock()
+        self._transactions: set[object] = set()   # admitted idle-only transactions (controller boundary); see below
         self._cues: tuple[Cue, ...] = ()
         self._source: str | None = None
         self._warnings: tuple[str, ...] = ()
@@ -188,10 +189,37 @@ class CueApp:
         PERFORMANCE is re-entered (None: nothing can be quiesced, the transition is refused).
         Never starts audio and never alters the cue state."""
         with self._lock:
+            if self._transactions:
+                # an admitted idle-only transaction (for example a configuration change) is still outstanding:
+                # the mode it was admitted in must not change until it has finished or failed
+                logs.event(logging.INFO, 'mode_request_refused', mode=repr(target)[:40], reason='NOT_IDLE')
+                return Outcome(False, 'NOT_IDLE')
             d = self._modes.request(target, audio_active=self.engine.active, quiesce_creative=quiesce_creative)
             if not d.accepted:
                 logs.event(logging.INFO, 'mode_request_refused', mode=repr(target)[:40], reason=d.reason)
             return Outcome(d.accepted, d.reason or 'MODE_CHANGED')
+
+    def begin_transaction(self):
+        """Register one admitted idle-only transaction with the arbitration boundary and return its ticket (or
+        None when the appliance is not safely quiet). While any ticket is outstanding `request_mode` is refused
+        (NOT_IDLE), so the mode the transaction was admitted in cannot change underneath it. A ticket only counts
+        work: it never starts, stops or advances anything, and the physical path ignores it. The caller must call
+        `end_transaction` on every completion path."""
+        with self._lock:
+            if self.engine.active:
+                return None
+            ticket = object()
+            self._transactions.add(ticket)
+            return ticket
+
+    def end_transaction(self, ticket) -> None:
+        with self._lock:
+            self._transactions.discard(ticket)
+
+    @property
+    def transactions_active(self) -> int:
+        with self._lock:
+            return len(self._transactions)
 
     def atomically(self, fn):
         """Run `fn()` while holding the one arbitration lock, so that a decision based on mode, epoch and cue

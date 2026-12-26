@@ -457,7 +457,11 @@ class ProtocolConfigTests(unittest.TestCase):
         ts = [threading.Thread(target=stage, args=(a, 'DEBUG')), threading.Thread(target=stage, args=(b, 'ERROR'))]
         [t.start() for t in ts]
         [t.join(5) for t in ts]
-        self.assertEqual(sorted(r.reason or 'ok' for r in out), ['STAGED_CHANGE_EXISTS', 'ok'])
+        got = sorted(r.reason or 'ok' for r in out)
+        # exactly one wins; the other is refused deterministically: while the winner's transaction is still
+        # outstanding the appliance is not idle (NOT_IDLE), afterwards a change is already staged
+        self.assertEqual(got[1], 'ok')
+        self.assertIn(got[0], ('STAGED_CHANGE_EXISTS', 'NOT_IDLE'))
         self.assertEqual(len(self.svc.staged_status()['changes']), 1)
         # the loser cannot apply the winner's proposal
         won = next(r.session for r in out if r.outcome == 'accepted')

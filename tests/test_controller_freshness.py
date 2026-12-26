@@ -10,7 +10,7 @@ from cue import presentation
 from cue.controller import link as linkmod
 from cue.controller.core import HEARTBEAT_SECONDS
 from cue.controller.link import SnapshotLink
-from cue.controller.messages import PROTOCOL
+from cue.controller.messages import PROTOCOL, thaw
 from cue.modes import Mode
 from cue.state import State
 from tests.controllerrig import (BoundedQueueSink, BrokenSink, ConflatingSink, SimulatedController,
@@ -26,8 +26,21 @@ class Clock:
 
 
 def snap(seq, state='ready', instance='i-a', session='s-1'):
+    """A complete, valid logical snapshot (the receiver validates the whole contract before it accepts one)."""
     return {'protocol': PROTOCOL, 'version': 1, 'type': 'snapshot', 'instance': instance, 'session': session,
-            'seq': seq, 'appliance': {'state': state}}
+            'seq': seq, 'mode': 'performance', 'epoch': 0, 'state_revision': seq, 'config_revision': None,
+            'domain': {'supported': False, 'revision': None},
+            'appliance': {'state': state, 'position': 1, 'total': 3, 'filename': 'a.wav', 'next_filename': None,
+                          'error': None},
+            'safely_idle': True, 'activity': {'supported': False}, 'capabilities': {},
+            'operations': {'admitted': [], 'refused': {}},
+            'config': {'supported': False, 'revision': None, 'staged': None, 'recovery_required': False}}
+
+
+def welcome(seq=1, state='ready', instance='i-a', session='s-1'):
+    """What a genuinely new connection returns; the only thing that can establish the receiver's stream."""
+    return {'type': 'welcome', 'session': session, 'instance': instance,
+            'snapshot': snap(seq, state, instance, session)}
 
 
 class LinkTests(unittest.TestCase):
@@ -46,13 +59,18 @@ class LinkTests(unittest.TestCase):
         self.assertEqual((v.link, v.headline), ('waiting', 'UNKNOWN'))
 
     def test_a_fresh_snapshot_is_live_and_reports_the_state(self):
-        v = self.link.update(snap(1, 'playing'))
+        v = self.link.establish(welcome(1, 'playing'))
         self.assertEqual((v.link, v.headline), ('live', 'PLAYING'))
+        self.assertEqual(self.link.update(snap(2, 'stopping')).headline, 'STOPPING')
+
+    def test_a_snapshot_cannot_establish_a_stream_by_itself(self):
+        v = self.link.update(snap(1, 'playing'))
+        self.assertEqual((v.link, v.headline), ('waiting', 'UNKNOWN'))
 
     def test_stale_state_is_never_presented_as_ready_or_playing(self):
         for state in ('ready', 'playing', 'stopping'):
             link = SnapshotLink(clock=self.clock)
-            link.update(snap(1, state))
+            link.establish(welcome(1, state))
             self.clock.t += 1.9
             self.assertEqual(link.view().headline, state.upper())
             self.clock.t += 0.2
@@ -61,7 +79,7 @@ class LinkTests(unittest.TestCase):
             self.assertEqual(v.snapshot['appliance']['state'], state)   # kept only as the last KNOWN state
 
     def test_a_replayed_or_reordered_snapshot_cannot_refresh_a_stale_link(self):
-        self.link.update(snap(5, 'ready'))
+        self.link.establish(welcome(5, 'ready'))
         self.clock.t += 3
         for replay in (snap(5, 'playing'), snap(4, 'playing'), snap(1, 'playing')):
             v = self.link.update(replay)
@@ -70,16 +88,19 @@ class LinkTests(unittest.TestCase):
         self.assertEqual((v.link, v.headline), ('live', 'READY'))
 
     def test_a_replay_cannot_revert_newer_accepted_state(self):
-        self.link.update(snap(5, 'playing'))
+        self.link.establish(welcome(5, 'playing'))
         v = self.link.update(snap(4, 'ready'))
         self.assertEqual(v.headline, 'PLAYING')
 
     def test_a_new_application_instance_or_session_is_recognised_even_with_a_lower_sequence(self):
-        self.link.update(snap(50, 'playing', 'i-a', 's-1'))
-        v = self.link.update(snap(1, 'ready', 'i-b', 's-1'))
-        self.assertEqual((v.headline, v.note), ('READY', 'new application instance or session'))
-        v = self.link.update(snap(1, 'ready', 'i-b', 's-2'))
+        self.link.establish(welcome(50, 'playing', 'i-a', 's-1'))
+        v = self.link.establish(welcome(1, 'ready', 'i-b', 's-1'))
+        self.assertEqual((v.headline, v.note), ('READY', 'new connection'))
+        v = self.link.establish(welcome(1, 'ready', 'i-b', 's-2'))
         self.assertEqual(v.link, 'live')
+        # the superseded streams can no longer speak, whatever their sequence numbers
+        self.assertEqual(self.link.update(snap(99, 'playing', 'i-b', 's-1')).headline, 'READY')
+        self.assertEqual(self.link.update(snap(99, 'playing', 'i-a', 's-1')).headline, 'READY')
 
     def test_unsupported_versions_are_incompatible_and_malformed_ones_invalid_never_the_same(self):
         v = self.link.update(dict(snap(1), version=2))
@@ -91,19 +112,20 @@ class LinkTests(unittest.TestCase):
             self.assertEqual(link.update(bad).link, 'invalid', repr(bad)[:50])
 
     def test_garbage_after_a_good_snapshot_does_not_revive_or_destroy_it(self):
-        self.link.update(snap(3, 'ready'))
+        self.link.establish(welcome(3, 'ready'))
         self.clock.t += 3
         self.assertEqual(self.link.update('garbage').link, 'stale')
         self.assertEqual(self.link.update(dict(snap(4), version=9)).link, 'stale')
         self.assertEqual(self.link.update(snap(3)).link, 'stale')
 
     def test_a_lost_connection_is_link_lost_not_the_last_state(self):
-        self.link.update(snap(1, 'playing'))
+        self.link.establish(welcome(1, 'playing'))
         v = self.link.lost()
         self.assertEqual((v.link, v.headline), ('lost', 'LINK LOST'))
         self.assertEqual(self.link.view().headline, 'LINK LOST')
         self.assertEqual(SnapshotLink(clock=self.clock).lost().headline, 'LINK LOST')
-        self.assertEqual(self.link.update(snap(2, 'ready')).headline, 'READY')       # a fresh snapshot ends the loss
+        self.assertEqual(self.link.update(snap(2, 'ready')).headline, 'LINK LOST')   # a snapshot cannot end the loss
+        self.assertEqual(self.link.establish(welcome(1, 'ready', 'i-a', 's-2')).headline, 'READY')   # a new connection does
 
 
 class SnapshotContentTests(unittest.TestCase):
@@ -112,7 +134,7 @@ class SnapshotContentTests(unittest.TestCase):
         core, *_ = make_core()
         c = SimulatedController(core)
         c.connect()
-        payload, err, kind = presentation.decode(json.dumps(c.snapshot).encode())
+        payload, err, kind = presentation.decode(json.dumps(thaw(c.snapshot)).encode())
         self.assertIsNone(payload)
         self.assertNotEqual(PROTOCOL, presentation.SCHEMA)
 
@@ -122,7 +144,7 @@ class SnapshotContentTests(unittest.TestCase):
         w = c.connect()
         s = w['snapshot']
         for k in ('protocol', 'version', 'type', 'instance', 'session', 'seq', 'mode', 'epoch', 'state_revision',
-                  'config_revision', 'appliance', 'safely_idle', 'activity', 'capabilities', 'operations', 'config'):
+                  'config_revision', 'domain', 'appliance', 'safely_idle', 'activity', 'capabilities', 'operations', 'config'):
             self.assertIn(k, s)
         self.assertEqual((s['mode'], s['epoch'], s['session'], s['seq'], s['safely_idle']),
                          ('performance', 0, c.session, 1, True))

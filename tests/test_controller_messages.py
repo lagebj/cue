@@ -9,7 +9,7 @@ import unittest
 
 from cue.controller import codes
 from cue.controller.diagnostics import safe_text
-from cue.controller.messages import (MAX_DEPTH, MAX_LIST, MAX_MAP, MAX_NODES, MAX_SIZE, MAX_STRING, PROTOCOL,
+from cue.controller.messages import (thaw, MAX_DEPTH, MAX_LIST, MAX_MAP, MAX_NODES, MAX_SIZE, MAX_STRING, PROTOCOL,
                                      Rejected, Request, measure, parse_request)
 from cue.controller.operations import OPERATIONS
 from tests.controllerrig import SimulatedController, SimulatedCreative, make_core
@@ -128,7 +128,7 @@ class BoundsTests(unittest.TestCase):
             m = c.send(op, pl).to_message()
             json.loads(json.dumps(m, allow_nan=False))
         self.assertEqual(c.snapshot['protocol'], PROTOCOL)
-        json.loads(json.dumps(c.snapshot, allow_nan=False))
+        json.loads(json.dumps(thaw(c.snapshot), allow_nan=False))
 
 
 class PayloadTests(unittest.TestCase):

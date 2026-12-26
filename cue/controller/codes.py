@@ -81,7 +81,8 @@ _ALL = (
        ('CONFIRMATION_INVALID', 'The confirmation does not match this exact request, session, epoch and revision.')) +
     _r('configuration', 'protocol',
        ('INVALID_CONFIGURATION', 'The resulting configuration is not valid; nothing was changed.'),
-       ('CONFIG_APPLY_FAILED', 'The configuration could not be applied; the previous configuration is intact.'),
+       ('CONFIG_APPLY_FAILED', 'The configuration could not be applied; the detail states what was verified.'),
+       ('CONFIG_RECOVERY_REQUIRED', 'The outcome of a configuration change could not be established; no further change is accepted until it is reconciled.'),
        ('SETTING_NOT_MANAGEABLE', 'The setting is not manageable through the protocol.'),
        ('STAGED_CHANGE_EXISTS', 'A staged change already exists; discard it first.'),
        ('NO_STAGED_CHANGE', 'There is no matching staged change.'),

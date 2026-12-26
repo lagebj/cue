@@ -42,7 +42,7 @@ class SessionLifecycleTests(unittest.TestCase):
         ids = set()
         for _ in range(200):
             w = core.connect('sim-zenpad')
-            self.assertTrue(w['session'].startswith('s-') and len(w['session']) == 18)
+            self.assertRegex(w['session'], r's-[0-9a-f]+-[0-9a-f]{16}')
             ids.add(w['session'])
             core.disconnect(w['session'])
         self.assertEqual(len(ids), 200)
@@ -50,8 +50,11 @@ class SessionLifecycleTests(unittest.TestCase):
     def test_an_identity_is_never_reused_while_live(self):
         core, app, player = make_core()
         core2 = ControllerCore(app, authorizer=authorizer(), rng=lambda: 'fixed')
-        self.assertEqual(core2.connect('sim-zenpad')['type'], 'welcome')
-        self.assertEqual(core2.connect('sim-terminal')['reason'], 'SESSION_LIMIT_EXCEEDED')
+        a, b = core2.connect('sim-zenpad'), core2.connect('sim-terminal')
+        self.assertEqual((a['type'], b['type']), ('welcome', 'welcome'))
+        self.assertNotEqual(a['session'], b['session'])     # even a constant random source cannot repeat an identity
+        core2.disconnect(a['session'])
+        self.assertNotEqual(core2.connect('sim-zenpad')['session'], a['session'])   # nor reuse a closed one
 
     def test_unauthorised_and_malformed_controllers_get_no_session(self):
         core, *_ = make_core()

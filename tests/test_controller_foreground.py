@@ -91,7 +91,7 @@ class ForegroundStopTests(unittest.TestCase):
         self.assertEqual((r.outcome, cr.cancelling), ('in_progress', {bg}))                  # requested, not completed
         self.assertIn('not completed', r.detail)
         c.refresh()
-        self.assertEqual(c.snapshot['activity']['cancelling'], [bg])
+        self.assertEqual(list(c.snapshot['activity']['cancelling']), [bg])
         self.assertEqual(c.send('job.cancel_pending', {'job_ids': [p2, p3]}).outcome, 'accepted')   # a selected set
         self.assertEqual(cr.pending, [])
         self.assertEqual(c.send('job.cancel', {'job_id': 'gone'}).reason, 'JOB_NOT_FOUND')

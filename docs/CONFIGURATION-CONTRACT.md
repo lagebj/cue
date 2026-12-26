@@ -10,16 +10,32 @@ An explicit allow-list of eight **restart-only** settings: `logging.level`, `log
 
 ## Flow
 
-1. **Inspect** (any mode): revision, current manageable values, protected areas. Changes nothing.
-2. **Stage** (MANAGEMENT, safely idle): the complete resulting document is validated by the existing `cue.config.parse`; an invalid result is refused (`INVALID_CONFIGURATION`) and nothing is written. One staged change per appliance at a time (`STAGED_CHANGE_EXISTS`); a stale base revision is `REVISION_CONFLICT`. The proposal belongs to its session and epoch.
-3. **Apply**: needs the proposal id, the matching config revision and the confirmation token. Two fsynced temporary files are written (previous first, then the new live file) and replaced atomically; a failure leaves the live file and the older previous copy intact and can be retried. A malformed current file is refused, never replaced by defaults.
-4. **Roll back**: restores the one retained previous valid configuration (`NO_PREVIOUS_CONFIGURATION` if none); it is itself reversible and cannot change protected settings.
-5. Reconnecting, a mode change or an intervening file change drops or voids the staged change; it is never applied by another session.
+Every mutating step is an **admitted transaction**: the controller core decides admission under the appliance arbitration lock (session still live and the owner, ordering, epoch, MANAGEMENT, safely idle, revision, confirmation), registers the transaction with `CueApp` (so the mode cannot change until it ends), and only then does file I/O outside the lock. The registration is released on every completion path. A mode transition that occurs before admission makes the request fail admission; one attempted while a transaction is outstanding is refused (`NOT_IDLE`). Other idle-only operations, including a second configuration request, are refused the same way while it runs. Disconnecting after admission does not cancel it; disconnecting before admission means it never runs.
 
-## Limits
+1. **Inspect** (any mode): revision, current manageable values, protected areas, whether recovery is required. Changes nothing.
+2. **Stage** (MANAGEMENT, safely idle): the complete resulting document is validated by the existing `cue.config.parse`; an invalid result is refused (`INVALID_CONFIGURATION`) and nothing is written. One proposal at a time (`STAGED_CHANGE_EXISTS`); a stale base revision is `REVISION_CONFLICT`. A proposal belongs to **its session and control epoch**: another session can neither apply, replace nor discard it (it sees `NO_STAGED_CHANGE`), a delayed read with another epoch sees nothing and clears nothing (read-only views never change the lifecycle; a mode transition ends the proposal explicitly), and a session that ends while staging keeps no proposal.
+3. **Apply**: needs the proposal id, the matching config revision and the single-use confirmation, whose token binds the current revision, the proposal's base revision and its digest. At execution the service re-reads the live file, re-verifies the revision and digest against the bytes it is about to replace, re-validates the target and re-checks that only manageable settings differ, then commits exactly the validated bytes.
+4. **Roll back**: restores the previous valid configuration **that was confirmed**: the confirmation pins the previous file's revision and the service refuses (`REVISION_CONFLICT`) when the bytes it reads at execution differ. It cannot change protected settings and is itself reversible.
+5. Reconnecting, a mode change or an intervening file change drops or voids the staged change.
 
-- Re-dumping the YAML loses comments and formatting of the managed file. Documented, not hidden.
-- Only one previous configuration is retained.
-- The service needs a safely idle appliance (not ERROR, no unconfirmed termination); configuration I/O runs outside the application lock.
-- Diagnostics never contain paths.
-- Not qualified on the appliance: no service restart, installed paths or permissions were exercised.
+## Transaction integrity and failure
+
+Writing order: new live and rollback-copy temporaries, each fully written and synced; replace the rollback copy; replace the live file; read both back. Success is reported only when the live file equals the validated bytes and the rollback copy equals the former live file. After **any** failure, at **any** step, including an exception after a replacement or a directory sync that failed after `os.replace`, the service restores the original live file and rollback copy and verifies by reading:
+
+| Verified outcome | Result |
+|---|---|
+| Nothing was changed | `CONFIG_APPLY_FAILED`, "nothing was changed (verified)" |
+| Original restored | `CONFIG_APPLY_FAILED`, "previous configuration was restored and verified" |
+| Live file verified, rollback copy not restorable | `CONFIG_APPLY_FAILED`, states that the rollback copy could not be restored; it does not claim the rollback history is intact |
+| Live file cannot be verified (restoration failed or reading failed) | `CONFIG_RECOVERY_REQUIRED` |
+
+After `CONFIG_RECOVERY_REQUIRED` every further stage, apply and rollback is refused with the same code and nothing falls back to defaults; `ConfigService.reconcile()` (the maintainer's explicit step, not a controller operation) or a new service instance after a restart clears it once the live file reads and validates. The recovery flag is in memory only.
+
+## Assumptions and limits
+
+- The file is written by this service only. An external writer racing a transaction is **not** coordinated: a change between the read and the replace is possible. Revisions detect a change that happened before the read.
+- Fault injection covers each boundary on an ordinary filesystem fixture. Directory-sync behaviour and power-loss durability are **not** proved and are not qualified; that is separate physical evidence.
+- Re-dumping the YAML loses comments and formatting of the managed file.
+- One previous configuration is retained, so rollback history is bounded.
+- Restart-only: no setting is hot-reloaded, and the running appliance is never touched.
+- Diagnostics never contain paths; the service is isolated fixture-only and not wired to the installed appliance.

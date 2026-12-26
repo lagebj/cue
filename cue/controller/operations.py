@@ -106,6 +106,7 @@ _ENUMS = {
     'target': ('performance', 'creative', 'management'),
     'scope': ('capture', 'cue', 'subset', 'all_eligible'),
     'action': ('create', 'rename', 'add_song', 'remove_song', 'reorder'),
+    'kind': ('planned', 'exploratory'),
 }
 _NUMBERS = {'gain_db': (-60.0, 12.0), 'prominence': (0.0, 1.0), 'placement': (-1.0, 1.0)}
 _INTS = {'position': (0, 1000)}
@@ -190,10 +191,10 @@ def _build():
     add('draft_name', 'draft.rename', ['draft_id', 'name'])
     add('draft_assoc', 'draft.associate_capture', ['draft_id', 'capture_id'], ['take_id'], expects=('domain',))
     add('draft_assoc', 'draft.create_cue draft.refine_cue', ['draft_id', 'name'], ['cue_id'], expects=('domain',))
-    add('approve', 'draft.approve', ['draft_id'], ['cue_id'])
-    add('publish', 'song.publish', ['draft_id'])
-    add('setlist', 'setlist.manage', ['action'], ['setlist_id', 'song_id', 'name', 'position'])
-    add('session', 'session.create', [], ['name'])
+    add('approve', 'draft.approve', ['draft_id'], ['cue_id'], expects=('domain',))
+    add('publish', 'song.publish', ['draft_id'], expects=('domain',), confirm=True)
+    add('setlist', 'setlist.manage', ['action'], ['setlist_id', 'song_id', 'name', 'position'], expects=('domain',))
+    add('session', 'session.create', [], ['name', 'kind'])
     add('session', 'session.arm session.suspend session.resume session.close', ['session_id'])
     add('session', 'slot.define', ['session_id', 'name'])
     add('session', 'slot.rename', ['session_id', 'slot_id', 'name'])
@@ -203,7 +204,7 @@ def _build():
     add('session', 'capture.associate', ['capture_id', 'draft_id'], ['cue_id'])
     add('session', 'capture.retain', ['capture_id'])
     add('session', 'capture.reorder', ['capture_id', 'position'])
-    add('session', 'capture.discard', ['capture_id'], confirm=True)
+    add('session', 'capture.discard', ['capture_id'], expects=('domain',), confirm=True)
     add('capture', 'capture.start', [], ['slot_id'])
     add('capture', 'capture.stop')
     add('queue', 'generation.queue', ['scope'], ['capture_id', 'cue_ids', 'foreground'], expects=('domain',))
@@ -213,11 +214,11 @@ def _build():
     add('route', 'audition.preview_stereo', [], ['material_id'])
     add('provision_instrument', 'instrument.provision', ['asset_id'])
     add('provision_synthesis', 'synthesis.provision', ['asset_id'])
-    add('remove_instrument', 'instrument.remove', ['asset_id'], confirm=True)
-    add('remove_instrument', 'instrument.replace', ['asset_id', 'replacement_id'], confirm=True)
-    add('remove_synthesis', 'synthesis.remove', ['asset_id'], confirm=True)
-    add('remove_synthesis', 'synthesis.replace', ['asset_id', 'replacement_id'], confirm=True)
-    add('delete_asset', 'asset.delete', ['asset_id'], confirm=True)
+    add('remove_instrument', 'instrument.remove', ['asset_id'], expects=('domain',), confirm=True)
+    add('remove_instrument', 'instrument.replace', ['asset_id', 'replacement_id'], expects=('domain',), confirm=True)
+    add('remove_synthesis', 'synthesis.remove', ['asset_id'], expects=('domain',), confirm=True)
+    add('remove_synthesis', 'synthesis.replace', ['asset_id', 'replacement_id'], expects=('domain',), confirm=True)
+    add('delete_asset', 'asset.delete', ['asset_id'], expects=('domain',), confirm=True)
     return {o.id: o for o in ops}
 
 
@@ -285,8 +286,9 @@ def _check_field(name, v):
         if not _valid_name(v):
             raise Invalid(f'"{name}" must be a short plain name')
     elif name in _ID_LISTS:
-        if type(v) is not tuple or not 1 <= len(v) <= _ID_LISTS[name] or len(set(v)) != len(v) \
-                or not all(valid_id(i) for i in v):
+        # element types and identifier syntax are checked BEFORE anything hashes or compares the elements
+        if type(v) is not tuple or not 1 <= len(v) <= _ID_LISTS[name] or not all(valid_id(i) for i in v) \
+                or len(set(v)) != len(v):
             raise Invalid(f'"{name}" must be a short list of distinct identifiers')
     elif name in _IDS:
         if not valid_id(v):
@@ -314,11 +316,13 @@ def validate_payload(op: Operation, payload) -> None:
 
 
 def validate_expect(op: Operation, expect) -> str | None:
-    """None, or the reason code when the supplied expected revisions do not fit the operation."""
+    """None, or INVALID_PAYLOAD when the supplied expected revisions are not ones the operation can carry."""
     allowed = set(op.expects) | set(op.expects_optional)
-    if any(k not in allowed for k in expect):
-        return 'INVALID_PAYLOAD'
-    if any(k not in expect for k in op.expects):
-        return 'REVISION_REQUIRED'
-    return None
+    return 'INVALID_PAYLOAD' if any(k not in allowed for k in expect) else None
+
+
+def missing_revision(op: Operation, expect) -> str | None:
+    """REVISION_REQUIRED when a revision the operation depends on was not supplied. Evaluated after admission, so
+    an operation that is merely unavailable on this appliance is reported as such, not as a missing revision."""
+    return 'REVISION_REQUIRED' if any(k not in expect for k in op.expects) else None
 

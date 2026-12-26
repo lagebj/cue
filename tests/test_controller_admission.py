@@ -104,9 +104,12 @@ class MatrixRepresentationTests(unittest.TestCase):
             self.assertTrue(set(op.required).isdisjoint(op.optional), op.id)
             self.assertRegex(op.id, r'^[a-z]+(\.[a-z_]+)$')
             row = ROWS[op.row]
-            self.assertEqual(bool(op.expects and 'domain' in op.expects), row.needs_revision and row.spec is not None
-                             and op.row not in ('draft_name',), op.id)
-            if op.confirm and row.spec:
+            if row.needs_revision and row.spec is not None and op.row not in ('draft_name',):
+                self.assertIn('domain', op.expects, op.id)       # the matrix lists a revision refusal for it
+            if 'domain' in op.expects and not row.needs_revision:
+                # spec 10.3: publish, delete and other consequential operations confirm with a fresh revision
+                self.assertTrue(op.confirm or op.row in ('setlist', 'approve'), op.id)
+            if op.confirm and row.spec and op.id != 'song.publish':    # publication confirms by spec 10.3, not the matrix
                 self.assertIn('CONFIRMATION_REQUIRED', row.refusals, op.id)
         for r in ROWS.values():
             if 'CONFIRMATION_REQUIRED' in r.refusals and r.spec:
@@ -236,48 +239,53 @@ class EnforcementTests(unittest.TestCase):
                 core, app, player, c, cr = self.rig(mode)
                 self.assertEqual(c.send(op, pl).reason, 'MODE_NOT_ADMITTED', (op, mode))
             core, app, player, c, cr = self.rig(Mode.MANAGEMENT)
-            r = c.send(op, pl)
+            r = c.send(op, pl, expect={'domain': cr.rev} if 'domain' in OPERATIONS[op].expects else None)
             self.assertIn(r.reason, (None, 'CONFIRMATION_REQUIRED'), op)
             self.assertEqual(cr.calls if r.reason else cr.calls[:0], [] if r.reason else cr.calls[:0])
 
     def test_instrument_removal_shows_consequences_and_is_not_executed_until_confirmed(self):
         core, app, player, c, cr = self.rig(Mode.MANAGEMENT)
-        first = c.send('instrument.remove', {'asset_id': 'a1'})
+        exp = {'domain': cr.rev}
+        first = c.send('instrument.remove', {'asset_id': 'a1'}, expect=exp)
         self.assertEqual(first.reason, 'CONFIRMATION_REQUIRED')
         self.assertIn('confirm', first.result['consequences'])
         self.assertEqual(cr.calls, [])
-        done = c.send('instrument.remove', {'asset_id': 'a1'}, confirmation=first.result['confirmation_token'])
+        done = c.send('instrument.remove', {'asset_id': 'a1'}, expect=exp,
+                      confirmation=first.result['confirmation_token'])
         self.assertEqual((done.outcome, done.reason), ('accepted', None))
         self.assertEqual([x[0] for x in cr.calls], ['instrument.remove'])
 
     def test_a_confirmation_matches_exactly_the_request_session_epoch_and_revision(self):
         core, app, player, c, cr = self.rig(Mode.MANAGEMENT)
-        tok = c.send('asset.delete', {'asset_id': 'a1'}).result['confirmation_token']
-        # a different target cannot reuse it
-        self.assertEqual(c.send('asset.delete', {'asset_id': 'a2'}, confirmation=tok).reason, 'CONFIRMATION_INVALID')
+        exp = lambda: {'domain': cr.rev}
+        tok = c.send('asset.delete', {'asset_id': 'a1'}, expect=exp()).result['confirmation_token']
+        # a different target cannot reuse it (and a wrong attempt does not spend it)
+        self.assertEqual(c.send('asset.delete', {'asset_id': 'a2'}, expect=exp(), confirmation=tok).reason, 'CONFIRMATION_INVALID')
         # a different operation cannot reuse it
-        self.assertEqual(c.send('instrument.remove', {'asset_id': 'a1'}, confirmation=tok).reason, 'CONFIRMATION_INVALID')
+        self.assertEqual(c.send('instrument.remove', {'asset_id': 'a1'}, expect=exp(), confirmation=tok).reason, 'CONFIRMATION_INVALID')
         # another session cannot reuse it
         other = SimulatedController(core, label='sim-terminal')
         other.connect()
-        self.assertEqual(other.send('asset.delete', {'asset_id': 'a1'}, confirmation=tok).reason, 'CONFIRMATION_INVALID')
+        other.refresh()
+        self.assertEqual(other.send('asset.delete', {'asset_id': 'a1'}, expect=exp(), confirmation=tok).reason, 'CONFIRMATION_INVALID')
         # an intervening revision change makes it obsolete
         cr.rev += 1
-        self.assertEqual(c.send('asset.delete', {'asset_id': 'a1'}, confirmation=tok).reason, 'CONFIRMATION_INVALID')
+        self.assertEqual(c.send('asset.delete', {'asset_id': 'a1'}, expect=exp(), confirmation=tok).reason, 'CONFIRMATION_INVALID')
         # a forged or truncated token is invalid (and never malformed-crashes)
-        self.assertEqual(c.send('asset.delete', {'asset_id': 'a1'}, confirmation='0' * 32).reason, 'CONFIRMATION_INVALID')
+        self.assertEqual(c.send('asset.delete', {'asset_id': 'a1'}, expect=exp(), confirmation='0' * 32).reason, 'CONFIRMATION_INVALID')
         self.assertEqual(cr.calls, [])
-        fresh = c.send('asset.delete', {'asset_id': 'a1'}).result['confirmation_token']
-        self.assertEqual(c.send('asset.delete', {'asset_id': 'a1'}, confirmation=fresh).outcome, 'accepted')
+        fresh = c.send('asset.delete', {'asset_id': 'a1'}, expect=exp()).result['confirmation_token']
+        self.assertEqual(c.send('asset.delete', {'asset_id': 'a1'}, expect=exp(), confirmation=fresh).outcome, 'accepted')
         self.assertEqual(len(cr.calls), 1)
 
     def test_a_confirmation_does_not_survive_a_mode_transition_and_return(self):
         core, app, player, c, cr = self.rig(Mode.MANAGEMENT)
-        tok = c.send('asset.delete', {'asset_id': 'a1'}).result['confirmation_token']
+        tok = c.send('asset.delete', {'asset_id': 'a1'}, expect={'domain': cr.rev}).result['confirmation_token']
         enter(app, Mode.PERFORMANCE)
         enter(app, Mode.MANAGEMENT)
         c.refresh()
-        self.assertEqual(c.send('asset.delete', {'asset_id': 'a1'}, confirmation=tok).reason, 'CONFIRMATION_INVALID')
+        self.assertEqual(c.send('asset.delete', {'asset_id': 'a1'}, expect={'domain': cr.rev},
+                                confirmation=tok).reason, 'CONFIRMATION_INVALID')
 
     def test_domain_revisions_are_required_and_checked_for_mutating_domain_operations(self):
         core, app, player, c, cr = self.rig(Mode.CREATIVE)
@@ -332,7 +340,7 @@ class UnavailableCapabilityTests(unittest.TestCase):
         snap = c.snapshot
         self.assertEqual(snap['activity'], {'supported': False})
         self.assertTrue(snap['capabilities'] and not any(snap['capabilities'].values()))
-        self.assertEqual(snap['config'], {'supported': False, 'revision': None, 'staged': None})
+        self.assertEqual(snap['config'], {'supported': False, 'revision': None, 'staged': None, 'recovery_required': False})
 
     def test_an_unimplemented_capability_is_never_promoted_by_a_fake(self):
         cr = SimulatedCreative(available=('audition',))

@@ -32,10 +32,13 @@ class ObjectStore:
 
     # -- writing -------------------------------------------------------------------------------------------
     def ingest(self, source, staging_dir: str, name: str, *, max_bytes: int, expected_digest: str | None = None,
-               expected_size: int | None = None, on_progress=None) -> Staged:
+               expected_size: int | None = None, on_progress=None, hash_only: bool = False) -> Staged:
         """Stream `source` (a path or a binary file object) into `staging_dir/name`, hashing as it goes. The stream
         is bounded by `max_bytes` (and `expected_size` when known); nothing is buffered beyond one chunk. A failure
-        removes the partial file. `on_progress(total, final)` is called before each re-judgement of free space."""
+        removes the partial file. `on_progress(total, final)` is called before each re-judgement of free space, with the
+        total INCLUDING the block about to be written. `hash_only` verifies the stream against its expected identity
+        without writing anything (no staging file exists afterwards): used when an intact object of that identity is
+        already retained, so deduplication genuinely avoids the write."""
         if expected_digest is not None:
             need_sha(expected_digest)
         owned = None
@@ -51,11 +54,11 @@ class ObjectStore:
             source = owned
         dest = os.path.join(staging_dir, name)
         h, total, since = hashlib.sha256(), 0, 0
-        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | fsio.NOFOLLOW, 0o600)
+        fd = None if hash_only else os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | fsio.NOFOLLOW, 0o600)
         try:
             try:
                 self.fault('object.begin')
-                if on_progress:
+                if on_progress and not hash_only:
                     on_progress(0, False)
                 while True:
                     block = source.read(CHUNK)
@@ -65,30 +68,35 @@ class ObjectStore:
                     if total > max_bytes or (expected_size is not None and total > expected_size):
                         raise E.StoreError(E.OBJECT_TOO_LARGE, 'the stream is longer than its bound')
                     since += len(block)
-                    if on_progress and since >= RECHECK_EVERY:
+                    if on_progress and not hash_only and since >= RECHECK_EVERY:
                         on_progress(total, False)
                         since = 0
                     h.update(block)
-                    fsio._write(fd, block, self.fault, 'object')
+                    if fd is not None:
+                        fsio._write(fd, block, self.fault, 'object')
                 if expected_size is not None and total != expected_size:
                     raise E.StoreError(E.DIGEST_MISMATCH, 'the stream is shorter than its declared size')
                 digest = h.hexdigest()
                 if expected_digest is not None and digest != expected_digest:
                     raise E.StoreError(E.DIGEST_MISMATCH, 'the content does not match its expected identity')
-                os.fsync(fd)
-                self.fault('object.staged')
+                if fd is not None:
+                    self.fault('object.fsyncing')
+                    os.fsync(fd)
+                    self.fault('object.staged')
             finally:
-                os.close(fd)
+                if fd is not None:
+                    os.close(fd)
         except Exception:
-            try:
-                os.unlink(dest)
-            except OSError:
-                pass
+            if not hash_only:
+                try:
+                    os.unlink(dest)
+                except OSError:
+                    pass
             raise
         finally:
             if owned is not None:
                 owned.close()
-        return Staged(digest, total, dest)
+        return Staged(digest, total, None if hash_only else dest)
 
     def publish(self, staged: Staged) -> str:
         """Make a verified staged object the object of its digest: 'created', 'reused' (an intact object already

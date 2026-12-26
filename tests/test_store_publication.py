@@ -209,6 +209,7 @@ class SelectionTests(Base):
         for _ in range(2):
             self.r.reopen()
         self.assertEqual(self.r.store.selection.active, b1)
+        self.r.store.prepare()
         self.assertEqual(self.r.store.playback_plan(), plan_before)
         with self.assertRaises(StoreError):
             self.r.store.activate(b2, idle=False)
@@ -322,6 +323,7 @@ class PinnedGainTests(Base):
         bid = self.s.publish_build('show', policy=pol, decisions=dec)
         self.s.activate(bid, idle=True)
         st = self.r.reopen()
+        st.prepare()                       # a restart proves nothing: preparation re-verifies the closure
         plan = st.playback_plan()
         a1 = st.snapshot().library.assets[0]
         self.assertEqual(plan[0].gain_db, dec[a1.asset_id].gain_db)

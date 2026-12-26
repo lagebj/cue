@@ -21,6 +21,16 @@ def no_fault(name: str) -> None:
     return None
 
 
+class CommitUnconfirmed(Exception):
+    """`os.replace` completed (the new content is visible under its final name) but something failed afterwards.
+    `durable` is True only when the directory synchronisation returned. The commit point HAS been passed, so a caller
+    must never run pre-commit cleanup: it reconciles from the authoritative files instead."""
+
+    def __init__(self, label: str, durable: bool, cause: BaseException):
+        self.label, self.durable, self.cause = label, durable, cause
+        super().__init__(f'{label}: renamed, durability {"confirmed" if durable else "not confirmed"}: {cause}')
+
+
 def is_nospace(e: BaseException) -> bool:
     return isinstance(e, OSError) and e.errno in (errno.ENOSPC, errno.EDQUOT)
 
@@ -62,14 +72,21 @@ def write_file(path: str, data: bytes, fault=no_fault, label: str = 'file', mode
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | NOFOLLOW, mode)
     try:
         _write(fd, data, fault, label)
+        fault(label + '.fsyncing')
         os.fsync(fd)
     finally:
         os.close(fd)
 
 
 def atomic_replace(final: str, data: bytes, tmp_dir: str, fault=no_fault, label: str = 'file', mode: int = 0o600) -> None:
-    """Commit `data` as `final` atomically. Boundaries: `<label>.begin`, `<label>.written` (temp durable),
-    `<label>.renamed` (the commit point), `<label>.durable` (directory synced)."""
+    """Commit `data` as `final` atomically. Boundaries: `<label>.begin`, `<label>.fsyncing` (before the file sync),
+    `<label>.written` (temp durable), `<label>.renamed` (the rename happened: THE commit point), `<label>.syncing`
+    (before the directory sync), `<label>.durable` (directory synced).
+
+    Outcome contract: an exception raised BEFORE the rename means nothing was committed (the temp file is removed). Once
+    `os.replace` has returned, any failure is reported as `CommitUnconfirmed` (never as a plain error), because the new
+    content is visible and may already be durable; `durable` says whether the directory sync returned. Process death
+    (BaseException) passes through untouched."""
     tmp = os.path.join(tmp_dir, '.tmp-' + os.urandom(8).hex())
     fault(label + '.begin')
     try:
@@ -83,9 +100,25 @@ def atomic_replace(final: str, data: bytes, tmp_dir: str, fault=no_fault, label:
             except OSError:
                 pass
         raise
-    fault(label + '.renamed')
-    fsync_dir(os.path.dirname(final))
-    fault(label + '.durable')
+    try:
+        fault(label + '.renamed')
+        fault(label + '.syncing')
+        fsync_dir(os.path.dirname(final))
+    except Exception as e:
+        raise CommitUnconfirmed(label, False, e) from e
+    try:
+        fault(label + '.durable')
+    except Exception as e:
+        raise CommitUnconfirmed(label, True, e) from e
+
+
+def replace_noncommit(final: str, data: bytes, tmp_dir: str, fault=no_fault, label: str = 'file', mode: int = 0o600) -> None:
+    """`atomic_replace` for a file that is NOT a commit point (an intent, a manifest, an initial file). A failure after
+    its rename is an ordinary failure of the surrounding operation, which cleans it up; the cause is re-raised."""
+    try:
+        atomic_replace(final, data, tmp_dir, fault, label, mode)
+    except CommitUnconfirmed as cu:
+        raise cu.cause from None
 
 
 def read_bounded(path: str, limit: int = MAX_JSON_BYTES) -> bytes:

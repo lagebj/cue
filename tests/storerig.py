@@ -1,6 +1,7 @@
 """Test infrastructure for the durable store (V4.2). REAL temporary filesystem (the devcontainer's), real files, real
 fsync, real child-process death; simulated only where stated (fault injection by name, a fake `statvfs` for ENOSPC
 pressure). Nothing here is evidence about the OptiPlex SSD (A21, A22 NOT RUN)."""
+import functools
 import hashlib
 import io
 import os
@@ -14,6 +15,7 @@ from cue.store.shared import SharedStorage
 from cue.store.store import AssetSource, Store
 
 
+@functools.lru_cache(maxsize=64)
 def audio(seed: int, n: int = 2000) -> bytes:
     """Deterministic pseudo audio bytes (not decodable audio: the store never decodes)."""
     out, h = b'', hashlib.sha256(str(seed).encode()).digest()
@@ -159,3 +161,41 @@ def run_child(fn) -> int:
             os._exit(3)
     _, status = os.waitpid(pid, 0)
     return os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status)
+
+
+class Hook:
+    """A re-armable fault hook for deterministic EXCEPTION injection (as opposed to process death): `arm(boundary,
+    errno)` makes the nth announcement of `boundary` raise OSError(errno); `disarm()` makes it inert."""
+
+    def __init__(self):
+        self.boundary, self.err, self.nth, self.seen, self.fired = None, None, 1, 0, 0
+        self.log = []
+
+    def arm(self, boundary, err=_errno.EIO, nth=1):
+        self.boundary, self.err, self.nth, self.seen = boundary, err, nth, 0
+
+    def disarm(self):
+        self.boundary = None
+
+    def __call__(self, name):
+        self.log.append(name)
+        if name == self.boundary:
+            self.seen += 1
+            if self.seen == self.nth:
+                self.fired += 1
+                raise OSError(self.err, os.strerror(self.err))
+
+
+def baseline(r):
+    """Committed state many scenarios start from: two retained songs, a published and ACTIVE build. Returns its id."""
+    r.store.commit_library(sources=[r.source(1), r.source(2)],
+                           edit=add_songs_and_setlist([('alpha', 'Alpha', 0), ('beta', 'Beta', 1)]))
+    b1 = r.store.publish_build('show')
+    r.store.activate(b1, idle=True)
+    return b1
+
+
+def second_build(r):
+    """Publish a second build (a renamed song) without activating it. Returns its id."""
+    r.store.commit_library(edit=lambda lib, new: lib.rename_song('beta', 'Beta (new)'))
+    return r.store.publish_build('show')

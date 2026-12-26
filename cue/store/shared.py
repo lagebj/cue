@@ -49,8 +49,10 @@ class Admission:
 
     def recheck(self, index: int, remaining: int) -> None:
         """Re-judge existing admitted work against a fresh reading and ONE accounting (unresolved residue stops it)."""
+        # `remaining` is judged as given: a need beyond the admitted footprint is REFUSED by the ledger (growth needs an
+        # explicit `expand` before writing), never clamped into the reservation.
         self.shared.sampler.refresh()
-        d = self.shared.ledger.recheck(self.tokens[index], max(0, min(remaining, self.requests[index].peak_bytes)))
+        d = self.shared.ledger.recheck(self.tokens[index], remaining)
         if not d.ok:
             raise E.StoreError(E.STORAGE_REFUSED, 'storage can no longer take this write: ' + ', '.join(d.reasons),
                                {'reasons': list(d.reasons)})
@@ -63,11 +65,25 @@ class Admission:
                                {'reasons': list(d.reasons)})
         self.requests[index] = request
 
-    def finish(self, outcomes) -> None:
-        """`outcomes`: per reservation, (actual final bytes now on disk, staging bytes still on disk)."""
+    def finish(self, outcomes) -> bool:
+        """`outcomes`: per reservation, (actual final bytes now on disk, staging bytes still on disk). Settles every
+        reservation and returns True only when the ledger accepted every report. A refused report (the bytes exceed
+        what was reserved) is accounted by the ledger as unresolved residue; a settlement that raises releases the
+        remaining reservations with their whole admitted footprint accounted. Never raises: the caller's commit
+        already happened and must not be reported as failed because bookkeeping failed."""
         self.done = True
-        for t, (actual, residue) in zip(self.tokens, outcomes):
-            self.shared.ledger.commit(t, actual, residue)
+        ok = True
+        for k, t in enumerate(self.tokens):
+            try:
+                actual, residue = outcomes[k]
+                ok = bool(self.shared.ledger.commit(t, actual, residue).ok) and ok
+            except Exception:
+                ok = False
+                try:
+                    self.shared.ledger.release(t, remaining=None)
+                except Exception:
+                    pass
+        return ok
 
     def fail(self, residues=None) -> None:
         """The operation failed. `residues`: per reservation, {category: bytes} left on disk, or None when unknown

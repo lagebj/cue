@@ -25,6 +25,12 @@ SOURCE_UNSAFE = 'SOURCE_UNSAFE'
 BUILD_EXISTS = 'BUILD_EXISTS'
 ALREADY_ACTIVE = 'ALREADY_ACTIVE'
 COLLECTION_REFUSED = 'COLLECTION_REFUSED'
+COMMIT_UNCERTAIN = 'COMMIT_UNCERTAIN'         # the commit point may have been passed; durability is not confirmed (detail says what is visible)
+STORE_UNRECONCILED = 'STORE_UNRECONCILED'     # a mutation is refused until an uncertain commit has been reconciled
+IO_FAILED = 'IO_FAILED'                       # a filesystem operation failed before any commit point: nothing was committed
+DESTRUCTIVE_TRANSITION = 'DESTRUCTIVE_TRANSITION'   # an ordinary library edit would remove or rewrite retained material
+LIMIT_EXCEEDED = 'LIMIT_EXCEEDED'             # a document would exceed a bound or schema rule enforced when the store is read
+PLAYBACK_NOT_READY = 'PLAYBACK_NOT_READY'     # the build is not prepared (verified in this session) or is damaged
 
 # Integrity problems (Problem.code): reported, never repaired by guessing
 OBJECT_MISSING = 'OBJECT_MISSING'
@@ -40,6 +46,8 @@ SELECTION_DANGLING = 'SELECTION_DANGLING'
 PENDING_UNREADABLE = 'PENDING_UNREADABLE'
 UNSAFE_LAYOUT = 'UNSAFE_LAYOUT'
 MARKER_CORRUPT = 'MARKER_CORRUPT'
+COMMIT_UNCONFIRMED = 'COMMIT_UNCONFIRMED'     # a commit is visible but its durability was not confirmed: reconcile before writing
+ACCOUNTING_UNRESOLVED = 'ACCOUNTING_UNRESOLVED'   # storage accounting is awaiting a reading and a scan
 
 
 class StoreError(Exception):

@@ -103,6 +103,11 @@ class Ledger:
     def _unreflected(self, k: int, cat: str | None = None) -> int:
         return sum(b for c, b, at, _ in self._unobserved if at >= k and (cat is None or c == cat))
 
+    def unresolved(self) -> bool:
+        """Public form of the unresolved test: True while bytes beyond an authorisation await a reading and a scan."""
+        with self._lock:
+            return self._unresolved()
+
     def usage(self) -> dict[str, int]:
         """Resident bytes by category: the last scan plus committed writes it cannot have seen."""
         with self._lock:

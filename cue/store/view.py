@@ -6,7 +6,22 @@ A device sees songs, setlists, builds and states; never paths, digests, manifest
 honestly: what exists (inspection) and what does not (publish, activate and rollback have no controller operation yet;
 export, restore and archival are V4.3)."""
 from ..storage import inventory as I
+from . import errors as E
 from .store import Snapshot
+
+# Problems that mean the retention graph is NOT fully understood: no reclaimable figure may then be offered.
+RETENTION_UNCERTAIN = (E.PENDING_UNREADABLE, E.BUILD_CORRUPT, E.BUILD_MISSING, E.SELECTION_DANGLING, E.SELECTION_CORRUPT,
+                       E.UNSAFE_LAYOUT, E.CATALOG_CORRUPT, E.CATALOG_UNSUPPORTED, E.COMMIT_UNCONFIRMED)
+# What each kind of derived root is called to an operator (never a path or an identity).
+_ROOT_NAMES = (('pin', 'pinned'), ('pending:', 'in_transaction'), ('build:', 'in_published_build'),
+               ('active', 'selected'), ('previous', 'selected'), ('capture:', 'retained_capture'),
+               ('take:', 'retained_take'), ('arrangement:', 'retained_arrangement'), ('layer_stem:', 'retained_stem'))
+
+
+def retention_understood(snap: Snapshot) -> tuple:
+    """(understood, reason codes). Pure read of the snapshot."""
+    bad = sorted({p.code for p in snap.problems if p.code in RETENTION_UNCERTAIN})
+    return (not bad and not snap.unreconciled and snap.state != 'unavailable'), tuple(bad)
 
 MAX_ROWS = 64
 MAX_PROBLEMS = 8
@@ -24,17 +39,25 @@ def library_view(snap: Snapshot) -> dict:
     builds = []
     for rec in snap.builds:
         ok, why = snap.playback.get(rec.build_id, (False, ('UNKNOWN',)))
+        state, reasons = snap.readiness.get(rec.build_id, ('damaged', ('UNKNOWN',)))
         builds.append({'build_id': rec.build_id, 'setlist_id': rec.setlist_id, 'label': _build_label(snap, rec),
                        'library_generation': rec.library_generation, 'active': rec.build_id == snap.active,
-                       'previous': rec.build_id == snap.previous, 'playback_supported': ok,
-                       'playback_unavailable_because': list(why)})
+                       'previous': rec.build_id == snap.previous,
+                       # four independent facts, never one flag: can the engine represent it (format), is it intact
+                       # (integrity), has it passed preparation in this session, and is playback implemented here
+                       'playback_supported': ok, 'playback_unavailable_because': list(why),
+                       'integrity': 'damaged' if state == 'damaged' else 'intact_or_unverified',
+                       'prepared': state == 'prepared', 'playback_ready': ok and state == 'prepared',
+                       'not_ready_because': list(reasons)})
 
     def selected(bid):
         rec = next((b for b in snap.builds if b.build_id == bid), None)
         if rec is None:
             return None
         row = next(b for b in builds if b['build_id'] == bid)
-        return {'build_id': bid, 'label': row['label'], 'playback_supported': row['playback_supported']}
+        return {'build_id': bid, 'label': row['label'], 'playback_supported': row['playback_supported'],
+                'prepared': row['prepared'], 'playback_ready': row['playback_ready'],
+                'integrity': row['integrity'], 'not_ready_because': row['not_ready_because']}
     songs = [] if lib is None else [{'id': s.song_id, 'label': s.label, 'published_revisions': len(s.revisions),
                                       'has_draft': s.draft is not None}
                                      for s in sorted(lib.songs, key=lambda x: (x.label or '', x.song_id))]
@@ -51,6 +74,8 @@ def library_view(snap: Snapshot) -> dict:
         'songs': songs[:MAX_ROWS], 'setlists': sls[:MAX_ROWS], 'builds': builds[:MAX_ROWS],
         'integrity': {'ok': not snap.problems, 'recovery_required': snap.state == 'unavailable',
                       'problems': probs, 'problems_total': len(snap.problems)},
+        'retention': {'understood': retention_understood(snap)[0], 'uncertain_because': list(retention_understood(snap)[1])},
+        'unreconciled_commit': snap.unreconciled,
         'pending_transactions': len(snap.pending),
         'capabilities': {'inspect': 'available', 'publish_build': 'unavailable', 'activate': 'unavailable',
                          'rollback': 'unavailable', 'export': 'unavailable', 'restore': 'unavailable',
@@ -58,12 +83,30 @@ def library_view(snap: Snapshot) -> dict:
     }
 
 
+def _retained_by_roots(snap: Snapshot) -> dict:
+    """digest -> operator-facing names of the NON-entity roots that keep it (pins, transactions, retained builds,
+    selections, reserved extension roots), derived from the authoritative retention graph the collector also uses."""
+    out = {}
+    for d, roots in snap.roots.items():
+        names = set()
+        for r in roots:
+            for prefix, name in _ROOT_NAMES:
+                if r == prefix or (prefix.endswith(':') and r.startswith(prefix)):
+                    names.add(name)
+        if names:
+            out[f'sha256:{d}'] = tuple(sorted(names))
+    return out
+
+
 def inventory_from_snapshot(snap: Snapshot) -> I.Inventory | None:
-    """The logical inventory of retained material the V4.1 contracts review: songs with the digests they hold, the
-    performances the active and previous builds pin (protected even if the retained setlist has since changed), pins and
-    outstanding transactions. Sizes are the catalog's recorded physical sizes; each stored asset appears once."""
+    """The logical inventory of retained material the V4.1 contracts review, derived from the SAME retention graph as
+    physical collection: songs with the digests they hold; every published build as a retained performance (the active
+    and previous ones with their role, inactive ones protect their songs as well); and the non-entity roots (pins,
+    transactions, builds, selections, reserved extensions) as holders, so content any of them keeps is never reclaimable
+    and shared content is counted once. None when the retention graph is not understood: a limitation is exposed
+    instead of an estimate, and nothing is then offered as reclaimable. Sizes are the catalog's recorded sizes."""
     lib = snap.library
-    if lib is None or snap.state == 'unavailable':
+    if lib is None or snap.state == 'unavailable' or not retention_understood(snap)[0]:
         return None
     key = lambda d: f'sha256:{d}'
     stored = {key(d): I.StoredAsset(key(d), o.size, o.category) for d, o in snap.objects.items()}
@@ -78,26 +121,27 @@ def inventory_from_snapshot(snap: Snapshot) -> I.Inventory | None:
         raw = {d[7:] for d in assets}
         songs.append(I.SongEntry(s.song_id, s.label or s.song_id, len(s.revisions), assets, False, s.draft is not None,
                                  bool(raw & pinned), bool(raw & held_by_txn)))
-    drafts = ()
     sls = []
-    in_build = {}
-    for role, bid in ((I.CURRENT, snap.active), (I.PREVIOUS, snap.previous)):
-        rec = next((b for b in snap.builds if b.build_id == bid), None)
-        if rec is not None:
-            in_build[bid] = role
-    # the performances a selection pins: song identities from the published build, regardless of the retained setlist
-    for bid, role in in_build.items():
-        rec = next(b for b in snap.builds if b.build_id == bid)
-        sls.append(I.SetlistEntry(f'build:{bid}', _build_label(snap, rec), tuple(snap.build_songs.get(bid, ())), role))
+    # every published build is a retained performance whose songs are those it pinned, regardless of what the editable
+    # setlists say now: active and previous with their role, every other one as another retained performance
+    for rec in snap.builds:
+        role = I.CURRENT if rec.build_id == snap.active else I.PREVIOUS if rec.build_id == snap.previous else None
+        sls.append(I.SetlistEntry(f'build:{rec.build_id}', _build_label(snap, rec),
+                                  tuple(snap.build_songs.get(rec.build_id, ())), role))
     for x in lib.setlists:
         sls.append(I.SetlistEntry(x.setlist_id, x.label, tuple(x.songs), None))
-    return I.Inventory(snap.revision, stored, tuple(songs), tuple(sls), drafts, ())
+    return I.Inventory(snap.revision, stored, tuple(songs), tuple(sls), (), (), {}, _retained_by_roots(snap))
 
 
-def storage_view(store, shared):
+def storage_view(store, shared, cache_parts=None):
     """A V4.1 `StorageView` over the real store: the inventory is rebuilt only when the snapshot changes (in memory;
     the revision it carries is the store's one domain revision) and the health comes from the shared ledger. Pair it
-    with `lambda: library_view(store.snapshot())` as the `library` argument of the controller's StorageProvider."""
+    with `lambda: library_view(store.snapshot())` as the `library` argument of the controller's StorageProvider.
+
+    Category attribution: the ledger's `temporary` category is the STORE's staging and intents only, so it is reported
+    as it is. `cache_parts()` (optional, collector-fed) returns the temporary bytes that live INSIDE the cache root
+    (`{'temporary': n, 'disposable': n}`); only those are re-attributed out of `usb_cache`. Store staging is never
+    re-labelled as cache staging, and no byte is shown in two categories."""
     from ..storage.view import StorageView
     memo = {}
 
@@ -109,5 +153,6 @@ def storage_view(store, shared):
 
     def parts():
         use = shared.ledger.usage()
-        return {'temporary': use.get('temporary', 0), 'disposable': use.get('temporary', 0)}
+        cp = dict(cache_parts()) if cache_parts else {}
+        return {'temporary': cp.get('temporary', 0), 'disposable': use.get('temporary', 0) + cp.get('disposable', 0)}
     return StorageView(shared.ledger, inventory, parts)

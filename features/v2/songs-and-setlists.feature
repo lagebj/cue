@@ -76,7 +76,7 @@ Feature: Songs, setlists and the appliance library
     When the setlist is resolved
     Then the latest published revision is used and the draft has no effect
 
-  @status:planned @spec:A20 @spec:A25 @adr:0017
+  @status:implemented @spec:A20 @spec:A25 @adr:0017 @test:tests.test_store_publication.SelectionTests.test_a_newer_publication_never_changes_the_active_show_until_an_explicit_idle_activation @test:tests.test_store_publication.SelectionTests.test_activation_commits_active_and_previous_atomically_and_survives_restart @test:tests.test_store_publication.PublicationTests.test_a_published_build_is_immutable_and_a_second_publication_does_not_touch_it @test:tests.test_store_publication.PublicationTests.test_the_published_build_keeps_the_names_it_was_published_with
   Scenario: The played show is an immutable build resolved at activation
     Given an active show and a newly published revision of one of its songs
     When no activation is performed
@@ -145,3 +145,11 @@ Feature: Songs, setlists and the appliance library
     When a provisional draft is created, named and edited
     Then it needs no final name, playable cue, setlist or published audio, never becomes published, enters no setlist and activates no build
     # Domain and admission foundation only: no creative authoring workflow or draft persistence exists; the proposed scenario above is unchanged.
+
+  # ---- V4.2 ----
+
+  @status:implemented @spec:A20 @spec:§5.1 @adr:0017 @adr:0036 @test:tests.test_store_library.DurableLibraryTests.test_a_draft_with_cues_persists_across_restart_and_stays_editable_without_being_published @test:tests.test_store_library.DurableLibraryTests.test_published_revision_publication_keeps_earlier_revisions
+  Scenario: Retained drafts and earlier published revisions are persisted and a draft never reaches a build
+    Given a retained song with a published revision, a newer published revision and a separate provisional draft
+    When the appliance restarts and a setlist is published
+    Then every revision and the draft are retained, the draft is outside every setlist and build, and earlier revisions stay available to builds that pin them

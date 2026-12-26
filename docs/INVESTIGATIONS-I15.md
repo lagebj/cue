@@ -66,6 +66,10 @@ Candidate A, as in ADR 0036. SQLite stays a documented fallback (same assertions
 
 Single-process, devcontainer filesystem, aarch64, no concurrent writers (the cache's `flock` model is assumed), no power-cut simulation, no USB media. The prototype is not production code: no locking, no garbage-collection ordering against a concurrent publish, no real schema.
 
+## V4.2 follow-up (real-code repeat)
+
+The prerequisites named in ADR 0036 are now exercised against production code, not prototypes: `tests/test_store_recovery.py` kills a real forked child process at every named boundary of `commit_library`, `publish_build`, `activate`, `rollback` and initialisation, injects ENOSPC at every physical write, and checks corruption of objects, manifests, selection and catalog, failed cleanup and bounded residue; `tests/test_store_retention.py` repeats the derived-reference and collection tests including unknown references and concurrency. The prototypes remain evidence only. Power loss and ENOSPC on the OptiPlex SSD (A21, A22) are still NOT RUN: a killed process leaves what a killed process leaves, not what a power cut can lose from the page cache.
+
 ## Correction after independent review (finding F04, 2026-12-26)
 
 **Defect in the first model.** The first prototype (`FileStore`) and the first version of ADR 0036 derived retention only from the active and previous build pointers and treated "named by the pointer" as "visible". Run against a library, that model reclaims every retained song, take and editable source that is not in one of the two selected builds: `FileStore.collect_garbage` deletes any object the pointer does not name. It is kept in `tests/prototypes/i15_persistence.py` as the evidence for crash safety and cost only; **it is not a retention model.**

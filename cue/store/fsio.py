@@ -1,0 +1,201 @@
+"""Durable, symlink-safe file primitives. Every physical write goes through `_write`, and every durable transition
+announces a named boundary to a fault hook (`fault(name)`), so tests can kill a real child process or inject ENOSPC at
+exactly that point. Production passes no hook.
+
+Durability order of an atomic replace: write temp, fsync file, rename, fsync the directory. A reader therefore sees the
+old file or the complete new one, never a blend, and a committed rename survives power loss once the directory sync
+returned."""
+import errno
+import hashlib
+import json
+import os
+import stat
+
+from . import errors as E
+from .layout import CHUNK, MAX_JSON_BYTES
+
+NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)
+
+
+def no_fault(name: str) -> None:
+    return None
+
+
+def is_nospace(e: BaseException) -> bool:
+    return isinstance(e, OSError) and e.errno in (errno.ENOSPC, errno.EDQUOT)
+
+
+def _write(fd: int, data, fault, label: str) -> None:
+    """Write all of `data`; `write:<label>` is the injection point for ENOSPC and for a process death mid-write."""
+    view = memoryview(data)
+    while view:
+        fault('write:' + label)
+        n = os.write(fd, view)
+        view = view[n:]
+
+
+def fsync_dir(path: str) -> None:
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def kind(path: str) -> str | None:
+    """'file', 'dir', 'symlink', 'other' or None when absent. Never follows a link."""
+    try:
+        m = os.lstat(path).st_mode
+    except FileNotFoundError:
+        return None
+    if stat.S_ISREG(m):
+        return 'file'
+    if stat.S_ISDIR(m):
+        return 'dir'
+    if stat.S_ISLNK(m):
+        return 'symlink'
+    return 'other'
+
+
+def write_file(path: str, data: bytes, fault=no_fault, label: str = 'file', mode: int = 0o600) -> None:
+    """Create a NEW file (O_EXCL, never through a link), write, fsync, close."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | NOFOLLOW, mode)
+    try:
+        _write(fd, data, fault, label)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def atomic_replace(final: str, data: bytes, tmp_dir: str, fault=no_fault, label: str = 'file', mode: int = 0o600) -> None:
+    """Commit `data` as `final` atomically. Boundaries: `<label>.begin`, `<label>.written` (temp durable),
+    `<label>.renamed` (the commit point), `<label>.durable` (directory synced)."""
+    tmp = os.path.join(tmp_dir, '.tmp-' + os.urandom(8).hex())
+    fault(label + '.begin')
+    try:
+        write_file(tmp, data, fault, label, mode)
+        fault(label + '.written')
+        os.replace(tmp, final)
+    except BaseException as e:
+        if isinstance(e, Exception):          # a process death (BaseException) leaves what a dead process leaves
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        raise
+    fault(label + '.renamed')
+    fsync_dir(os.path.dirname(final))
+    fault(label + '.durable')
+
+
+def read_bounded(path: str, limit: int = MAX_JSON_BYTES) -> bytes:
+    """Read a regular file without following a link and without reading more than `limit` bytes."""
+    try:
+        fd = os.open(path, os.O_RDONLY | NOFOLLOW)
+    except FileNotFoundError:
+        raise
+    except OSError as e:
+        raise E.StoreError(E.UNSAFE_PATH, f'cannot open {os.path.basename(path)}: {e.strerror}') from e
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise E.StoreError(E.UNSAFE_PATH, f'{os.path.basename(path)} is not a regular file')
+        if st.st_size > limit:
+            raise E.StoreError(E.UNSAFE_PATH, f'{os.path.basename(path)} is larger than {limit} bytes')
+        chunks, left = [], limit + 1
+        while left > 0:
+            b = os.read(fd, min(CHUNK, left))
+            if not b:
+                break
+            chunks.append(b)
+            left -= len(b)
+        data = b''.join(chunks)
+        if len(data) > limit:
+            raise E.StoreError(E.UNSAFE_PATH, f'{os.path.basename(path)} grew beyond {limit} bytes')
+        return data
+    finally:
+        os.close(fd)
+
+
+def _no_dupes(pairs):
+    out = {}
+    for k, v in pairs:
+        if k in out:
+            raise ValueError('duplicate key')
+        out[k] = v
+    return out
+
+
+def _reject_constant(name):
+    raise ValueError('non-finite number')
+
+
+def parse_json(data: bytes) -> dict:
+    """Strict JSON object: UTF-8, no duplicate keys, no NaN or infinity."""
+    try:
+        doc = json.loads(data.decode('utf-8'), object_pairs_hook=_no_dupes, parse_constant=_reject_constant)
+    except (ValueError, UnicodeDecodeError, RecursionError) as e:
+        raise E.StoreError(E.STORE_CORRUPT, 'not a valid JSON document') from e
+    if not isinstance(doc, dict):
+        raise E.StoreError(E.STORE_CORRUPT, 'a JSON object is required')
+    return doc
+
+
+def dumps(doc) -> bytes:
+    """Deterministic serialisation (sorted keys, ASCII, no NaN): the same value is always the same bytes."""
+    return json.dumps(doc, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False).encode('ascii')
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_path(path: str) -> tuple[str, int]:
+    """(digest, size) of a regular file, read without following a link."""
+    h, n = hashlib.sha256(), 0
+    fd = os.open(path, os.O_RDONLY | NOFOLLOW)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise E.StoreError(E.UNSAFE_PATH, 'not a regular file')
+        while b := os.read(fd, CHUNK):
+            h.update(b)
+            n += len(b)
+    finally:
+        os.close(fd)
+    return h.hexdigest(), n
+
+
+def physical_bytes(path: str) -> int:
+    """Allocated bytes of a file or tree, never following links (the same measure the cache uses)."""
+    total, stack = 0, [path]
+    while stack:
+        p = stack.pop()
+        try:
+            st = os.lstat(p)
+        except FileNotFoundError:
+            continue
+        if stat.S_ISDIR(st.st_mode):
+            total += st.st_blocks * 512
+            try:
+                with os.scandir(p) as it:
+                    stack += [e.path for e in it]
+            except FileNotFoundError:
+                continue
+        else:
+            total += max(st.st_blocks * 512, st.st_size)
+    return total
+
+
+def remove_tree(path: str) -> None:
+    """Remove a file or tree without ever following a link."""
+    k = kind(path)
+    if k is None:
+        return
+    if k == 'dir':
+        with os.scandir(path) as it:
+            children = [e.path for e in it]
+        for c in children:
+            remove_tree(c)
+        os.rmdir(path)
+    else:
+        os.unlink(path)

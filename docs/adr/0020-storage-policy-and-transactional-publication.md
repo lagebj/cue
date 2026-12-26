@@ -81,3 +81,7 @@ Fault injection at each boundary (A21), stress (A22), A06, A20, A23, all with si
 ## Explicitly not decided
 
 Storage technology, exact byte values (spec values are proposals; verify against the real SSD).
+
+## Implementation record (V4.2, in review)
+
+Implemented as software in `cue/store/` (see [STORAGE](../STORAGE.md) "Durable store"): immutable build manifests with a verified asset dependency closure and pinned gains with provenance; protection of the active and previous builds and of every other retention root; explicit idle-only transactional activation; rollback; recovery after interruption; bounded storage through the one shared ledger. Persistent prepared-show **playback** is not enabled: the store reports whether the existing engine can play a build and refuses the plan otherwise; composite scheduling is V5 and physical qualification (A21, A22) is NOT RUN. The PR 27 recheck gap (an admitted writer continuing while category accounting was unresolved) is closed (`tests/test_storage_recheck_unresolved.py`). Export, restore and operator-authorised archival are V4.3.

@@ -12,35 +12,39 @@
 
 Feature: Asset lifecycle, storage bounds, publication, backup and rollback
 
-  @status:planned @spec:A21 @spec:A22 @adr:0020
+  @status:implemented @spec:A21 @spec:A22 @adr:0020 @test:tests.test_store_admission.LifecycleTests.test_admission_refuses_before_anything_is_written @test:tests.test_store_admission.LifecycleTests.test_a_category_ceiling_is_honoured_and_no_speculative_ceiling_is_applied_by_default @test:tests.test_store_admission.LifecycleTests.test_an_unknown_filesystem_state_is_never_read_as_free_space @test:tests.test_store_admission.LifecycleTests.test_every_write_is_admitted_and_its_actual_bytes_are_accounted_without_residue @test:tests.test_store_admission.LifecycleTests.test_the_peak_footprint_includes_metadata_and_staging @test:tests.test_store_admission.LifecycleTests.test_expansion_is_explicit_when_the_catalog_outgrows_its_estimate
   Scenario: Writes are admitted against category and global limits
-    Given the creative working budget and the global free-space reserve
-    When a capture, render or import would exceed either
-    Then it is refused with required and reclaimable bytes and committed state is untouched
+    Given the retention and publication categories and the global free-space reserve
+    When retaining audio, publishing a build or selecting a performance would exceed either
+    Then it is refused before anything is written with stable reasons and committed state is untouched
+    # V4.2 covers the real persistence writers; capture and render admission arrive with V7
 
-  @status:planned @spec:A20 @spec:A21 @spec:§5.2 @adr:0020
+  @status:implemented @spec:A20 @spec:A21 @spec:§5.2 @adr:0020 @test:tests.test_store_publication.SelectionTests.test_activation_is_refused_for_a_missing_asset_and_for_an_unknown_build @test:tests.test_store_publication.SelectionTests.test_activation_is_refused_for_a_damaged_or_replaced_manifest @test:tests.test_store_publication.SelectionTests.test_rollback_is_refused_when_the_previous_closure_is_damaged_and_changes_nothing @test:tests.test_store_publication.SelectionTests.test_activation_is_explicit_idle_only_and_silent
   Scenario: A prepared show is not activated until its assets are protected and recoverable
     Given a published build whose dependency closure is incomplete, unverified or not protected
     When activation is requested while idle
     Then it is refused with the missing precondition and the active build is unchanged
 
-  @status:planned @spec:A22 @spec:§11.1 @adr:0020
+  @status:implemented @spec:A22 @spec:§11.1 @adr:0020 @test:tests.test_store_admission.SharedFilesystemTests.test_cache_and_store_report_disjoint_categories_and_identical_audio_is_two_physical_copies @test:tests.test_store_admission.SharedFilesystemTests.test_no_hardlink_or_coupling_weakens_independent_eviction @test:tests.test_store_admission.SharedFilesystemTests.test_a_cache_import_and_a_store_transaction_cannot_write_at_the_same_time @test:tests.test_store_admission.SharedFilesystemTests.test_concurrent_admissions_cannot_oversubscribe_the_known_reservations @test:tests.test_store_compat.StructuralTests.test_the_store_has_no_configuration_key_and_the_cache_keys_are_unchanged
   Scenario: The USB cache is accounted inside the shared storage policy
-    Given the existing USB cache and creative data
-    When admission is evaluated
-    Then the cache is counted once as a category, the global free-space reserve applies and existing cache settings keep their meaning
+    Given the existing USB cache and the durable library on one filesystem
+    When admission is evaluated and each side writes
+    Then one ledger counts the cache once as a category and each physical copy once, the global free-space reserve applies, their writers are serialised and the existing cache settings keep their meaning
+    # Not wired into the deployed appliance: the importer does not attach to the shared authority (no V2 dependency of ordinary playback)
 
-  @status:planned @spec:A22 @adr:0020
+  @status:implemented @spec:A22 @adr:0020 @test:tests.test_store_retention.RetentionTests.test_active_and_previous_builds_are_protected_roots @test:tests.test_store_retention.RetentionTests.test_a_song_outside_every_setlist_survives_housekeeping @test:tests.test_store_retention.RetentionTests.test_retained_content_is_never_removed_by_age_inactivity_or_absence_from_a_setlist @test:tests.test_store_retention.RetentionTests.test_collection_stops_when_any_root_cannot_be_understood
   Scenario: Protected assets are never evicted
-    Given active and previous published builds, pinned and approved assets
-    When storage pressure forces cleanup
-    Then only eligible drafts and staging are reclaimed and new work is refused if none remain
+    Given active and previous published builds, retained songs and pinned assets
+    When housekeeping runs under storage pressure
+    Then only staging, uncommitted transaction residue and objects no root names are reclaimed, nothing retained is touched and new work is refused when admission fails
 
-  @status:planned @spec:A21 @adr:0020
+  @status:implemented @requires-hardware @spec:A21 @adr:0020 @test:tests.test_store_recovery.DeathAtEveryBoundaryTests.test_commit_library @test:tests.test_store_recovery.DeathAtEveryBoundaryTests.test_publish_build @test:tests.test_store_recovery.DeathAtEveryBoundaryTests.test_activate @test:tests.test_store_recovery.DeathAtEveryBoundaryTests.test_rollback @test:tests.test_store_recovery.DeathAtEveryBoundaryTests.test_the_commit_point_is_exactly_the_rename @test:tests.test_store_recovery.DeathAtEveryBoundaryTests.test_initialisation_is_resumable_after_death_at_every_boundary @test:tests.test_store_recovery.EnospcAtEveryWriteTests.test_commit_library @test:tests.test_store_recovery.EnospcAtEveryWriteTests.test_publish_build @test:tests.test_store_recovery.EnospcAtEveryWriteTests.test_activate @test:tests.test_store_recovery.EnospcAtEveryWriteTests.test_rollback
   Scenario: Crash or full disk at every boundary leaves the previous build intact
-    Given a failure injected at each capture, render, publish and activation boundary
+    Given a real child process killed, or ENOSPC injected, at each retention, publication, activation and rollback boundary
     When the appliance recovers
-    Then the old valid build or the fully committed new build is active and no partial content exists
+    Then the old valid state or the fully committed new state stands, no partial revision exists or is selected, recovery is idempotent and committed content is never deleted
+    # Process death and injected ENOSPC on the devcontainer filesystem; power loss and ENOSPC on the OptiPlex SSD (A21, A22) are NOT RUN
+    # Capture and render boundaries arrive with V7
 
   @status:planned @spec:A22 @adr:0020
   Scenario: Storage growth is bounded over repeated sessions
@@ -60,7 +64,7 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     When it is exported and restored into a fresh instance
     Then checksums verify, the source import USB is not written and the restore does not activate or overwrite anything silently
 
-  @status:planned @spec:A20 @adr:0020
+  @status:implemented @spec:A20 @adr:0020 @test:tests.test_store_publication.SelectionTests.test_rollback_selects_the_previous_performance_and_preserves_the_library @test:tests.test_store_publication.SelectionTests.test_rollback_without_a_previous_is_refused_visibly @test:tests.test_store_publication.SelectionTests.test_rollback_is_refused_when_the_previous_closure_is_damaged_and_changes_nothing
   Scenario: Rollback activates the previous valid build while idle
     Given an active build and a valid previous build
     When the operator rolls back while idle
@@ -180,17 +184,18 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
 
   # ---- planned for V4.2: publication, activation, rollback, recovery, pinned gains (ADR 0020; technology ADR 0036 is Accepted, schema undecided) ----
 
-  @status:planned @spec:A20 @spec:§11.5.6 @adr:0020 @adr:0022
+  @status:implemented @spec:A20 @spec:§11.5.6 @adr:0020 @adr:0022 @test:tests.test_store_publication.PinnedGainTests.test_the_exact_gain_and_its_provenance_are_pinned_and_survive_restart @test:tests.test_store_publication.PinnedGainTests.test_a_later_policy_cannot_change_an_existing_build_and_a_new_publication_may_differ @test:tests.test_store_publication.PinnedGainTests.test_disabled_normalisation_pins_unity_and_records_it @test:tests.test_store_publication.PinnedGainTests.test_original_audio_bytes_are_never_modified_and_no_normalised_copy_is_made @test:tests.test_store_publication.PinnedGainTests.test_an_unplayable_or_foreign_or_inconsistent_decision_refuses_publication @test:tests.test_store_publication.PinnedGainTests.test_a_bypassed_asset_is_pinned_at_unity_without_claiming_a_verified_ceiling @test:tests.test_store_publication.PinnedGainTests.test_a_tampered_pinned_gain_is_not_loaded
   Scenario: A published build pins the approved normalisation gain with its provenance
     Given an asset measured and given an approved playback gain under one normalisation policy
     When the build is published and the normalisation configuration is later changed
     Then the build keeps the exact approved gain, the asset identity and the measurement and policy provenance and only re-publication can change them
 
-  @status:planned @spec:A20 @spec:A21 @spec:§11.5.6 @adr:0020
+  @status:implemented @requires-hardware @spec:A20 @spec:A21 @spec:§11.5.6 @adr:0020 @test:tests.test_store_publication.SelectionTests.test_the_playback_plan_of_legacy_cues_is_the_pinned_build_in_order @test:tests.test_store_publication.SelectionTests.test_rollback_selects_the_previous_performance_and_preserves_the_library @test:tests.test_store_compat.StructuralTests.test_the_store_depends_only_on_the_standard_library_and_pure_cue_modules
   Scenario: Published builds are independent of creative components
     Given an active and a previous published build and no creative engine, instrument or model
-    When the appliance starts and plays
-    Then both builds play from their own verified bytes and rollback while idle swaps them without audio
+    When the appliance starts
+    Then both builds resolve to their own verified bytes and pinned gains and rollback while idle swaps them without audio
+    # Physical playback of a persistent selection stays gated by V5 (composite scheduling) and audio qualification
 
   # ---- V4.1 review remediation (PR 27, findings F02 to F04, owner decisions) ----
 
@@ -200,11 +205,12 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     When another 60 GiB reservation is requested, a delayed collector result arrives or reservations, commits and measurements race
     Then the request is refused, the delayed result cannot restore capacity, nothing is counted twice after a later reading, a commit cannot exceed its reservation, peak footprints respect ceilings, failures release only reclaimed bytes, unknown state fails closed and health reports what admission uses
 
-  @status:planned @spec:A22 @spec:A104 @spec:§11.5.1 @adr:0020
+  @status:implemented @spec:A22 @spec:A104 @spec:§11.5.1 @adr:0020 @test:tests.test_store_compat.BehaviouralTests.test_ordinary_usb_imports_create_no_permanent_library_copy_and_never_touch_the_store @test:tests.test_store_compat.BehaviouralTests.test_creating_the_store_changes_no_cache_generation_and_the_cache_stays_independently_recoverable @test:tests.test_store_retention.RetentionTests.test_retained_content_is_never_removed_by_age_inactivity_or_absence_from_a_setlist
   Scenario: Transient imported USB cache content is appliance-managed and a retained imported song is operator-managed
     Given an ordinary USB import and an imported song the operator explicitly retained in the musical library
     When storage pressure rises and the appliance cleans up
-    Then the cache generations follow the unchanged ADR 0007 retention and limits, the retained song is never removed for disuse or age, and it leaves only through an explicit operator-approved storage action
+    Then the cache generations follow the unchanged ADR 0007 retention and limits and create no library copy, and the retained song is never removed for disuse or age
+    # Leaving the library only through an explicit operator-approved storage action is V4.3
 
   @status:implemented @spec:A104 @spec:§11.5.2 @adr:0020 @test:tests.test_storage_accounting.ThresholdsAreHealthNotAdmissionTests.test_critical_utilisation_alone_does_not_refuse_an_admissible_request @test:tests.test_storage_accounting.ThresholdsAreHealthNotAdmissionTests.test_a_request_is_refused_below_the_low_threshold_when_it_would_breach_the_reserve
   Scenario: The health thresholds are not write-admission thresholds
@@ -212,11 +218,12 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     When the indicator is read and new work is requested
     Then the first is CRITICAL but a request that fits the reserve is still admitted, the second is NORMAL but the oversized request is refused, and the reserve restricts unsafe writes immediately
 
-  @status:planned @spec:A20 @spec:A21 @spec:A22 @spec:§11.5.6 @adr:0036
+  @status:implemented @spec:A20 @spec:A21 @spec:A22 @spec:§11.5.6 @adr:0036 @test:tests.test_store_retention.RetentionTests.test_the_roots_are_derived_not_stored_and_name_every_holder @test:tests.test_store_retention.RetentionTests.test_a_song_outside_every_setlist_survives_housekeeping @test:tests.test_store_retention.RetentionTests.test_an_inactive_revision_keeps_its_assets_after_the_song_moves_on @test:tests.test_store_retention.RetentionTests.test_a_shared_object_stays_while_any_valid_root_references_it @test:tests.test_store_retention.RetentionTests.test_a_pending_transaction_protects_its_dependencies_while_it_runs @test:tests.test_store_retention.RetentionTests.test_collection_stops_when_any_root_cannot_be_understood @test:tests.test_store_retention.RetentionTests.test_concurrent_operations_never_lose_or_expose_partial_state @test:tests.test_store_library.DurableLibraryTests.test_reserved_future_retention_roots_are_protected_without_any_behaviour @test:tests.test_store_publication.PublicationTests.test_publication_does_not_activate_and_changes_no_selection @test:tests.test_store_publication.PublicationTests.test_an_inactive_published_build_stays_available_and_protected_after_other_publications
   Scenario: Retention derives from every retention root and not from the active and previous pointers
-    Given retained songs outside any setlist, an inactive published revision and retained captures and editable material
+    Given retained songs outside any setlist, an inactive published revision and reserved retention roots for captures and editable material
     When the active build changes, publication happens and recovery and collection run
-    Then publishing does not activate, nothing retained is reclaimed, a reference that cannot be understood stops collection, and software rollback never deletes committed musical material (ADR 0036 is Accepted; the implementation is V4.2 and only prototype evidence exists)
+    Then publishing does not activate, nothing retained is reclaimed, a reference that cannot be understood stops collection, and the reserved roots are protected without any creative behaviour
+    # Software rollback never deletes committed data: tests.test_store_library.UnsupportedFormatTests
 
   # ---- V4.1 second review remediation (PR 27: F02a to F02c) ----
 
@@ -238,3 +245,31 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     When the ledger is told what is physically on disk
     Then the report is refused as a violation but accounted in full, admission is restricted until a later reading and scan reconcile it, an invalid report is accounted as the whole footprint, confirmed cleanup returns the bytes only after measurement and repeated reports are refused
 
+  # ---- V4.2 (durable asset persistence, publication, activation and recovery; ADR 0036 and 0020 Accepted) ----
+
+  @status:implemented @spec:A20 @spec:A21 @spec:§11.5.5 @adr:0020 @test:tests.test_storage_recheck_unresolved.RecheckWhileUnresolvedTests.test_the_gap_a_fresh_reading_alone_authorised_continued_writing @test:tests.test_storage_recheck_unresolved.RecheckWhileUnresolvedTests.test_a_reading_without_a_scan_is_not_reconciliation_and_neither_is_a_scan_without_a_reading @test:tests.test_storage_recheck_unresolved.RecheckWhileUnresolvedTests.test_both_a_later_reading_and_a_later_scan_reconcile_and_work_resumes @test:tests.test_storage_recheck_unresolved.CrossCategoryResidueTests.test_an_unsplit_residue_across_two_categories_is_reconciled_before_further_writes @test:tests.test_store_admission.UnresolvedAccountingTests.test_unresolved_residue_stops_an_admitted_write_until_authoritatively_reconciled @test:tests.test_store_admission.UnresolvedAccountingTests.test_a_failed_operation_accounts_the_residue_it_left_in_each_category
+  Scenario: An admitted writer stops while category accounting is unresolved
+    Given a writer already admitted and another operation that reports physical residue beyond what it was admitted for
+    When the writer re-judges its remaining work, even against a fresh filesystem reading
+    Then it is refused with the same reconciliation requirement as new admission and nothing is committed
+    And residue of different categories is accounted where it is or reconciled first, and work resumes only after a reading and a usage scan that began after the residue
+    # Refusing storage work never interrupts existing playback
+
+  @status:implemented @spec:A22 @adr:0020 @adr:0036 @test:tests.test_store_recovery.BoundedResidueTests.test_repeated_failures_and_recoveries_leave_no_unbounded_technical_residue @test:tests.test_store_recovery.FailedCleanupTests.test_a_failed_cleanup_is_reported_not_hidden_and_repeated_recovery_finishes_it
+  Scenario: Repeated failed operations and recoveries leave no unbounded technical residue
+    Given many injected write failures and repeated recoveries
+    When the store is inspected
+    Then no staging or intent remains, the ledger holds no reservation, unobserved consumption stays bounded and accounted usage equals the filesystem
+    And residue that could not be removed stays accounted and reported until a later recovery removes it
+
+  @status:implemented @spec:A20 @spec:A21 @adr:0036 @test:tests.test_store_library.StoreOwnershipTests.test_an_unrelated_directory_is_never_adopted @test:tests.test_store_library.UnsupportedFormatTests.test_a_newer_catalog_is_preserved_byte_for_byte_and_refused_safely @test:tests.test_store_library.UnsupportedFormatTests.test_a_newer_marker_is_refused_and_untouched @test:tests.test_store_library.UnsupportedFormatTests.test_malformed_metadata_is_corrupt_and_never_recreated @test:tests.test_store_recovery.CorruptionTests.test_a_corrupt_catalog_is_never_recreated @test:tests.test_store_compat.BehaviouralTests.test_a_newer_unsupported_store_does_not_obstruct_the_usb_only_workflow
+  Scenario: A damaged or newer store is preserved, refused safely and never blocks the USB-only workflow
+    Given a directory Cue does not manage, a store of a newer format and a store whose catalog is corrupt
+    When each is opened
+    Then none is adopted, deleted, rewritten or recreated, V2 operations refuse with a diagnostic and the USB-only import and playback workflow is unaffected
+
+  @status:implemented @spec:A20 @spec:A21 @adr:0036 @adr:0017 @test:tests.test_store_library.DurableLibraryTests.test_songs_setlists_order_and_repeated_references_survive_restart @test:tests.test_store_library.DurableLibraryTests.test_renaming_and_reordering_change_no_identity_and_no_content @test:tests.test_store_assets.AssetWriteTests.test_identical_content_under_two_identities_is_stored_once_and_identities_stay_distinct @test:tests.test_store_library.DurableLibraryTests.test_invalid_domain_changes_are_rejected_and_nothing_is_committed
+  Scenario: The retained library survives restart with stable opaque identities
+    Given retained songs, a setlist that references one song twice, and two songs whose audio is identical
+    When a song is renamed, the setlist is reordered and the appliance restarts
+    Then identities, ordering and repeated references are unchanged, identical audio is stored once, distinct songs stay distinct and invalid changes are rejected without effect

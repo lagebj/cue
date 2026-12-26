@@ -2,6 +2,8 @@
 
 Status: Accepted (owner, 2026-12-20). Not implemented; V2 development was authorised on 2026-12-25 (docs/ROADMAP.md), which does not change this status.
 
+Clarified by: [ADR 0034](0034-provisional-song-drafts-in-creative-mode.md) (owner decision OD-01, 2026-12-25): provisional song drafts may be created and developed in CREATIVE. The decision below is unchanged.
+
 Proposal reference: P04, P11 (spec §5). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md).
 
 ## Decision scope

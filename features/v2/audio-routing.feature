@@ -110,6 +110,47 @@ Feature: Independent stereo buses, routing safety and loudness
     Then each asset shows its state, loudness, true peak, gain, validity and policy revision
     And the cue.status v1 document is identical with the policy on and off
 
+  # PR 26 independent review (2026-12-26): F01 identity, F02 stream, F03 resolution, F04 lifecycle, F05 storage, F06 config.
+  @status:implemented @spec:A13 @spec:SP-22 @adr:0022 @test:tests.test_normalization_review.F01ContentIdentity.test_same_size_replacement_cannot_authorise_go_with_the_old_measurement @test:tests.test_normalization_review.F01ContentIdentity.test_no_measurement_is_stored_under_the_stale_digest @test:tests.test_normalization_review.F01ContentIdentity.test_duplicate_usb_reinsertion_with_damaged_cached_content_is_refused @test:tests.test_normalization_review.F01ContentIdentity.test_a_damaged_previous_generation_is_re_imported_and_measured_as_what_it_now_is @test:tests.test_normalization_review.F01ContentIdentity.test_genuinely_identical_content_reuses_the_measurement_after_one_verification @test:tests.test_normalization_review.F01ContentIdentity.test_no_hashing_or_measurement_happens_under_the_lock_or_in_the_go_path
+  Scenario: A stored measurement never authorises content other than the content it was made from
+    Given a cached quiet file whose measurement is stored
+    When the cached file is replaced by a louder file of exactly the same size and the appliance restarts
+    Then the old measurement is not reused, nothing is stored under the old digest and GO is refused
+    And genuinely identical content reuses its measurement after one verification outside the lock
+
+  @status:implemented @spec:A13 @spec:SP-22 @adr:0022 @test:tests.test_normalization_review.F02StreamIdentity.test_two_audio_streams_are_unsupported_whatever_the_extension_says @test:tests.test_normalization_review.F02StreamIdentity.test_no_audio_stream_and_unsupported_channel_layouts_are_refused_explicitly @test:tests.test_normalization_review.F02StreamIdentity.test_a_single_stream_is_measured_whatever_its_container_or_extension @test:tests.test_normalization_review.F02ImportRefusal.test_a_multi_stream_file_cannot_be_activated_or_receive_a_verified_decision @test:tests.test_normalization_review.F02ImportRefusal.test_an_explicit_bypass_stays_a_deliberate_unverified_unity_choice @test:tests.test_normalization_review.F02RealMpv.test_single_stream_wav_and_flac_render_the_pinned_attenuation
+  Scenario: A normalised asset has exactly one audio stream so the measured stream is the played stream
+    Given a file with a quiet first and a loud default second audio stream under a misleading extension
+    When it is imported with normalisation enabled
+    Then it is refused with an explicit reason and never receives a verified gain
+    And single-stream files keep playing and render the pinned attenuation
+
+  @status:implemented @spec:A13 @spec:SP-22 @adr:0022 @test:tests.test_normalization_review.F03ConservativeCeiling.test_a_printed_value_on_the_ceiling_is_not_called_compliant @test:tests.test_normalization_review.F03ConservativeCeiling.test_just_above_just_below_and_exactly_on_the_rounding_boundary @test:tests.test_normalization_review.F03ConservativeCeiling.test_no_positive_gain_and_no_rounding_toward_amplification_over_the_ranges @test:tests.test_normalization_review.F03RealAudio.test_the_reviewers_minus_1_96_dbtp_fixture_is_now_attenuated_below_the_ceiling @test:tests.test_normalization_review.F03RealAudio.test_high_intersample_peaks_use_the_true_peak_not_the_sample_peak @test:tests.test_normalization_review.F03RealAudio.test_a_quiet_asset_with_one_loud_transient_is_limited_by_the_peak_not_the_loudness @test:tests.test_normalization_review.F03RenderedOutput.test_output_peak_meets_the_ceiling_after_the_conservative_gain
+  Scenario: The ceiling decision accounts for the 0.1 dB measurement resolution
+    Given a source whose printed true peak equals the ceiling although its real peak is above it
+    When the gain is derived
+    Then the printed true peak plus 0.10 dB is used and the rendered output stays at or below the ceiling
+    And material safely below the ceiling keeps unity and no gain is ever positive
+
+  @status:implemented @spec:A13 @adr:0022 @test:tests.test_normalization_review.F04Lifecycle.test_already_cancelled_work_starts_no_process_at_all @test:tests.test_normalization_review.F04Lifecycle.test_playback_already_active_defers_without_starting_heavy_work @test:tests.test_normalization_review.F04Lifecycle.test_cancellation_between_probing_and_decoding_never_decodes @test:tests.test_normalization_review.F04Lifecycle.test_cancellation_during_a_fast_successful_decode_does_not_return_valid @test:tests.test_normalization_review.F04Lifecycle.test_playback_starting_after_the_output_is_parsed_but_before_acceptance_defers @test:tests.test_normalization_review.F04Lifecycle.test_excessive_output_is_dropped_while_it_streams_not_buffered @test:tests.test_normalization_review.F04Lifecycle.test_a_raising_callback_still_kills_and_reaps_the_decoder @test:tests.test_normalization_review.F04Planner.test_a_result_that_completes_as_playback_starts_is_discarded_and_measured_again_when_idle
+  Scenario: Cancellation and playback priority are honoured on fast paths and output buffering is bounded
+    Given a measurement tool that finishes within one polling interval
+    When the work was already cancelled, or playback is or becomes active, at any lifecycle boundary
+    Then no result is accepted or stored and no process outlives the attempt
+    And a tool that prints 80 MB of output never holds more than a bounded tail in memory
+
+  @status:implemented @spec:A13 @adr:0022 @test:tests.test_normalization_review.F05Admission.test_free_space_exactly_at_the_reserve_persists_nothing_and_playback_stays_possible @test:tests.test_normalization_review.F05Admission.test_free_space_short_of_one_record_allocation_is_refused_and_enough_is_admitted @test:tests.test_normalization_review.F05Admission.test_a_maximum_cache_size_already_reached_refuses_the_write @test:tests.test_normalization_review.F05Admission.test_a_write_failure_keeps_the_valid_result_in_memory_and_cleans_up @test:tests.test_normalization_review.F05Admission.test_protected_and_active_generations_keep_their_records_through_import_and_eviction_cycles
+  Scenario: Measurement metadata obeys the cache storage admission
+    Given free space at the reserve or a cache at its maximum
+    When a valid measurement would be persisted
+    Then no record is written and nothing is evicted, the valid result is kept in bounded memory and playback is still possible
+
+  @status:implemented @spec:A13 @adr:0022 @test:tests.test_normalization_review.F06Configuration.test_malformed_bypass_entries_fail_through_controlled_validation @test:tests.test_normalization_review.F06Configuration.test_non_finite_and_enormous_numbers_are_refused_without_an_exception @test:tests.test_normalization_review.F06Configuration.test_invalid_section_and_field_types_are_refused @test:tests.test_normalization_review.F06Configuration.test_valid_configurations_are_unchanged
+  Scenario: Malformed normalisation configuration fails through controlled validation
+    Given a normalization section with nested, null, boolean or oversized bypass entries or enormous numbers
+    When the configuration is loaded
+    Then a configuration error names the setting and no Python exception escapes
+
   @status:hardware @spec:A13 @adr:0022
   Scenario: Listening qualification of the exploratory loudness policy with the band and FOH
     Given the operator procedure in docs/LOUDNESS.md is followed on the OptiPlex and the rehearsal PA

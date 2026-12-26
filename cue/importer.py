@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 
 from . import logs
 from .cache import CacheError, CacheFull, CacheStore, FileEntry, Manifest, Transaction, estimate_cost, is_nospace
+from .measurements import signature
 from .normalization import Asset, GainPlan
 from .setlist import Discovery, discover
 from .status import ImportStatus
@@ -200,14 +201,18 @@ class Importer:
         st = self.store.state
         if fp == st.active and not self.store.check_generation(fp):
             logs.event(logging.INFO, 'import_duplicate_suppressed', fingerprint=fp, matches='active')
-            # same content, but the level policy may differ from the one the active gains were made under
+            # same content, but the level policy may differ from the one the active gains were made under. The
+            # size-only check above does not prove the cached bytes, so the planner hashes them (not `verified`).
             plan = self._plan(fp, self.store.audio_dir(fp), zip([c.filename for c in d.cues], digests), control)
             return ImportResult('unchanged', 'identical to the active setlist', fingerprint=fp,
                                 deferred=control.deferred, warnings=d.warnings, plan=plan)
         if fp == st.previous and not self.store.check_generation(fp, checksums=True):
             disc = self.store.load_discovery(fp)
             logs.event(logging.INFO, 'import_reuses_previous', fingerprint=fp)
-            plan = self._plan(fp, self.store.audio_dir(fp), zip([c.filename for c in d.cues], digests), control)
+            # check_generation(checksums=True) just hashed these bytes: they are verified, bound to a signature
+            adir = self.store.audio_dir(fp)
+            plan = self._plan(fp, adir, zip([c.filename for c in d.cues], digests), control,
+                              {c.filename: signature(os.path.join(adir, c.filename)) for c in d.cues})
             if plan is not None and not plan.satisfied:
                 raise PolicyRefused(plan)
             return ImportResult('ready', None, Candidate(fp, disc, None, None, total, True, plan), fp,
@@ -232,11 +237,12 @@ class Importer:
         self.fault('after_copy')
 
         self._emit('verifying', total=total)
-        done = 0
+        done, sigs = 0, {}
         for c, size, want in zip(d.cues, sizes, digests):
             control.gate()
             if self._digest(os.path.join(tx.audio, c.filename), size, control, None, advise=True) != want:
                 raise ImportFailure(f'integrity check failed for staged {c.filename}')
+            sigs[c.filename] = signature(os.path.join(tx.audio, c.filename))   # the bytes just hashed, as they are now
             done += size
             self._progress('verifying', done, total, c.filename)
 
@@ -253,9 +259,10 @@ class Importer:
             shown = ', '.join(r.filename for r in bad[:3]) + (f' and {len(bad) - 3} more' if len(bad) > 3 else '')
             raise ImportFailure(f'audio validation failed: {shown} (details in the journal)')
         self.fault('after_validation')
-        plan = self._plan(fp, tx.audio, zip([c.filename for c in valid.cues], digests), control)
+        plan = self._plan(fp, tx.audio, zip([c.filename for c in valid.cues], digests), control, sigs)
         if plan is not None and not plan.satisfied:
             raise PolicyRefused(plan)       # never activated, never at silent unity; the active setlist is untouched
+        control.check()                     # cancelled, removed or timed out meanwhile: nothing is admitted
 
         final = self.store.audio_dir(fp)
         cues = tuple(replace(c, path=os.path.join(final, c.filename)) for c in valid.cues)
@@ -267,12 +274,18 @@ class Importer:
                             d.warnings)
 
     # ------------------------------------------------------------------
-    def _plan(self, fp, audio_dir, named_digests, control):
-        """The gain plan of the files in `audio_dir` (their content digests were verified by this import).
-        None when no level policy is enabled: then nothing is measured, read or stored."""
+    def _plan(self, fp, audio_dir, named_digests, control, verified=None):
+        """The gain plan of the files in `audio_dir`. `verified` maps a filename to the stat signature of bytes
+        this import has just hashed against their digests (staged files, a checksum-verified previous generation);
+        the planner then skips hashing those again as long as the signature is unchanged. Otherwise the planner establishes the
+        identity itself. None when no level policy is enabled: then nothing is measured, read or stored."""
         if self.planner is None:
             return None
-        assets = [Asset(n, os.path.join(audio_dir, n), h) for n, h in named_digests]
+        assets = []
+        for n, h in named_digests:
+            p = os.path.join(audio_dir, n)
+            sig = (verified or {}).get(n)
+            assets.append(Asset(n, p, h, sig is not None, sig))
         return self.planner.plan(fp, assets, control)
 
     def _digest(self, path, size, control, progress, advise=False) -> str:

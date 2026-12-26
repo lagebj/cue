@@ -86,6 +86,9 @@ class Report:
     fatal: str | None = None
 
 
+MEASUREMENT_ALLOC = 3 * ALLOC_BLOCK     # worst-case allocation of one loudness record write (see _admit_measurement)
+
+
 def estimate_cost(sizes) -> int:
     """Worst-case allocated bytes for a candidate: block-rounded files plus fixed slack."""
     sizes = list(sizes)
@@ -150,7 +153,7 @@ class CacheStore:
 
     @property
     def measurements(self) -> MeasurementStore:
-        return MeasurementStore(os.path.join(self.root, 'measurements'), self.fault)
+        return MeasurementStore(os.path.join(self.root, 'measurements'), self.fault, self._admit_measurement)
 
     # -- capacity ------------------------------------------------------------------
     def _statvfs_free(self) -> int:
@@ -428,6 +431,22 @@ class CacheStore:
         return new
 
     # -- budget -----------------------------------------------------------------------------
+    def _admit_measurement(self) -> str | None:
+        """Storage admission for ONE loudness record write (ADR 0022, F05): None when it is allowed, else why not.
+        Budgeted as three allocation blocks (the temporary file, the replaced record, a directory block) and held
+        to the same two limits as an import: the configured maximum and the free-space reserve. Nothing is ever
+        reclaimed or evicted to make room for optional metadata; the caller keeps the result in memory instead."""
+        need = MEASUREMENT_ALLOC
+        try:
+            usage, free = self.usage(), self.free_bytes()
+        except OSError as e:
+            return f'storage state unreadable: {e.strerror or e}'
+        if usage + need > self.policy.max_total_bytes:
+            return f'cache would reach {usage + need} bytes, over the {self.policy.max_total_bytes} byte limit'
+        if free - need < self.policy.min_free_bytes:
+            return f'only {free - need} bytes would remain free, below the {self.policy.min_free_bytes} byte reserve'
+        return None
+
     def reserve(self, need: int, protected=()) -> dict:
         """Make room for a candidate costing `need` allocated bytes, or raise CacheFull.
 

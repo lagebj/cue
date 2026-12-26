@@ -37,7 +37,7 @@ class Store(TempDirCase):
 
     def test_a_different_method_or_tool_version_makes_the_entry_stale(self):
         self.s.save(ok('a' * 64))
-        self.assertIsNone(self.s.load('a' * 64, 'ebur128-ffmpeg-v2', TOOL))
+        self.assertIsNone(self.s.load('a' * 64, 'ebur128-ffmpeg-v1', TOOL))
         self.assertIsNone(self.s.load('a' * 64, METHOD, 'ffmpeg fake-2'))
         self.assertIsNone(self.s.load('a' * 64, METHOD, None))
         self.assertIsNotNone(self.s.load('a' * 64, METHOD, TOOL))

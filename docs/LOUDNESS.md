@@ -10,7 +10,7 @@ When enabled, Cue measures each imported audio file once (integrated loudness in
 gain_db = min(0, target_lufs - measured_lufs, true_peak_ceiling_dbtp - measured_true_peak_dbtp)
 ```
 
-The stricter limit wins; the result is rounded on a 0.01 dB grid toward more attenuation, so the ceiling is never exceeded by rounding. One gain applies to both channels of a stereo file. With the exploratory values (-18 LUFS, -2 dBTP):
+The stricter limit wins; the result is rounded on a 0.01 dB grid toward more attenuation, so rounding never moves toward the ceiling. The measured true peak is printed by the analyser at 0.1 dB resolution, so the **ceiling decision uses an upper bound: the printed true peak plus 0.10 dB** (documented in ADR 0035 and I11); loudness uses the printed value. A file printed at exactly the ceiling therefore receives -0.1 dB, and a file at or below ceiling - 0.1 dB keeps unity. The examples below show the bare rule applied to the numbers shown; the inspection reports the raw value, the bound and the resulting gain separately. One gain applies to both channels of a stereo file. With the exploratory values (-18 LUFS, -2 dBTP):
 
 | Measured | Gain | Why |
 |---|---|---|
@@ -42,8 +42,8 @@ The target and the ceiling interact through the formula above: a lower target at
 |---|---|---|
 | quieter than the target, peaks under the ceiling | valid | 0 dB (unity) |
 | digital silence, below the measurement gate (-70 LUFS), shorter than 400 ms | unmeasurable | refused (activation fails; GO refused) unless the file is in `bypass` |
-| more than two channels, no audio stream | unsupported | refused |
-| not decodable, truncated | invalid | refused |
+| more than two channels, no audio stream, **more than one audio stream** | unsupported | refused (a normalised asset has exactly one audio stream; no stream selection exists) |
+| not decodable, truncated, **content that does not match its recorded identity or changed during analysis** | invalid | refused; the manifest is never rewritten and no record is stored |
 | tool missing, killed, unreadable file | failed | refused |
 | exceeded the time budget | timeout | refused |
 | stopped by shutdown or removal | cancelled | nothing stored |
@@ -54,15 +54,19 @@ No outcome other than valid carries a number; there are no placeholder zeros. A 
 ## Lifecycle
 
 1. A USB setlist is staged and validated as before. If the policy is enabled, each file's SHA-256 (the cache identity) is looked up in the measurement store; missing ones are measured, one at a time, while the appliance is idle.
-2. The result is stored as one small JSON record per content digest under `<cache>/measurements/`, tagged with the method and tool version. A different tool version or method makes a record stale (re-measured once). Only valid and unmeasurable results are stored.
+2. The result is stored as one small JSON record per content digest under `<cache>/measurements/`, tagged with the method and tool version. A different tool version or method (now `ebur128-ffmpeg-v2`) makes a record stale (re-measured once). Only valid and unmeasurable results are stored.
 3. If every file has a playable decision (applied, unity or bypassed), the candidate activates with its gain plan. Otherwise the candidate is refused, the last valid setlist stays active and the reason is visible. The same applies to a changed policy: gains are re-derived from the stored records without decoding.
 4. At startup with an enabled policy the active setlist is planned in the background; GO for a cue without a pinned decision is refused (the cue stays armed, nothing advances). Boot, recovery and reconnection never start audio.
 5. GO reads the pinned gain under the arbitration lock, passes it to mpv as one `--volume-gain=<dB>` and keeps it for the session. A new plan is applied to the active setlist only while idle.
 6. Cache cleanup removes records of evicted generations; records of the active, protected or pending generations are never removed, and nothing is pruned if a retained manifest cannot be read.
 
+## Content identity before reuse
+
+A stored measurement is used only for the exact content it was made from. The restored active setlist, an identical reinsertion and a policy change after a restart are hashed (SHA-256, the cache's asset identity) by the import worker while idle, outside the arbitration lock, yielding to playback, once per process for a file whose inode, size and modification time do not change; files staged by the same import were hashed by that import and are not hashed again. A mismatch (for example a same-size replacement) refuses the asset, stores nothing under the old digest and leaves the last valid setlist active; recovery is the existing one (`verify_on_start: checksums` at startup, then re-import from the USB stick). Cue cannot prevent a process with write access to the cache directory from altering a file after preparation; the cache is managed storage that only Cue writes. With normalisation disabled none of this applies and `verify_on_start` is unchanged.
+
 ## Playback independence and resource limits
 
-Analysis never runs in the GO path or under the arbitration lock. One measurement runs at a time in one `ffmpeg` process (own process group, `ionice -c 3`, `nice -n 19`, `prlimit` CPU 600 s and address space 4 GiB, one thread), with a per-asset budget of 300 s and the import's own timeout. When playback starts, a running measurement is killed (group included) and deferred; nothing partial is stored, and it restarts when idle. Reference footprint (development container, 10-minute stereo FLAC): 1.9 s wall, 57 MB resident. The OptiPlex is not measured. Extra storage: one record of at most 4 KiB per distinct file, counted in the cache usage.
+Analysis, hashing and file reads never run in the GO path or under the arbitration lock. One measurement runs at a time in one `ffmpeg` process (own process group, `ionice -c 3`, `nice -n 19`, `prlimit` CPU 600 s and address space 4 GiB, one thread), with a per-asset budget of 300 s and the import's own timeout. Cancellation and playback priority are checked before any process starts (version probe included), between the probe and the decode, while it runs, after it finishes and before its result is accepted, persisted or admitted, so even a fast tool cannot slip a result past them. Tool output is read through bounded drains (the last 64 KiB per stream is kept; the rest is counted and dropped as it streams past). When playback starts, a running measurement is killed (group included) and deferred; nothing partial is stored, and it restarts when idle. Reference footprint (development container, 10-minute stereo FLAC): 1.9 s wall, 57 MB resident. The OptiPlex is not measured. Extra storage: one record of at most 4 KiB per distinct file, counted in the cache usage. A record write is admitted only if three allocation blocks fit under the configured cache maximum and the free-space reserve, and nothing is evicted for it; if it is refused (or the write fails, for example ENOSPC) the valid result stays in a bounded per-process memory (256 results), the inspection shows the note "measurement not persisted", and the file may be measured again after a restart. Playback is not prevented by a failure to persist.
 
 ## Dependencies (all offline, no new packages)
 

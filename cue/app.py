@@ -188,7 +188,8 @@ class CueApp:
             return {'filename': d.filename, 'state': d.state.value, 'gain_db': d.gain_db, 'lufs': d.lufs,
                     'true_peak_dbtp': d.true_peak_dbtp, 'reason': d.reason, 'policy_revision': d.policy_revision,
                     'measurement_valid': d.ceiling_verified, 'digest': d.digest[:12] if d.digest else None,
-                    'method': d.method, 'tool': d.tool}
+                    'method': d.method, 'tool': d.tool, 'true_peak_bound_dbtp': d.true_peak_bound_dbtp,
+                    'note': d.note}
         if p is None:
             return {'enabled': False, 'activity': {'state': 'disabled', 'detail': None}, 'policy': None,
                     'setlist': sid[:12] if sid else None, 'satisfied': None, 'assets': [], 'refused': [],
@@ -197,7 +198,8 @@ class CueApp:
         rows = [row(by[n]) if n in by else
                 {'filename': n, 'state': GainState.MISSING.value, 'gain_db': 0.0, 'lufs': None, 'true_peak_dbtp': None,
                  'reason': 'not analysed yet', 'policy_revision': p.revision, 'measurement_valid': False,
-                 'digest': None, 'method': None, 'tool': None} for n in names]
+                 'digest': None, 'method': None, 'tool': None, 'true_peak_bound_dbtp': None, 'note': None}
+               for n in names]
         return {'enabled': True, 'activity': {'state': activity, 'detail': detail},
                 'policy': {'target_lufs': p.target_lufs, 'true_peak_ceiling_dbtp': p.true_peak_ceiling_dbtp,
                            'revision': p.revision, 'bypass_count': len(p.bypass)},

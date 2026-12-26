@@ -23,10 +23,20 @@ TMP_RE = re.compile(r'^[0-9a-f]{64}\.json\.tmp-[0-9a-f]{8}$')
 MAX_ENTRY_BYTES = 4096
 
 
+def signature(path: str):
+    """What identifies a file as it is right now (inode, size, modification time, mode); None if unreadable."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_mode)
+
+
 class MeasurementStore:
-    def __init__(self, directory: str, fault=None):
+    def __init__(self, directory: str, fault=None, admit=None):
         self.directory = directory
         self.fault = fault or (lambda name: None)
+        self.admit = admit            # () -> None | reason: the cache's storage admission for one record write
 
     def path(self, digest: str) -> str:
         if not re.fullmatch(r'[0-9a-f]{64}', digest or ''):
@@ -73,6 +83,10 @@ class MeasurementStore:
         body = json.dumps({'format': FORMAT, 'digest': m.digest, 'kind': m.kind.value, 'lufs': m.lufs,
                            'true_peak_dbtp': m.true_peak_dbtp, 'duration': m.duration, 'method': m.method,
                            'tool': m.tool, 'reason': m.reason}, separators=(',', ':'), allow_nan=False).encode()
+        why = self.admit() if self.admit else None
+        if why:      # optional metadata never breaches the cache limits or the free-space reserve
+            logs.event(logging.WARNING, 'measurement_not_stored', digest=m.digest[:12], reason=why)
+            return False
         os.makedirs(self.directory, mode=0o700, exist_ok=True)
         final = self.path(m.digest)
         tmp = f'{final}.tmp-{secrets.token_hex(4)}'

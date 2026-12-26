@@ -53,7 +53,7 @@ class ScriptedAnalyser(Analyser):
         self.lock_owner = lock_owner          # callable -> bool: is the arbitration lock held by this thread?
         self.lock_violations = 0
 
-    def tool(self):
+    def tool(self, stop=None, preempt=None):
         return self.tool_name
 
     def measure(self, path, digest, stop=None, preempt=None, timeout=None):
@@ -218,7 +218,7 @@ class RealAnalysis(NormRig):
         self.assertIsNotNone(self.store.measurements.load(digest, loudness.METHOD, self.analyser.tool()))
         self.assertIsNone(self.store.measurements.load('0' * 64, loudness.METHOD, self.analyser.tool()))   # other content
         self.assertIsNone(self.store.measurements.load(digest, loudness.METHOD, 'ffmpeg 99.0'))            # other tool
-        self.assertIsNone(self.store.measurements.load(digest, 'ebur128-ffmpeg-v2', self.analyser.tool()))  # other method
+        self.assertIsNone(self.store.measurements.load(digest, 'ebur128-ffmpeg-v1', self.analyser.tool()))  # other method
 
     def test_a_policy_change_replans_the_active_setlist_from_stored_measurements_only(self):
         self.insert('uuid:A', self.stick(**{'01_loud.wav': 'stereo_m12'}))
@@ -423,7 +423,11 @@ class Concurrency(NormRig):
         self.app.on_playback_event('started', self.app.snapshot().session)
         pinned = self.app.normalization_view()['playing_gain_db']
         newer = NormalizationPolicy(True, -14.0, -2.0)
-        self.setup_planner(ScriptedAnalyser(), newer)
+        # the same planner process (it has already verified the cached bytes this run) now holds the newer policy:
+        # re-deriving gains needs no hashing and no decoding, so it can finish while a cue plays
+        self.planner.policy, self.planner.analyser = newer, ScriptedAnalyser()
+        self.level = newer
+        self.app.configure_normalization(newer)
         self.ingest._prepare_active()                                         # computes, but playback is active
         self.assertIsNotNone(self.ingest._pending_plan)
         self.assertEqual(self.app.normalization_view()['playing_gain_db'], pinned)

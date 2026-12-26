@@ -11,7 +11,7 @@ This is a *logical* contract. The messages are JSON-compatible values exchanged 
 - GO and STOP are registered but **not exposed** to controllers (`OPERATION_NOT_EXPOSED`): they stay physical. Controllers may issue `cue.next`, `cue.previous`, `cue.reset`, mode requests, inspection and the semantic operations of the table. Pedal and keyboard paths never consult a session, snapshot or revision.
 - PERFORMANCE is the only enabled mode of the deployed `CueApp`. CREATIVE and MANAGEMENT exist only when a test builds a `ModeState` that enables them, with fake capability providers. On the deployed appliance every operation that needs a real creative, storage or instrument capability reports `unavailable` (`CAPABILITY_UNAVAILABLE`).
 
-**V3 addition (ADR 0022):** `inspect.normalization` is a read-only inspection (permission `inspect`, served in memory in every mode) returning the level policy, activity and per-asset gain state; see [LOUDNESS](LOUDNESS.md). It changes nothing, starts nothing and `cue.status` v1 is unchanged.
+**V3 addition (ADR 0022):** `inspect.normalization` is a read-only inspection (permission `inspect`, served in memory in every mode) returning the level policy, activity and per-asset gain state (raw printed true peak, the conservative bound used for the ceiling, and a note such as "measurement not persisted"); see [LOUDNESS](LOUDNESS.md). It changes nothing, starts nothing and `cue.status` v1 is unchanged.
 
 ## Distinct identities and counters
 

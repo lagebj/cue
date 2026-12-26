@@ -46,6 +46,14 @@ For the abrupt-start fixture an independent windowed-sinc reconstruction of the 
 - The inter-sample overshoot is seen: true peak minus sample peak is about 3 dB on the fs/4 fixture.
 - Not claimed: agreement with other analysers on programme material, or sub-0.1 dB repeatability across tool versions. A different ffmpeg build changes the recorded tool identity and re-measures.
 
+## Review follow-up: resolution and the conservative ceiling (2026-12-26)
+
+A reviewer's fixture (stereo 997 Hz sine at -1.96 dBFS, true peak about -1.96 dBTP) is printed as **-2.0 dBTP**, so the bare rule left it at 0 dB although its sample peak was above a -2.0 dBTP ceiling. The printed value is therefore evidence at 0.1 dB resolution, not an exact number. Cue now decides with an **upper bound = printed true peak + 0.10 dB** (0.05 dB half-step + 0.05 dB allowance for the 0.03 dB largest observed divergence from libebur128). Results with the bound, generated fixtures, real ffmpeg: the -1.96 fixture gets -0.1 dB and renders at -2.1 dBFS through the real mpv PCM output; a -2.15 fixture keeps unity; an fs/4 inter-sample fixture (true peak -1.0, sample peak -4.0) is attenuated by about 1.1 dB; a -40 dBFS signal with one -1 dBFS sample is limited by the peak (about -1.1 dB), not the loudness; an asymmetric pair is governed by its louder channel with one gain. Limits of this evidence: pure tones and constructed transients only; no programme material; no claim beyond the 0.1 dB printed resolution plus the stated allowance. Loudness receives no bound (the target is an operating value).
+
+## Review follow-up: stream identity (2026-12-26)
+
+Measuring `0:a:0` while mpv chooses its own stream can disagree for a container with several audio streams (a quiet first stream and a loud second stream marked default, in a file named `.wav`, was accepted and measured as the quiet one). Cue now accepts only exactly one audio stream (mono or stereo), judged from the probe of the content and not the extension; two streams, none or six channels are unsupported with an explicit reason. mpv evidence is for single-stream WAV and FLAC (real mpv, PCM sink); mpv was not run on the multi-stream fixtures because they are refused before playback.
+
 ## Silence, short and unmeasurable material
 
 The filter reports -70.0 LUFS (its absolute gate) when no 400 ms block is above the gate, and -inf for digital silence. Cue treats an integrated value of -70.0 or lower as **unmeasurable** (never as a number): the reason is "silent" when the peak is -inf, "too short" when the file is shorter than one gating block, otherwise "below the measurement gate". Files that are not mono or stereo, or have no audio stream, are unsupported; undecodable files are invalid.

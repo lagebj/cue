@@ -29,11 +29,14 @@ from enum import Enum
 from . import logs
 from .normalization import MEASURED_LUFS_RANGE, MEASURED_TP_RANGE, is_number
 
-METHOD = 'ebur128-ffmpeg-v1'     # bump when the parameters or the interpretation change: stored results go stale
+METHOD = 'ebur128-ffmpeg-v2'     # bump when the parameters or the interpretation change: stored results go stale
+# v2: exactly one audio stream is required (the measured stream is the one played); the printed true peak is
+#     treated as 0.1 dB resolution evidence (decisions use an upper bound, see cue.normalization)
 GATE_FLOOR_LUFS = -70.0          # BS.1770 absolute gate: no gated block means no integrated loudness
 BLOCK_SECONDS = 0.4              # one gating block
 FILTER = 'ebur128=peak=true:framelog=quiet'
-MAX_TEXT = 65536                 # the most analyser output ever examined
+MAX_TEXT = 65536                 # the most analyser output ever KEPT: readers drop the rest while it streams past
+CHUNK = 65536                    # pipe read size; memory held per stream is at most MAX_TEXT + CHUNK
 POLL = 0.05                      # seconds between stop-condition checks while the decoder runs
 
 L = logging.INFO
@@ -124,11 +127,38 @@ class _Run:
     out: str = ''
     err: str = ''
     detail: str = ''
+    dropped: int = 0            # output bytes that streamed past without being retained (bounded memory)
+
+
+class _Drain(threading.Thread):
+    """Reads one pipe to its end keeping only the last MAX_TEXT bytes, so a runaway tool cannot grow our memory."""
+
+    def __init__(self, stream):
+        super().__init__(daemon=True)
+        self.stream, self.buf, self.dropped = stream, bytearray(), 0
+
+    def run(self):
+        try:
+            while True:
+                chunk = self.stream.read1(CHUNK) if hasattr(self.stream, 'read1') else self.stream.read(CHUNK)
+                if not chunk:
+                    return
+                self.buf += chunk
+                if len(self.buf) > MAX_TEXT:
+                    self.dropped += len(self.buf) - MAX_TEXT
+                    del self.buf[:len(self.buf) - MAX_TEXT]
+        except (OSError, ValueError):
+            return
+
+    def text(self) -> str:
+        return bytes(self.buf).decode('utf-8', errors='replace')
 
 
 class Analyser:
     """Measures one file. `stop` returns a reason string ('cancelled', 'timeout', ...) or None; `preempt` returns
-    True while playback is active. Both are called from the measuring thread and must be quick and lock-free."""
+    True while playback is active. Both are called from the measuring thread and must be quick and lock-free.
+    They are consulted before any process is started, between stages, while a process runs, after it has
+    finished and before a result is accepted, so a fast tool cannot slip a result past a cancellation."""
 
     def __init__(self, ffmpeg: str = 'ffmpeg', ffprobe: str = 'ffprobe', timeout: float = 300.0,
                  cpu_seconds: int = 600, max_address_space: int = 4 << 30, popen=subprocess.Popen):
@@ -159,58 +189,87 @@ class Analyser:
 
     def probe_argv(self, path: str) -> list[str]:
         return self.prefix() + [self.ffprobe, '-v', 'error', '-show_entries',
-                                'format=duration:stream=codec_type,channels', '-of', 'json', '-i', path]
+                                'format=duration,format_name:stream=index,codec_type,channels', '-of', 'json',
+                                '-i', path]
 
     # -- subprocess lifecycle ----------------------------------------------------------------------
+    @staticmethod
+    def _interruption(stop, preempt, deadline=None):
+        """(state, detail) when work must not continue now, else None. Order: cancel, playback priority, time."""
+        why = stop() if stop else None
+        if why:
+            return 'cancelled', why
+        if preempt and preempt():
+            return 'deferred', ''
+        if deadline is not None and time.monotonic() > deadline:
+            return 'timeout', 'time budget exhausted'
+        return None
+
     def _run(self, argv, stop, preempt, budget: float) -> _Run:
-        """Run one subprocess in its own process group; poll the stop conditions; ALWAYS leave it reaped."""
+        """Run one subprocess in its own process group; consult the stop conditions before it starts, while it runs
+        and after it has finished; keep only a bounded tail of its output; ALWAYS leave the group killed and reaped
+        (also when a callback raises)."""
         deadline = time.monotonic() + budget
+        early = self._interruption(stop, preempt)            # nothing is started for work that is already unwanted
+        if early:
+            return _Run(*early)
         try:
             proc = self._popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               text=True, errors='replace', start_new_session=True)
+                               start_new_session=True)
         except OSError as e:
             return _Run('spawn', detail=e.strerror or str(e))
         self.spawned += 1
+        drains = [_Drain(proc.stdout), _Drain(proc.stderr)]
+        for d in drains:
+            d.start()
         try:
             while True:
                 try:
-                    out, err = proc.communicate(timeout=POLL)
-                    return _Run('ok', proc.returncode, (out or '')[-MAX_TEXT:], (err or '')[-MAX_TEXT:])
+                    rc = proc.wait(timeout=POLL)
                 except subprocess.TimeoutExpired:
-                    pass
-                why = stop() if stop else None
-                state = 'cancelled' if why else ('deferred' if preempt and preempt() else None)
-                if state is None and time.monotonic() > deadline:
-                    state, why = 'timeout', 'time budget exhausted'
-                if state:
-                    self._kill(proc)
-                    return _Run(state, detail=why or '')
+                    rc = None
+                late = self._interruption(stop, preempt, deadline)     # also when the process has just finished
+                if late:
+                    return _Run(*late)
+                if rc is not None:
+                    break
+            self._kill(proc)                                   # stragglers of the group never outlive the run
+            for d in drains:
+                d.join(5)
+            return _Run('ok', rc, drains[0].text(), drains[1].text(), dropped=sum(d.dropped for d in drains))
         finally:
             self._kill(proc)
+            for d in drains:
+                d.join(5)
 
     @staticmethod
     def _kill(proc) -> None:
-        """Terminate the whole group and reap it; idempotent. Leaves no zombie and no stray decoder."""
-        if proc.poll() is not None:
-            return                      # already reaped by communicate()/wait()
+        """Kill the whole group and reap the leader; idempotent. Leaves no zombie and no stray decoder."""
         try:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                proc.kill()
-            proc.communicate(timeout=5)
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            if proc.poll() is None:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+        try:
+            proc.wait(timeout=5)
         except (subprocess.TimeoutExpired, OSError, ValueError):
+            logs.event(logging.ERROR, 'loudness_cleanup_failed', pid=getattr(proc, 'pid', None))
+        for pipe in (proc.stdout, proc.stderr):
             try:
-                proc.kill()
-                proc.wait(timeout=5)
-            except Exception:
-                logs.event(logging.ERROR, 'loudness_cleanup_failed', pid=getattr(proc, 'pid', None))
+                if pipe:
+                    pipe.close()
+            except (OSError, ValueError):
+                pass
 
     # -- identity ------------------------------------------------------------------------------------
-    def tool(self) -> str | None:
-        """Implementation and version, e.g. "ffmpeg 7.1.6-0+deb13u1" (cached). None: the tool cannot be run."""
+    def tool(self, stop=None, preempt=None) -> str | None:
+        """Implementation and version, e.g. "ffmpeg 7.1.6-0+deb13u1" (cached). None: the tool cannot be run (or the
+        probe was interrupted: nothing is cached then). The probe follows the same lifecycle and limits."""
         if self._tool is None:
-            r = self._run([self.ffmpeg, '-version'], None, None, 15.0)
+            r = self._run(self.prefix() + [self.ffmpeg, '-version'], stop, preempt, 15.0)
             m = re.match(r'ffmpeg version (\S+)', r.out) if r.state == 'ok' and r.rc == 0 else None
             if not m:
                 return None
@@ -221,16 +280,25 @@ class Analyser:
     def measure(self, path: str, digest: str, stop=None, preempt=None, timeout: float | None = None) -> Measurement:
         """Measure `path`, whose content digest is `digest`. Blocks the calling thread only (never a lock). The
         result is one of the `Kind` outcomes; this method does not raise for an audio or tool problem."""
-        tool = self.tool()
-        base = dict(digest=digest, tool=tool)
-
         def result(kind, reason, **kw):
-            return Measurement(kind, reason=reason, **base, **kw)
+            return Measurement(kind, digest, reason=reason, tool=self._tool, **kw)
+
+        def interrupted():
+            it = self._interruption(stop, preempt)
+            return self._interrupted(_Run(*it), result) if it else None
+        bad = interrupted()                          # before the tool is even probed
+        if bad:
+            return bad
+        tool = self.tool(stop, preempt)
         if tool is None:
-            return Measurement(Kind.FAILED, digest, reason='analysis tool unavailable')
+            bad = interrupted()
+            return bad or Measurement(Kind.FAILED, digest, reason='analysis tool unavailable')
         if not _SLOT.acquire(blocking=False):
             return result(Kind.FAILED, 'another measurement is already running')   # bounded: never queued
         try:
+            bad = interrupted()                      # before this measurement takes the slot's work
+            if bad:
+                return bad
             t0 = time.monotonic()
             budget = self.timeout if timeout is None else timeout
             r = self._run(self.probe_argv(path), stop, preempt, min(60.0, budget))
@@ -250,6 +318,8 @@ class Analyser:
                 aud = [s for s in info.get('streams', []) if s.get('codec_type') == 'audio']
                 if not aud:
                     return result(Kind.UNSUPPORTED, 'no audio stream')
+                if len(aud) > 1:     # the measured stream must be the one played: no stream selection exists
+                    return result(Kind.UNSUPPORTED, f'{len(aud)} audio streams (exactly one is required)')
                 channels = int(aud[0].get('channels'))
                 d = info.get('format', {}).get('duration')
                 duration = float(d) if d is not None else None
@@ -278,6 +348,9 @@ class Analyser:
                 lufs, peak = parse_summary(r.err)
             except Malformed as e:
                 return result(Kind.FAILED, f'malformed analyser output: {e}', duration=duration)
+            bad = interrupted()                      # last look before a result is accepted as a result
+            if bad:
+                return bad
             return self._interpret(lufs, peak, duration, result)
         finally:
             _SLOT.release()

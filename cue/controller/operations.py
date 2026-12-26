@@ -106,7 +106,10 @@ _ENUMS = {
     'target': ('performance', 'creative', 'management'),
     'scope': ('capture', 'cue', 'subset', 'all_eligible'),
     'action': ('create', 'rename', 'add_song', 'remove_song', 'reorder'),
+    # session ORGANISATION (how capture targets are organised) and RENDERING POLICY (when generation takes place) are
+    # independent (spec 8.10.7): all four combinations exist and neither is inferred from the other
     'kind': ('planned', 'exploratory'),
+    'rendering': ('immediate', 'deferred'),
 }
 _NUMBERS = {'gain_db': (-60.0, 12.0), 'prominence': (0.0, 1.0), 'placement': (-1.0, 1.0)}
 _INTS = {'position': (0, 1000)}
@@ -132,6 +135,13 @@ class Operation:
     expects_optional: tuple = ()
     confirm: bool = False
     note: str = ''
+
+    @property
+    def resource(self) -> str | None:
+        """The mutable simulated state this operation decides (None: it decides none, e.g. read-only inspection or an
+        operation whose effect is fenced by the domain revision). Two operations on the same resource conflict: the
+        one admitted later wins and an earlier one that commits after it is superseded."""
+        return RESOURCE_OF.get(self.id)
 
     @property
     def spec(self) -> Row:
@@ -194,7 +204,7 @@ def _build():
     add('approve', 'draft.approve', ['draft_id'], ['cue_id'], expects=('domain',))
     add('publish', 'song.publish', ['draft_id'], expects=('domain',), confirm=True)
     add('setlist', 'setlist.manage', ['action'], ['setlist_id', 'song_id', 'name', 'position'], expects=('domain',))
-    add('session', 'session.create', [], ['name', 'kind'])
+    add('session', 'session.create', [], ['session_id', 'name', 'kind', 'rendering'])
     add('session', 'session.arm session.suspend session.resume session.close', ['session_id'])
     add('session', 'slot.define', ['session_id', 'name'])
     add('session', 'slot.rename', ['session_id', 'slot_id', 'name'])
@@ -223,6 +233,20 @@ def _build():
 
 
 OPERATIONS = MappingProxyType(_build())
+
+# Conflict classes: state with an authoritative effect that does NOT advance the published domain revision. A static,
+# small set, so the bookkeeping the core keeps for it is bounded by construction.
+_RESOURCES = {
+    'audition.route': 'audition.select_route audition.preview_stereo',
+    'audition.selection': 'audition.select_material audition.select_layer candidate.restore',
+    'foreground': 'capture.start capture.stop audition.start audition.stop audition.restart audition.repeat '
+                  'audition.previous audition.next',
+    'session': 'session.arm session.suspend session.resume session.close slot.arm slot.define slot.rename '
+               'slot.reorder',
+    'jobs': 'generation.queue job.cancel job.cancel_pending',
+}
+RESOURCE_OF = MappingProxyType({op: res for res, ops in _RESOURCES.items() for op in ops.split()})
+RESOURCES = tuple(_RESOURCES)
 
 
 # -- admission --------------------------------------------------------------------------------------------

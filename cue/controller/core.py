@@ -34,7 +34,7 @@ from cue import logs
 from cue.state import State
 
 from . import codes
-from .config_service import ConfigService
+from .config_service import ConfigService, Result
 from .diagnostics import safe_text
 from .messages import PROTOCOL, VERSION, Rejected, Request, Response, freeze, parse_request, thaw
 from .operations import (OPERATIONS, ROWS, Context, Invalid, admit, missing_revision, validate_expect,
@@ -61,7 +61,8 @@ class CapabilityProvider:
 
     Execution boundary (a later real capability must keep it). The core calls a provider in three ways:
       * QUICK, in-memory, bounded and non-blocking, under the appliance arbitration lock:
-        `available`, `domain_revision`, `activity`, `is_quiescent`, and `handle` (the COMMIT of an operation);
+        `available`, `domain_revision`, `activity`, `foreground_active`, `is_quiescent`, and `handle` (the COMMIT
+        of an operation);
       * SLOW, outside every appliance lock, free to block: `prepare` (the work an operation needs, with no
         visible effect on provider state), `consequences` and `quiesce` (cancel and join creative work);
       * never concurrently with the commit of the same result: the core revalidates epoch, mode and domain
@@ -88,8 +89,29 @@ class CapabilityProvider:
     def quiesce(self) -> bool:
         return True   # nothing creative exists, so there is nothing to cancel and join
 
+    def foreground_active(self) -> bool:
+        return False  # quick: is a capture, audition or foreground generation active? (jobs are NOT foreground)
+
     def is_quiescent(self) -> bool:
         return True   # quick re-check, under the lock, that nothing creative started since `quiesce`
+
+
+def _id_text(v) -> str:
+    return safe_text(str(v), 64)
+
+
+def _activity_view(a) -> dict:
+    """Normalise what a provider reports about its work into the bounded logical shape of the snapshot: at most
+    one foreground operation (kind and identity), and bounded lists of background, pending and cancelling job
+    identities. Provider-supplied content is never relayed unbounded or unvetted."""
+    if a is None or not a.get('supported', True):
+        return {'supported': False}
+    fg = a.get('foreground')
+    return {'supported': True,
+            'foreground': {'kind': _id_text(fg.get('kind', '')), 'id': _id_text(fg.get('id', ''))} if fg else None,
+            'background': [_id_text(j) for j in list(a.get('background') or ())[:16]],
+            'pending': [_id_text(j) for j in list(a.get('pending') or ())[:16]],
+            'cancelling': [_id_text(j) for j in sorted(a.get('cancelling') or ())[:16]]}
 
 
 class ControllerCore:
@@ -104,11 +126,16 @@ class ControllerCore:
         self._secret = secret or secrets.token_bytes(16)
         self._unconfirmed = termination_unconfirmed
         self._sessions = SessionTable(rng)
+        # last-admitted-wins fencing of conflicting operations (see `_commit_provider`); keyed by the static
+        # resource classes of operations.RESOURCES, so both maps are bounded by construction
+        self._resource_seq: dict[str, int] = {}
+        self._resource_done: dict[str, int] = {}
         self._rev = 1                 # state revision; only written under the application lock
         self._sinks: dict[str, object] = {}
         self._sink_lock = threading.Lock()
         self.sink_errors = 0
         app.subscribe(self._on_change)
+        app.set_foreground_probe(self._foreground_active)
 
     # -- authoritative revision ------------------------------------------------------------------------
     def _on_change(self, snapshot) -> None:
@@ -161,10 +188,20 @@ class ControllerCore:
                 'detail': codes.meaning(reason)}
 
     # -- authoritative views (call under the arbitration lock unless noted) ---------------------------
+    def resource_state_size(self) -> int:
+        return len(self._resource_seq) + len(self._resource_done)
+
+    def _foreground_active(self) -> bool:
+        try:
+            return bool(self.provider.foreground_active())
+        except Exception:
+            return True     # unknown counts as active, exactly as for the audio state (ADR 0016)
+
     def _safely_idle(self) -> bool:
         snap = self.app.snapshot()
-        if self.app.playback_active or snap.state == State.ERROR or self.app.transactions_active:
-            return False   # a visible ERROR is not confirmed silence; an admitted transaction is not idle
+        if self.app.playback_active or snap.state == State.ERROR or self.app.transactions_active \
+                or self._foreground_active():
+            return False   # a visible ERROR is not confirmed silence; a foreground operation or transaction is not idle
         return not (self._unconfirmed and self._unconfirmed())
 
     def _available(self, row: str) -> bool:
@@ -226,7 +263,7 @@ class ControllerCore:
                           'filename': snap.filename, 'next_filename': snap.next_filename,
                           'error': safe_text(snap.error, 120) if snap.error else None},
             'safely_idle': v['ctx'].safely_idle,
-            'activity': dict(v['activity']) if v['activity'] is not None else {'supported': False},
+            'activity': _activity_view(v['activity']),
             'capabilities': v['caps'],
             'operations': v['ops'],
             'config': cfg,
@@ -398,6 +435,8 @@ class ControllerCore:
             refused = self._admit(req, op, sess)
             if refused:
                 return refused, False
+            if self._foreground_active():     # a mode change is never an implicit STOP; refuse before any side effect
+                return self._answer('AUDIO_ACTIVE', codes.meaning('AUDIO_ACTIVE'), req=req), False
             confirm = self._confirm(req, op, sess, [self.app.control_epoch, target])
             if confirm is not None:
                 return confirm, False
@@ -447,16 +486,20 @@ class ControllerCore:
                 ticket = self.app.begin_transaction()
                 if ticket is None:
                     return self._answer('NOT_IDLE', codes.meaning('NOT_IDLE'), req=req), None, None
-            return None, None, (ticket, self.app.mode, domain)
+            claim = None
+            if op.resource:      # the order of admission decides which of two conflicting operations wins
+                n = self._resource_seq[op.resource] = self._resource_seq.get(op.resource, 0) + 1
+                claim = (op.resource, n)
+            return None, None, (ticket, self.app.mode, claim)
         refused, extra, admitted = self.app.atomically(admit_phase)
         if refused is not None:
             if extra == 'consequences' and refused.reason == 'CONFIRMATION_REQUIRED':
                 return self._with_consequences(refused, op, req)
             return refused
-        ticket, mode, domain = admitted
+        ticket, mode, claim = admitted
         try:
             prepared = self.provider.prepare(op.id, thaw(req.payload))        # slow; outside every lock
-            return self.app.atomically(lambda: self._commit_provider(req, op, mode, domain, prepared))
+            return self.app.atomically(lambda: self._commit_provider(req, op, mode, claim, prepared))
         finally:
             if ticket is not None:
                 self.app.end_transaction(ticket)
@@ -472,19 +515,28 @@ class ControllerCore:
                         resp.mode, resp.epoch, resp.state_revision, resp.config_revision, resp.domain_revision,
                         resp.state, freeze(result), resp.duplicate_of)
 
-    def _commit_provider(self, req: Request, op, mode, domain, prepared) -> Response:
+    def _commit_provider(self, req: Request, op, mode, claim, prepared) -> Response:
         """The result of slow preparation is committed only if the conditions it was admitted under still hold;
-        a stale result is dropped, never applied to a newer mode, epoch or revision."""
+        a stale result is dropped, never applied to a newer mode, epoch or revision. Three independent fences:
+        the control epoch and mode; the domain revision the REQUEST named (an operation that named none is not
+        invalidated by unrelated changes); and, for state that does not advance the domain revision, the order of
+        admission on that resource: a result whose operation was admitted before one that already committed on the
+        same resource is superseded and reports it explicitly."""
         if req.epoch != self.app.control_epoch or self.app.mode is not mode:
             return self._answer('STALE_EPOCH', codes.meaning('STALE_EPOCH'), req=req)
-        if self.provider.domain_revision() != domain:
+        want = req.expect.get('domain')
+        if want is not None and self.provider.domain_revision() != want:
             return self._answer('REVISION_CONFLICT', 'The data changed while the operation was prepared.', req=req)
+        if claim is not None and claim[1] < self._resource_done.get(claim[0], 0):
+            return self._answer('OPERATION_SUPERSEDED', codes.meaning('OPERATION_SUPERSEDED'), req=req)
         h = self.provider.handle(op.id, thaw(req.payload), prepared)
         if h.outcome not in ('accepted', 'in_progress', 'rejected') or (h.reason and h.reason not in codes.REASONS):
             return self._answer('INTERNAL_ERROR', codes.meaning('INTERNAL_ERROR'), req=req)
         if h.outcome == 'rejected':
             reason = h.reason or 'OPERATION_STATE_INVALID'
             return self._answer(reason, h.detail or codes.meaning(reason), req=req)
+        if claim is not None:
+            self._resource_done[claim[0]] = max(self._resource_done.get(claim[0], 0), claim[1])
         return self._answer(None, h.detail or ('Admitted; work continues and has not completed.'
                                                if h.outcome == 'in_progress' else 'Done.'),
                             req=req, outcome=h.outcome, result=h.result)
@@ -530,6 +582,13 @@ class ControllerCore:
             ticket = self.app.begin_transaction()
             if ticket is None:
                 return self._answer('NOT_IDLE', codes.meaning('NOT_IDLE'), req=req), None, None
+            if op.id == 'config.apply':
+                # ownership of the exact validated proposal passes to the transaction at this definitive step
+                st = cfg.begin_apply(sess.id, req.epoch, req.payload['proposal_id'], pre['staged'][1])
+                if isinstance(st, Result):
+                    self.app.end_transaction(ticket)
+                    return self._config_answer(req, st), None, None
+                pre['pinned'] = st
             return None, ticket, None
         refused, ticket, discarded = self.app.atomically(admit_phase)
         if refused is not None:
@@ -547,10 +606,11 @@ class ControllerCore:
                 return self._config_answer(req, res)
             base, digest = pre['staged'] if op.id == 'config.apply' else (pre['previous'], None)
             if op.id == 'config.apply':
-                return self._config_answer(req, cfg.apply(sess.id, req.epoch, req.payload['proposal_id'], want,
-                                                          digest))
+                return self._config_answer(req, cfg.execute_apply(pre['pinned'], want))
             return self._config_answer(req, cfg.rollback(want, base))
         finally:
+            if pre.get('pinned') is not None:
+                cfg.abort_apply(pre['pinned'])      # idempotent: released on every path
             if ticket is not None:
                 self.app.end_transaction(ticket)
 

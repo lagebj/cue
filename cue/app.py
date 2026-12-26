@@ -56,6 +56,7 @@ class CueApp:
         self.player = player  # needs play(session, path), stop(session)
         self._lock = threading.RLock()
         self._transactions: set[object] = set()   # admitted idle-only transactions (controller boundary); see below
+        self._foreground_probe = None   # quick, in-memory: is a non-playback foreground operation active? (simulation only)
         self._cues: tuple[Cue, ...] = ()
         self._source: str | None = None
         self._warnings: tuple[str, ...] = ()
@@ -194,10 +195,23 @@ class CueApp:
                 # the mode it was admitted in must not change until it has finished or failed
                 logs.event(logging.INFO, 'mode_request_refused', mode=repr(target)[:40], reason='NOT_IDLE')
                 return Outcome(False, 'NOT_IDLE')
-            d = self._modes.request(target, audio_active=self.engine.active, quiesce_creative=quiesce_creative)
+            d = self._modes.request(target, audio_active=self.engine.active or self._foreground_active(),
+                                    quiesce_creative=quiesce_creative)
             if not d.accepted:
                 logs.event(logging.INFO, 'mode_request_refused', mode=repr(target)[:40], reason=d.reason)
             return Outcome(d.accepted, d.reason or 'MODE_CHANGED')
+
+    def set_foreground_probe(self, probe) -> None:
+        """Register the quick, in-memory, non-blocking predicate that says whether a creative foreground
+        operation (capture, audition, foreground generation) is active. The deployed appliance registers none, so
+        its behaviour is unchanged. While the predicate holds, `request_mode` is refused (AUDIO_ACTIVE): a mode
+        change is never an implicit STOP, and no caller, protocol or otherwise, can bypass the rule."""
+        with self._lock:
+            self._foreground_probe = probe
+
+    def _foreground_active(self) -> bool:
+        probe = self._foreground_probe
+        return bool(probe()) if probe is not None else False
 
     def begin_transaction(self):
         """Register one admitted idle-only transaction with the arbitration boundary and return its ticket (or
@@ -206,7 +220,7 @@ class CueApp:
         work: it never starts, stops or advances anything, and the physical path ignores it. The caller must call
         `end_transaction` on every completion path."""
         with self._lock:
-            if self.engine.active:
+            if self.engine.active or self._foreground_active():
                 return None
             ticket = object()
             self._transactions.add(ticket)

@@ -350,7 +350,11 @@ class ConfigService:
             return _no('SETTING_NOT_MANAGEABLE', 'The change touches a protected setting.')
         return None
 
-    def apply(self, owner: str, epoch: int, proposal_id: str, expected_revision: str, digest: str) -> Result:
+    def begin_apply(self, owner: str, epoch: int, proposal_id: str, digest: str) -> 'Staged | Result':
+        """PIN the exact validated proposal for an admitted transaction. Quick and in-memory: called at the definitive
+        admission step. From here until `execute_apply` or `abort_apply` the proposal belongs to the transaction: a
+        disconnect, a discard, a newer epoch or another session cannot take it away, and the returned `Staged`
+        carries the very bytes that were validated at staging (never a copy of an unvalidated proposal)."""
         blocked = self._blocked()
         if blocked:
             return blocked
@@ -363,16 +367,33 @@ class ConfigService:
             if self._applying is not None:
                 return _no('OPERATION_STATE_INVALID', 'Another change is being applied.')
             self._applying = st.proposal_id
+            return st
+
+    def abort_apply(self, st: Staged) -> None:
+        """Release a pin that was never executed (idempotent)."""
+        with self._state:
+            if self._applying == st.proposal_id:
+                self._applying = None
+
+    def execute_apply(self, st: Staged, expected_revision: str) -> Result:
+        """Run the pinned transaction. The pin is released and the consumed or obsolete proposal dropped on every path."""
+        res = _no('CONFIG_APPLY_FAILED', 'The change was not applied.')
         try:
             with self._io:
-                res = self._apply_locked(st, expected_revision)
+                blocked = self._blocked()
+                res = blocked or self._apply_locked(st, expected_revision)
         finally:
             with self._state:
-                self._applying = None
+                if self._applying == st.proposal_id:
+                    self._applying = None
                 if self._staged is st and (res.ok or res.reason in ('REVISION_CONFLICT', 'INVALID_CONFIGURATION',
                                                                     'SETTING_NOT_MANAGEABLE')):
                     self._staged = None   # applied, or obsolete: validated against a state that is no longer current
         return res
+
+    def apply(self, owner: str, epoch: int, proposal_id: str, expected_revision: str, digest: str) -> Result:
+        st = self.begin_apply(owner, epoch, proposal_id, digest)
+        return st if isinstance(st, Result) else self.execute_apply(st, expected_revision)
 
     def _apply_locked(self, st: Staged, expected_revision: str) -> Result:
         try:

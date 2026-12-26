@@ -273,6 +273,61 @@ def _id_list(v) -> bool:
     return type(v) is list and all(type(i) is str and len(i) <= 64 for i in v)
 
 
+_EFFECTS = ('restart', 'idle')
+MAX_JOBS = 16          # logical bound on each job list a snapshot carries
+MAX_CHANGES = 64       # logical bound on the changes of one staged proposal
+
+
+def _job_list(v) -> bool:
+    return type(v) is list and len(v) <= MAX_JOBS and all(type(i) is str and 0 < len(i) <= 64 for i in v)
+
+
+def _valid_activity(a) -> bool:
+    """Activity: `supported` False carries nothing else; True carries the foreground slot (empty or exactly one
+    operation of a kind and an identity) and the distinct, bounded background, pending and cancelling lists."""
+    if type(a) is not dict or type(a.get('supported')) is not bool:
+        return False
+    if not a['supported']:
+        return set(a) == {'supported'}
+    if set(a) != {'supported', 'foreground', 'background', 'pending', 'cancelling'}:
+        return False
+    fg = a['foreground']
+    if fg is not None and not (type(fg) is dict and set(fg) == {'kind', 'id'}
+                               and all(type(fg[k]) is str and 0 < len(fg[k]) <= 64 for k in fg)):
+        return False
+    return all(_job_list(a[k]) for k in ('background', 'pending', 'cancelling'))
+
+
+def _scalar(v) -> bool:
+    return v is None or type(v) in (bool, str) and (type(v) is bool or len(v) <= 256) \
+        or (type(v) is int and abs(v) <= MAX_INT) or (type(v) is float and v == v and abs(v) != float('inf'))
+
+
+def _valid_change(c) -> bool:
+    return (type(c) is dict and set(c) == {'key', 'from', 'to', 'effect'}
+            and type(c['key']) is str and 0 < len(c['key']) <= 128 and c['effect'] in _EFFECTS
+            and _scalar(c['from']) and _scalar(c['to']))
+
+
+def _valid_config(c, top_revision) -> bool:
+    """Configuration support: unsupported carries no revision, proposal or recovery state; supported carries the
+    revision (equal to the snapshot's own), at most one well-formed staged proposal and a real boolean flag."""
+    if type(c) is not dict or set(c) != {'supported', 'revision', 'staged', 'recovery_required'} \
+            or type(c['supported']) is not bool or type(c['recovery_required']) is not bool:
+        return False
+    rev, st = c['revision'], c['staged']
+    if not c['supported']:
+        return rev is None and st is None and c['recovery_required'] is False and top_revision is None
+    if rev != top_revision or not (rev is None or (type(rev) is str and re.fullmatch(r'[0-9a-f]{8,32}', rev))):
+        return False
+    if st is None:
+        return True
+    return (type(st) is dict and set(st) == {'proposal', 'base_revision', 'changes'} and valid_id(st['proposal'])
+            and type(st['base_revision']) is str and re.fullmatch(r'[0-9a-f]{8,32}', st['base_revision']) is not None
+            and type(st['changes']) is list and 0 < len(st['changes']) <= MAX_CHANGES
+            and all(_valid_change(x) for x in st['changes']))
+
+
 def validate_snapshot(message) -> str | None:
     """None when `message` is a well-formed controller snapshot of a supported version; else 'invalid' or
     'incompatible' (an unsupported version is never confused with a malformed message). Structure and types are
@@ -296,8 +351,8 @@ def validate_snapshot(message) -> str | None:
             or not _opt_str(a.get('next_filename')) or not _opt_str(a.get('error'), 160):
         return 'invalid'
     d = m.get('domain')
-    if type(d) is not dict or type(d.get('supported')) is not bool or not _opt_int(d.get('revision')) \
-            or (d['supported'] is False and d.get('revision') is not None):
+    if type(d) is not dict or set(d) != {'supported', 'revision'} or type(d['supported']) is not bool \
+            or (d['supported'] and not _int(d['revision'])) or (not d['supported'] and d['revision'] is not None):
         return 'invalid'
     caps = m.get('capabilities')
     if type(caps) is not dict or not all(type(k) is str and type(v) is bool for k, v in caps.items()):
@@ -306,10 +361,9 @@ def validate_snapshot(message) -> str | None:
     if type(ops) is not dict or not _id_list(ops.get('admitted')) or type(ops.get('refused')) is not dict \
             or not all(type(k) is str and _id_list(v) for k, v in ops['refused'].items()):
         return 'invalid'
-    act = m.get('activity')
-    if type(act) is not dict or type(act.get('supported', True)) is not bool:
+    if not _valid_activity(m.get('activity')):
         return 'invalid'
-    c = m.get('config')
-    if type(c) is not dict or type(c.get('supported')) is not bool or not _opt_str(c.get('revision'), 32):
+    d_ok = m.get('config_revision')
+    if not _valid_config(m.get('config'), d_ok):
         return 'invalid'
     return None

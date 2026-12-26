@@ -48,6 +48,7 @@ _ALL = (
        ('CANNOT_QUIESCE', 'Creative work could not be quiesced; the mode did not change.')) +
     _r('state', 'protocol',
        ('OPERATION_STATE_INVALID', 'The operation is not valid in the current operational state.'),
+       ('OPERATION_SUPERSEDED', 'A newer operation on the same state was admitted and committed first; this one was discarded and nothing was applied.'),
        ('CAPABILITY_UNAVAILABLE', 'The operation is admitted but its capability is not available on this appliance.')) +
     _r('state', 'matrix',
        ('PLAYBACK_ACTIVE', 'Playback is active.'),

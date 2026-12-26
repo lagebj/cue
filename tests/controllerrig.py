@@ -62,10 +62,13 @@ class SimulatedCreative(CapabilityProvider):
         self.route = None
         self.audio_starts = 0
         self.fail_quiesce = False
-        self.armed_slots, self.sessions_armed, self.kinds = set(), set(), {}
+        self.armed_slots, self.sessions_armed = set(), set()
         self.active_session = None
         self.owned = []            # (provider call, was the appliance arbitration lock held by the caller?)
         self.leak_after_quiesce = False
+        self.quiesce_calls = 0
+        self.gates = {}            # (operation, first payload value) -> (entered Event, release Event)
+        self.sessions = {}         # session id -> {'kind': organisation, 'rendering': policy}; the two are independent
         self.quiesce_hold, self.quiesce_entered = None, threading.Event()
         self.advance = True        # False: operations do not advance the domain revision (confirmation replay tests)
         self.app = None            # set by a test that wants the mode recorded at execution time
@@ -95,12 +98,13 @@ class SimulatedCreative(CapabilityProvider):
 
     def quiesce(self):
         self._probe('quiesce')
+        self.quiesce_calls += 1
         self.quiesce_entered.set()
         if self.quiesce_hold is not None:
             self.quiesce_hold.wait(5)
         if self.fail_quiesce:
             return False
-        self.foreground, self.background, self.pending, self.cancelling = None, [], [], set()
+        self.background, self.pending, self.cancelling = [], [], set()   # jobs only: a foreground operation is never cancelled by a mode change
         if self.leak_after_quiesce:      # creative work that started right after the cancel-and-join finished
             self.foreground = {'kind': 'capture', 'id': 'late'}
         return True
@@ -109,9 +113,22 @@ class SimulatedCreative(CapabilityProvider):
         self._n += 1
         return f'{prefix}-{self._n}'
 
+    def gate(self, operation, value):
+        """Make the next prepare() of (operation, value) block until released; returns (entered, release)."""
+        g = self.gates[(operation, value)] = (threading.Event(), threading.Event())
+        return g
+
+    def foreground_active(self):
+        return self.foreground is not None
+
     def prepare(self, operation, payload):
         """The SLOW step: runs outside every appliance lock and has no visible effect on the fake."""
         self._probe('prepare')
+        first = next(iter(payload.values()), None)
+        g = self.gates.get((operation, first)) if isinstance(first, (str, int, type(None))) else None
+        if g is not None:
+            g[0].set()
+            g[1].wait(5)
         self.entered.set()
         if self.hold is not None:
             self.hold.wait(5)
@@ -142,8 +159,11 @@ class SimulatedCreative(CapabilityProvider):
                 return Handled('rejected', 'NAME_CONFLICT')
             self.names.add(p['name'])
         elif operation == 'session.create':
-            self.kinds[p.get('name', 'session')] = p.get('kind', 'planned')
+            sid = p.get('session_id') or self._id('sess')
+            self.sessions[sid] = {'kind': p.get('kind'), 'rendering': p.get('rendering')}
+            return Handled('accepted', None, 'Created.', {'session_id': sid})
         elif operation == 'session.arm':
+            self.sessions.setdefault(p['session_id'], {'kind': None, 'rendering': None})
             self.sessions_armed.add(p['session_id'])
             self.active_session = p['session_id']
             self.armed = p['session_id']
@@ -166,14 +186,17 @@ class SimulatedCreative(CapabilityProvider):
                 return Handled('rejected', 'SESSION_STATE_INVALID')
             self.foreground = None
         elif operation == 'generation.queue':
-            batch = self.kinds.get(self.active_session, 'planned') == 'planned'
-            if self.foreground and self.foreground['kind'] == 'capture' and batch:
+            capturing = bool(self.foreground and self.foreground['kind'] == 'capture')
+            deferred = self.sessions.get(self.active_session, {}).get('rendering') == 'deferred'
+            if capturing and deferred:
                 return Handled('rejected', 'OPERATION_STATE_INVALID')    # never while a capture is active in a batch session
             if len(self.pending) >= 4:
                 return Handled('rejected', 'QUEUE_FULL')
             job = self._id('job')
             if p.get('foreground') and not self.foreground:
                 self.foreground = {'kind': 'offline_generation', 'id': job}
+            elif capturing:          # immediate policy: it may be queued but never starts beside an active capture
+                self.pending.append(job)
             elif not self.background:
                 self.background.append(job)
             else:

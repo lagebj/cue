@@ -93,13 +93,17 @@ def _rows():
             (mna, 'NOT_IDLE', 'CONFIRMATION_REQUIRED'), idle=True),
         Row('remove_synthesis', frozenset((M,)), 'Remove or replace installed synthesis engines',
             (mna, 'NOT_IDLE', 'CONFIRMATION_REQUIRED'), idle=True),
+        Row('reclaim', frozenset((M,)), 'Archive or remove reviewed material from local storage',
+            (mna, 'NOT_IDLE', 'ASSET_REFERENCED', 'REVIEW_STALE', 'SELECTION_INVALID',
+             'BACKUP_ACKNOWLEDGEMENT_REQUIRED', 'REVISION_CONFLICT', 'CONFIRMATION_REQUIRED'), idle=True,
+            needs_revision=True),
         Row('delete_asset', frozenset((M,)), 'Permanently delete a retained stem or asset',
             (mna, 'NOT_IDLE', 'ASSET_REFERENCED', 'CONFIRMATION_REQUIRED'), idle=True),
     )}
 
 
 ROWS = MappingProxyType(_rows())
-CONFIRMING_ROWS = frozenset(('remove_instrument', 'remove_synthesis', 'delete_asset'))
+CONFIRMING_ROWS = frozenset(('remove_instrument', 'remove_synthesis', 'delete_asset', 'reclaim'))
 
 # -- payload vocabulary: one global type per field name, so no operation can invent a free-form field --------
 _ENUMS = {
@@ -110,15 +114,16 @@ _ENUMS = {
     # independent (spec 8.10.7): all four combinations exist and neither is inferred from the other
     'kind': ('planned', 'exploratory'),
     'rendering': ('immediate', 'deferred'),
+    'disposition': ('archive', 'remove'),     # which reclamation a storage review is for (V4.1)
 }
 _NUMBERS = {'gain_db': (-60.0, 12.0), 'prominence': (0.0, 1.0), 'placement': (-1.0, 1.0)}
 _INTS = {'position': (0, 1000)}
-_BOOLS = ('enabled', 'foreground')
+_BOOLS = ('enabled', 'foreground', 'acknowledge')
 _NAMES = ('name',)
 _IDS = ('draft_id', 'session_id', 'slot_id', 'capture_id', 'take_id', 'layer_id', 'instrument_id', 'profile_id',
         'candidate_id', 'job_id', 'route_id', 'song_id', 'setlist_id', 'asset_id', 'proposal_id', 'material_id',
-        'cue_id', 'strategy_id', 'effect_id', 'replacement_id')
-_ID_LISTS = {'job_ids': 16, 'cue_ids': 16, 'candidate_ids': 4}
+        'cue_id', 'strategy_id', 'effect_id', 'replacement_id', 'receipt_id', 'review_id')
+_ID_LISTS = {'job_ids': 16, 'cue_ids': 16, 'candidate_ids': 4, 'entity_ids': 16}
 FIELDS = frozenset(_ENUMS) | frozenset(_NUMBERS) | frozenset(_INTS) | frozenset(_BOOLS) | frozenset(_NAMES) \
     | frozenset(_IDS) | frozenset(_ID_LISTS) | {'changes'}
 
@@ -176,6 +181,11 @@ def _build():
     add('inspect_core', 'inspect.status inspect.operations inspect.config inspect.normalization')
     add('inspect', 'inspect.catalogue inspect.registry inspect.layers inspect.context inspect.sessions '
                    'inspect.library inspect.storage', optional=['draft_id'])
+    add('inspect', 'inspect.storage_entities')
+    add('inspect', 'inspect.storage_review', ['disposition', 'entity_ids'])
+    add('inspect', 'inspect.backup_review', ['receipt_id'])
+    add('reclaim', 'storage.archive storage.remove', ['entity_ids', 'review_id'], ['acknowledge'],
+        expects=('domain',), confirm=True)
     add('instrument_select', 'layer.select_instrument', ['layer_id', 'instrument_id'])
     add('instrument_select', 'layer.select_profile', ['layer_id', 'profile_id'])
     add('layer_edit', 'layer.add', ['draft_id'], ['instrument_id', 'profile_id'], expects=('domain',))

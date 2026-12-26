@@ -31,6 +31,7 @@ from . import logs
 from .config import CacheConfig
 from .measurements import MeasurementStore
 from .setlist import SUPPORTED_FORMATS, Discovery, discover
+from .storage.policy import limit_shortfalls
 
 FORMAT = 1
 MARKER = '.cue-cache'
@@ -165,8 +166,12 @@ class CacheStore:
 
     def usage(self) -> int:
         """Allocated bytes of EVERYTHING under the cache root (active, previous, staging, obsolete, metadata)."""
+        return self._tree_bytes(self.root)
+
+    @staticmethod
+    def _tree_bytes(top: str) -> int:
         total = 0
-        stack = [self.root]
+        stack = [top]
         while stack:
             d = stack.pop()
             try:
@@ -181,6 +186,28 @@ class CacheStore:
             except FileNotFoundError:
                 continue
         return total
+
+    def breakdown(self) -> dict:
+        """Where the cache's bytes are, for the storage view (V4.1). A COLLECTOR call: it walks the cache, so it runs
+        off the playback, HID and controller-admission paths, never from a request handler. `temporary` is what the
+        appliance owns outright (staging, measurements); `disposable` is what its own cleanup would remove now
+        (staging and obsolete generations); `generations` are the retained setlists."""
+        keep = {self.state.active, self.state.previous}
+        gens = obsolete = 0
+        try:
+            for n in os.listdir(self.gen_root):
+                size = self._tree_bytes(os.path.join(self.gen_root, n))
+                if ID_RE.match(n) and n not in keep:
+                    obsolete += size
+                else:
+                    gens += size
+        except FileNotFoundError:
+            pass
+        staging = self._tree_bytes(self.stage_root)
+        meas = self._tree_bytes(self.measurements.directory)
+        total = self.usage()
+        return {'total': total, 'generations': gens, 'obsolete': obsolete, 'staging': staging, 'measurements': meas,
+                'temporary': staging + meas + obsolete, 'disposable': staging + obsolete}
 
     # -- open / recovery -----------------------------------------------------------------
     def open(self) -> Report:
@@ -441,11 +468,8 @@ class CacheStore:
             usage, free = self.usage(), self.free_bytes()
         except OSError as e:
             return f'storage state unreadable: {e.strerror or e}'
-        if usage + need > self.policy.max_total_bytes:
-            return f'cache would reach {usage + need} bytes, over the {self.policy.max_total_bytes} byte limit'
-        if free - need < self.policy.min_free_bytes:
-            return f'only {free - need} bytes would remain free, below the {self.policy.min_free_bytes} byte reserve'
-        return None
+        why = limit_shortfalls(usage, free, need, self.policy.max_total_bytes, self.policy.min_free_bytes)
+        return why[0] if why else None
 
     def reserve(self, need: int, protected=()) -> dict:
         """Make room for a candidate costing `need` allocated bytes, or raise CacheFull.
@@ -454,13 +478,8 @@ class CacheStore:
         the previous generation. The active generation and `protected` ids are never touched.
         """
         def short() -> list[str]:
-            usage, free = self.usage(), self.free_bytes()
-            out = []
-            if usage + need > self.policy.max_total_bytes:
-                out.append(f'cache would reach {usage + need} bytes, over the {self.policy.max_total_bytes} byte limit')
-            if free - need < self.policy.min_free_bytes:
-                out.append(f'only {free - need} bytes would remain free, below the {self.policy.min_free_bytes} byte reserve')
-            return out
+            return limit_shortfalls(self.usage(), self.free_bytes(), need, self.policy.max_total_bytes,
+                                    self.policy.min_free_bytes)
         steps = (('abandoned staging', lambda: self._reclaim_staging()),
                  ('obsolete generations', lambda: self._reclaim_generations(protected)),
                  ('previous generation', lambda: self._evict_previous(protected)))

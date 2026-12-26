@@ -48,11 +48,15 @@ class Outcome:
 
 
 class CueApp:
-    def __init__(self, player=None):
+    def __init__(self, player=None, *, modes: ModeState | None = None):
         self.engine = CueEngine()
-        self._modes = ModeState()   # ADR 0016: PERFORMANCE only; boot is always silent PERFORMANCE
+        # ADR 0016: PERFORMANCE only; boot is always silent PERFORMANCE. The deployed appliance never passes
+        # `modes`; only isolated simulations inject a ModeState that enables further modes.
+        self._modes = modes if modes is not None else ModeState()
         self.player = player  # needs play(session, path), stop(session)
         self._lock = threading.RLock()
+        self._transactions: set[object] = set()   # admitted idle-only transactions (controller boundary); see below
+        self._foreground_probe = None   # quick, in-memory: is a non-playback foreground operation active? (simulation only)
         self._cues: tuple[Cue, ...] = ()
         self._source: str | None = None
         self._warnings: tuple[str, ...] = ()
@@ -179,15 +183,65 @@ class CueApp:
         with self._lock:
             return self._modes.epoch
 
-    def request_mode(self, target) -> Outcome:
+    def request_mode(self, target, *, quiesce_creative=None) -> Outcome:
         """Explicit idle-only mode change. Only PERFORMANCE is enabled, so every request is refused today;
         the mechanism (epoch, admission, quiescence) exists for the milestones that add CREATIVE/MANAGEMENT.
+        `quiesce_creative` is the hook a creative capability would supply to cancel and join its work before
+        PERFORMANCE is re-entered (None: nothing can be quiesced, the transition is refused).
         Never starts audio and never alters the cue state."""
         with self._lock:
-            d = self._modes.request(target, audio_active=self.engine.active)
+            if self._transactions:
+                # an admitted idle-only transaction (for example a configuration change) is still outstanding:
+                # the mode it was admitted in must not change until it has finished or failed
+                logs.event(logging.INFO, 'mode_request_refused', mode=repr(target)[:40], reason='NOT_IDLE')
+                return Outcome(False, 'NOT_IDLE')
+            d = self._modes.request(target, audio_active=self.engine.active or self._foreground_active(),
+                                    quiesce_creative=quiesce_creative)
             if not d.accepted:
                 logs.event(logging.INFO, 'mode_request_refused', mode=repr(target)[:40], reason=d.reason)
             return Outcome(d.accepted, d.reason or 'MODE_CHANGED')
+
+    def set_foreground_probe(self, probe) -> None:
+        """Register the quick, in-memory, non-blocking predicate that says whether a creative foreground
+        operation (capture, audition, foreground generation) is active. The deployed appliance registers none, so
+        its behaviour is unchanged. While the predicate holds, `request_mode` is refused (AUDIO_ACTIVE): a mode
+        change is never an implicit STOP, and no caller, protocol or otherwise, can bypass the rule."""
+        with self._lock:
+            self._foreground_probe = probe
+
+    def _foreground_active(self) -> bool:
+        probe = self._foreground_probe
+        return bool(probe()) if probe is not None else False
+
+    def begin_transaction(self):
+        """Register one admitted idle-only transaction with the arbitration boundary and return its ticket (or
+        None when the appliance is not safely quiet). While any ticket is outstanding `request_mode` is refused
+        (NOT_IDLE), so the mode the transaction was admitted in cannot change underneath it. A ticket only counts
+        work: it never starts, stops or advances anything, and the physical path ignores it. The caller must call
+        `end_transaction` on every completion path."""
+        with self._lock:
+            if self.engine.active or self._foreground_active():
+                return None
+            ticket = object()
+            self._transactions.add(ticket)
+            return ticket
+
+    def end_transaction(self, ticket) -> None:
+        with self._lock:
+            self._transactions.discard(ticket)
+
+    @property
+    def transactions_active(self) -> int:
+        with self._lock:
+            return len(self._transactions)
+
+    def atomically(self, fn):
+        """Run `fn()` while holding the one arbitration lock, so that a decision based on mode, epoch and cue
+        state and the effect that follows cannot interleave with a physical command or a playback event.
+        `fn` must be quick, in-memory and non-blocking: no I/O, no waiting on another thread. Used by the
+        controller protocol boundary; ordinary playback never calls it."""
+        with self._lock:
+            return fn()
 
     # -- commands ----------------------------------------------------------------
     def execute(self, command: str, epoch: int | None = None) -> Outcome:

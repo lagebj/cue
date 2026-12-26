@@ -66,7 +66,7 @@ Feature: Non-destructive layer editing, locking and selective regeneration
     When the operator edits one of its layers in CREATIVE
     Then a new draft is created and the published revision and its build are unchanged
 
-  @status:proposed @spec:A66 @spec:§8.6.6 @decision:0024 @decision:0023
+  @status:proposed @spec:A66 @spec:§8.6.6 @decision:0024 @adr:0023
   Scenario: Layer editing commands are refused in PERFORMANCE
     Given PERFORMANCE mode
     When a layer, instrument or regeneration command arrives from any controller

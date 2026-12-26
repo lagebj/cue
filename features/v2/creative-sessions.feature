@@ -134,7 +134,7 @@ Feature: Song-level creative sessions and multi-cue authoring
     When the failure is reported
     Then the source capture is retained and the successful candidate can be reviewed
 
-  @status:proposed @spec:A91 @spec:§8.10.8 @decision:0024 @decision:0023
+  @status:proposed @spec:A91 @spec:§8.10.8 @decision:0024 @adr:0023
   Scenario: STOP is contextual and does not cancel pending jobs
     Given an active capture and several pending generation jobs
     When STOP is pressed
@@ -165,7 +165,7 @@ Feature: Song-level creative sessions and multi-cue authoring
     When a full project backup and a performance backup are made and restored
     Then the full backup restores the editable session material and the performance backup restores a playable show without it
 
-  @status:proposed @spec:A93 @spec:§8.10.10 @decision:0023
+  @status:planned @spec:A93 @spec:§8.10.10 @adr:0023
   Scenario: A display or transport failure never starts a capture or advances a slot
     Given an armed slot and a management device that disconnects
     When the link is lost and restored
@@ -307,25 +307,25 @@ Feature: Song-level creative sessions and multi-cue authoring
     When the controller state is shown
     Then the four states are visibly distinct and the STOP target is identified
 
-  @status:proposed @spec:A102 @spec:§8.10.8 @decision:0024 @decision:0023
+  @status:proposed @spec:A102 @spec:§8.10.8 @decision:0024 @adr:0023
   Scenario: Explicit cancellation of one background job
     Given a background generation job and a retained source capture
     When the operator cancels that job on the management device
     Then the job ends without a valid partial asset, the source and unrelated candidates are preserved, nothing plays and nothing is approved
 
-  @status:proposed @spec:A102 @spec:§8.10.8 @decision:0024 @decision:0023
+  @status:proposed @spec:A102 @spec:§8.10.8 @decision:0024 @adr:0023
   Scenario: Explicit cancellation of one or several pending jobs
     Given several pending generation jobs
     When the operator cancels one selected job and then a deliberately selected set
     Then only those jobs leave the queue and the others stay queued
 
-  @status:proposed @spec:A102 @spec:§8.10.8 @decision:0023
+  @status:planned @spec:A102 @spec:§8.10.8 @adr:0023
   Scenario: Job cancellation needs no pedal gesture
     Given the foot controller with only GO and STOP
     When the available pedal actions are examined
     Then no long press, combination or new control is needed to cancel a background or pending job
 
-  @status:proposed @spec:A102 @spec:A93 @spec:§8.10.10 @decision:0023
+  @status:planned @spec:A102 @spec:A93 @spec:§8.10.10 @adr:0023
   Scenario: The controller disconnects during a capture
     Given an active capture and background work
     When the management device disconnects

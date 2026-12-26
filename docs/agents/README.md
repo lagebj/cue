@@ -8,6 +8,7 @@ Read only what is relevant to the current task.
 - Scope and milestones: [ROADMAP](../ROADMAP.md) (M1-M9 shipped appliance, V0-V12 proposed V2 sequence)
 - V2 specification, traceability and conflicts: [specs/README](../specs/README.md), [specification](../specs/creative-performance-appliance.md), [reconciliation](../specs/reconciliation.md)
 - V2 domain model, mode mechanism, legacy adapter and simulated prepared-cue contract (V1 milestone): [DOMAIN-MODEL](../DOMAIN-MODEL.md)
+- V2 controller protocol and configuration contract (simulation only, ADR 0023): [CONTROLLER-PROTOCOL](../CONTROLLER-PROTOCOL.md), [CONFIGURATION-CONTRACT](../CONFIGURATION-CONTRACT.md)
 - V2 decisions (Proposed V2 ADRs), investigations and hardware gates: [V2-DECISIONS](../V2-DECISIONS.md), [INVESTIGATIONS](../INVESTIGATIONS.md), [V2-QUALIFICATION](../V2-QUALIFICATION.md)
 - V2 development authorisation (owner decision 2026-12-25), its history, readiness record, V1 protection guardrails and the remaining physical qualification: [ROADMAP](../ROADMAP.md); V1 release, backup and rollback strategy: [RELEASE-AND-RECOVERY](../RELEASE-AND-RECOVERY.md)
 - V2 behaviour scenarios and their status tags: `features/v2/` (implemented behaviour stays in `features/cue.feature`)

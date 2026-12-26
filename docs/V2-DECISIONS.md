@@ -1,6 +1,6 @@
 # V2 decision register
 
-Index of decisions for the V2 direction ([specification](specs/creative-performance-appliance.md), [reconciliation](specs/reconciliation.md)). **The individual ADR files are the authoritative decision records.** This register is an index that reflects each ADR's current status and is checked for consistency against the ADR files by `tests/test_v2_features.py`; if they ever differ, the ADR file governs. Accepted ADRs 0001–0015 govern the current appliance. ADRs numbered after 0015 start **Proposed** and are not authoritative until the owner accepts them. Accepted on 2026-12-20, before V2 development was authorised: 0016, 0017, 0018. The authorisation of 2026-12-25 accepted none; any later acceptance is an owner decision recorded in the ADR's Status line and mirrored in the table below.
+Index of decisions for the V2 direction ([specification](specs/creative-performance-appliance.md), [reconciliation](specs/reconciliation.md)). **The individual ADR files are the authoritative decision records.** This register is an index that reflects each ADR's current status and is checked for consistency against the ADR files by `tests/test_v2_features.py`; if they ever differ, the ADR file governs. Accepted ADRs 0001–0015 govern the current appliance. ADRs numbered after 0015 start **Proposed** and are not authoritative until the owner accepts them. Accepted on 2026-12-20, before V2 development was authorised: 0016, 0017, 0018. The authorisation of 2026-12-25 accepted none; any later acceptance is an owner decision recorded in the ADR's Status line and mirrored in the table below (0034 on 2026-12-25, 0023 on 2026-12-26).
 
 ## Decision layers
 
@@ -32,7 +32,7 @@ A contract may be accepted and implemented before the hardware exists. That does
 | P08, P11, P15 | Shared storage policy, protection, transactional publication, activation preconditions; separate factory-instrument and model budgets, retained stems (refined 2026-12-25) | [0020](adr/0020-storage-policy-and-transactional-publication.md) | Proposed | owner decision; I15 | mechanism after I15; power-loss on OptiPlex (A21) | ADR 0007 scope |
 | P14 | Setlist export, archival and restoration; backup evidence | [0031](adr/0031-setlist-export-archival-and-restoration.md) | Proposed | owner decision; I17 | archive container after I17; removable-media and clean-instance qualification (A42, A46) | none (extends ADR 0017, 0020; amends none) |
 | P07 | Opt-in attenuation-only normalisation | [0022](adr/0022-attenuation-only-loudness-normalisation.md) | Proposed | owner decision and values; I11 | listening with FOH (A13) | ADR 0003 |
-| P03, P10 | Transport-independent controller protocol | [0023](adr/0023-controller-protocol.md) | Proposed | owner decision | none | ADR 0015 read-only boundary |
+| P03, P10 | Transport-independent controller protocol | [0023](adr/0023-controller-protocol.md) | Accepted | accepted 2026-12-26 | none | ADR 0015 read-only boundary (additive: `cue.status` v1 unchanged) |
 | P10 | Management-device (ZenPad; formerly "smartphone") transport, power and lifecycle | [0026](adr/0026-smartphone-transport-and-lifecycle.md) | Proposed | owner decision | I12, I13, A27 | none |
 | P06, P16, P17 | Capture, offline analysis, manual recipes, deterministic generation; non-destructive layer editing and selective regeneration; musical context and harmonic strategies (refined 2026-12-25) | [0024](adr/0024-creative-capture-analysis-and-offline-generation.md) | Proposed | owner decision; I06, I21, I22, I26 | synthesis engine and library after I07; capture on isolated sends (A15); a multi-passage rehearsal session on the rig (I27, A30); musical acceptance with the band (A71) | AGENTS.md audio-external rule |
 | P09 | Optional local AI intent interpreter, including constrained layer editing and musical-context limits (refined 2026-12-25) | [0027](adr/0027-optional-local-ai-intent-interpreter.md) | Proposed | owner decision | model and runtime after I16; A73 | AGENTS.md audio-external rule |
@@ -50,6 +50,16 @@ Explicit owner decisions, not coding-agent recommendations. They authorise the c
 | OD-02 Authored cue preview integration | The open question on V5 and V7 dependencies | spec §8.11.9, ROADMAP "Integration checkpoints" (IC1), A101 | None; ADR 0019 and 0024 stay Proposed |
 | OD-03 Foreground STOP semantics (F06) | Contradiction between spec §8.2 and §8.10.8 | spec §8.10.8, ADR 0024, 0023, 0025 (Proposed, refined), A102 | None; ADR 0018 (performance STOP) unchanged |
 | OD-04 Explicit stereo audition (F07) | Review impossible on a stereo-only interface | spec §8.11.8, ADR 0024, 0023 (Proposed, refined), A103 | None |
+
+## Owner decision of 2026-12-26 (milestone V2: controller protocol and configuration)
+
+An explicit owner decision, not a coding-agent recommendation. It accepts one contract and nothing else.
+
+| Decision | Resolves | Recorded in | Effect on ADR status |
+|---|---|---|---|
+| Accept ADR 0023: implement the logical controller protocol and staged configuration contract with simulated controllers; Cue Core stays the only authority; `cue.status` v1 unchanged; PERFORMANCE the only enabled mode; wire encoding and transport deferred; no networking | The open "owner decision on the protocol scope"; scenarios that waited on `@decision:0023` | [ADR 0023](adr/0023-controller-protocol.md), [CONTROLLER-PROTOCOL](CONTROLLER-PROTOCOL.md), [CONFIGURATION-CONTRACT](CONFIGURATION-CONTRACT.md), [ROADMAP](ROADMAP.md) "V2 progress" | ADR 0023 Accepted. **ADR 0026 stays Proposed**, and so does every other Proposed ADR; the authorisation record of 2026-12-25 is unchanged |
+
+Acceptance of the contract, its implementation as a simulation, technology selection, physical qualification, operational readiness and concert readiness are six different things; only the first two happened here.
 
 ## Items not carried by an ADR
 

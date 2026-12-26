@@ -46,7 +46,7 @@ Feature: Independent stereo buses, routing safety and loudness
     And no fallback or downmix occurs
 
   # V3 (2026-12-26): ADR 0022 Accepted by the owner; implemented against generated fixtures and the real ffmpeg and mpv
-  # (traceability: ADR 0022, ADR 0003, A13, SP-22, investigation I11 loudness part, docs/INVESTIGATIONS-I11.md; technology ADR 0035 is Proposed and is deliberately
+  # (traceability: ADR 0022, ADR 0003, A13, SP-22, investigation I11 loudness part, docs/INVESTIGATIONS-I11.md; technology ADR 0035 is Accepted (software architecture decision only; hardware and listening qualification are NOT RUN) and is deliberately
   # not tagged here). The physical listening procedure A13 is the separate hardware scenario below and is NOT RUN.
   @status:implemented @requires-hardware @spec:A13 @spec:SP-22 @adr:0022 @test:tests.test_normalization.GainRule.test_the_three_required_examples @test:tests.test_normalization.GainRule.test_never_positive_over_a_wide_sweep_of_valid_inputs_and_policies @test:tests.test_loudness.ReferenceSignals.test_known_waveforms_match_their_documented_references_within_tolerance @test:tests.test_loudness.ReferenceSignals.test_silence_near_silence_and_too_short_are_unmeasurable_with_no_numbers @test:tests.test_normalization_import.RealAnalysis.test_enabled_import_pins_measured_gains_and_leaves_audio_untouched
   Scenario: Attenuation-only normalisation never amplifies

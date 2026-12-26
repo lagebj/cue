@@ -12,7 +12,7 @@ Which existing, offline tool measures integrated loudness (LUFS) and true peak (
 
 | Candidate | What it is | Verdict |
 |---|---|---|
-| **ffmpeg `ebur128=peak=true`** | the filter in the `ffmpeg` already required for validation; one subprocess, streaming decode to a null sink | **selected (proposed, ADR 0035)** |
+| **ffmpeg `ebur128=peak=true`** | the filter in the `ffmpeg` already required for validation; one subprocess, streaming decode to a null sink | **selected (ADR 0035, Accepted 2026-12-26 as a software architecture decision)** |
 | libebur128 1.2.6 via `ctypes` | the reference C library (MIT), here with an ffmpeg decode pipe; installed as a dependency of PipeWire modules, not of Cue | measured as a cross-check; not selected (extra binding and pipe, no contract benefit) |
 | ffmpeg `loudnorm` (analysis pass, JSON) | a normaliser whose first pass reports input I and TP | rejected as a measurement tool (a different purpose; 0.05 LU offset on the reference tone) |
 | mpv lavfi `ebur128` | the same filter inside mpv; the result only appears in the log | rejected (no structured output) |
@@ -80,4 +80,4 @@ mpv's `--volume-gain=-6` was run against `--ao=pcm`: a -23 dBFS reference render
 
 ## Recommendation
 
-Select ffmpeg `ebur128=peak=true` for measurement and mpv `--volume-gain` for application (ADR 0035, Proposed). Keep libebur128 as the documented fallback.
+Select ffmpeg `ebur128=peak=true` for measurement and mpv `--volume-gain` for application (ADR 0035, Accepted 2026-12-26 as a software architecture decision; hardware and listening NOT RUN). Keep libebur128 as the documented fallback.

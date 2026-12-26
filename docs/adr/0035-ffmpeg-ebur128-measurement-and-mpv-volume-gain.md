@@ -1,10 +1,14 @@
 # ADR 0035: Measure with the ffmpeg ebur128 filter and apply attenuation with mpv's volume gain
 
-Status: Proposed (owner approval required). Implemented as software behind the opt-in policy of ADR 0022, which is Accepted; this selection is not accepted, no hardware evidence exists, and nothing is enabled on the appliance.
+Status: Accepted (owner, 2026-12-26, milestone V4 prompt) as a **software architecture decision**. Implemented as software behind the opt-in policy of ADR 0022; hardware gain-path validation, OptiPlex performance testing and the A13 listening qualification are outstanding (NOT RUN) and nothing is enabled on the appliance.
 
 Depends on: ADR 0022
 
 Proposal reference: P07 technology (spec §7.3, investigation I11). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md).
+
+## Acceptance history
+
+- **2026-12-26, owner (V4 milestone prompt):** accepted the selection of the FFmpeg EBU R128 (`ebur128`) measurement and mpv `volume` gain as the software architecture. This is **not** hardware gain-path validation, not OptiPlex performance testing, not A13 listening qualification, not operational or concert readiness and not deployment; the exploratory -18 LUFS / -2 dBTP values of ADR 0022 remain pending listening. The measurement's persistence and the pinning of the approved gain into published builds follow ADR 0020 (V4.2).
 
 ## Decision scope
 

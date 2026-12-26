@@ -72,20 +72,20 @@ Feature: Non-destructive layer editing, locking and selective regeneration
     When a layer, instrument or regeneration command arrives from any controller
     Then it is refused with a stable reason code and no pedal combination provides it
 
-  @status:proposed @spec:A67 @spec:§8.6.5 @decision:0020 @decision:0024
+  @status:proposed @spec:A67 @spec:§8.6.5 @adr:0020 @decision:0024
   Scenario: Storage cleanup preserves protected and shared stems
     Given disposable candidates sharing stems with a pinned draft and a published build
     When automatic cleanup runs under space pressure
     Then only unreferenced disposable candidates are removed and shared and protected stems are kept
 
-  @status:proposed @spec:A68 @spec:§8.6.5 @decision:0031
+  @status:planned @spec:A68 @spec:§8.6.5 @adr:0031
   Scenario: Full project restoration continues editing where dependencies exist
     Given a full project backup with layers, recipes and retained stems
     When it is restored into a clean instance with some instruments missing
     Then layers whose instrument is installed can be edited and regenerated
     And layers whose instrument is missing are reported as unable to regenerate while their stems stay usable
 
-  @status:proposed @spec:A68 @spec:§8.6.5 @decision:0031
+  @status:planned @spec:A68 @spec:§8.6.5 @adr:0031
   Scenario: A performance backup restores a playable show without the creative engine
     Given a performance backup of a published performance
     When it is restored with no creative engine, instrument library or AI model

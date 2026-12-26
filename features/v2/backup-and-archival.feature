@@ -9,8 +9,8 @@
 # @adr:NNNN names the governing ADR (any status for planned/hardware/experimental, Accepted for implemented).
 # @spec:<ID> links to docs/specs/creative-performance-appliance.md (acceptance row Axx, requirement SP-/AI-, or section).
 # Planned, proposed, experimental and hardware scenarios are NOT passing tests and must not be described as such.
-# Every scenario below is planned and unimplemented; V2 development is authorised (docs/ROADMAP.md, 2026-12-25), which promotes none of them.
-# ADR 0031 is Proposed: the archive container and serialization are not decided and no scenario depends on them.
+# Scenarios tagged implemented cover only the V4.1 evidence and review contracts over simulated inventory; export and restore scenarios are planned and unimplemented; V2 development is authorised (docs/ROADMAP.md, 2026-12-25), which promotes none of them.
+# ADR 0031 was accepted as a contract on 2026-12-26; the archive container and serialization stay undecided (ADR 0037 is Proposed) and no scenario depends on them.
 
 Feature: Setlist export, archival and restoration
 
@@ -178,3 +178,35 @@ Feature: Setlist export, archival and restoration
     Given a root-only setlist stick that is the source of the active setlist
     When the operator chooses a backup target
     Then the stick is not offered and is never written
+
+  # ---- V4.1: backup evidence and the post-backup review contract (spec 11.5.4, A106); export and restore stay planned ----
+
+  @status:implemented @spec:A106 @spec:A50 @spec:§11.5.4 @adr:0031 @test:tests.test_storage_review.PostBackupReviewTests.test_a_verified_backup_offers_an_optional_review_and_deletes_nothing @test:tests.test_storage_controller.InspectionTests.test_review_and_backup_inspections_return_the_logical_contract
+  Scenario: A verified backup offers an optional review and deletes nothing
+    Given a completed, read-back-verified backup
+    When the completion information is produced
+    Then it names the selection, revision, profile, target, verification, size, reclaimable size and media-removal status, offers a dismissable review with nothing selected and no default action, and does not recheck the medium
+
+  @status:implemented @spec:A106 @spec:§11.5.4 @adr:0031 @test:tests.test_storage_review.PostBackupReviewTests.test_failed_or_unverified_backups_create_no_eligibility_and_no_offer @test:tests.test_storage_review.BackupCoverageTests.test_failed_interrupted_cancelled_and_unverified_receipts_never_count
+  Scenario: A failed or unverified backup creates no eligibility
+    Given a failed, interrupted, cancelled or unverified backup
+    When the review is requested
+    Then no review is offered, no material becomes eligible and the media is not reported safe to remove
+
+  @status:implemented @spec:A106 @spec:A48 @spec:§11.5.4 @adr:0031 @test:tests.test_storage_review.PostBackupReviewTests.test_protected_songs_in_the_backup_stay_protected_and_free_nothing
+  Scenario: Protected material stays protected after a backup
+    Given a verified backup that covers a song in the current performance
+    When its review is produced
+    Then the song stays protected and frees nothing
+
+  @status:implemented @spec:A106 @spec:A50 @spec:§11.5.4 @adr:0031 @test:tests.test_storage_review.BackupCoverageTests.test_a_full_backup_covers_playback_and_editing @test:tests.test_storage_review.BackupCoverageTests.test_a_performance_backup_is_never_presented_as_a_full_backup @test:tests.test_storage_review.BackupCoverageTests.test_a_modified_revision_does_not_inherit_earlier_evidence @test:tests.test_storage_review.BackupCoverageTests.test_a_receipt_that_names_other_digests_covers_nothing_of_this_song @test:tests.test_storage_review.PostBackupReviewTests.test_songs_modified_since_the_backup_are_not_in_its_review @test:tests.test_storage_review.PostBackupReviewTests.test_a_performance_backup_says_it_preserves_playback_only @test:tests.test_storage_review.PostBackupReviewTests.test_unknown_receipt
+  Scenario: Performance and Full project backups cover different material and a modified revision inherits no evidence
+    Given a Performance backup, a Full project backup and a song revised after its backup
+    When coverage and the review are evaluated
+    Then a Performance backup is never presented as full, editing material is reported unbacked, and the revised song is changed since backup and absent from the review
+
+  @status:implemented @spec:A106 @spec:A49 @spec:§11.5.4 @adr:0031 @test:tests.test_storage_review.UnbackedAcknowledgementTests.test_removal_without_a_verified_backup_needs_the_separate_acknowledgement @test:tests.test_storage_review.UnbackedAcknowledgementTests.test_an_imported_only_song_needs_only_the_single_confirmation @test:tests.test_storage_review.UnbackedAcknowledgementTests.test_a_performance_backup_leaves_the_editing_material_unbacked @test:tests.test_storage_review.UnbackedAcknowledgementTests.test_a_full_backup_needs_no_acknowledgement_but_still_names_what_would_be_lost @test:tests.test_storage_review.UnbackedAcknowledgementTests.test_changing_the_backup_evidence_changes_the_review_identity @test:tests.test_storage_controller.DestructiveOperationTests.test_removal_without_a_backup_needs_a_second_distinct_acknowledged_confirmation @test:tests.test_storage_controller.DestructiveOperationTests.test_a_verified_full_backup_needs_no_acknowledgement
+  Scenario: Removal without a verified backup keeps the doubled confirmation and imported-only songs need one
+    Given created content with no verified backup of its current revision, and an imported-only song
+    When removal is confirmed
+    Then a second, distinct acknowledged confirmation is required for the created content, a Performance backup does not satisfy it for editing material and the imported-only song needs only the single confirmation

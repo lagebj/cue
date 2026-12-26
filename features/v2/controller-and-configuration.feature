@@ -218,3 +218,17 @@ Feature: Dedicated controller lifecycle and validated configuration
     When the apply is admitted or refused
     Then no adapter method runs with the lock held, the response still carries the revision, and no reservation or pin leaks
 
+
+  # ---- V4.1 storage operations in the admission matrix ----
+
+  @status:implemented @spec:A105 @spec:§10.4 @adr:0023 @test:tests.test_controller_admission.MatrixRepresentationTests.test_every_matrix_row_is_represented_and_every_represented_row_is_in_the_matrix @test:tests.test_controller_admission.MatrixRepresentationTests.test_modes_idle_playback_and_refusal_codes_equal_the_matrix @test:tests.test_storage_controller.InspectionTests.test_a_reader_may_inspect_but_not_reclaim @test:tests.test_storage_controller.InspectionTests.test_request_bounds_hold
+  Scenario: Storage operations are rows of the single admission matrix
+    Given the storage inspections and the reclamation operations
+    When they are compared with the specification matrix
+    Then the reclamation row equals the matrix and read-only inspection stays admitted in every mode with no mutation right
+
+  @status:implemented @spec:A104 @spec:§11.5.2 @adr:0023 @test:tests.test_storage_controller.InspectionTests.test_the_v1_status_surface_is_unchanged_by_storage @test:tests.test_storage_isolation.StorageIsolationTests.test_the_playback_hid_and_state_paths_do_not_mention_storage_policy @test:tests.test_storage_isolation.StorageIsolationTests.test_the_storage_package_walks_no_directory_opens_no_file_and_starts_no_thread @test:tests.test_storage_isolation.StorageIsolationTests.test_the_deployed_configuration_and_entry_point_gain_no_storage_setting
+  Scenario: The storage indicator needs no new snapshot member and leaves cue.status v1 unchanged
+    Given a controller snapshot and the deployed status contract
+    When storage is inspected
+    Then the snapshot gains no member, the deployed runtime does not import the storage policy on its playback path and the configuration gains no setting

@@ -13,6 +13,8 @@ This is a *logical* contract. The messages are JSON-compatible values exchanged 
 
 **V3 addition (ADR 0022):** `inspect.normalization` is a read-only inspection (permission `inspect`, served in memory in every mode) returning the level policy, activity and per-asset gain state (raw printed true peak, the conservative bound used for the ceiling, and a note such as "measurement not persisted"); see [LOUDNESS](LOUDNESS.md). It changes nothing, starts nothing and `cue.status` v1 is unchanged.
 
+**V4.1 addition (ADR 0020, ADR 0031):** the existing read-only `inspect.storage` is served by a `StorageProvider` (`cue/controller/storage_capability.py`) when one is supplied, and three siblings are added: `inspect.storage_entities`, `inspect.storage_review` (disposition and up to 16 entity identifiers) and `inspect.backup_review` (a receipt identifier). All are `inspect`-permission, admitted in every mode including PERFORMANCE, bounded, and answered from collector-fed memory: no scan, hash or I/O is done in a request, and the physical path never consults them. A new admission row serves `storage.archive` and `storage.remove` (MANAGEMENT, idle, `domain` revision, confirmation; `review_id` revalidated; `acknowledge` for unbacked created content, which needs a second, different confirmation), new codes `REVIEW_STALE`, `SELECTION_INVALID` and `BACKUP_ACKNOWLEDGEMENT_REQUIRED`, and no capability on the deployed appliance (`unavailable`, never success). The snapshot gains no member and `cue.status` v1 is unchanged. See [STORAGE](STORAGE.md).
+
 ## Distinct identities and counters
 
 | Value | Meaning | Changes when | Conflict means |

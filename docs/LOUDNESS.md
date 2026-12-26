@@ -1,6 +1,6 @@
 # Loudness analysis and attenuation-only normalisation (V3)
 
-Contract: [ADR 0022](adr/0022-attenuation-only-loudness-normalisation.md) (Accepted by the owner, 2026-12-26). Technology: [ADR 0035](adr/0035-ffmpeg-ebur128-measurement-and-mpv-volume-gain.md) (**Proposed**, owner approval pending). Evidence: [INVESTIGATIONS-I11](INVESTIGATIONS-I11.md) (loudness and true-peak part only). Everything here is software evidence from generated signals and the development container. **Listening qualification (A13), the real ALSA and USB gain path, and measurement time on the OptiPlex are NOT RUN.** Nothing is deployed and the feature is disabled unless the operator enables it.
+Contract: [ADR 0022](adr/0022-attenuation-only-loudness-normalisation.md) (Accepted by the owner, 2026-12-26). Technology: [ADR 0035](adr/0035-ffmpeg-ebur128-measurement-and-mpv-volume-gain.md) (**Accepted** by the owner on 2026-12-26 as a software architecture decision only; hardware gain-path validation, OptiPlex performance testing and A13 listening are NOT RUN). Evidence: [INVESTIGATIONS-I11](INVESTIGATIONS-I11.md) (loudness and true-peak part only). Everything here is software evidence from generated signals and the development container. **Listening qualification (A13), the real ALSA and USB gain path, and measurement time on the OptiPlex are NOT RUN.** Nothing is deployed and the feature is disabled unless the operator enables it.
 
 ## What it does
 

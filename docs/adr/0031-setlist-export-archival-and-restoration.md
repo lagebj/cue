@@ -1,14 +1,26 @@
 # ADR 0031: Provide transactional setlist export, revision-aware backup evidence, explicit archival and silent restoration
 
-Status: Proposed (V2; owner approval required). Nothing implemented; V2 development is authorised (docs/ROADMAP.md, 2026-12-25), which does not accept this ADR.
+Status: Accepted (owner, 2026-12-26, milestone V4 prompt). Contract only; nothing of export, restore or archival is implemented (V4.3), and the archive container is NOT accepted (ADR 0037 is Proposed). V4.1 implements only the backup-evidence and reclamation-review **contracts** over simulated inventory.
 
 Proposal reference: P14 (spec §11.4). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md).
 
 Depends on: ADR 0016, ADR 0017, ADR 0020
 
+## Acceptance history
+
+- **2026-12-26, owner (V4 milestone prompt):** accepted as a contract, subject to the refinement below. Acceptance is **not** acceptance of a serialization or archive format, a database, a new runtime dependency, a migration mechanism, physical removable-media qualification or production deployment. I17's software part is complete and its recommendation is a separate Proposed ADR.
+
+## Refinement of 2026-12-26 (owner, V4): post-backup storage reclamation
+
+- **Backup never deletes local content**, and backup and archival stay distinct. After a successfully completed and **read-back-verified** backup the operator may be offered an optional shortcut, "Review material for removal", into the separate archival workflow. It is navigation, not part of the backup transaction; the operator can dismiss it and retain everything; there is no default deletion action, no automatically selected material, no automatic reclamation and no combined backup-and-delete checkbox.
+- **Backup completion information:** the exported setlist or song selection, the exported revision, the profile, the USB target identity, the verification result, the exported size, the eligible locally reclaimable size where available, and the safe-media-removal status.
+- **The review** states which songs or material the completed backup covers, which remain protected, which local bytes can really be reclaimed, which creative capabilities would be lost, and whether the backup preserves playback only or also editable creative material. **A Performance backup is never presented as a full backup** of source recordings, retained takes or editable arrangements; Full project backup remains the recommended default for long-term archival. Material the selected profile does not cover is classified not backed up and takes the established doubled confirmation; that doubled confirmation stays in force.
+- **A receipt is history.** It proves that a backup was verified then, not that the medium still exists or is readable. The immediate review keeps the exact verified revision and closure as context. Before **any** removal the appliance revalidates the revision, backup coverage, protection, reference counts and reclaimable bytes and obtains a separate explicit confirmation; if anything changed it refuses the stale decision and offers a fresh review. Active and previous performance material, pinned material, referenced assets and outstanding transactions stay protected and **no confirmation overrides a protection**. A failed, incomplete, cancelled or unverified backup never creates eligibility.
+- The logical contract is `cue/storage/review.py` (`backup_summary`, `review_from_receipt`, `revalidate`) and the controller operations `inspect.backup_review`, `inspect.storage_review`, `storage.archive` and `storage.remove` (spec §11.5.4); only the read-only inspections work today, and the destructive operations report `unavailable` until V4.3.
+
 ## Decision scope
 
-Contract: what an export preserves, the two export profiles, the export and restore transaction semantics, backup evidence and freshness, the retention classes involved in archival, mode admission and the isolation of backup media from the import workflow. The archive container, serialization, checksum algorithm, chunking and where receipts are stored are **not decided here**. This ADR extends ADR 0017 and ADR 0020; it does not amend or supersede either, and it changes no accepted ADR (ADR 0002, 0004 and 0008 keep the root-only, read-only stick workflow exactly).
+Contract: what an export preserves, the two export profiles, the export and restore transaction semantics, backup evidence and freshness, the retention classes involved in archival, mode admission and the isolation of backup media from the import workflow. The archive container, serialization, checksum algorithm, chunking and where receipts are stored are **not decided here** (proposed separately in [ADR 0037](0037-portable-directory-archive.md), Proposed). This ADR extends ADR 0017 and ADR 0020; it does not amend or supersede either, and it changes no accepted ADR (ADR 0002, 0004 and 0008 keep the root-only, read-only stick workflow exactly).
 
 ## Context
 
@@ -34,8 +46,8 @@ The appliance has about 128 GB of SSD and, in V2, accumulates imported samples, 
 
 ## Acceptance gates
 
-- **Contract gate (no hardware):** owner decision on the profiles, evidence model and archival policy; I17 (software) on the archive container and large-file handling.
-- **Technology gate:** archive container, serialization and checksum after I17; receipt storage with the I15 mechanism.
+- **Contract gate (no hardware):** owner decision on the profiles, evidence model and archival policy (**accepted 2026-12-26**); I17 (software) on the archive container and large-file handling (**software part complete 2026-12-26**, [INVESTIGATIONS-I17](../INVESTIGATIONS-I17.md); recommendation in ADR 0037, Proposed).
+- **Technology gate:** archive container, serialization and checksum after I17, and receipt storage with the I15 mechanism: **open** until the owner accepts ADR 0037 and ADR 0036.
 - **Qualification (separate, never a contract gate):** real removable media (USB removal during export, FAT32, exFAT and ext4 targets) on the OptiPlex, and a restore into a clean appliance.
 
 ## Alternatives

@@ -24,7 +24,7 @@ Feature: Factory instrument library, capability catalogue and offline provisioni
     When a layer asks for a Harmon-muted trumpet
     Then the request is reported as unavailable and a simulated mute is not offered as the sampled articulation
 
-  @status:proposed @spec:A58 @spec:§11.1 @decision:0033 @decision:0020
+  @status:proposed @spec:A58 @spec:§11.1 @decision:0033 @adr:0020
   Scenario: An instrument installation that violates storage admission is refused safely
     Given an installation whose archive, extraction, scratch and concurrent reservations exceed the instrument ceiling or the global reserve
     When the operator starts the installation
@@ -50,7 +50,7 @@ Feature: Factory instrument library, capability catalogue and offline provisioni
     When a recipe asks it for legato or for notes outside its range
     Then the recipe is refused or reported and is not approximated silently
 
-  @status:proposed @spec:A67 @spec:§11.2 @decision:0033 @decision:0020
+  @status:proposed @spec:A67 @spec:§11.2 @decision:0033 @adr:0020
   Scenario: Cleanup never removes factory instruments
     Given instruments installed and the creative working set and USB cache at their limits
     When automatic cleanup and cache eviction run

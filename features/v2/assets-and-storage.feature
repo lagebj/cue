@@ -71,3 +71,170 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     Given an operator-approved deployment
     When it is deployed and rolled back
     Then the previous release still runs the USB-only workflow and nothing plays or reboots automatically
+
+  # ---- V4.1 (owner decisions of 2026-12-26, spec 11.5): storage visibility, admission, operator management ----
+
+  @status:implemented @spec:A104 @spec:§11.5.2 @adr:0020 @test:tests.test_storage_policy.HealthBoundaryTests.test_85_and_95_percent_are_exact_boundaries @test:tests.test_storage_policy.HealthBoundaryTests.test_percentage_is_of_the_measured_capacity_not_the_nominal_ssd @test:tests.test_storage_policy.HealthBoundaryTests.test_displayed_percent_never_shows_a_threshold_that_was_not_crossed
+  Scenario: Storage health uses the measured capacity and the owner-approved thresholds
+    Given a filesystem that measures less than the nominal SSD size
+    When usage is evaluated at, just below and just above 85 % and 95 %
+    Then the level is NORMAL below 85 %, LOW from 85 % and CRITICAL from 95 % of the measured capacity, and a threshold is never displayed as crossed when it was not
+
+  @status:implemented @spec:A104 @spec:§11.5.2 @adr:0020 @test:tests.test_storage_policy.HealthBoundaryTests.test_reserve_reached_before_the_percentage_boundary_is_critical_and_restricted_at_once
+  Scenario: Reaching the protected reserve is critical before the percentage boundary
+    Given a filesystem at 86 % used whose free space is below the protected reserve
+    When health is evaluated
+    Then it is CRITICAL with cause reserve and admission is restricted immediately, without waiting for 95 %
+
+  @status:implemented @spec:A104 @spec:§11.5.2 @adr:0020 @test:tests.test_storage_policy.HealthBoundaryTests.test_the_indicator_separates_the_distinct_quantities_and_never_blocks @test:tests.test_storage_policy.HealthBoundaryTests.test_pending_reservations_restrict_admission_without_changing_physical_health @test:tests.test_storage_policy.HealthBoundaryTests.test_filesystem_usage_uses_physical_free_and_admission_uses_available
+  Scenario: The indicator separates free, reserved, pending and available space
+    Given a filesystem with a reserve, pending reservations and root-reserved blocks
+    When the indicator is produced
+    Then physical free space, the protected reserve, pending reservations and the space available for new work are distinct values and the indicator is never blocking
+
+  @status:implemented @spec:A104 @spec:§11.5.2 @adr:0020 @test:tests.test_storage_policy.UnknownStateTests.test_never_measured_is_unknown_not_zero_use_unlimited_or_healthy @test:tests.test_storage_policy.UnknownStateTests.test_a_stale_reading_is_unknown_after_the_snapshot_freshness_rule @test:tests.test_storage_policy.UnknownStateTests.test_a_failed_measurement_removes_the_reading_and_refuses_new_work @test:tests.test_storage_policy.UnknownStateTests.test_implausible_readings_are_failures @test:tests.test_storage_controller.InspectionTests.test_a_stale_reading_is_reported_unknown_through_the_protocol
+  Scenario: Missing, failed or stale storage information is UNKNOWN
+    Given a storage reading that was never taken, failed, is implausible or is older than the snapshot freshness rule
+    When health and admission are evaluated
+    Then the level is UNKNOWN with no zero use, unlimited space or healthy state and new work is refused
+
+  @status:implemented @spec:A104 @spec:§11.5.2 @adr:0023 @test:tests.test_storage_controller.InspectionTests.test_the_indicator_is_available_in_every_mode @test:tests.test_storage_controller.InspectionTests.test_inspection_during_playback_changes_nothing_and_never_touches_the_disk @test:tests.test_storage_controller.InspectionTests.test_the_appliance_without_a_storage_capability_reports_unavailable_never_a_healthy_state @test:tests.test_storage_controller.InspectionTests.test_a_reader_may_inspect_but_not_reclaim
+  Scenario: Storage is inspected read-only in every mode including PERFORMANCE
+    Given the appliance in PERFORMANCE, CREATIVE or MANAGEMENT
+    When a controller inspects storage
+    Then the indicator is returned, nothing is started, stopped or advanced, the disk is not touched and an appliance without the capability reports unavailable
+
+  @status:implemented @spec:A104 @spec:§11.5.2 @adr:0023 @test:tests.test_storage_controller.InspectionTests.test_storage_pressure_never_stops_or_blocks_playback_or_navigation @test:tests.test_storage_controller.InspectionTests.test_physical_go_and_stop_are_not_delayed_by_a_stalled_storage_collector @test:tests.test_storage_controller.InspectionTests.test_warnings_are_status_not_modal_dialogs @test:tests.test_storage_policy.MeasurementIsolationTests.test_reading_the_current_state_never_measures_and_a_stalled_filesystem_cannot_block_it
+  Scenario: Storage pressure and warnings never interrupt or obstruct playback
+    Given critical storage pressure or a stalled storage collector during PERFORMANCE
+    When GO, STOP and navigation are used
+    Then they are accepted without delay, no cue is interrupted and the warning is a non-blocking status
+
+  @status:implemented @spec:A22 @spec:A58 @spec:§11.5.5 @adr:0020 @test:tests.test_storage_cache.CacheKeysKeepTheirMeaningTests.test_the_policy_is_derived_from_the_existing_cache_keys_and_nothing_else @test:tests.test_storage_cache.CacheKeysKeepTheirMeaningTests.test_the_cache_and_the_shared_rule_refuse_for_the_same_reasons_in_the_same_words @test:tests.test_storage_cache.CacheKeysKeepTheirMeaningTests.test_a_ledger_over_the_same_policy_agrees_with_the_cache_on_the_boundary @test:tests.test_storage_cache.CacheKeysKeepTheirMeaningTests.test_automatic_disposable_cleanup_is_unchanged_by_the_shared_policy
+  Scenario: Existing cache settings keep their meaning inside the shared policy
+    Given the existing cache keys and the shared storage policy
+    When a request is admitted or refused by either
+    Then the cache is one category, its keys are the reserve and the category limits, both refuse for the same reasons in the same words and automatic disposable cleanup is unchanged
+
+  @status:implemented @spec:A22 @spec:§11.5.5 @adr:0020 @test:tests.test_storage_policy.SharedAssetAccountingTests.test_a_shared_asset_is_counted_once @test:tests.test_storage_policy.SharedAssetAccountingTests.test_novel_bytes_charges_only_content_not_already_stored @test:tests.test_storage_review.ViewTests.test_categories_never_count_a_byte_twice
+  Scenario: Shared assets are counted once
+    Given two songs that reference the same stored asset
+    When storage is accounted and a new import is costed
+    Then the asset is counted once in usage and categories and content already stored costs nothing again
+
+  @status:implemented @spec:A22 @spec:A58 @spec:§11.5.5 @adr:0020 @test:tests.test_storage_policy.AdmissionTests.test_concurrent_reservations_cannot_oversubscribe @test:tests.test_storage_policy.AdmissionTests.test_peak_footprint_includes_staging_and_temporary_bytes @test:tests.test_storage_policy.AdmissionTests.test_pending_reservations_count_against_later_requests_and_release_restores_room @test:tests.test_storage_policy.AdmissionTests.test_the_number_of_outstanding_reservations_is_bounded
+  Scenario: Concurrent reservations cannot oversubscribe and peak footprints include staging
+    Given several operations requesting space at the same time, with staging and temporary bytes beyond their final size
+    When they are admitted
+    Then the sum of pending peak footprints never exceeds the admissible space and a request that fits finally but not at its peak is refused
+
+  @status:implemented @spec:A22 @spec:§11.5.5 @adr:0020 @test:tests.test_storage_policy.AdmissionTests.test_global_reserve_and_category_ceiling_are_enforced_independently @test:tests.test_storage_policy.AdmissionTests.test_ceilings_are_limits_not_allocations @test:tests.test_storage_policy.AdmissionTests.test_category_ceiling_counts_pending_work_too @test:tests.test_storage_policy.AdmissionTests.test_item_ceiling_is_a_separate_limit @test:tests.test_storage_policy.AdmissionTests.test_malformed_requests_and_unknown_categories_are_refused_with_stable_codes @test:tests.test_storage_policy.AdmissionTests.test_future_categories_need_no_engine_to_exist
+  Scenario: Category ceilings and the global reserve are enforced independently with stable reasons
+    Given a category ceiling and a global reserve
+    When requests violate one, the other or both
+    Then each is refused with its own stable machine-readable reason, ceilings are limits not allocations and a future category needs no engine
+
+  @status:implemented @spec:A22 @spec:§11.5.5 @adr:0020 @test:tests.test_storage_policy.AdmissionTests.test_external_growth_between_admission_and_write_stops_the_work_safely @test:tests.test_storage_policy.AdmissionTests.test_recheck_with_a_failed_measurement_refuses
+  Scenario: External filesystem growth or a failed measurement stops new work safely
+    Given another process fills the disk or the measurement fails after admission
+    When the work rechecks the reserve
+    Then it is refused with a stable reason and nothing is deleted or evicted to make room
+
+  # ---- operator-facing storage management (spec 11.5.3, A105) ----
+
+  @status:implemented @spec:A105 @spec:A48 @spec:§11.5.3 @adr:0020 @test:tests.test_storage_review.ViewTests.test_entities_speak_of_songs_and_never_of_paths_or_hashes @test:tests.test_storage_review.ViewTests.test_usage_outside_cue_is_reported_and_is_never_reclaimable_through_cue @test:tests.test_storage_review.ViewTests.test_all_distinct_quantities_are_present @test:tests.test_storage_review.ViewTests.test_the_summary_with_unknown_storage_shows_unknown_never_a_healthy_zero @test:tests.test_storage_review.ViewTests.test_entities_are_bounded @test:tests.test_storage_review.ViewTests.test_an_uncollected_inventory_is_reported_as_unavailable_not_empty @test:tests.test_storage_review.ViewTests.test_category_labels_are_operator_words @test:tests.test_storage_review.StatesAndProtectionTests.test_a_song_in_the_current_performance_is_protected_and_not_eligible @test:tests.test_storage_review.StatesAndProtectionTests.test_previous_performance_other_setlist_pinned_and_in_use_each_protect @test:tests.test_storage_review.StatesAndProtectionTests.test_kept_for_editing_is_reported_and_is_not_a_protection
+  Scenario: Storage is presented as musical entities with protection states
+    Given songs, setlists, drafts and backups
+    When the logical storage view is produced
+    Then it speaks of songs and states, never paths or hashes, categories are not double-counted, outside usage is not reclaimable and an uncollected inventory is unavailable not empty
+
+  @status:implemented @spec:A105 @spec:A48 @spec:§11.5.3 @adr:0020 @test:tests.test_storage_review.ReclaimReviewTests.test_protected_material_cannot_be_selected_for_removal @test:tests.test_storage_review.RevalidationTests.test_confirmation_never_overrides_a_protection @test:tests.test_storage_controller.DestructiveOperationTests.test_protected_material_is_refused_even_with_every_confirmation
+  Scenario: Protected material cannot be selected for removal and no confirmation overrides it
+    Given a song in the current performance
+    When its removal is reviewed and confirmed with every confirmation
+    Then it is refused as referenced and nothing is removed
+
+  @status:implemented @spec:A105 @spec:A23 @spec:§11.5.3 @adr:0020 @test:tests.test_storage_review.ReclaimReviewTests.test_a_shared_asset_is_not_reclaimed_while_another_song_still_needs_it @test:tests.test_storage_review.ReclaimReviewTests.test_batch_selection_does_not_double_count_a_shared_asset @test:tests.test_storage_review.ReclaimReviewTests.test_a_removal_frees_only_what_nothing_else_holds @test:tests.test_storage_review.ReclaimReviewTests.test_the_review_selects_nothing_and_offers_no_default_action @test:tests.test_storage_review.ReclaimReviewTests.test_malformed_selections_are_refused @test:tests.test_storage_review.ReclaimReviewTests.test_only_explicitly_disposable_candidates_are_removable_in_bulk @test:tests.test_storage_review.ReclaimReviewTests.test_an_asset_held_by_a_retained_take_is_not_freed_by_removing_a_candidate @test:tests.test_storage_review.ReclaimReviewTests.test_operations_are_kind_specific @test:tests.test_storage_review.DomainAdapterTests.test_inventory_is_derived_from_the_domain_library_with_shared_content_stored_once
+  Scenario: Reclaimable space counts physical bytes once, including in a batch
+    Given songs that share a stored asset
+    When single removals and a batch are reviewed
+    Then a shared asset is not reclaimed while another song needs it, a batch frees it once and only because both go, and the figure is never the sum of logical sizes
+
+  @status:implemented @spec:A105 @spec:§11.5.3 @adr:0020 @test:tests.test_storage_review.RevalidationTests.test_an_unchanged_review_revalidates @test:tests.test_storage_review.RevalidationTests.test_each_kind_of_change_invalidates_the_review @test:tests.test_storage_review.RevalidationTests.test_a_different_review_id_or_selection_is_stale_or_invalid @test:tests.test_storage_controller.DestructiveOperationTests.test_a_review_made_stale_by_a_change_is_refused_with_a_fresh_review_offered @test:tests.test_storage_controller.DestructiveOperationTests.test_a_revision_change_between_review_and_confirmation_invalidates_it @test:tests.test_storage_controller.DestructiveOperationTests.test_a_confirmation_does_not_transfer_to_another_selection
+  Scenario: A stale review invalidates the confirmation and a fresh review is needed
+    Given a reviewed and confirmed removal whose protection, coverage, references or revision then change
+    When the removal is attempted
+    Then it is refused as stale and nothing is removed
+
+  @status:implemented @spec:A105 @spec:A52 @spec:§11.5.3 @adr:0016 @adr:0023 @test:tests.test_storage_controller.DestructiveOperationTests.test_removal_is_refused_outside_management_without_changing_anything @test:tests.test_storage_controller.DestructiveOperationTests.test_removal_is_refused_while_busy @test:tests.test_storage_controller.DestructiveOperationTests.test_without_an_executor_the_operations_report_unavailable_and_never_success @test:tests.test_storage_controller.DestructiveOperationTests.test_a_reviewed_removal_needs_a_fresh_revision_and_a_confirmation_and_then_applies @test:tests.test_storage_controller.DestructiveOperationTests.test_disposable_candidates_are_removed_with_the_remove_operation
+  Scenario: Destructive storage operations are MANAGEMENT-only, idle-only and never claim success without a capability
+    Given a reviewed removal
+    When it is requested in PERFORMANCE or CREATIVE, while busy, without a revision, without a capability and with one
+    Then it is refused by mode and idleness, needs a fresh revision and a confirmation, reports unavailable when the capability is absent and applies only through the simulated executor
+
+  @status:implemented @spec:A104 @spec:A105 @spec:§11.5.3 @adr:0023 @test:tests.test_storage_cache.BreakdownTests.test_the_breakdown_separates_retained_obsolete_staging_and_measurement_bytes @test:tests.test_storage_cache.BreakdownTests.test_the_breakdown_never_changes_anything
+  Scenario: The cache breakdown and the inspections touch nothing
+    Given a cache with retained, obsolete and staging bytes
+    When the collector measures it
+    Then the parts are reported, only disposable technical bytes are called disposable and nothing changes
+
+  # ---- planned for V4.2: publication, activation, rollback, recovery, pinned gains (ADR 0020; technology ADR 0036 is Accepted, schema undecided) ----
+
+  @status:planned @spec:A20 @spec:§11.5.6 @adr:0020 @adr:0022
+  Scenario: A published build pins the approved normalisation gain with its provenance
+    Given an asset measured and given an approved playback gain under one normalisation policy
+    When the build is published and the normalisation configuration is later changed
+    Then the build keeps the exact approved gain, the asset identity and the measurement and policy provenance and only re-publication can change them
+
+  @status:planned @spec:A20 @spec:A21 @spec:§11.5.6 @adr:0020
+  Scenario: Published builds are independent of creative components
+    Given an active and a previous published build and no creative engine, instrument or model
+    When the appliance starts and plays
+    Then both builds play from their own verified bytes and rollback while idle swaps them without audio
+
+  # ---- V4.1 review remediation (PR 27, findings F02 to F04, owner decisions) ----
+
+  @status:implemented @spec:A104 @spec:A22 @spec:§11.5.5 @adr:0020 @test:tests.test_storage_accounting.ReviewedReproductionTests.test_a_committed_write_is_not_forgotten_before_the_next_reading @test:tests.test_storage_accounting.ReviewedReproductionTests.test_health_reports_the_same_available_space_as_admission @test:tests.test_storage_accounting.ReviewedReproductionTests.test_a_reading_after_the_commit_includes_it_and_is_not_counted_twice @test:tests.test_storage_accounting.ReviewedReproductionTests.test_a_reading_that_began_before_the_commit_cannot_restore_capacity @test:tests.test_storage_accounting.ReviewedReproductionTests.test_a_delayed_usage_scan_cannot_overwrite_a_newer_scan_or_lose_commits @test:tests.test_storage_accounting.ReservationLimitsTests.test_commit_cannot_exceed_the_reservation @test:tests.test_storage_accounting.ReservationLimitsTests.test_growth_needs_a_successful_expansion @test:tests.test_storage_accounting.ReservationLimitsTests.test_peak_footprint_counts_against_the_category_ceiling @test:tests.test_storage_accounting.ReservationLimitsTests.test_failure_with_remaining_staging_keeps_those_bytes_counted @test:tests.test_storage_accounting.ReservationLimitsTests.test_cancellation_with_everything_reclaimed_gives_everything_back @test:tests.test_storage_accounting.ReservationLimitsTests.test_recheck_sees_external_growth_and_unknown_state @test:tests.test_storage_accounting.ConcurrencyTests.test_admission_and_commit_races_never_oversubscribe @test:tests.test_storage_accounting.ConcurrencyTests.test_measurement_and_reservation_races
+  Scenario: A committed write is not forgotten before the next filesystem reading
+    Given a 100 GiB filesystem with a 20 GiB reserve, a committed 60 GiB write and a reading that predates it
+    When another 60 GiB reservation is requested, a delayed collector result arrives or reservations, commits and measurements race
+    Then the request is refused, the delayed result cannot restore capacity, nothing is counted twice after a later reading, a commit cannot exceed its reservation, peak footprints respect ceilings, failures release only reclaimed bytes, unknown state fails closed and health reports what admission uses
+
+  @status:planned @spec:A22 @spec:A104 @spec:§11.5.1 @adr:0020
+  Scenario: Transient imported USB cache content is appliance-managed and a retained imported song is operator-managed
+    Given an ordinary USB import and an imported song the operator explicitly retained in the musical library
+    When storage pressure rises and the appliance cleans up
+    Then the cache generations follow the unchanged ADR 0007 retention and limits, the retained song is never removed for disuse or age, and it leaves only through an explicit operator-approved storage action
+
+  @status:implemented @spec:A104 @spec:§11.5.2 @adr:0020 @test:tests.test_storage_accounting.ThresholdsAreHealthNotAdmissionTests.test_critical_utilisation_alone_does_not_refuse_an_admissible_request @test:tests.test_storage_accounting.ThresholdsAreHealthNotAdmissionTests.test_a_request_is_refused_below_the_low_threshold_when_it_would_breach_the_reserve
+  Scenario: The health thresholds are not write-admission thresholds
+    Given a filesystem at 96 percent used with the protected reserve intact and one at 60 percent where a request would breach the reserve
+    When the indicator is read and new work is requested
+    Then the first is CRITICAL but a request that fits the reserve is still admitted, the second is NORMAL but the oversized request is refused, and the reserve restricts unsafe writes immediately
+
+  @status:planned @spec:A20 @spec:A21 @spec:A22 @spec:§11.5.6 @adr:0036
+  Scenario: Retention derives from every retention root and not from the active and previous pointers
+    Given retained songs outside any setlist, an inactive published revision and retained captures and editable material
+    When the active build changes, publication happens and recovery and collection run
+    Then publishing does not activate, nothing retained is reclaimed, a reference that cannot be understood stops collection, and software rollback never deletes committed musical material (ADR 0036 is Accepted; the implementation is V4.2 and only prototype evidence exists)
+
+  # ---- V4.1 second review remediation (PR 27: F02a to F02c) ----
+
+  @status:implemented @spec:A22 @spec:A104 @spec:§11.5.5 @adr:0020 @test:tests.test_storage_accounting_bound.UnobservedNeverForgottenTests.test_the_reviewed_300_operation_reproduction @test:tests.test_storage_accounting_bound.UnobservedNeverForgottenTests.test_the_accounting_stays_bounded_without_losing_a_byte @test:tests.test_storage_accounting_bound.UnobservedNeverForgottenTests.test_many_operations_across_categories @test:tests.test_storage_accounting_bound.UnobservedNeverForgottenTests.test_interleaved_commits_and_failures_with_residue @test:tests.test_storage_accounting_bound.UnobservedNeverForgottenTests.test_a_reading_that_predates_a_write_cannot_erase_it_even_at_the_bound @test:tests.test_storage_accounting_bound.UnobservedNeverForgottenTests.test_a_scan_that_predates_a_write_cannot_erase_it_even_at_the_bound @test:tests.test_storage_accounting_bound.UnobservedNeverForgottenTests.test_reconciliation_restores_capacity_exactly_once @test:tests.test_storage_accounting_bound.UnobservedNeverForgottenTests.test_a_reading_alone_does_not_release_what_a_scan_has_not_yet_shown @test:tests.test_storage_accounting_bound.UnobservedNeverForgottenTests.test_a_failed_measurement_does_not_expand_admission @test:tests.test_storage_accounting_bound.UnobservedNeverForgottenTests.test_concurrent_reservations_and_commits_at_the_accounting_bound
+  Scenario: Unobserved consumption is never forgotten to keep a structure bounded
+    Given a 1000 byte filesystem with a 100 byte reserve and 300 committed 3 byte writes with no new reading
+    When new work is requested, readings and scans are delayed, fail or arrive, and reservations and commits race at the bound
+    Then the reserve holds, no accounting record is evicted, a reading or scan that predates a write cannot erase it, a failed measurement never expands admission, and one later reading and scan restore exactly the reconciled capacity without double counting
+
+  @status:implemented @spec:A22 @spec:§11.5.5 @adr:0020 @test:tests.test_storage_accounting_bound.RecheckIsNotExpansionTests.test_recheck_cannot_exceed_the_admitted_footprint @test:tests.test_storage_accounting_bound.RecheckIsNotExpansionTests.test_within_and_at_the_exact_authorised_boundary @test:tests.test_storage_accounting_bound.RecheckIsNotExpansionTests.test_after_a_successful_expansion_the_new_boundary_applies @test:tests.test_storage_accounting_bound.RecheckIsNotExpansionTests.test_after_a_refused_expansion_the_old_boundary_stays @test:tests.test_storage_accounting_bound.RecheckIsNotExpansionTests.test_expansion_refused_by_a_category_ceiling_or_the_global_reserve @test:tests.test_storage_accounting_bound.RecheckIsNotExpansionTests.test_recheck_respects_a_ceiling_that_others_have_since_consumed @test:tests.test_storage_accounting_bound.RecheckIsNotExpansionTests.test_after_release_or_commit_the_token_is_unknown @test:tests.test_storage_accounting_bound.RecheckIsNotExpansionTests.test_after_external_growth_and_unknown_state
+  Scenario: Recheck validates admitted work and never expands a reservation
+    Given a reservation of 10 bytes
+    When recheck asks for 200 bytes, for the exact boundary, after a successful or refused expansion, after release, or after external growth
+    Then only what admission or expansion granted passes, with stable refusal reasons for the ceiling, the reserve and an unknown reservation
+
+  @status:implemented @spec:A21 @spec:A22 @spec:§11.5.5 @adr:0020 @test:tests.test_storage_accounting_bound.FailureResidueTests.test_residue_larger_than_the_reservation_is_accounted_in_full_and_reported @test:tests.test_storage_accounting_bound.FailureResidueTests.test_residue_equal_to_and_smaller_than_the_reservation @test:tests.test_storage_accounting_bound.FailureResidueTests.test_unknown_or_invalid_residue_is_accounted_as_the_whole_admitted_footprint @test:tests.test_storage_accounting_bound.FailureResidueTests.test_residue_after_cancellation_and_confirmed_cleanup @test:tests.test_storage_accounting_bound.FailureResidueTests.test_out_of_budget_residue_is_reconciled_by_a_later_reading_and_scan @test:tests.test_storage_accounting_bound.FailureResidueTests.test_a_commit_beyond_the_staging_category_allocation_is_refused_and_still_accounted @test:tests.test_storage_accounting_bound.FailureResidueTests.test_a_commit_beyond_the_final_category_allocation_is_refused_and_still_accounted @test:tests.test_storage_accounting_bound.FailureResidueTests.test_unused_reservation_in_one_category_does_not_authorise_another @test:tests.test_storage_accounting_bound.FailureResidueTests.test_an_explicit_expansion_authorises_the_larger_footprint_and_a_refused_one_changes_nothing @test:tests.test_storage_accounting_bound.FailureResidueTests.test_repeated_releases_and_commits_are_refused_without_double_accounting
+  Scenario: Bytes that exist are accounted even when they exceed what was authorised
+    Given an operation that fails or commits leaving more bytes than it reserved, or more in one category than allocated
+    When the ledger is told what is physically on disk
+    Then the report is refused as a violation but accounted in full, admission is restricted until a later reading and scan reconcile it, an invalid report is accounted as the whole footprint, confirmed cleanup returns the bytes only after measurement and repeated reports are refused
+

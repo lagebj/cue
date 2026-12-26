@@ -1,6 +1,6 @@
 # ADR 0022: Allow opt-in attenuation-only loudness normalisation without changing the default unity level
 
-Status: Accepted (owner, 2026-12-26). Contract only, implemented as the opt-in V3 milestone. The measurement and gain-application technology is recorded separately in [ADR 0035](0035-ffmpeg-ebur128-measurement-and-mpv-volume-gain.md), which stays Proposed; listening qualification (A13) has not been performed.
+Status: Accepted (owner, 2026-12-26). Contract only, implemented as the opt-in V3 milestone. The measurement and gain-application technology is recorded separately in [ADR 0035](0035-ffmpeg-ebur128-measurement-and-mpv-volume-gain.md), which the owner accepted on 2026-12-26 as a software architecture decision (V4 prompt); hardware gain-path validation and listening qualification (A13) have not been performed.
 
 Amends: ADR 0003, for explicitly enabled normalisation only (see "Relationship to ADR 0003").
 
@@ -9,7 +9,7 @@ Proposal reference: P07 (spec §7.3). Specification: [creative-performance-appli
 ## Acceptance history
 
 - **2026-12-26, owner (milestone V3 prompt):** accepted on these terms. (1) Loudness normalisation is optional and disabled by default. (2) Existing installations and USB-only playback keep unity gain unless normalisation is explicitly enabled. (3) Normalisation may attenuate source audio and must never amplify it. (4) The initial configurable policy values are an integrated loudness target of -18 LUFS and a maximum true peak of -2 dBTP. (5) These are exploratory operating values pending listening qualification with the band and FOH, not a universal performance loudness standard. (6) One effective gain applies to both channels of a stereo asset. (7) Original audio files are never modified. (8) No additional normalised full-file copy is permitted. (9) Analysis is bounded, offline and deferred during active playback. (10) The effective gain stays fixed throughout a playback session. (11) Policy changes follow the existing idle-only, staged configuration and activation contracts. (12) Future published builds will pin their gain decisions and policy revisions; publication integration belongs to V4 and ADR 0020, not this milestone. (13) Software evidence and physical listening qualification remain separate.
-- What this acceptance is not: it is not a technology selection (ADR 0035 stays Proposed), not listening qualification, not operational or concert readiness, and it accepts no other ADR (in particular not ADR 0019, 0020, 0025, 0026 or 0028).
+- What this acceptance is not: it is not a technology selection at that date (ADR 0035 was Proposed then and was accepted later the same day by the V4 prompt as a software architecture decision only), not listening qualification, not operational or concert readiness, and it accepts no other ADR (in particular not ADR 0019, 0020, 0025, 0026 or 0028).
 
 Implementation (V3 milestone, 2026-12-26): [LOUDNESS](../LOUDNESS.md). The deployed default is unchanged: with no `normalization` section, or `enabled: false`, nothing is measured and every cue plays at unity.
 

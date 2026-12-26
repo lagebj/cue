@@ -80,14 +80,14 @@ Feature: Advanced synthesis, curated atmospheric profiles and unified layers
     When the operator selects a profile and adjusts its bounded controls
     Then the recipe validates and renders
 
-  @status:proposed @spec:A79 @spec:§8.8.8 @decision:0033 @decision:0020
+  @status:proposed @spec:A79 @spec:§8.8.8 @decision:0033 @adr:0020
   Scenario: Synthesis assets are a managed, offline-provisioned category
     Given an engine, presets and wavetables with recorded provenance, licence, checksums and versions
     When they are provisioned during maintenance with the network denied
     Then they are admitted against the synthesis asset budget and the global reserve and recorded in the catalogue
     And nothing is downloaded at start-up, in rehearsal or in PERFORMANCE
 
-  @status:proposed @spec:A79 @spec:§8.8.8 @decision:0033 @decision:0020
+  @status:proposed @spec:A79 @spec:§8.8.8 @decision:0033 @adr:0020
   Scenario: Synthesis assets are protected and removal lists its consequences
     Given installed synthesis assets and drafts whose layers use them
     When cleanup runs, and later the operator removes an engine preset explicitly

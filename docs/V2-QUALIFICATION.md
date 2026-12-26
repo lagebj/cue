@@ -21,6 +21,8 @@ Simulated tests (fake adapters, null audio) show correctness, never hardware cap
 | Measurement rig (loopback, meter) | A07, A10, A14, GO/STOP latency targets | Not available | Method recorded with results |
 | Writable USB backup device (FAT32, exFAT and ext4 targets) and a second, clean appliance or clean OptiPlex installation | V4, A42, A46, A55 | Not available; export and restore are specified only | Operator-run removal during export, capacity and file-size limit checks, and restore into a clean instance, recorded in ACCEPTANCE |
 | Power-loss and long-duration tests | A21, A31, soak | Operator-accepted risk for V1 | Operator-run |
+| V4 storage on the OptiPlex SSD: measured capacity and the 85 % / 95 % thresholds against the real filesystem, ENOSPC and power loss at each publication boundary, the real cost of fsync and directory sync (I15 evidence is from a devcontainer filesystem) | V4.1 to V4.3, A21, A22, A104 | **NOT RUN** (simulated measurements and killed child processes only) | Operator-run on the appliance, owner-authorised |
+| Storage indicator and storage-management screen on the ZenPad | V11, A104, A105, A106 | **NOT RUN**; the logical contract is simulated | Operator observation on the dedicated tablet |
 
 ## Candidate engines and libraries (spec §8.9)
 

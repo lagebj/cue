@@ -1,0 +1,223 @@
+"""The logical inventory of retained musical material (ADR 0020, ADR 0031, V4.1) and the operator-facing states.
+
+An `Inventory` is an immutable, in-memory snapshot of what the appliance holds, as meaningful entities (songs,
+setlists, drafts, takes, backup receipts) and the stored assets they reference by content identity. It is filled
+by the appliance (today: the domain `Library` adapter or a simulation) and is never computed by a management
+device. The functions here are pure: they read an inventory and never touch the filesystem.
+
+An asset exists once physically (`StoredAsset`), has one category, and may be referenced by many holders; every
+byte figure is a count of PHYSICAL bytes, never a sum of references.
+"""
+from dataclasses import dataclass, field
+from typing import Mapping
+
+PLAYBACK, EDITABLE = 'playback', 'editable'      # what an asset is for: approved audio vs editing material
+CURRENT, PREVIOUS = 'current', 'previous'        # role of a setlist: active performance, retained previous one
+
+# Operator-facing states (spec 8.12.5). The appliance decides them; a management device only shows them.
+IN_USE = 'currently_in_use'
+IN_CURRENT = 'in_current_performance'
+IN_PREVIOUS = 'required_by_previous_performance'
+IN_OTHER = 'used_by_other_setlist'
+PINNED = 'pinned'
+KEPT = 'kept_for_editing'
+BACKED_UP = 'backed_up'
+PARTLY_BACKED_UP = 'partly_backed_up'
+CHANGED = 'changed_since_backup'
+NOT_BACKED_UP = 'not_backed_up'
+ELIGIBLE = 'eligible_for_archival'
+ARCHIVED = 'archived_locally'
+# A song in any of these cannot be archived, whatever is confirmed (ADR 0017, ADR 0020).
+PROTECTIONS = (IN_USE, IN_CURRENT, IN_PREVIOUS, IN_OTHER, PINNED)
+
+
+@dataclass(frozen=True)
+class StoredAsset:
+    digest: str
+    size: int          # physical bytes
+    category: str
+
+
+@dataclass(frozen=True)
+class SongEntry:
+    song_id: str
+    label: str
+    revision: int                       # revision of the song's current content
+    assets: Mapping[str, str]           # digest -> PLAYBACK | EDITABLE
+    created: bool = False               # holds created or approved content (not only imported audio)
+    kept_for_editing: bool = False
+    pinned: bool = False
+    in_use: bool = False                # playing, or named by an outstanding transaction
+    archived: bool = False              # content removed locally; the entry is a record
+
+
+@dataclass(frozen=True)
+class SetlistEntry:
+    setlist_id: str
+    label: str
+    songs: tuple
+    role: str | None = None             # CURRENT | PREVIOUS | None
+
+
+@dataclass(frozen=True)
+class DraftEntry:
+    """A working draft, retained take or render candidate. Only an explicitly disposable one may be removed in
+    bulk; a retained take is operator material and is never reclaimed by this contract."""
+    draft_id: str
+    label: str
+    assets: Mapping[str, str]
+    disposable: bool = False
+    in_use: bool = False
+
+
+@dataclass(frozen=True)
+class Receipt:
+    """Evidence that an export finished and was verified, bound to exact song revisions and the asset closure it
+    exported. A receipt is historical: it proves what was verified then, not that the medium still exists."""
+    receipt_id: str
+    songs: Mapping[str, int]            # song_id -> revision exported
+    profile: str                        # 'performance' | 'full'
+    status: str                         # 'verified' | 'failed' | 'interrupted' | 'unverified' | 'cancelled'
+    closure: frozenset = frozenset()    # digests actually exported
+    target: str = ''                    # label of the backup medium (never a path)
+    exported_bytes: int = 0
+    media_safe_to_remove: bool | None = None
+
+    @property
+    def verified(self) -> bool:
+        return self.status == 'verified'
+
+
+@dataclass(frozen=True)
+class Inventory:
+    revision: int
+    assets: Mapping[str, StoredAsset]
+    songs: tuple = ()
+    setlists: tuple = ()
+    drafts: tuple = ()
+    receipts: tuple = ()
+    measured_used: Mapping[str, int] = field(default_factory=dict)   # category -> measured bytes outside the assets
+
+    def song(self, song_id):
+        return next((s for s in self.songs if s.song_id == song_id), None)
+
+    def draft(self, draft_id):
+        return next((d for d in self.drafts if d.draft_id == draft_id), None)
+
+    def receipt(self, receipt_id):
+        return next((r for r in self.receipts if r.receipt_id == receipt_id), None)
+
+    def holders(self) -> dict[str, list]:
+        """digest -> every entity that references it (songs and drafts; archived records hold nothing)."""
+        out: dict[str, list] = {}
+        for s in self.songs:
+            if not s.archived:
+                for d in s.assets:
+                    out.setdefault(d, []).append(('song', s.song_id))
+        for dr in self.drafts:
+            for d in dr.assets:
+                out.setdefault(d, []).append(('draft', dr.draft_id))
+        return out
+
+
+def usage_by_category(inv: Inventory) -> dict[str, int]:
+    """Physical bytes per category, each stored asset counted once however many songs or drafts reference it."""
+    out: dict[str, int] = {}
+    for a in inv.assets.values():
+        out[a.category] = out.get(a.category, 0) + a.size
+    return out
+
+
+def song_asset_bytes(inv: Inventory, assets) -> int:
+    return sum(inv.assets[d].size for d in assets if d in inv.assets)
+
+
+def protections(inv: Inventory, song: SongEntry) -> tuple:
+    """Hard protections of a song (a subset of PROTECTIONS); none can be overridden by any confirmation."""
+    out = []
+    if song.in_use:
+        out.append(IN_USE)
+    if song.pinned:
+        out.append(PINNED)
+    for sl in inv.setlists:
+        if song.song_id in sl.songs:
+            out.append({CURRENT: IN_CURRENT, PREVIOUS: IN_PREVIOUS}.get(sl.role, IN_OTHER))
+    seen = []
+    for p in out:
+        if p not in seen:
+            seen.append(p)
+    return tuple(seen)
+
+
+def coverage(inv: Inventory, song: SongEntry) -> dict:
+    """What verified backup evidence exists for the song's CURRENT revision. Only a verified receipt that names
+    this exact revision counts; failed, interrupted, unverified and older-revision receipts never do, so a
+    modified song never inherits earlier evidence. Coverage is judged on the digests actually exported."""
+    covered, receipt_id, older = set(), None, False
+    for r in inv.receipts:
+        if song.song_id not in r.songs:
+            continue
+        if not r.verified:
+            continue
+        if r.songs[song.song_id] != song.revision:
+            older = True
+            continue
+        got = set(r.closure) & set(song.assets)
+        if got and (receipt_id is None or len(got) > len(covered)):
+            receipt_id = r.receipt_id
+        covered |= got
+    missing = {d: role for d, role in song.assets.items() if d not in covered}
+    unbacked = tuple(sorted(set(missing.values())))
+    if covered and not missing:
+        state = BACKED_UP
+    elif covered:
+        state = PARTLY_BACKED_UP            # for example a performance backup of a song that also has editing material
+    else:
+        state = CHANGED if older else NOT_BACKED_UP
+    return {'state': state, 'receipt': receipt_id, 'unbacked_roles': unbacked,
+            'covers_editing': EDITABLE not in unbacked, 'covered': frozenset(covered)}
+
+
+def song_states(inv: Inventory, song: SongEntry) -> tuple:
+    out = list(protections(inv, song))
+    if song.kept_for_editing:
+        out.append(KEPT)
+    if song.archived:
+        out.append(ARCHIVED)
+        return tuple(out)
+    cov = coverage(inv, song)
+    out.append(cov['state'])
+    if not protections(inv, song):
+        out.append(ELIGIBLE)
+    return tuple(out)
+
+
+def from_library(lib, *, revision: int, sizes: Mapping[str, int], category: str = 'created',
+                 roles: Mapping[str, str] | None = None, current: str | None = None, previous: str | None = None,
+                 pinned=(), in_use=(), kept=(), created=(), receipts=(), disposable_drafts=()) -> Inventory:
+    """Adapt the domain `Library` (V1) to an inventory: stored assets are keyed by CONTENT digest, so two assets
+    with the same digest are one stored object, and a song's assets are the digests its revisions and draft use.
+    `sizes` (asset id -> physical bytes) and the retention facts come from the appliance, not from a device."""
+    roles = roles or {}
+    by_id = {a.asset_id: a for a in lib.assets}
+    key = lambda aid: f'{by_id[aid].digest.algorithm}:{by_id[aid].digest.value}'
+    stored = {}
+    for aid, a in by_id.items():
+        stored.setdefault(key(aid), StoredAsset(key(aid), int(sizes.get(aid, 0)), category))
+    songs = []
+    for s in lib.songs:
+        ids = {l.asset_id for r in s.revisions for c in r.cues for l in c.layers}
+        songs.append(SongEntry(s.song_id, s.label or s.song_id, len(s.revisions),
+                               {key(i): roles.get(i, PLAYBACK) for i in ids},
+                               any(roles.get(i) == EDITABLE for i in ids) or s.song_id in created, s.song_id in kept,
+                               s.song_id in pinned, s.song_id in in_use))
+    drafts = []
+    for s in lib.songs:
+        if s.draft is not None:
+            ids = {l.asset_id for c in s.draft.cues for l in c.layers}
+            drafts.append(DraftEntry(f'{s.song_id}-draft', f'{s.label or s.song_id} (draft)',
+                                     {key(i): roles.get(i, EDITABLE) for i in ids}, s.song_id in disposable_drafts))
+    sls = [SetlistEntry(x.setlist_id, x.label, tuple(x.songs),
+                        CURRENT if x.setlist_id == current else PREVIOUS if x.setlist_id == previous else None)
+           for x in lib.setlists]
+    return Inventory(revision, stored, tuple(songs), tuple(sls), tuple(drafts), tuple(receipts))

@@ -116,7 +116,7 @@ Feature: Song-level creative sessions and multi-cue authoring
     When generation is requested for all eligible pending cues
     Then that capture is reported as pending operator configuration and no arbitrary audio is generated
 
-  @status:proposed @spec:A91 @spec:A92 @spec:§8.10.9 @decision:0024 @decision:0020
+  @status:proposed @spec:A91 @spec:A92 @spec:§8.10.9 @decision:0024 @adr:0020
   Scenario: Capture and job admission are bounded
     Given configured limits for capture duration, captures per session, session storage, pending jobs and job duration
     When a request would exceed a limit or violate storage admission
@@ -147,7 +147,7 @@ Feature: Song-level creative sessions and multi-cue authoring
     Then each cancellation affects only its target and closing the session never silently deletes retained source material
     And nothing starts playing
 
-  @status:proposed @spec:A92 @spec:§8.10.9 @decision:0024 @decision:0020
+  @status:proposed @spec:A92 @spec:§8.10.9 @decision:0024 @adr:0020
   Scenario: Committed captures are recovered after an interruption
     Given committed captures and a capture in progress when power is lost
     When the appliance restarts
@@ -159,7 +159,7 @@ Feature: Song-level creative sessions and multi-cue authoring
     When the operator enters CREATIVE and chooses to continue it
     Then the session resumes from its saved state and neither recording nor generation resumed automatically
 
-  @status:proposed @spec:A92 @spec:§8.10.9 @decision:0031
+  @status:planned @spec:A92 @spec:§8.10.9 @adr:0031
   Scenario: Backups treat session material correctly
     Given retained session material
     When a full project backup and a performance backup are made and restored
@@ -342,3 +342,9 @@ Feature: Song-level creative sessions and multi-cue authoring
     Given a PERFORMANCE cue in any playing state and creative background work absent by construction
     When STOP is pressed
     Then the authored termination policy of ADR 0018 applies unchanged
+
+  @status:planned @spec:A92 @spec:§11.5.1 @adr:0020
+  Scenario: Retained session material is never removed for disuse
+    Given retained captures, takes and drafts that have not been used for a long time and a storage shortage
+    When the appliance cleans up automatically
+    Then only explicitly disposable candidates and abandoned working material are removed, retained material stays, new work is refused if space is insufficient and the operator is told how to reclaim space

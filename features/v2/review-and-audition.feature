@@ -229,3 +229,9 @@ Feature: Persistent cue review and independent audition
     Given the OptiPlex with a stereo-only USB audio interface
     When a layer, an atmosphere and a stereo composite preview are auditioned and the cable is pulled
     Then route validation, levels, fail-safe behaviour and the unchanged performance selection are recorded in ACCEPTANCE
+
+  @status:planned @spec:A96 @spec:§11.5.1 @adr:0020
+  Scenario: Retained reviewable material has no age-based expiry
+    Given retained cues, candidates and approved layers reviewed over many weeks
+    When storage pressure rises
+    Then none of them is removed automatically and removing one is an explicit, reviewed, revision-checked operator action

@@ -71,6 +71,10 @@ _ALL = (
        ('JOB_NOT_CANCELLABLE', 'The job cannot be cancelled in its current state.'),
        ('STORAGE_ADMISSION_REFUSED', 'Storage admission refused the request.'),
        ('AUDITION_ROUTE_UNSAFE', 'The audition route is not qualified or not valid.')) +
+    _r('storage', 'protocol',
+       ('REVIEW_STALE', 'The reviewed selection no longer matches the appliance; review it again.'),
+       ('SELECTION_INVALID', 'The selection is empty, too long, duplicated or names material the appliance does not hold.'),
+       ('BACKUP_ACKNOWLEDGEMENT_REQUIRED', 'Material is not covered by a verified backup of its current revision; acknowledge this separately.')) +
     _r('revision', 'matrix',
        ('REVISION_CONFLICT', 'The expected revision is not the current one.'),
        ('REVISION_STALE', 'The revision a queued target was built on is stale.')) +

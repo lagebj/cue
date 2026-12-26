@@ -9,8 +9,8 @@
 # @adr:NNNN names the governing ADR (any status for planned/hardware/experimental, Accepted for implemented).
 # @spec:<ID> links to docs/specs/creative-performance-appliance.md (acceptance row Axx, requirement SP-/AI-, or section).
 # Planned, proposed, experimental and hardware scenarios are NOT passing tests and must not be described as such.
-# Every scenario below is planned and unimplemented; V2 development is authorised (docs/ROADMAP.md, 2026-12-25), which promotes none of them.
-# ADR 0031 is Proposed: the archive container and serialization are not decided and no scenario depends on them.
+# Scenarios tagged implemented cover only the V4.1 evidence and review contracts over simulated inventory; export and restore scenarios are planned and unimplemented; V2 development is authorised (docs/ROADMAP.md, 2026-12-25), which promotes none of them.
+# ADR 0031 was accepted as a contract on 2026-12-26; the archive architecture is ADR 0037 (Accepted 2026-12-26, unimplemented, V4.3); planned scenarios depend on it, implemented ones do not.
 
 Feature: Setlist export, archival and restoration
 
@@ -178,3 +178,70 @@ Feature: Setlist export, archival and restoration
     Given a root-only setlist stick that is the source of the active setlist
     When the operator chooses a backup target
     Then the stick is not offered and is never written
+
+  # ---- V4.1: backup evidence and the post-backup review contract (spec 11.5.4, A106); export and restore stay planned ----
+
+  @status:implemented @spec:A106 @spec:A50 @spec:§11.5.4 @adr:0031 @test:tests.test_storage_review.PostBackupReviewTests.test_a_verified_backup_offers_an_optional_review_and_deletes_nothing @test:tests.test_storage_controller.InspectionTests.test_review_and_backup_inspections_return_the_logical_contract
+  Scenario: A verified backup offers an optional review and deletes nothing
+    Given a completed, read-back-verified backup
+    When the completion information is produced
+    Then it names the selection, revision, profile, target, verification, size, reclaimable size and media-removal status, offers a dismissable review with nothing selected and no default action, and does not recheck the medium
+
+  @status:implemented @spec:A106 @spec:§11.5.4 @adr:0031 @test:tests.test_storage_review.PostBackupReviewTests.test_failed_or_unverified_backups_create_no_eligibility_and_no_offer @test:tests.test_storage_review.BackupCoverageTests.test_failed_interrupted_cancelled_and_unverified_receipts_never_count
+  Scenario: A failed or unverified backup creates no eligibility
+    Given a failed, interrupted, cancelled or unverified backup
+    When the review is requested
+    Then no review is offered, no material becomes eligible and the media is not reported safe to remove
+
+  @status:implemented @spec:A106 @spec:A48 @spec:§11.5.4 @adr:0031 @test:tests.test_storage_review.PostBackupReviewTests.test_protected_songs_in_the_backup_stay_protected_and_free_nothing
+  Scenario: Protected material stays protected after a backup
+    Given a verified backup that covers a song in the current performance
+    When its review is produced
+    Then the song stays protected and frees nothing
+
+  @status:implemented @spec:A106 @spec:A50 @spec:§11.5.4 @adr:0031 @test:tests.test_storage_review.BackupCoverageTests.test_a_full_backup_covers_playback_and_editing @test:tests.test_storage_review.BackupCoverageTests.test_a_performance_backup_is_never_presented_as_a_full_backup @test:tests.test_storage_review.BackupCoverageTests.test_a_modified_revision_does_not_inherit_earlier_evidence @test:tests.test_storage_review.BackupCoverageTests.test_a_receipt_that_names_other_digests_covers_nothing_of_this_song @test:tests.test_storage_review.PostBackupReviewTests.test_songs_modified_since_the_backup_are_not_in_its_review @test:tests.test_storage_review.PostBackupReviewTests.test_a_performance_backup_says_it_preserves_playback_only @test:tests.test_storage_review.PostBackupReviewTests.test_unknown_receipt
+  Scenario: Performance and Full project backups cover different material and a modified revision inherits no evidence
+    Given a Performance backup, a Full project backup and a song revised after its backup
+    When coverage and the review are evaluated
+    Then a Performance backup is never presented as full, editing material is reported unbacked, and the revised song is changed since backup and absent from the review
+
+  @status:implemented @spec:A106 @spec:A49 @spec:§11.5.4 @adr:0031 @test:tests.test_storage_review.UnbackedAcknowledgementTests.test_removal_without_a_verified_backup_needs_the_separate_acknowledgement @test:tests.test_storage_review.UnbackedAcknowledgementTests.test_an_imported_only_song_needs_only_the_single_confirmation @test:tests.test_storage_review.UnbackedAcknowledgementTests.test_a_performance_backup_leaves_the_editing_material_unbacked @test:tests.test_storage_review.UnbackedAcknowledgementTests.test_a_full_backup_needs_no_acknowledgement_but_still_names_what_would_be_lost @test:tests.test_storage_review.UnbackedAcknowledgementTests.test_changing_the_backup_evidence_changes_the_review_identity @test:tests.test_storage_controller.DestructiveOperationTests.test_the_valid_doubled_workflow_executes_exactly_once @test:tests.test_storage_controller.DestructiveOperationTests.test_a_verified_full_backup_needs_no_acknowledgement
+  Scenario: Removal without a verified backup keeps the doubled confirmation and imported-only songs need one
+    Given created content with no verified backup of its current revision, and an imported-only song
+    When removal is confirmed
+    Then the appliance itself requires a second, distinct confirmation for the created content (a caller-asserted flag is refused), a Performance backup does not satisfy it for editing material and the imported-only song needs only the single confirmation
+
+  # ---- V4.1 review remediation (PR 27, findings F01 to F03) ----
+
+  @status:implemented @spec:A106 @spec:A49 @spec:§11.5.4 @adr:0031 @test:tests.test_storage_controller.DestructiveOperationTests.test_a_caller_cannot_assert_the_acknowledgement @test:tests.test_storage_controller.DestructiveOperationTests.test_the_valid_doubled_workflow_executes_exactly_once @test:tests.test_storage_controller.DestructiveOperationTests.test_the_first_token_cannot_complete_the_second_stage @test:tests.test_storage_controller.DestructiveOperationTests.test_the_second_stage_cannot_be_reached_directly @test:tests.test_storage_controller.DestructiveOperationTests.test_a_consumed_confirmation_cannot_be_reused @test:tests.test_storage_controller.DestructiveOperationTests.test_a_confirmation_from_another_session_or_after_reconnect_is_refused @test:tests.test_storage_controller.DestructiveOperationTests.test_stage_one_does_not_survive_a_change_of_revision_selection_or_epoch @test:tests.test_storage_controller.DestructiveOperationTests.test_a_change_of_backup_coverage_or_protection_between_the_stages_refuses_the_removal @test:tests.test_storage_controller.DestructiveOperationTests.test_confirmation_handling_never_starts_or_interrupts_playback @test:tests.test_storage_controller.DestructiveOperationTests.test_the_stage_table_is_bounded @test:tests.test_storage_controller.DestructiveOperationTests.test_a_verified_full_backup_needs_no_acknowledgement @test:tests.test_storage_controller.DestructiveOperationTests.test_protected_material_is_refused_even_with_every_confirmation
+  Scenario: The appliance, not the controller, owns the doubled confirmation
+    Given created content with no verified backup of its current revision and a controller that asserts it has already confirmed
+    When removal is requested with a forged acknowledgement, the second stage is requested directly, a consumed token is reused, or another session, a reconnect, another revision, selection, backup evidence or protection is used
+    Then nothing is executed; only the full sequence of two distinct confirmations on one session executes exactly once, one confirmation suffices for fully backed-up material, protected material is refused regardless, and confirmation handling never touches playback
+
+  @status:implemented @spec:A105 @spec:A106 @spec:§11.5.3 @spec:§11.5.4 @adr:0020 @adr:0031 @test:tests.test_storage_reclaimable.ProtectedMaterialReclaimsNothingTests.test_current_and_previous_performance_pinned_and_in_use_songs_report_zero @test:tests.test_storage_reclaimable.ProtectedMaterialReclaimsNothingTests.test_material_referenced_by_another_retained_setlist_stays_protected @test:tests.test_storage_reclaimable.ProtectedMaterialReclaimsNothingTests.test_a_protected_song_sharing_assets_blocks_the_shared_bytes_of_an_eligible_one @test:tests.test_storage_reclaimable.ProtectedMaterialReclaimsNothingTests.test_two_eligible_songs_sharing_assets_free_the_shared_bytes_only_together @test:tests.test_storage_reclaimable.ProtectedMaterialReclaimsNothingTests.test_a_mixed_selection_is_not_executable_and_claims_nothing_as_freed @test:tests.test_storage_reclaimable.ProtectedMaterialReclaimsNothingTests.test_the_overview_uses_the_same_rule
+  Scenario: Material that cannot be removed is never reported as reclaimable
+    Given songs in the current or previous performance, pinned, in use, in another retained setlist, or sharing assets with a protected song
+    When the overview, the entity list, previews, batch previews and the post-backup review are produced
+    Then every view reports zero reclaimable bytes for them from one eligibility rule, shared assets are counted once, a mixed selection is not executable and is never silently trimmed
+
+  @status:implemented @spec:A106 @spec:§11.5.4 @adr:0031 @test:tests.test_storage_reclaimable.PartialBackupTests.test_a_performance_backup_reports_separate_coverage_and_risk @test:tests.test_storage_reclaimable.PartialBackupTests.test_the_review_it_leads_to_needs_the_doubled_confirmation_and_says_what_is_lost @test:tests.test_storage_reclaimable.PartialBackupTests.test_a_full_backup_with_complete_coverage_reports_everything_covered @test:tests.test_storage_reclaimable.PartialBackupTests.test_a_historical_receipt_is_reported_separately_from_the_new_backup @test:tests.test_storage_reclaimable.PartialBackupTests.test_a_changed_revision_inherits_no_coverage_and_a_failed_backup_creates_none @test:tests.test_storage_reclaimable.PartialBackupTests.test_every_figure_is_recomputed_from_the_current_inventory_before_a_removal @test:tests.test_storage_reclaimable.PartialBackupTests.test_the_preview_describes_what_would_be_removed
+  Scenario: A Performance backup is reported with separate coverage and risk
+    Given a song with 300 bytes of playback material and 1,000 bytes of editable source and a verified Performance backup of the playback material only
+    When the post-backup review is produced
+    Then it reports 300 bytes covered by this backup and 1,000 bytes not covered, says that removing the whole song removes the editable material too, separates historical receipts, inherits nothing for a changed revision, and every figure is recomputed before removal
+
+  @status:planned @spec:A46 @spec:A42 @spec:§11.4.3 @adr:0037
+  Scenario: A versioned directory archive is written, verified and completed transactionally on real media
+    Given a verified selection and a writable removable device
+    When the export streams chunks of at most 1 GiB, reads them back and writes the completion marker last
+    Then an interrupted export never yields a valid archive, a corrupt or newer-format archive is refused with a stable code and restore never overwrites local material (physical media NOT RUN)
+
+  # ---- V4.1 second review remediation (PR 27: F03) ----
+
+  @status:implemented @spec:A106 @spec:§11.5.4 @adr:0031 @test:tests.test_storage_shared_summary.ReviewedTwoSongsSharingOneAssetTests.test_both_protected_report_700_not_1100 @test:tests.test_storage_shared_summary.ReviewedTwoSongsSharingOneAssetTests.test_both_eligible_with_the_whole_closure_report_700_jointly_not_300 @test:tests.test_storage_shared_summary.ReviewedTwoSongsSharingOneAssetTests.test_one_song_alone_frees_only_its_individual_bytes @test:tests.test_storage_shared_summary.SharingCombinationTests.test_shared_between_protected_and_eligible_keeps_the_shared_bytes_protected @test:tests.test_storage_shared_summary.SharingCombinationTests.test_a_retained_draft_outside_the_selection_protects_what_it_shares @test:tests.test_storage_shared_summary.SharingCombinationTests.test_a_disposable_holder_outside_the_backup_is_reported_as_needing_selection @test:tests.test_storage_shared_summary.SharingCombinationTests.test_three_songs_sharing_one_asset @test:tests.test_storage_shared_summary.SharingCombinationTests.test_one_receipt_covering_an_asset_referenced_by_several_songs_counts_it_once @test:tests.test_storage_shared_summary.SharingCombinationTests.test_partial_performance_and_full_project_coverage @test:tests.test_storage_shared_summary.SharingCombinationTests.test_current_and_historical_receipts_are_kept_apart @test:tests.test_storage_shared_summary.SharingCombinationTests.test_a_modified_revision_is_not_in_the_summary @test:tests.test_storage_shared_summary.SharingCombinationTests.test_mixed_selections_never_claim_the_protected_part @test:tests.test_storage_shared_summary.SharingCombinationTests.test_no_physical_byte_is_counted_twice_and_a_failed_backup_offers_nothing @test:tests.test_storage_shared_summary.SharingCombinationTests.test_a_bounded_list_reports_totals_over_every_song_and_says_it_is_truncated
+  Scenario: Post-backup totals count each physical asset once
+    Given songs that share assets, protected or retained holders outside the selection, several receipts and a bounded song list
+    When the post-backup summary is produced and compared with the batch removal plan
+    Then protected, jointly reclaimable and needs-other-entities bytes are set based and never summed per song, they agree with the plan for the same eligible selection, a single song frees only its individual bytes and a bounded list reports totals over every song
+

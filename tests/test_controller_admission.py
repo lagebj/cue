@@ -43,7 +43,8 @@ def sample(op, provider=None):
     values = {'target': 'creative', 'scope': 'cue', 'action': 'create', 'gain_db': 0.0, 'prominence': 0.5,
               'placement': 0.0, 'position': 1, 'enabled': True, 'foreground': False, 'name': 'Name',
               'job_ids': ['j1'], 'cue_ids': ['c1'], 'candidate_ids': ['a', 'b'],
-              'changes': {'logging.level': 'DEBUG'}}
+              'changes': {'logging.level': 'DEBUG'}, 'disposition': 'archive', 'entity_ids': ['x1'],
+              'acknowledge': False}
     payload = {k: values.get(k, 'x1') for k in op.required}
     expect = {}
     if 'domain' in op.expects:

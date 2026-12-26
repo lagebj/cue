@@ -726,4 +726,19 @@ Software evidence only (generated fixtures, real ffmpeg 7.1.6 and mpv 0.40 in th
 | A13 | Listening comparison of the exploratory policy (-18 LUFS, -2 dBTP) with the band and FOH ([LOUDNESS](LOUDNESS.md) procedure) | **NOT RUN** |
 | V3-1 | Attenuation through ALSA and the real USB interface matches the recorded gain, measured at the interface | **NOT RUN** |
 | V3-2 | Measurement time and playback interference on the OptiPlex (one hour import and playback) | **NOT RUN** |
-| V3-3 | ADR 0035 technology selection approved by the owner | **NOT DONE (Proposed)** |
+| V3-3 | ADR 0035 software architecture decision approved by the owner | **DONE 2026-12-26 (owner, V4 prompt); this is not V3-1, V3-2 or A13, which stay NOT RUN** |
+
+## V4.1 storage policy (2026-12-26)
+
+Software evidence only: simulated filesystem readings, simulated inventory and receipts, a simulated destructive executor, isolated temporary directories and killed child processes. **No removable media, no SSD, no ZenPad, no OptiPlex.**
+
+| Row | Check | Status |
+|---|---|---|
+| A104 | Storage indicator thresholds, reserve-first criticality, UNKNOWN, read-only inspection in PERFORMANCE | software tests pass (`tests/test_storage_policy.py`, `tests/test_storage_controller.py`); display on the ZenPad **NOT RUN** |
+| A105 | Operator-facing storage contracts, protection, revalidation, destructive-operation admission | software tests pass (`tests/test_storage_review.py`, `tests/test_storage_controller.py`); destructive capability **not implemented** (V4.3); ZenPad screen **NOT RUN** |
+| A106 | Post-backup review contract | software tests pass (`tests/test_storage_review.py`); export and receipts **not implemented** (V4.3); real media **NOT RUN** |
+| A21, A22 | Power loss and ENOSPC on the OptiPlex SSD | **NOT RUN** (I15 prototype evidence only) |
+| A42, A46 | Real removable media, USB removal during export, clean-instance restore | **NOT RUN** (I17 prototype evidence only) |
+| V4-1 | ADR 0037 (archive) accepted by the owner | **DONE 2026-12-26 (owner, PR 27 review); implementation is V4.3, media NOT RUN** |
+| V4-2 | ADR 0036 (persistence) accepted by the owner | **DONE 2026-12-26 (owner, PR 27 second review); schema and implementation are V4.2; SSD/power loss NOT RUN** |
+

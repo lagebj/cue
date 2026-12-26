@@ -33,7 +33,7 @@ class IsolationTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_the_controller_package_uses_only_the_standard_library_yaml_and_the_application_contracts(self):
-        allowed = {'cue.app', 'cue.state', 'cue.config', 'cue.logs', 'cue.presentation'}
+        allowed = {'cue.app', 'cue.state', 'cue.config', 'cue.logs', 'cue.presentation', 'cue.storage'}   # cue.storage: pure V4.1 policy
         for p in modules(CONTROLLER):
             for n in imports(p):
                 top = n.split('.')[0]

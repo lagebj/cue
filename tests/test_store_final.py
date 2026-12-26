@@ -20,7 +20,8 @@ from cue.store import layout as L
 from cue.store.errors import StoreError
 from cue.store.store import Store
 from tests.storerig import Hook, Rig, audio, baseline, one_cue_song, rd, second_build, sha
-from tests.test_store_admission_peak import MIB, RESERVE, Base as AdmissionBase, RepairAdmissionTests, policy
+from tests import test_store_admission_peak as _peak
+from tests.test_store_admission_peak import MIB, RESERVE, Base as AdmissionBase, policy
 from tests.test_store_readiness import Base as ReadyBase, flip, row
 
 EIO = errno.EIO
@@ -247,10 +248,10 @@ class DiscoveredIdentityTests(AdmissionBase):
     """The source names no digest: the identity is discovered while ingesting. The category that owns the content is
     the RECORDED one, whatever the caller asked for, and its growth is admitted before anything is published."""
     SIZE = 2 * MIB
-    retain = RepairAdmissionTests.retain
-    damage = RepairAdmissionTests.damage
-    limits = RepairAdmissionTests.limits
-    used = RepairAdmissionTests.used
+    retain = _peak.RepairAdmissionTests.retain
+    damage = _peak.RepairAdmissionTests.damage
+    limits = _peak.RepairAdmissionTests.limits
+    used = _peak.RepairAdmissionTests.used
 
     def blind(self, name='again.wav', seed=7):
         return self.r.source(seed, name, n=self.SIZE)                     # no expected digest

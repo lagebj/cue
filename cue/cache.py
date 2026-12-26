@@ -7,6 +7,8 @@ Layout under the application-owned cache root::
     state.json            the ONLY committed truth: {active, previous}, replaced atomically
     generations/<id>/     one published setlist: audio/ (only audio files) + manifest.json
     staging/<tx>/         one in-flight or ready-but-unactivated candidate (same shape)
+    measurements/         one small loudness record per referenced asset content (ADR 0022); metadata only, pruned
+                          with the generations that reference it; never audio
 
 <id> is the 64-hex setlist fingerprint (content identity, see importer.py). A generation is
 active or previous only if state.json says so; every other directory is obsolete and is
@@ -27,6 +29,7 @@ from typing import Callable
 
 from . import logs
 from .config import CacheConfig
+from .measurements import MeasurementStore
 from .setlist import SUPPORTED_FORMATS, Discovery, discover
 
 FORMAT = 1
@@ -35,7 +38,7 @@ ID_RE = re.compile(r'^[0-9a-f]{64}$')
 TX_RE = re.compile(r'^tx-[0-9a-f]{16}$')
 ALLOC_BLOCK = 4096          # filesystem allocation granularity assumed for estimates
 SLACK_BYTES = 1024 * 1024   # manifest, directories, journal slack added to every candidate estimate
-_KNOWN_TOP = {MARKER, '.lock', 'state.json', 'state.json.tmp', 'generations', 'staging'}
+_KNOWN_TOP = {MARKER, '.lock', 'state.json', 'state.json.tmp', 'generations', 'staging', 'measurements'}
 
 
 class CacheError(Exception):
@@ -81,6 +84,9 @@ class Report:
     actions: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     fatal: str | None = None
+
+
+MEASUREMENT_ALLOC = 3 * ALLOC_BLOCK     # worst-case allocation of one loudness record write (see _admit_measurement)
 
 
 def estimate_cost(sizes) -> int:
@@ -145,6 +151,10 @@ class CacheStore:
     def audio_dir(self, gid: str) -> str:
         return os.path.join(self.generation_dir(gid), 'audio')
 
+    @property
+    def measurements(self) -> MeasurementStore:
+        return MeasurementStore(os.path.join(self.root, 'measurements'), self.fault, self._admit_measurement)
+
     # -- capacity ------------------------------------------------------------------
     def _statvfs_free(self) -> int:
         st = os.statvfs(self.root)
@@ -181,7 +191,7 @@ class CacheStore:
         if os.path.isdir(self.root) and os.listdir(self.root) and not os.path.exists(os.path.join(self.root, MARKER)):
             raise CacheError(f'{self.root} is not empty and is not a Cue cache (no {MARKER}); refusing to adopt it')
         os.makedirs(self.root, mode=0o700, exist_ok=True)
-        for d in (self.gen_root, self.stage_root):
+        for d in (self.gen_root, self.stage_root, self.measurements.directory):
             os.makedirs(d, mode=0o700, exist_ok=True)
         marker = os.path.join(self.root, MARKER)
         if not os.path.exists(marker):
@@ -421,6 +431,22 @@ class CacheStore:
         return new
 
     # -- budget -----------------------------------------------------------------------------
+    def _admit_measurement(self) -> str | None:
+        """Storage admission for ONE loudness record write (ADR 0022, F05): None when it is allowed, else why not.
+        Budgeted as three allocation blocks (the temporary file, the replaced record, a directory block) and held
+        to the same two limits as an import: the configured maximum and the free-space reserve. Nothing is ever
+        reclaimed or evicted to make room for optional metadata; the caller keeps the result in memory instead."""
+        need = MEASUREMENT_ALLOC
+        try:
+            usage, free = self.usage(), self.free_bytes()
+        except OSError as e:
+            return f'storage state unreadable: {e.strerror or e}'
+        if usage + need > self.policy.max_total_bytes:
+            return f'cache would reach {usage + need} bytes, over the {self.policy.max_total_bytes} byte limit'
+        if free - need < self.policy.min_free_bytes:
+            return f'only {free - need} bytes would remain free, below the {self.policy.min_free_bytes} byte reserve'
+        return None
+
     def reserve(self, need: int, protected=()) -> dict:
         """Make room for a candidate costing `need` allocated bytes, or raise CacheFull.
 
@@ -463,19 +489,22 @@ class CacheStore:
                             f'reserve of {self.policy.min_free_bytes} bytes would be breached')
 
     # -- cleanup ------------------------------------------------------------------------------
-    def cleanup(self, protected=()) -> Report:
+    def cleanup(self, protected=(), keep_digests=()) -> Report:
+        """Reclaim staging, obsolete generations and loudness records nothing retained references.
+        `keep_digests` names asset contents of a candidate that is not a generation yet (a pending setlist)."""
         report = Report()
         if not self.state_ok:
             report.warnings.append('cleanup skipped: committed state not trusted')
             return report
-        self._cleanup_into(report, protected)
+        self._cleanup_into(report, protected, keep_digests)
         return report
 
-    def _cleanup_into(self, report: Report, protected) -> None:
+    def _cleanup_into(self, report: Report, protected, keep_digests=()) -> None:
         n = len(report.actions)
         self._reclaim_staging(report)
         self.fault('during_cleanup')
         self._reclaim_generations(protected, report)
+        self._reclaim_measurements(protected, keep_digests, report)
         for a in report.actions[n:]:
             logs.event(logging.INFO, 'cache_cleanup', action=a)
         for w in report.warnings:
@@ -496,6 +525,32 @@ class CacheStore:
             if ID_RE.match(n) and n not in keep:
                 did |= self._remove(self.gen_root, n, ID_RE, report, 'obsolete generation')
         return did
+
+    def referenced_digests(self, protected=()) -> set[str] | None:
+        """Content digests of every retained generation (active, previous, protected); None when any of them
+        cannot be read, so that nothing is ever pruned on incomplete knowledge."""
+        out: set[str] = set()
+        for gid in {self.state.active, self.state.previous, *protected} - {None}:
+            try:
+                out.update(f.sha256 for f in self.read_manifest(gid).files)
+            except CacheError:
+                return None
+        return out
+
+    def _reclaim_measurements(self, protected, keep_digests, report: Report | None = None) -> None:
+        refs = self.referenced_digests(protected)
+        if refs is None:
+            if report is not None:
+                report.warnings.append('cleanup kept loudness records: a retained manifest is unreadable')
+            return
+        try:
+            gone = self.measurements.prune(refs | set(keep_digests))
+        except OSError as e:
+            if report is not None:
+                report.warnings.append(f'cleanup could not list loudness records: {e.strerror or e}; will retry later')
+            return
+        if gone and report is not None:
+            report.actions.append(f'removed {len(gone)} unreferenced loudness record(s)')
 
     def _evict_previous(self, protected) -> bool:
         st = self.state

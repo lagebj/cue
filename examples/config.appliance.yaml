@@ -50,3 +50,11 @@ controller:
     KEY_F5: RESET
   exclusive: true
   reconnect_interval_seconds: 1
+# Opt-in, attenuation-only loudness normalisation (docs/LOUDNESS.md, ADR 0022). OFF unless enabled: omitted or
+# "enabled: false" means every cue plays at unity gain. Enable only after the rehearsal qualification procedure.
+# An older Cue rejects the unknown "normalization" key. Change it only while idle; it is read at start.
+# normalization:
+#   enabled: false
+#   target_lufs: -18.0                # exploratory value: not a universal live standard
+#   true_peak_ceiling_dbtp: -2.0      # exploratory value
+#   bypass: []                        # filenames deliberately left at unity (their peak is NOT verified)

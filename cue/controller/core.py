@@ -55,6 +55,15 @@ class Handled:
     result: Mapping | None = None
 
 
+def _clean_view(v):
+    """Strings that can originate outside the appliance (filenames, reasons) pass the diagnostic filter."""
+    if isinstance(v, dict):
+        return {k: _clean_view(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_clean_view(x) for x in v]
+    return safe_text(v, 120) if isinstance(v, str) else v
+
+
 class CapabilityProvider:
     """The capability port. This base class is the deployed truth for this milestone: nothing is provided, so
     every capability-backed operation that is admitted by mode and state reports `unavailable`.
@@ -424,6 +433,9 @@ class ControllerCore:
             return self._answer(reason, codes.meaning(reason), req=req)
         if op.id == 'inspect.status':
             return self._answer(None, 'Authoritative state.', req=req, outcome='accepted')
+        if op.id == 'inspect.normalization':     # ADR 0022: read-only; in-memory view, bounded and sanitised
+            return self._answer(None, 'Level policy and the gains pinned to the active setlist.', req=req,
+                                outcome='accepted', result=_clean_view(self.app.normalization_view(64)))
         return self._answer(None, 'Operation availability.', req=req, outcome='accepted',
                             result=self._operations(self._context(sess.grants), self.config is not None))
 

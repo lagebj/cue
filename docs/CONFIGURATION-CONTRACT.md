@@ -6,7 +6,7 @@ The service is exercised only on isolated temporary YAML files. **It is not wire
 
 ## What can be managed
 
-An explicit allow-list of eight **restart-only** settings: `logging.level`, `logging.format`, `playback.start_timeout_seconds`, `playback.stop_timeout_seconds`, `usb.poll_interval_seconds`, `usb.mount_timeout_seconds`, `usb.import_timeout_seconds`, `status.interval_seconds`. A change never affects the running appliance; it takes effect at the next start. An "idle" effect class exists in the model but has no members. Everything else is protected and refused with `SETTING_NOT_MANAGEABLE`: audio, setlist, cache, controller mapping, the free-space reserve, command validation and boot behaviour. The existing YAML model is unchanged and no new setting is added to `cue.config`.
+An explicit allow-list of **restart-only** settings (eight operational ones, plus the three V3 level-policy settings `normalization.enabled`, `normalization.target_lufs` and `normalization.true_peak_ceiling_dbtp`, bounded to -50..0 LUFS and -20..0 dBTP; `normalization.bypass` is deliberately not manageable). The eight operational ones are: `logging.level`, `logging.format`, `playback.start_timeout_seconds`, `playback.stop_timeout_seconds`, `usb.poll_interval_seconds`, `usb.mount_timeout_seconds`, `usb.import_timeout_seconds`, `status.interval_seconds`. A change never affects the running appliance; it takes effect at the next start. An "idle" effect class exists in the model but has no members. Everything else is protected and refused with `SETTING_NOT_MANAGEABLE`: audio, setlist, cache, controller mapping, the free-space reserve, command validation and boot behaviour. The existing YAML model is unchanged and no new setting is added to `cue.config`.
 
 ## Flow
 

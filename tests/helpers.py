@@ -42,12 +42,14 @@ class FakePlayer:
     """Records play/stop intents; tests deliver lifecycle events by hand."""
     def __init__(self, fail_play: Exception | None = None):
         self.plays, self.stops, self.closed = [], [], False
+        self.gains = []          # attenuation pinned to each play (0.0 when the legacy two-argument call is made)
         self.fail_play = fail_play
 
-    def play(self, session, path):
+    def play(self, session, path, gain_db=0.0):
         if self.fail_play:
             raise self.fail_play
         self.plays.append((session, path))
+        self.gains.append(gain_db)
 
     def stop(self, session):
         self.stops.append(session)

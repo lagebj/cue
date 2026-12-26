@@ -15,6 +15,8 @@ from .hid import Controller
 from .importer import Importer
 from .ingest import Ingest
 from .loader import load_candidate
+from .loudness import Analyser
+from .planner import GainPlanner
 from .playback import MpvPlayer
 from .publisher import StatusPublisher, preflight
 from .status import ControllerStatus
@@ -53,6 +55,7 @@ def main(argv=None) -> int:
                backend=cfg.audio.backend, selection=cfg.audio.selection, device=cfg.audio.device,
                source=cfg.source_directory)
     app = CueApp()
+    app.configure_normalization(cfg.normalization)
     resolver = AudioResolver(cfg.audio)
     player = MpvPlayer(cfg.audio, app.on_playback_event, cfg.start_timeout, cfg.stop_timeout, resolver=resolver)
     app.attach_player(player)
@@ -88,10 +91,15 @@ def main(argv=None) -> int:
             print(f'Cache unavailable: {e}', file=sys.stderr)
             return 3
         startup_notes = report.actions + report.warnings
-        importer = Importer(store, validator, cfg.supported_formats)
+        planner = None
+        if cfg.normalization.enabled:      # opt-in (ADR 0022): without it nothing is measured and gain stays unity
+            planner = GainPlanner(cfg.normalization, Analyser(), lambda: store.measurements,
+                                  app.set_normalization_activity)
+        importer = Importer(store, validator, cfg.supported_formats, planner=planner)
         provider = (DirectoryProvider(cfg.source_directory) if cfg.source_mode == 'simulated_usb'
                     else LsblkProvider(cfg.usb.filesystems, cfg.cache.directory, cfg.usb.mount_timeout))
-        ingest = Ingest(app, store, importer, provider, cfg.usb.poll_interval, cfg.usb.import_timeout, startup_notes)
+        ingest = Ingest(app, store, importer, provider, cfg.usb.poll_interval, cfg.usb.import_timeout, startup_notes,
+                         planner)
 
         def startup() -> str:
             # Restore the last COMMITTED setlist from local storage; never plays, never needs the USB device.

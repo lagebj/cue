@@ -77,8 +77,13 @@ class ServiceTests(unittest.TestCase):
                     'controller.enabled', 'status.file', 'cache.verify_on_start', 'cache.retain_previous'):
             self.assertNotIn(key, MANAGED)
         # no future setting is advertised as implemented
-        for word in ('lufs', 'loudness', 'capture', 'routing', 'generation', 'reserve'):
+        for word in ('capture', 'routing', 'generation', 'reserve'):
             self.assertFalse(any(word in k for k in MANAGED), word)
+        # V3 (ADR 0022) implemented exactly the opt-in level policy; the deliberate bypass list stays a YAML edit
+        self.assertEqual({k for k in MANAGED if k.startswith('normalization.')},
+                         {'normalization.enabled', 'normalization.target_lufs',
+                          'normalization.true_peak_ceiling_dbtp'})
+        self.assertNotIn('normalization.bypass', MANAGED)
 
     def test_inspect_reports_revision_settings_and_protected_areas_and_changes_nothing(self):
         r = self.svc.inspect()

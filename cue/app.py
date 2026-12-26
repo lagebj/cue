@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from . import logs
 from .modes import Mode, ModeState
+from .normalization import GainPlan, GainState, NormalizationPolicy
 from .setlist import Cue, Discovery
 from .state import CueEngine, State
 from .status import AudioStatus, ControllerStatus, ImportOutcome, ImportStatus, StorageStatus
@@ -70,6 +71,13 @@ class CueApp:
         self._audio: AudioStatus | None = None
         self._outcome: ImportOutcome | None = None
         self._confirmed = False
+        # ADR 0022: None means normalisation is off and playback is exactly the legacy unity path. When a policy is
+        # enabled, GO needs a playable decision for the cue in the plan pinned to the ACTIVE setlist.
+        self._norm: NormalizationPolicy | None = None
+        self._plan: GainPlan | None = None
+        self._refused: GainPlan | None = None        # the last candidate the policy refused (inspection only)
+        self._norm_activity: tuple[str, str | None] = ('disabled', None)
+        self._session_gain: float | None = None      # attenuation pinned to the current session
         self.audio_gate = None   # callable -> None | reason; GO is rejected, state unchanged, while it returns a reason
 
     def subscribe(self, listener) -> None:
@@ -109,16 +117,108 @@ class CueApp:
                         self._setlist_id, self._import, self._storage, self._controller, self._audio,
                         prv.filename if prv else None, self._outcome, self._confirmed)
 
+    # -- loudness normalisation (ADR 0022) -----------------------------------------------
+    def configure_normalization(self, policy: NormalizationPolicy) -> None:
+        """Called once at startup with the validated policy; a running appliance never changes it (a policy
+        change is a configuration change that takes effect at the next start and re-plans while idle)."""
+        with self._lock:
+            self._norm = policy if policy.enabled else None
+            self._norm_activity = ('idle', None) if policy.enabled else ('disabled', None)
+
+    @property
+    def normalization_enabled(self) -> bool:
+        with self._lock:
+            return self._norm is not None
+
+    def set_gain_plan(self, plan: GainPlan) -> bool:
+        """Pin a gain plan to the ACTIVE setlist. Idle only: a plan never changes under a running cue, so the
+        gain of a session cannot move. Refused (nothing changes) when playback is active, the plan was made for
+        another setlist or another policy revision, or normalisation is off."""
+        with self._lock:
+            if (self._shutdown or self._norm is None or self.engine.active or plan.setlist_id != self._setlist_id
+                    or plan.policy_revision != self._norm.revision):
+                return False
+            self._plan = plan
+            self._changed()
+            return True
+
+    def plan_current(self) -> bool:
+        """True when the active setlist already has a plan for the current policy revision (or it is off)."""
+        with self._lock:
+            return (self._norm is None or (self._plan is not None and self._plan.setlist_id == self._setlist_id
+                                           and self._plan.policy_revision == self._norm.revision
+                                           and self._plan.complete))
+
+    def set_normalization_activity(self, state: str, detail: str | None = None) -> None:
+        with self._lock:
+            if self._norm is not None:
+                self._norm_activity = (state, detail)
+
+    def set_refused_plan(self, plan: GainPlan | None) -> None:
+        with self._lock:
+            self._refused = plan
+
+    def _gain_for(self, cue: Cue) -> tuple[str | None, float]:
+        """(refusal reason, pinned attenuation) for GO on `cue`. In-memory only; called under the lock."""
+        p = self._norm
+        if p is None:
+            return None, 0.0
+        plan = self._plan
+        d = (plan.for_file(cue.filename) if plan is not None and plan.setlist_id == self._setlist_id
+             and plan.policy_revision == p.revision else None)
+        if d is None:
+            return f'level policy: {cue.filename} has no analysed gain yet; GO refused, cue stays armed', 0.0
+        if not d.playable:
+            return (f'level policy: {cue.filename} is {d.state.value}'
+                    + (f' ({d.reason})' if d.reason else '') + '; GO refused, cue stays armed'), 0.0
+        return None, d.gain_db
+
+    def normalization_view(self, limit: int = 128) -> dict:
+        """Read-only, bounded inspection of the policy, the gains pinned to the active setlist and the last
+        refused candidate (per asset: state, measured values, effective gain, policy revision). In memory only."""
+        with self._lock:
+            p, plan, refused = self._norm, self._plan, self._refused
+            activity, detail = self._norm_activity
+            names = [c.filename for c in self._cues]
+            playing = self._session_gain if self.engine.active else None
+            sid = self._setlist_id
+            ok = plan is not None and plan.setlist_id == sid and p is not None and plan.policy_revision == p.revision
+
+        def row(d):
+            return {'filename': d.filename, 'state': d.state.value, 'gain_db': d.gain_db, 'lufs': d.lufs,
+                    'true_peak_dbtp': d.true_peak_dbtp, 'reason': d.reason, 'policy_revision': d.policy_revision,
+                    'measurement_valid': d.ceiling_verified, 'digest': d.digest[:12] if d.digest else None,
+                    'method': d.method, 'tool': d.tool, 'true_peak_bound_dbtp': d.true_peak_bound_dbtp,
+                    'note': d.note}
+        if p is None:
+            return {'enabled': False, 'activity': {'state': 'disabled', 'detail': None}, 'policy': None,
+                    'setlist': sid[:12] if sid else None, 'satisfied': None, 'assets': [], 'refused': [],
+                    'truncated': False, 'playing_gain_db': playing}
+        by = {d.filename: d for d in plan.decisions} if ok else {}
+        rows = [row(by[n]) if n in by else
+                {'filename': n, 'state': GainState.MISSING.value, 'gain_db': 0.0, 'lufs': None, 'true_peak_dbtp': None,
+                 'reason': 'not analysed yet', 'policy_revision': p.revision, 'measurement_valid': False,
+                 'digest': None, 'method': None, 'tool': None, 'true_peak_bound_dbtp': None, 'note': None}
+               for n in names]
+        return {'enabled': True, 'activity': {'state': activity, 'detail': detail},
+                'policy': {'target_lufs': p.target_lufs, 'true_peak_ceiling_dbtp': p.true_peak_ceiling_dbtp,
+                           'revision': p.revision, 'bypass_count': len(p.bypass)},
+                'setlist': sid[:12] if sid else None, 'satisfied': bool(ok and plan.satisfied),
+                'assets': rows[:limit], 'truncated': len(rows) > limit,
+                'refused': [row(d) for d in refused.decisions[:limit]] if refused else [],
+                'playing_gain_db': playing}
+
     # -- setlist ---------------------------------------------------------------
     def load_setlist(self, d: Discovery, setlist_id: str | None = None) -> bool:
         """Activate a validated setlist. Refused (previous one retained) during playback or if empty."""
         return self.activate_setlist(lambda: d, setlist_id)
 
-    def activate_setlist(self, commit, setlist_id: str | None = None) -> bool:
+    def activate_setlist(self, commit, setlist_id: str | None = None, plan: GainPlan | None = None) -> bool:
         """The single activation point. `commit()` (may persist the cache state) runs under the app lock
         and only when playback is idle, so a GO can never interleave with the swap; it returns the
         Discovery to load. Returns False, changing nothing, if playback is active, after shutdown, if
-        `commit` raises, or if the setlist is empty."""
+        `commit` raises, or if the setlist is empty. `plan` (ADR 0022) is the gain plan pinned to this setlist; it
+        becomes active atomically with the cues, so no cue is ever armed with another setlist's gains."""
         with self._lock:
             if self._shutdown or self.engine.active:
                 logs.event(logging.WARNING, 'setlist_rejected', state=self.engine.state.value)
@@ -133,6 +233,8 @@ class CueApp:
                            state=self.engine.state.value)
                 return False
             self._cues, self._source, self._warnings, self._setlist_id = d.cues, d.source, d.warnings, setlist_id
+            self._plan = plan if self._norm is not None else None
+            self._refused = None
             logs.event(logging.INFO, 'setlist_activated', source=d.source, cues=len(d.cues), setlist=setlist_id)
             self._changed()
             return True
@@ -262,6 +364,12 @@ class CueApp:
                 if reason:   # no audio output: reject before any transition so the cue stays armed
                     logs.event(logging.WARNING, 'command_rejected', command=command, reason=reason)
                     return Outcome(False, reason)
+            gain = 0.0
+            if command == 'go' and e.state == State.READY and self._norm is not None and not self._shutdown:
+                reason, gain = self._gain_for(self._cues[e.index])   # decided and pinned BEFORE the cue starts
+                if reason:
+                    logs.event(logging.WARNING, 'command_rejected', command=command, reason='level policy')
+                    return Outcome(False, reason)
             if self._shutdown:
                 intent = None
             else:
@@ -269,9 +377,13 @@ class CueApp:
             if intent == 'play':
                 cue = self._cues[e.index]
                 logs.event(logging.INFO, 'command', command=command, state=e.state.value, session=e.generation)
+                self._session_gain = gain
                 self._changed()
                 try:
-                    self.player.play(e.generation, cue.path)
+                    if gain:
+                        self.player.play(e.generation, cue.path, gain_db=gain)
+                    else:
+                        self.player.play(e.generation, cue.path)
                 except Exception as ex:
                     self._event('error', e.generation, f'cannot start playback: {ex}')
                 return Outcome(True, f'starting {cue.filename}')

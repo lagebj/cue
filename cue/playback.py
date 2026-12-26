@@ -19,6 +19,7 @@ import time
 
 from . import logs
 from .config import AudioConfig
+from .normalization import MAX_GAIN_DB, is_number
 
 L = logging.INFO
 
@@ -57,7 +58,12 @@ class MpvPlayer:
         os.chmod(self._dir, 0o700)
 
     # -- public API (non-blocking) -------------------------------------------------
-    def play(self, session: int, path: str) -> None:
+    def play(self, session: int, path: str, gain_db: float = 0.0) -> None:
+        """Start one session. `gain_db` is the attenuation pinned to THIS session (ADR 0022): zero or negative,
+        fixed in the mpv command line for the life of the process, so it can never carry over to another cue.
+        Zero (the default and the legacy behaviour) adds nothing to the command line."""
+        if not is_number(gain_db) or not MAX_GAIN_DB <= gain_db <= 0:
+            raise PlaybackError(f'refusing gain {gain_db!r}: attenuation only, between {MAX_GAIN_DB:g} and 0 dB')
         with self._lock:
             if self._closed:
                 raise PlaybackError('player is closed')
@@ -73,7 +79,7 @@ class MpvPlayer:
             log_path = os.path.join(self._dir, f'mpv-{session}.log')
             try:
                 with open(log_path, 'wb') as log:
-                    proc = subprocess.Popen(self._argv(sock_path, device), stdin=subprocess.DEVNULL,
+                    proc = subprocess.Popen(self._argv(sock_path, device, gain_db), stdin=subprocess.DEVNULL,
                                             stdout=subprocess.DEVNULL, stderr=log)
             except OSError as e:
                 raise PlaybackError(f'cannot start mpv: {e.strerror or e}')
@@ -115,13 +121,17 @@ class MpvPlayer:
         shutil.rmtree(self._dir, ignore_errors=True)  # directory created by and owned by this player
 
     # -- internals -----------------------------------------------------------------
-    def _argv(self, sock_path: str, device: str | None = None) -> list[str]:
+    def _argv(self, sock_path: str, device: str | None = None, gain_db: float = 0.0) -> list[str]:
         a = [self.mpv, '--no-config', '--idle=yes', '--no-video', '--no-terminal', '--msg-level=all=error',
              '--no-input-default-bindings', '--no-osc', '--audio-display=no', '--loop-file=no',
              '--loop-playlist=no', '--keep-open=no', '--pause=no', '--audio-fallback-to-null=no',
              # fixed output level (ADR 0003): unity gain, no loudness processing; level is set externally
              '--volume=100', '--volume-max=100', '--mute=no', '--replaygain=no', '--audio-normalize-downmix=no',
              f'--input-ipc-server={sock_path}']
+        if gain_db < 0:
+            # opt-in attenuation only (ADR 0022): one software gain for both channels, applied by mpv itself;
+            # no filter, no limiter, no ReplayGain. Absent for every unity cue.
+            a.append(f'--volume-gain={gain_db:.2f}')
         if self.audio.backend == 'alsa':
             dev = device or self.audio.device
             a += ['--ao=alsa', '--audio-device=' + (dev if dev.startswith('alsa/') else 'alsa/' + dev)]

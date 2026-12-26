@@ -97,7 +97,7 @@ Rehearsal is a primary use case and needs no terminal. GO plays the armed cue fr
 
 ## Output level (ADR 0003)
 
-Cue plays every file at fixed unity gain: no volume control, ReplayGain, normalisation or filters. Output level is managed on the analog side (interface control, ALSA mixer, FOH or recording rig). Files should be mastered to a consistent level, for example peaks at or below -1 dBFS. Cue never changes mixer state.
+By default Cue plays every file at fixed unity gain: no volume control, ReplayGain, normalisation or filters. The one exception is the opt-in attenuation-only normalisation of ADR 0022 (amends ADR 0003; disabled unless the YAML `normalization` section enables it; see [LOUDNESS](LOUDNESS.md)): it may only attenuate, one gain per file, with no filter, ReplayGain or volume control. Output level is managed on the analog side (interface control, ALSA mixer, FOH or recording rig). Files should be mastered to a consistent level, for example peaks at or below -1 dBFS. Cue never changes mixer state.
 
 ## V2 direction
 

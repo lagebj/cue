@@ -31,7 +31,8 @@ A contract may be accepted and implemented before the hardware exists. That does
 | P05 | Physical multichannel backend | [0029](adr/0029-physical-multichannel-playback-backend.md) | Proposed | none (technology ADR) | I01–I05, A07, A11, A12, A35 | ADR 0001, 0013 |
 | P08, P11, P15 | Shared storage policy, protection, transactional publication, activation preconditions; separate factory-instrument and model budgets, retained stems (refined 2026-12-25) | [0020](adr/0020-storage-policy-and-transactional-publication.md) | Proposed | owner decision; I15 | mechanism after I15; power-loss on OptiPlex (A21) | ADR 0007 scope |
 | P14 | Setlist export, archival and restoration; backup evidence | [0031](adr/0031-setlist-export-archival-and-restoration.md) | Proposed | owner decision; I17 | archive container after I17; removable-media and clean-instance qualification (A42, A46) | none (extends ADR 0017, 0020; amends none) |
-| P07 | Opt-in attenuation-only normalisation | [0022](adr/0022-attenuation-only-loudness-normalisation.md) | Proposed | owner decision and values; I11 | listening with FOH (A13) | ADR 0003 |
+| P07 | Opt-in attenuation-only normalisation | [0022](adr/0022-attenuation-only-loudness-normalisation.md) | Accepted | accepted 2026-12-26 (owner, V3 prompt); I11 loudness part done | technology: ADR 0035 (Proposed); listening with FOH (A13) NOT RUN | ADR 0003 (amended, opt-in only) |
+| P07 | Technology: ffmpeg ebur128 measurement and mpv volume gain | [0035](adr/0035-ffmpeg-ebur128-measurement-and-mpv-volume-gain.md) | Proposed | none (technology ADR) | owner decision; hardware gain path; A13 listening | ADR 0022 |
 | P03, P10 | Transport-independent controller protocol | [0023](adr/0023-controller-protocol.md) | Accepted | accepted 2026-12-26 | none | ADR 0015 read-only boundary (additive: `cue.status` v1 unchanged) |
 | P10 | Management-device (ZenPad; formerly "smartphone") transport, power and lifecycle | [0026](adr/0026-smartphone-transport-and-lifecycle.md) | Proposed | owner decision | I12, I13, A27 | none |
 | P06, P16, P17 | Capture, offline analysis, manual recipes, deterministic generation; non-destructive layer editing and selective regeneration; musical context and harmonic strategies (refined 2026-12-25) | [0024](adr/0024-creative-capture-analysis-and-offline-generation.md) | Proposed | owner decision; I06, I21, I22, I26 | synthesis engine and library after I07; capture on isolated sends (A15); a multi-passage rehearsal session on the rig (I27, A30); musical acceptance with the band (A71) | AGENTS.md audio-external rule |
@@ -60,6 +61,16 @@ An explicit owner decision, not a coding-agent recommendation. It accepts one co
 | Accept ADR 0023: implement the logical controller protocol and staged configuration contract with simulated controllers; Cue Core stays the only authority; `cue.status` v1 unchanged; PERFORMANCE the only enabled mode; wire encoding and transport deferred; no networking | The open "owner decision on the protocol scope"; scenarios that waited on `@decision:0023` | [ADR 0023](adr/0023-controller-protocol.md), [CONTROLLER-PROTOCOL](CONTROLLER-PROTOCOL.md), [CONFIGURATION-CONTRACT](CONFIGURATION-CONTRACT.md), [ROADMAP](ROADMAP.md) "V2 progress" | ADR 0023 Accepted. **ADR 0026 stays Proposed**, and so does every other Proposed ADR; the authorisation record of 2026-12-25 is unchanged |
 
 Acceptance of the contract, its implementation as a simulation, technology selection, physical qualification, operational readiness and concert readiness are six different things; only the first two happened here.
+
+## Owner decision of 2026-12-26 (milestone V3: loudness analysis and attenuation-only normalisation)
+
+An explicit owner decision in the V3 milestone prompt, not a coding-agent recommendation. It accepts one contract and nothing else.
+
+| Decision | Resolves | Recorded in | Effect on ADR status |
+|---|---|---|---|
+| Accept ADR 0022 on thirteen terms: optional and disabled by default; unity for existing installations; attenuation only; exploratory -18 LUFS and -2 dBTP, pending listening qualification; one gain for both channels; originals never modified; no normalised copies; bounded offline analysis deferred during playback; gain fixed per session; changes through the idle-only staged configuration contract; gain pinning in published builds belongs to V4 and ADR 0020; software evidence and listening qualification separate | Conflict C01 with ADR 0003 (amended for the opt-in only; default and test unchanged) | [ADR 0022](adr/0022-attenuation-only-loudness-normalisation.md), [LOUDNESS](LOUDNESS.md), [reconciliation](specs/reconciliation.md) | ADR 0022 Accepted. ADR 0035 (technology) stays Proposed. ADR 0019, 0020, 0025, 0026, 0028 and every other Proposed ADR are unchanged |
+
+Acceptance of the contract, its implementation, technology selection, hardware gain-path qualification and listening qualification are different things; only the first two happened here. The owner has not approved the technology and the A13 listening has not been performed.
 
 ## Items not carried by an ADR
 

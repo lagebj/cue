@@ -82,7 +82,7 @@ Feature: Persistent cue review and independent audition
     When the operator auditions the published cue
     Then the active build, the setlist position and the armed cue are unchanged
 
-  @status:proposed @spec:A99 @spec:§8.11.6 @decision:0024 @decision:0023
+  @status:proposed @spec:A99 @spec:§8.11.6 @decision:0024 @adr:0023
   Scenario: Audition is refused while PERFORMANCE playback is active
     Given a performance cue is playing
     When an audition is requested
@@ -176,7 +176,7 @@ Feature: Persistent cue review and independent audition
     When the operator previews the composite cue
     Then Bus A and Bus B stay on their authored independent outputs
 
-  @status:proposed @spec:A103 @spec:§8.11.8 @decision:0023 @decision:0024
+  @status:proposed @spec:A103 @spec:§8.11.8 @adr:0023 @decision:0024
   Scenario: An unqualified or invalid audition route is refused before audio starts
     Given an unqualified interface or an invalid output pair
     When the operator selects it as the audition route and requests audition

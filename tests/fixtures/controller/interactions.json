@@ -1,0 +1,106 @@
+{
+  "_about": "Logical interaction scripts for the transport-independent controller protocol (ADR 0023, protocol version 1). They describe INTENT: the client fills in protocol, version, session, request, seq and epoch exactly as docs/CONTROLLER-PROTOCOL.md defines. They are verified against the real ControllerCore by tests/test_controller_interactions.py, so they cannot drift. They are a logical contract, not a wire encoding, and they prove nothing about a physical transport or the ZenPad.",
+  "interactions": [
+    {
+      "name": "connect_and_obtain_authoritative_state",
+      "setup": {"modes": ["performance"], "cues": 3},
+      "steps": [
+        {"do": "connect"},
+        {"do": "expect_snapshot", "mode": "performance", "epoch": 0, "state": "ready", "position": 1, "safely_idle": true},
+        {"do": "expect_no_playback"}
+      ]
+    },
+    {
+      "name": "idle_navigation_without_starting_playback",
+      "setup": {"modes": ["performance"], "cues": 3},
+      "steps": [
+        {"do": "connect"},
+        {"do": "send", "operation": "cue.next", "payload": {}, "expect_state_revision": "current", "outcome": "accepted"},
+        {"do": "expect_snapshot", "state": "ready", "position": 2},
+        {"do": "send", "operation": "cue.go", "payload": {}, "outcome": "rejected", "reason": "OPERATION_NOT_EXPOSED"},
+        {"do": "expect_no_playback"}
+      ]
+    },
+    {
+      "name": "controller_unplugged_during_playback",
+      "setup": {"modes": ["performance"], "cues": 3},
+      "steps": [
+        {"do": "connect"},
+        {"do": "physical", "command": "go"},
+        {"do": "playback_event", "event": "started"},
+        {"do": "disconnect"},
+        {"do": "expect_appliance", "state": "playing"},
+        {"do": "physical", "command": "stop", "accepted": true},
+        {"do": "expect_appliance", "state": "stopping"},
+        {"do": "playback_event", "event": "stopped"},
+        {"do": "expect_appliance", "state": "ready", "position": 1}
+      ]
+    },
+    {
+      "name": "stale_request_refused_after_reconnect",
+      "setup": {"modes": ["performance"], "cues": 3},
+      "steps": [
+        {"do": "connect"},
+        {"do": "send", "operation": "cue.next", "payload": {}, "outcome": "accepted"},
+        {"do": "remember_last_message"},
+        {"do": "disconnect"},
+        {"do": "reconnect"},
+        {"do": "replay_remembered", "outcome": "rejected", "reason": "SESSION_INVALID"},
+        {"do": "expect_appliance", "state": "ready", "position": 2}
+      ]
+    },
+    {
+      "name": "management_configuration_proposal_and_confirmation",
+      "setup": {"modes": ["performance", "management"], "cues": 3, "config": true},
+      "steps": [
+        {"do": "connect"},
+        {"do": "send", "operation": "config.stage", "payload": {"changes": {"logging.level": "DEBUG"}}, "expect_config_revision": "current", "outcome": "rejected", "reason": "MODE_NOT_ADMITTED"},
+        {"do": "mode", "target": "management", "outcome": "accepted"},
+        {"do": "send", "operation": "config.stage", "payload": {"changes": {"logging.level": "DEBUG"}}, "expect_config_revision": "current", "outcome": "accepted", "remember": "proposal"},
+        {"do": "send", "operation": "config.apply", "payload": {"proposal_id": "$proposal"}, "expect_config_revision": "current", "outcome": "rejected", "reason": "CONFIRMATION_REQUIRED"},
+        {"do": "send", "operation": "config.apply", "payload": {"proposal_id": "$proposal"}, "expect_config_revision": "current", "confirm": true, "outcome": "accepted"},
+        {"do": "expect_config", "logging_level": "DEBUG"}
+      ]
+    },
+    {
+      "name": "creative_command_refused_in_performance",
+      "setup": {"modes": ["performance", "creative"], "cues": 3, "creative": true},
+      "steps": [
+        {"do": "connect"},
+        {"do": "send", "operation": "layer.lock", "payload": {"layer_id": "l1"}, "expect_domain_revision": "current", "outcome": "rejected", "reason": "MODE_NOT_ADMITTED"},
+        {"do": "send", "operation": "capture.start", "payload": {}, "outcome": "rejected", "reason": "MODE_NOT_ADMITTED"},
+        {"do": "expect_creative_calls", "count": 0}
+      ]
+    },
+    {
+      "name": "simulated_capture_and_audition_admission",
+      "setup": {"modes": ["performance", "creative"], "cues": 3, "creative": true},
+      "steps": [
+        {"do": "connect"},
+        {"do": "mode", "target": "creative", "outcome": "accepted"},
+        {"do": "send", "operation": "capture.start", "payload": {}, "outcome": "rejected", "reason": "NOT_ARMED"},
+        {"do": "send", "operation": "session.arm", "payload": {"session_id": "sess1"}, "outcome": "accepted"},
+        {"do": "send", "operation": "capture.start", "payload": {}, "outcome": "accepted"},
+        {"do": "send", "operation": "audition.select_route", "payload": {"route_id": "route-unqualified"}, "outcome": "rejected", "reason": "AUDITION_ROUTE_UNSAFE"},
+        {"do": "send", "operation": "audition.select_route", "payload": {"route_id": "route-stereo-1"}, "outcome": "accepted"},
+        {"do": "expect_no_audio"}
+      ]
+    },
+    {
+      "name": "foreground_stop_independent_of_background_work",
+      "setup": {"modes": ["performance", "creative"], "cues": 3, "creative": true},
+      "steps": [
+        {"do": "connect"},
+        {"do": "mode", "target": "creative", "outcome": "accepted"},
+        {"do": "send", "operation": "session.arm", "payload": {"session_id": "sess1"}, "outcome": "accepted"},
+        {"do": "send", "operation": "generation.queue", "payload": {"scope": "cue"}, "expect_domain_revision": "current", "outcome": "in_progress"},
+        {"do": "send", "operation": "generation.queue", "payload": {"scope": "cue"}, "expect_domain_revision": "current", "outcome": "in_progress"},
+        {"do": "send", "operation": "capture.start", "payload": {}, "outcome": "accepted"},
+        {"do": "physical", "command": "stop", "result": "stopped:capture"},
+        {"do": "expect_activity", "foreground": null, "background": 1, "pending": 1},
+        {"do": "physical", "command": "stop", "result": "no_effect"},
+        {"do": "expect_activity", "foreground": null, "background": 1, "pending": 1}
+      ]
+    }
+  ]
+}

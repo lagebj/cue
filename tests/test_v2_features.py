@@ -608,9 +608,10 @@ class FinalOwnerDecisionTests(unittest.TestCase):
     def test_no_unrelated_proposed_adr_was_accepted(self):
         recs, _ = g.adrs(ROOT)
         accepted = {n for n, r in recs.items() if r['status'] == 'accepted'}
-        for n in ('0019', '0020', '0023', '0024', '0025', '0027', '0031', '0033'):
+        for n in ('0019', '0020', '0024', '0025', '0026', '0027', '0031', '0033'):
             self.assertEqual(recs[n]['status'], 'proposed', n)
         self.assertIn('0034', accepted)
+        self.assertIn('0023', accepted)    # owner decision 2026-12-26; the transport ADR 0026 stays Proposed above
 
     def test_draft_operations_are_in_the_matrix_with_the_agreed_modes(self):
         spec = self.text('docs', 'specs', 'creative-performance-appliance.md')

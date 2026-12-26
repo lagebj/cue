@@ -1,6 +1,14 @@
 # ADR 0023: Add a separately versioned, transport-independent controller protocol
 
-Status: Proposed (V2; owner approval required). Nothing implemented.
+Status: Accepted (owner, 2026-12-26). Contract only: the logical protocol and staged configuration are implemented as a simulation (V2 milestone); the wire encoding, the physical transport and ADR 0026 remain undecided. V2 development was authorised on 2026-12-25 (docs/ROADMAP.md), which accepted no ADR; this acceptance changes no other ADR's status.
+
+Acceptance history:
+
+- **2026-12-26, owner:** accepted on these terms. (1) The logical protocol and configuration contract are implemented with simulated controllers. (2) Cue Core remains the single authoritative source of operational state. (3) The existing read-only status protocol (`cue.status` v1) remains compatible. (4) PERFORMANCE remains the only enabled operational mode; CREATIVE and MANAGEMENT may be exercised only through explicitly enabled isolated simulations and test fixtures, and no operational creative or management capability is enabled. (5) Wire encoding and physical transport implementation remain deferred. (6) ADR 0026 remains Proposed. (7) No networking dependency is introduced. Accepting this contract accepts no other Proposed ADR.
+
+What this acceptance is not: it is not a technology selection, not physical qualification, not operational readiness and not concert readiness. The contract being accepted and implemented does not mark any unperformed physical test as passed, does not make the ZenPad a management application and does not enable any creative capability.
+
+Implementation (V2 milestone, 2026-12-26): [CONTROLLER-PROTOCOL](../CONTROLLER-PROTOCOL.md) and [CONFIGURATION-CONTRACT](../CONFIGURATION-CONTRACT.md) describe `cue/controller/` and its tests. It is a simulated, in-process protocol boundary in front of the one `CueApp`; the deployed runtime does not import it and the deployed appliance behaviour is unchanged. Choices the implementation had to make that the owner may revise are listed under "Open decisions" in CONTROLLER-PROTOCOL.
 
 Proposal reference: P03 (software part), P10 (protocol part) (spec §10.3). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md).
 
@@ -22,7 +30,7 @@ ADR 0015 deliberately made status a read-only file with no inbound path. A contr
 
 ## Acceptance gates
 
-- **Contract gate (no hardware):** Owner decision on the protocol scope.
+- **Contract gate (no hardware):** Owner decision on the protocol scope. Taken and ADR Accepted 2026-12-26.
 - **Technology gate:** None.
 - **Qualification (separate, never a contract gate):** Real device behaviour is ADR 0026 and A26/A27.
 
@@ -37,7 +45,7 @@ A new authority surface; the contract is a compatibility surface for any future 
 
 ## Validation
 
-Protocol, admission, session and race tests with a fake transport (A24, A26).
+Protocol, admission, session and race tests with a fake transport (A24, A26): `tests/test_controller_*.py`. Simulated evidence only; the real cable is A26/A27 (ADR 0026).
 
 ## Explicitly not decided
 

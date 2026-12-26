@@ -48,9 +48,11 @@ class Outcome:
 
 
 class CueApp:
-    def __init__(self, player=None):
+    def __init__(self, player=None, *, modes: ModeState | None = None):
         self.engine = CueEngine()
-        self._modes = ModeState()   # ADR 0016: PERFORMANCE only; boot is always silent PERFORMANCE
+        # ADR 0016: PERFORMANCE only; boot is always silent PERFORMANCE. The deployed appliance never passes
+        # `modes`; only isolated simulations inject a ModeState that enables further modes.
+        self._modes = modes if modes is not None else ModeState()
         self.player = player  # needs play(session, path), stop(session)
         self._lock = threading.RLock()
         self._cues: tuple[Cue, ...] = ()
@@ -179,15 +181,25 @@ class CueApp:
         with self._lock:
             return self._modes.epoch
 
-    def request_mode(self, target) -> Outcome:
+    def request_mode(self, target, *, quiesce_creative=None) -> Outcome:
         """Explicit idle-only mode change. Only PERFORMANCE is enabled, so every request is refused today;
         the mechanism (epoch, admission, quiescence) exists for the milestones that add CREATIVE/MANAGEMENT.
+        `quiesce_creative` is the hook a creative capability would supply to cancel and join its work before
+        PERFORMANCE is re-entered (None: nothing can be quiesced, the transition is refused).
         Never starts audio and never alters the cue state."""
         with self._lock:
-            d = self._modes.request(target, audio_active=self.engine.active)
+            d = self._modes.request(target, audio_active=self.engine.active, quiesce_creative=quiesce_creative)
             if not d.accepted:
                 logs.event(logging.INFO, 'mode_request_refused', mode=repr(target)[:40], reason=d.reason)
             return Outcome(d.accepted, d.reason or 'MODE_CHANGED')
+
+    def atomically(self, fn):
+        """Run `fn()` while holding the one arbitration lock, so that a decision based on mode, epoch and cue
+        state and the effect that follows cannot interleave with a physical command or a playback event.
+        `fn` must be quick, in-memory and non-blocking: no I/O, no waiting on another thread. Used by the
+        controller protocol boundary; ordinary playback never calls it."""
+        with self._lock:
+            return fn()
 
     # -- commands ----------------------------------------------------------------
     def execute(self, command: str, epoch: int | None = None) -> Outcome:

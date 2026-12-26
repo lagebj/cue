@@ -13,12 +13,14 @@ from ..storage.view import StorageView
 from .core import CapabilityProvider, Handled
 
 INSPECTIONS = ('inspect.storage', 'inspect.storage_entities', 'inspect.storage_review', 'inspect.backup_review')
+LIBRARY_INSPECTION = 'inspect.library'
 
 
 class StorageProvider(CapabilityProvider):
-    def __init__(self, view: StorageView, executor=None):
+    def __init__(self, view: StorageView, executor=None, library=None):
         self.view = view
         self.executor = executor     # None: no destructive storage capability exists
+        self.library = library       # None: no durable library; else a callable returning the in-memory library view
 
     def available(self, row: str) -> bool:
         return row == 'inspect' or (row == 'reclaim' and self.executor is not None)
@@ -36,10 +38,12 @@ class StorageProvider(CapabilityProvider):
             return self.view.review(payload['disposition'], list(payload['entity_ids']))
         if operation == 'inspect.backup_review':
             return self.view.backup(payload['receipt_id'])
+        if operation == LIBRARY_INSPECTION and self.library is not None:
+            return self.library()     # an immutable snapshot of the durable library: no I/O, no lock
         return None
 
     def handle(self, operation: str, payload: Mapping, prepared=None) -> Handled:
-        if operation in INSPECTIONS:
+        if operation in INSPECTIONS or (operation == LIBRARY_INSPECTION and self.library is not None):
             if prepared is None:      # a review or receipt the appliance does not hold
                 return Handled('rejected', 'SELECTION_INVALID')
             return Handled('accepted', None, 'Read-only storage information.', prepared)

@@ -103,6 +103,11 @@ class Ledger:
     def _unreflected(self, k: int, cat: str | None = None) -> int:
         return sum(b for c, b, at, _ in self._unobserved if at >= k and (cat is None or c == cat))
 
+    def unresolved(self) -> bool:
+        """Public form of the unresolved test: True while bytes beyond an authorisation await a reading and a scan."""
+        with self._lock:
+            return self._unresolved()
+
     def usage(self) -> dict[str, int]:
         """Resident bytes by category: the last scan plus committed writes it cannot have seen."""
         with self._lock:
@@ -223,6 +228,11 @@ class Ledger:
             view = self._view()
             if view is None:
                 return Decision(False, (P.STORAGE_STATE_UNKNOWN,))
+            if self._unresolved():
+                # Existing writers and new admissions use ONE accounting (V4.2, PR 27 final review): a fresh filesystem
+                # reading alone does not make category usage trustworthy, so an admitted write may not continue
+                # until a reading AND a usage scan that began after the residue have been published.
+                return Decision(False, (P.RECONCILIATION_REQUIRED,), {'unresolved': True})
             cat, final, peak, st = held
             if remaining > peak:
                 return Decision(False, (P.RECHECK_EXCEEDS_RESERVATION,), {'admitted': peak, 'requested': remaining})
@@ -288,16 +298,59 @@ class Ledger:
                              'residue': residue, 'accounted_bytes': actual + residue, 'unresolved': True})
         return Decision(True, (), {'accounted_bytes': actual + residue}, token)
 
-    def release(self, token: int, remaining=0) -> Decision:
-        """The work failed or was cancelled. `remaining` is the number of bytes it left on disk; 0 states that
-        everything was confirmed reclaimed. Residue is accounted in full even if it exceeds the reservation (the
-        decision then reports the violation and admission is restricted until a later reading and scan reconcile
-        it). An unknown or invalid report is accounted as the whole admitted footprint. Unknown tokens are refused,
-        so a repeated release is safe."""
+    def _spend_split(self, token: int, held: tuple, residue) -> Decision:
+        """Release with residue stated PER CATEGORY: the bytes are accounted where they are. A category beyond what
+        the reservation allowed it, an unknown category or a malformed report is still accounted in full and flagged
+        unresolved (admission and every admitted writer wait for a reading and a scan that began later)."""
+        cat, final, peak, st = held
+        del self._pending[token]
+        stage = st or cat
+        allow = {cat: final + (peak - final if stage == cat else 0)}
+        if stage != cat:
+            allow[stage] = peak - final
+        ok = isinstance(residue, Mapping) and all(type(v) is int and v >= 0 for v in residue.values())
+        if not ok or any(c not in self.policy.categories for c in residue):
+            self._note(cat, final, True)
+            self._note(stage, peak - final, True)
+            known = {c: v for c, v in (residue.items() if isinstance(residue, Mapping) else ())
+                     if c in self.policy.categories and type(v) is int and v > 0}
+            for c, v in known.items():
+                self._note(c, v, True)
+            return Decision(False, (P.REQUEST_INVALID,), {'accounted_bytes': peak, 'unresolved': True})
+        over = False
+        for c, n in residue.items():
+            bad = n > allow.get(c, 0)
+            over = over or bad
+            self._note(c, n, bad)
+        total = sum(residue.values())
+        if over:
+            return Decision(False, (P.RELEASE_EXCEEDS_RESERVATION,),
+                            {'reserved_final': final, 'reserved_staging': peak - final, 'residue': total,
+                             'accounted_bytes': total, 'unresolved': True})
+        return Decision(True, (), {'accounted_bytes': total}, token)
+
+    def release(self, token: int, remaining=0, residue=None) -> Decision:
+        """The work failed or was cancelled. `residue` ({category: bytes}) states exactly what it left on disk and where;
+        it is the form real writers use. The scalar `remaining` states only a total (0: everything confirmed
+        reclaimed). A total is accounted in full even if it exceeds the reservation (the decision then reports the
+        violation and admission is restricted until a later reading and scan reconcile it); when the reservation has a
+        separate staging category a non-zero total cannot say which category holds the bytes, so it is accounted
+        (staging allowance first, the rest in the main category) and flagged unresolved until reconciled. An unknown
+        or invalid report is accounted as the whole admitted footprint. Unknown tokens are refused, so a repeated
+        release is safe."""
         with self._lock:
             held = self._pending.get(token)
             if held is None:
                 return Decision(False, (P.RESERVATION_UNKNOWN,))
+            if residue is not None:
+                return self._spend_split(token, held, residue)
+            cat, final, peak, st = held
+            if st and st != cat and _natural(remaining) and 0 < remaining <= peak:
+                del self._pending[token]
+                in_stage = min(remaining, peak - final)
+                self._note(st, in_stage, True)
+                self._note(cat, remaining - in_stage, True)
+                return Decision(True, (), {'accounted_bytes': remaining, 'unresolved': True}, token)
             return self._spend(token, held, 0, remaining, 'release')
 
     def commit(self, token: int, actual_bytes: int | None = None, residue=0) -> Decision:

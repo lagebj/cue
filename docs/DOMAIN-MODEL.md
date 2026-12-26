@@ -36,7 +36,7 @@ Renaming a song or reordering a setlist changes no identity. A setlist is an ord
 
 ## Manifest (logical, provisional)
 
-`schema_version` 1 with `assets`, `songs` (published revisions and optional draft), `setlists`, `builds`. Ordering is explicit `position` 1..n. Violation codes: `UNSUPPORTED_SCHEMA`, `MALFORMED`, `MISSING_ID`, `INVALID_ID`, `INVALID_LABEL`, `INVALID_BUS`, `INCONSISTENT_CLOSURE`, `BUILD_CONFLICT`, `DUPLICATE_ID`, `DANGLING_ASSET`, `DANGLING_SONG`, `DANGLING_REVISION`, `INCONSISTENT_REVISION`, `BAD_ORDER`, `BAD_TERMINATION`, `BAD_DIGEST`, `MISSING_LABEL`, `UNPUBLISHED_SONG_IN_SETLIST`. Unknown keys are refused. The loader reads structure only (shapes, unknown keys, schema, explicit positions); the model judges field meaning once. Loading builds new objects and returns all of them or raises with every independent violation; the input and any earlier state are untouched. It carries no paths, device ids, transport or backend. **The dict form is a test fixture representation. No storage format, identifier scheme or digest algorithm is chosen**: `sha256` is the algorithm the cache already uses, and the legacy id scheme (digest plus occurrence) is a replaceable fixture choice; both need the ADR process before becoming a compatibility surface.
+`schema_version` 1 with `assets`, `songs` (published revisions and optional draft), `setlists`, `builds`. Ordering is explicit `position` 1..n. Violation codes: `UNSUPPORTED_SCHEMA`, `MALFORMED`, `MISSING_ID`, `INVALID_ID`, `INVALID_LABEL`, `INVALID_BUS`, `INCONSISTENT_CLOSURE`, `BUILD_CONFLICT`, `DUPLICATE_ID`, `DANGLING_ASSET`, `DANGLING_SONG`, `DANGLING_REVISION`, `INCONSISTENT_REVISION`, `BAD_ORDER`, `BAD_TERMINATION`, `BAD_DIGEST`, `MISSING_LABEL`, `UNPUBLISHED_SONG_IN_SETLIST`. Unknown keys are refused. The loader reads structure only (shapes, unknown keys, schema, explicit positions); the model judges field meaning once. Loading builds new objects and returns all of them or raises with every independent violation; the input and any earlier state are untouched. It carries no paths, device ids, transport or backend. **The dict form was a test fixture representation until V4.2, when the store adopted it unchanged as the library part of format 1 ([STORAGE](STORAGE.md)); the digest algorithm remains `sha256` and new entity identities are UUIDv4 allocated by the store**: `sha256` is the algorithm the cache already uses, and the legacy id scheme (digest plus occurrence) is a replaceable fixture choice; both need the ADR process before becoming a compatibility surface.
 
 ## Pinned builds and serialisation
 
@@ -60,7 +60,7 @@ Every start is PERFORMANCE at epoch 0 (the constructor cannot start elsewhere, s
 
 ## Remaining V1 boundaries and decisions to raise
 
-- No persistence, store, publication transaction, activation, rollback or prepared-show selector (V4, ADR 0020 Proposed).
+- Persistence, the publication transaction, activation and rollback exist since V4.2 as a separate, not-wired package (`cue/store/`, [STORAGE](STORAGE.md)); the domain package itself stays pure and still has no store, and there is no prepared-show selector in the appliance.
 - No scheduling, loops, offsets, routing or multi-layer audio (V5, ADR 0019 Proposed).
 - No creative session, capture, take, recipe, candidate or instrument entity: identities and revisions are compatible, nothing speculative exists (V7 and later).
 - CREATIVE and MANAGEMENT admission tables are empty for performance commands; their operation sets arrive with V2/V7 (spec §10.4).

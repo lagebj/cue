@@ -858,6 +858,297 @@ class F05Admission(NormRig):
 
 
 # ---------------------------------------------------------------------------------------------------------------
+@needs_media
+class F07BoundIdentity(Media, TempDirCase):
+    """The identity verified for a preparation stays bound to the measurement, the record and the decision.
+
+    The deterministic boundaries are the planner's own on_activity callbacks ('waiting' before the playback gate,
+    'analyzing' after it and just before the decoder) and wrappers that act exactly between two lifecycle stages.
+    Real generated WAV files and the real ffmpeg analyser are used; there are no sleeps, only events with bounds.
+    """
+    POL = NormalizationPolicy(True, -18.0, -2.0)
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.build()
+        cls.loud_bytes, cls.quiet_bytes = read_bytes(cls.loud), read_bytes(cls.quiet)
+        import hashlib
+        cls.digest = hashlib.sha256(cls.loud_bytes).hexdigest()
+
+    def setUp(self):
+        super().setUp()
+        self.target = os.path.join(self.tmp, 'asset.wav')
+        write_bytes(self.target, self.loud_bytes)
+        self.store = MeasurementStore(os.path.join(self.tmp, 'm'))
+        self.swaps = []
+
+    def asset(self):
+        return Asset('asset.wav', self.target, self.digest)
+
+    def planner(self, on_activity=None, analyser=None, policy=None):
+        return GainPlanner(policy or self.POL, analyser or Analyser(), lambda: self.store, on_activity)
+
+    def swap_on(self, state, data=None):
+        """An on_activity callback that rewrites the asset exactly once, when the planner reports `state`."""
+        def cb(st, detail=None):
+            if st == state and not self.swaps:
+                self.swaps.append(st)
+                write_bytes(self.target, self.quiet_bytes if data is None else data)
+        return cb
+
+    def decision(self, planner, control=None):
+        return planner.plan('s', [self.asset()], control or Control()).for_file('asset.wav')
+
+    def assert_clean(self, planner):
+        self.assertEqual(self.store.entries(), [])                     # nothing persisted under any digest
+        self.assertEqual(list(planner._memory), [])                    # nothing remembered either
+
+    # -- 1, 2, 3, 5: the reviewer's sequence ----------------------------------------------------------------
+    def test_loud_file_replaced_by_quiet_after_verification_then_restored_is_never_contaminated(self):
+        pl = self.planner(self.swap_on('analyzing'))
+        d = self.decision(pl)
+        self.assertEqual(self.swaps, ['analyzing'])
+        self.assertEqual((d.state, d.lufs, d.gain_db, d.ceiling_verified), (GainState.FAILED, None, 0.0, False))
+        self.assertIn('content', d.reason)
+        self.assert_clean(pl)                                          # not on disk, not in memory
+        write_bytes(self.target, self.loud_bytes)                      # the genuine original comes back
+        d2 = self.decision(self.planner())                             # a new preparation verifies it again
+        self.assertEqual(d2.state, GainState.APPLIED)
+        self.assertAlmostEqual(d2.lufs, -1.0, delta=0.15)
+        self.assertEqual(d2.gain_db, -17.0)                            # the loudness-limited attenuation, not 0 dB
+        self.assertEqual(len(self.store.entries()), 1)
+        self.assertAlmostEqual(self.store.load(self.digest, loudness.METHOD, d2.tool).lufs, -1.0, delta=0.15)
+
+    def test_a_change_before_the_playback_gate_is_caught_when_the_gate_opens(self):
+        pl = self.planner(self.swap_on('waiting'))
+        d = self.decision(pl)
+        self.assertEqual(d.state, GainState.FAILED)
+        self.assert_clean(pl)
+
+    def _wait_for_playback_then_swap(self, warm):
+        """Playback is active; the file is replaced while the planner waits; playback ends. `warm`: the bytes were
+        already verified by this planner (so the wait happens at the measurement gate, not while hashing)."""
+        playing = {'now': False}
+        waiting, done = threading.Event(), threading.Event()
+        pl = self.planner()
+        if warm:
+            self.assertEqual(self.decision(pl).gain_db, -17.0)
+            for n in self.store.entries():
+                os.unlink(os.path.join(self.store.directory, n))
+            pl._memory.clear()
+            decodes = pl.analyser.decodes
+        else:
+            decodes = 0
+        playing['now'] = True
+        control = Control(idle=lambda: not playing['now'], poll=0.01, on_wait=waiting.set)
+        out = {}
+        t = threading.Thread(target=lambda: (out.setdefault('d', self.decision(pl, control)), done.set()), daemon=True)
+        t.start()
+        self.assertTrue(waiting.wait(10))
+        self.assertFalse(done.is_set())                                # blocked: playback has priority
+        write_bytes(self.target, self.quiet_bytes)                     # replaced while it waits
+        playing['now'] = False
+        self.assertTrue(done.wait(30))
+        self.assertEqual(out['d'].state, GainState.FAILED)
+        self.assert_clean(pl)
+        self.assertEqual(pl.analyser.decodes, decodes)                 # the replacement was never even decoded
+
+    def test_a_change_while_verification_waits_for_playback_to_end(self):
+        self._wait_for_playback_then_swap(warm=False)
+
+    def test_a_change_while_the_measurement_waits_for_playback_to_end(self):
+        self._wait_for_playback_then_swap(warm=True)
+
+    def test_a_change_during_analysis_is_detected_by_the_signature_of_the_verified_bytes(self):
+        class Altering(Analyser):
+            def measure(inner, path, digest, stop=None, preempt=None, timeout=None):
+                write_bytes(path, self.quiet_bytes)                    # the decoder will read the replacement
+                return super().measure(path, digest, stop, preempt, timeout)
+        pl = self.planner(analyser=Altering())
+        d = self.decision(pl)
+        self.assertEqual(d.state, GainState.FAILED)
+        self.assertIn('changed', d.reason)
+        self.assert_clean(pl)
+
+    def test_a_change_between_the_end_of_analysis_and_acceptance_is_detected(self):
+        class Altering(Analyser):
+            def measure(inner, path, digest, stop=None, preempt=None, timeout=None):
+                m = super().measure(path, digest, stop, preempt, timeout)
+                write_bytes(path, self.quiet_bytes)
+                return m
+        pl = self.planner(analyser=Altering())
+        d = self.decision(pl)
+        self.assertEqual(d.state, GainState.FAILED)
+        self.assert_clean(pl)
+
+    # -- 7: stored measurements --------------------------------------------------------------------------
+    def test_a_stored_measurement_is_not_used_when_the_file_changes_after_verification(self):
+        pl0 = self.planner()
+        self.assertEqual(self.decision(pl0).gain_db, -17.0)            # the genuine record is stored
+        pl = self.planner()
+        original = pl._known
+
+        def known(digest, store, tool):
+            m = original(digest, store, tool)
+            write_bytes(self.target, self.quiet_bytes)                 # replaced after verification, before use
+            return m
+        pl._known = known
+        d = self.decision(pl)
+        self.assertEqual((d.state, d.gain_db, d.ceiling_verified), (GainState.FAILED, 0.0, False))
+        self.assertEqual(pl.analyser.decodes, 0)
+
+    def test_a_rewrite_with_identical_bytes_is_reverified_and_the_stored_result_still_applies(self):
+        self.decision(self.planner())
+        pl = self.planner()
+        original = pl._known
+
+        def known(digest, store, tool):
+            m = original(digest, store, tool)
+            write_bytes(self.target, self.loud_bytes)                  # same bytes, new modification and change time
+            return m
+        pl._known = known
+        d = self.decision(pl)
+        self.assertEqual((d.state, d.gain_db), (GainState.APPLIED, -17.0))
+        self.assertEqual((pl.analyser.decodes, pl.hashed), (0, ['asset.wav', 'asset.wav']))   # verified again, not decoded
+
+    def test_reverification_is_bounded_when_a_file_keeps_changing(self):
+        from cue import planner as pl_mod
+        pl = self.planner()
+        calls = []
+        real = pl._verify
+
+        def verify(a, control):
+            calls.append(1)
+            r = real(a, control)
+            write_bytes(self.target, self.loud_bytes)                  # every verification is followed by a rewrite
+            return r
+        pl._verify = verify
+        d = self.decision(pl)
+        self.assertEqual(d.state, GainState.FAILED)
+        self.assertLessEqual(len(calls), 1 + pl_mod.MAX_REVERIFY)
+        self.assert_clean(pl)
+
+    # -- 10, 11: the optimisation is preserved -----------------------------------------------------------
+    def test_a_stable_asset_is_hashed_and_decoded_once_and_a_policy_change_reanalyses_nothing(self):
+        pl = self.planner()
+        self.assertEqual(self.decision(pl).gain_db, -17.0)
+        self.assertEqual((pl.hashed, pl.analyser.decodes), (['asset.wav'], 1))
+        pl.policy = NormalizationPolicy(True, -12.0, -2.0)
+        self.assertEqual(self.decision(pl).gain_db, -11.0)             # re-derived from the stored measurement
+        self.assertEqual((pl.hashed, pl.analyser.decodes), (['asset.wav'], 1))
+        pl2 = self.planner(policy=NormalizationPolicy(True, -30.0, -2.0))      # a new process: one verification, no decode
+        self.assertEqual(self.decision(pl2).gain_db, -29.0)
+        self.assertEqual((pl2.hashed, pl2.analyser.decodes), (['asset.wav'], 0))
+
+    # -- 13: cancellation and timeout ---------------------------------------------------------------------
+    def test_cancellation_after_a_swap_leaves_no_contaminated_record_and_raises(self):
+        cancel = threading.Event()
+
+        def activity(state, detail=None):
+            if state == 'analyzing' and not self.swaps:
+                self.swaps.append(1)
+                write_bytes(self.target, self.quiet_bytes)
+                cancel.set()
+        pl = self.planner(activity)
+        with self.assertRaises((Cancelled, ImportFailure)):
+            pl.plan('s', [self.asset()], Control(cancel))
+        self.assert_clean(pl)
+
+    def test_an_expired_deadline_after_a_swap_commits_nothing(self):
+        pl = self.planner(self.swap_on('analyzing'))
+        with self.assertRaises((Cancelled, ImportFailure)):
+            pl.plan('s', [self.asset()], Control(timeout=1e-6))
+        self.assert_clean(pl)
+
+    # -- 14: record revision --------------------------------------------------------------------------------
+    def test_records_from_the_defective_lifecycle_revision_are_stale_and_regenerated(self):
+        self.assertEqual(loudness.METHOD, 'ebur128-ffmpeg-v3')
+        tool = Analyser().tool()
+        old = Measurement(Kind.VALID, self.digest, -30.0, -30.0, 3.0, 'ebur128-ffmpeg-v2', tool)   # the contaminated one
+        write_bytes(self.store.path(self.digest) if os.path.isdir(self.store.directory) else self._mk(), json.dumps(
+            {'format': 1, 'digest': self.digest, 'kind': 'valid', 'lufs': -30.0, 'true_peak_dbtp': -30.0, 'duration': 3.0,
+             'method': 'ebur128-ffmpeg-v2', 'tool': tool, 'reason': None}).encode())
+        self.assertIsNone(self.store.load(self.digest, loudness.METHOD, tool))
+        d = self.decision(self.planner())
+        self.assertEqual((d.state, d.gain_db), (GainState.APPLIED, -17.0))           # measured again, correctly
+        self.assertAlmostEqual(self.store.load(self.digest, loudness.METHOD, tool).lufs, -1.0, delta=0.15)
+
+    def _mk(self):
+        os.makedirs(self.store.directory)
+        return self.store.path(self.digest)
+
+    def test_a_just_written_file_is_settled_past_the_timestamp_tick_before_it_is_a_baseline(self):
+        from cue import measurements as ms
+        write_bytes(self.target, self.loud_bytes)
+        pauses = []
+        sig = ms.settled_signature(self.target, pause=pauses.append)
+        self.assertEqual(len(pauses), 1)
+        self.assertLessEqual(pauses[0], ms.RACY_NS / 1e9)
+        with mock.patch.object(ms.time, 'time_ns', lambda: sig[4] + ms.RACY_NS + 1):
+            ms.settled_signature(self.target, pause=pauses.append)
+        self.assertEqual(len(pauses), 1)                              # an older file is not delayed at all
+        self.assertIsNone(ms.settled_signature(os.path.join(self.tmp, 'missing')))
+
+    # -- 12: independence from the lock and from GO --------------------------------------------------------
+    def test_no_verification_or_signature_check_happens_under_the_arbitration_lock(self):
+        from cue import planner as pl_mod
+        app = CueApp(FakePlayer())
+        held = []
+        real = pl_mod.signature
+        with mock.patch.object(pl_mod, 'signature', lambda p: (held.append(app._lock._is_owned()), real(p))[1]):
+            self.decision(self.planner())
+        self.assertTrue(held)
+        self.assertFalse(any(held))
+
+
+@needs_media
+class F07Handoff(F01ContentIdentity):
+    """Importer to planner: the signature handed over is that of the bytes that were hashed."""
+
+    def test_a_staged_file_rewritten_while_it_is_being_verified_fails_the_import(self):
+        self.import_quiet()
+        active = self.store.state.active
+        original = self.importer._digest
+
+        def digest(path, size, control, progress, advise=False):
+            h = original(path, size, control, progress, advise)
+            if advise:                                                    # the verification pass over the staged copy
+                write_bytes(path, read_bytes(path))                       # rewritten (even identically) after hashing
+            return h
+        self.importer._digest = digest
+        self.insert('uuid:B', {'01_a.wav': read_bytes(self.loud)})
+        del self.provider.devices['uuid:A']
+        self.settle()
+        self.assertEqual(self.app.snapshot().import_status.state, 'failed')
+        self.assertIn('changed during verification', self.app.snapshot().import_status.detail)
+        self.assertEqual(self.store.state.active, active)
+        self.assertTrue(self.app.execute('go').accepted)
+
+    def test_a_retained_generation_changed_after_its_checksum_pass_is_not_vouched_for(self):
+        self.import_quiet()
+        self.insert('uuid:B', {'01_a.wav': read_bytes(self.loud)})
+        del self.provider.devices['uuid:A']
+        self.settle()
+        self.assertEqual(self.store.state.previous, self.gid)
+        original = self.store.check_generation
+
+        def check(gid, checksums=False):
+            problems = original(gid, checksums)
+            if checksums and gid == self.gid:                             # after the hashing, before planner admission
+                write_bytes(self.cached, read_bytes(self.loud))
+            return problems
+        self.store.check_generation = check
+        decodes = self.analyser.decodes
+        del self.provider.devices['uuid:B']
+        self.insert('uuid:C', {'01_a.wav': read_bytes(self.quiet)})
+        self.settle()
+        self.assertEqual(self.analyser.decodes, decodes)                  # the quiet record was NOT applied to loud bytes
+        self.assertNotEqual(self.store.state.active, self.gid)            # the damaged generation was not promoted
+        self.assertEqual(self.app.snapshot().import_status.state, 'failed')
+
+
+# ---------------------------------------------------------------------------------------------------------------
 class F06Configuration(TempDirCase):
     def load(self, section):
         src = os.path.join(self.tmp, 'src')

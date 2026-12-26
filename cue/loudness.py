@@ -29,7 +29,9 @@ from enum import Enum
 from . import logs
 from .normalization import MEASURED_LUFS_RANGE, MEASURED_TP_RANGE, is_number
 
-METHOD = 'ebur128-ffmpeg-v2'     # bump when the parameters or the interpretation change: stored results go stale
+METHOD = 'ebur128-ffmpeg-v3'     # bump when the parameters or the interpretation change: stored results go stale
+# v3: records made while verified identity could be lost before measurement (review F07) cannot be told apart
+#     from correct ones, so every earlier record is stale and is measured again once. Nothing else changed.
 # v2: exactly one audio stream is required (the measured stream is the one played); the printed true peak is
 #     treated as 0.1 dB resolution evidence (decisions use an upper bound, see cue.normalization)
 GATE_FLOOR_LUFS = -70.0          # BS.1770 absolute gate: no gated block means no integrated loudness

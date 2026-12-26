@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 
 from . import logs
 from .cache import CacheError, CacheFull, CacheStore, FileEntry, Manifest, Transaction, estimate_cost, is_nospace
-from .measurements import signature
+from .measurements import settled_signature, signature
 from .normalization import Asset, GainPlan
 from .setlist import Discovery, discover
 from .status import ImportStatus
@@ -206,13 +206,17 @@ class Importer:
             plan = self._plan(fp, self.store.audio_dir(fp), zip([c.filename for c in d.cues], digests), control)
             return ImportResult('unchanged', 'identical to the active setlist', fingerprint=fp,
                                 deferred=control.deferred, warnings=d.warnings, plan=plan)
+        adir = self.store.audio_dir(fp)
+        pre = ({c.filename: settled_signature(os.path.join(adir, c.filename)) for c in d.cues}
+               if fp == st.previous else {})
         if fp == st.previous and not self.store.check_generation(fp, checksums=True):
             disc = self.store.load_discovery(fp)
             logs.event(logging.INFO, 'import_reuses_previous', fingerprint=fp)
-            # check_generation(checksums=True) just hashed these bytes: they are verified, bound to a signature
-            adir = self.store.audio_dir(fp)
+            # check_generation(checksums=True) just hashed these bytes. Only a file whose signature is the same
+            # before and after that hashing is vouched for; any other is left for the planner to hash itself.
             plan = self._plan(fp, adir, zip([c.filename for c in d.cues], digests), control,
-                              {c.filename: signature(os.path.join(adir, c.filename)) for c in d.cues})
+                              {n: sg for n, sg in pre.items()
+                               if sg is not None and signature(os.path.join(adir, n)) == sg})
             if plan is not None and not plan.satisfied:
                 raise PolicyRefused(plan)
             return ImportResult('ready', None, Candidate(fp, disc, None, None, total, True, plan), fp,
@@ -240,9 +244,13 @@ class Importer:
         done, sigs = 0, {}
         for c, size, want in zip(d.cues, sizes, digests):
             control.gate()
-            if self._digest(os.path.join(tx.audio, c.filename), size, control, None, advise=True) != want:
+            staged_path = os.path.join(tx.audio, c.filename)
+            before = settled_signature(staged_path)                 # the identity of the bytes ABOUT to be hashed
+            if self._digest(staged_path, size, control, None, advise=True) != want:
                 raise ImportFailure(f'integrity check failed for staged {c.filename}')
-            sigs[c.filename] = signature(os.path.join(tx.audio, c.filename))   # the bytes just hashed, as they are now
+            if before is None or signature(staged_path) != before:  # rewritten while hashed: nothing is vouched for
+                raise ImportFailure(f'staged {c.filename} changed during verification')
+            sigs[c.filename] = before                                # exactly the bytes that were hashed
             done += size
             self._progress('verifying', done, total, c.filename)
 

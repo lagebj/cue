@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import secrets
+import time
 
 from . import logs
 from .loudness import PERSISTABLE, Kind, Measurement
@@ -24,12 +25,34 @@ MAX_ENTRY_BYTES = 4096
 
 
 def signature(path: str):
-    """What identifies a file as it is right now (inode, size, modification time, mode); None if unreadable."""
+    """What identifies a file's bytes as they are right now: device, inode, size, modification time, change time
+    (which a writer cannot set back) and mode; None if unreadable. Equal signatures before and after an operation
+    mean the file was not rewritten in between."""
     try:
         st = os.lstat(path)
     except OSError:
         return None
-    return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_mode)
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_mode)
+
+
+# File timestamps come from the kernel's coarse clock (a tick of up to about 10 ms): two writes inside one tick can
+# leave identical modification and change times (and, rewritten in place, the same inode and size). A signature taken
+# less than RACY after the last change therefore cannot prove that a LATER write did not happen. Taking it only once
+# the file is older than RACY removes that blind spot: any write after that moment lands in a later tick.
+RACY_NS = 50_000_000
+
+
+def settled_signature(path: str, pause=time.sleep):
+    """`signature(path)` taken only when the file's last change is at least RACY old (waiting at most RACY, and
+    only for a file that was just written). Use it as the baseline of a verification, never for a cheap look."""
+    sig = signature(path)
+    if sig is None:
+        return None
+    age = time.time_ns() - sig[4]
+    if age < RACY_NS:
+        pause(max(0.0, (RACY_NS - age) / 1e9))
+        sig = signature(path)
+    return sig
 
 
 class MeasurementStore:

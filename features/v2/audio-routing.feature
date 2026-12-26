@@ -151,6 +151,14 @@ Feature: Independent stereo buses, routing safety and loudness
     When the configuration is loaded
     Then a configuration error names the setting and no Python exception escapes
 
+  # PR 26 second review (2026-12-26): F07 the identity verified for a preparation stays bound to the measurement.
+  @status:implemented @spec:A13 @spec:SP-22 @adr:0022 @test:tests.test_normalization_review.F07BoundIdentity.test_loud_file_replaced_by_quiet_after_verification_then_restored_is_never_contaminated @test:tests.test_normalization_review.F07BoundIdentity.test_a_change_while_the_measurement_waits_for_playback_to_end @test:tests.test_normalization_review.F07BoundIdentity.test_a_change_during_analysis_is_detected_by_the_signature_of_the_verified_bytes @test:tests.test_normalization_review.F07BoundIdentity.test_a_stored_measurement_is_not_used_when_the_file_changes_after_verification @test:tests.test_normalization_review.F07BoundIdentity.test_a_stable_asset_is_hashed_and_decoded_once_and_a_policy_change_reanalyses_nothing @test:tests.test_normalization_review.F07BoundIdentity.test_records_from_the_defective_lifecycle_revision_are_stale_and_regenerated @test:tests.test_normalization_review.F07Handoff.test_a_staged_file_rewritten_while_it_is_being_verified_fails_the_import @test:tests.test_normalization_review.F07Handoff.test_a_retained_generation_changed_after_its_checksum_pass_is_not_vouched_for
+  Scenario: A measurement is bound to the content verified for the same preparation, through every wait
+    Given a loud file whose SHA-256 was verified for preparation
+    When it is replaced by a quiet file of the same size before the measurement and then restored
+    Then the quiet content is never measured under the loud digest, nothing is stored or remembered, and no verified gain is created
+    And the restored original is verified again and receives its correct attenuation
+
   @status:hardware @spec:A13 @adr:0022
   Scenario: Listening qualification of the exploratory loudness policy with the band and FOH
     Given the operator procedure in docs/LOUDNESS.md is followed on the OptiPlex and the rehearsal PA

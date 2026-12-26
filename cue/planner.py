@@ -20,19 +20,29 @@ import hashlib
 import logging
 import os
 from collections import OrderedDict
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Callable, Sequence
 
 from . import logs
 from .importer import Cancelled, Control
 from .loudness import METHOD, Analyser, Kind, Measurement
-from .measurements import MeasurementStore, signature
+from .measurements import MeasurementStore, settled_signature, signature
 from .normalization import Asset, GainPlan, NormalizationPolicy, decide
 
 MEMORY_LIMIT = 256          # measurements kept in memory when they could not be persisted (a few KiB in total)
 VERIFIED_LIMIT = 1024       # files remembered as verified in this process
 HASH_CHUNK = 1 << 20
+MAX_REVERIFY = 3           # re-verifications of one asset in one preparation before it is refused as unstable
 NOT_PERSISTED = 'measurement not persisted (storage limit); it may be measured again later'
+
+
+@dataclass(frozen=True)
+class Verified:
+    """The authoritative identity of the content of ONE preparation attempt: these exact bytes (as identified by
+    `signature`) were hashed and have this SHA-256. A measurement may be made, stored, reused or turned into a
+    decision only while the file still has this signature; any change invalidates it."""
+    digest: str
+    signature: tuple
 
 
 class GainPlanner:
@@ -45,34 +55,58 @@ class GainPlanner:
         self.hashed: list[str] = []                                      # filenames hashed here (diagnostics)
 
     # -- identity ----------------------------------------------------------------------------------------
-    def _verify(self, a: Asset, control: Control) -> str | None:
-        """None when `a.path` holds exactly the content `a.digest` names; else a short reason."""
+    def _verify(self, a: Asset, control: Control) -> Verified | str:
+        """`Verified` when the bytes now at `a.path` hash to `a.digest`, bound to the signature they had while they
+        were read; else a short refusal reason. The file is opened once: the descriptor, the path and the signature
+        must agree before and after the read, so a rewrite during the read is a mismatch, not a success."""
         sig = signature(a.path)
         if sig is None:
             return 'file not readable'
         if a.verified and sig == a.signature:
-            return None                                  # hashed by this import moments ago, and untouched since
+            return Verified(a.digest, sig)               # hashed by this import moments ago, and untouched since
         if self._seen.get(a.path) == (sig, a.digest):
-            return None                                  # hashed by this process; same inode, size and mtime
+            return Verified(a.digest, sig)               # hashed by this process; the signature is unchanged
+        sig = settled_signature(a.path)                  # a baseline that a later write cannot collide with
+        if sig is None:
+            return 'file not readable'
         h = hashlib.sha256()
         try:
             with open(a.path, 'rb') as f:
+                st = os.fstat(f.fileno())
+                if (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_mode) != sig:
+                    return 'content changed during verification'
                 while True:
                     control.gate()                       # yields to playback; raises when cancelled or timed out
                     block = f.read(HASH_CHUNK)
                     if not block:
                         break
                     h.update(block)
+                st2 = os.fstat(f.fileno())
         except OSError:
             return 'file not readable'
         self.hashed.append(a.filename)
-        if h.hexdigest() != a.digest or signature(a.path) != sig:
+        if signature(a.path) != sig or (st2.st_size, st2.st_mtime_ns, st2.st_ctime_ns) != (sig[2], sig[3], sig[4]):
+            logs.event(logging.ERROR, 'content_changed_during_verification', filename=a.filename, digest=a.digest[:12])
+            return 'content changed during verification'
+        if h.hexdigest() != a.digest:
             logs.event(logging.ERROR, 'content_identity_mismatch', filename=a.filename, digest=a.digest[:12])
             return 'content does not match its recorded identity'
         self._seen[a.path] = (sig, a.digest)
         while len(self._seen) > VERIFIED_LIMIT:
             self._seen.popitem(last=False)
-        return None
+        return Verified(a.digest, sig)
+
+    def _current(self, a: Asset, v: Verified, control: Control, budget: list) -> Verified | str:
+        """`v` while the file still has the signature it was verified with; otherwise the verification is void and
+        the expected digest is verified again against the file as it is now (bounded by `budget`), never assumed."""
+        if signature(a.path) == v.signature:
+            return v
+        logs.event(logging.WARNING, 'content_changed_since_verification', filename=a.filename, digest=a.digest[:12])
+        self._seen.pop(a.path, None)
+        if budget[0] <= 0:
+            return 'content kept changing during preparation'
+        budget[0] -= 1
+        return self._verify(replace(a, verified=False, signature=None), control)
 
     def _known(self, digest: str, store: MeasurementStore, tool) -> Measurement | None:
         m = store.load(digest, METHOD, tool) if tool else None
@@ -103,15 +137,22 @@ class GainPlanner:
                 if a.filename in policy.bypass:
                     decisions.append(decide(a.filename, None, policy))
                     continue
-                why = self._verify(a, control)             # hashes (yielding to playback) only when it must
-                if why:
-                    decisions.append(decide(a.filename, Measurement(Kind.INVALID, a.digest, tool=tool, reason=why),
+                budget = [MAX_REVERIFY]
+                v = self._verify(a, control)               # hashes (yielding to playback) only when it must
+                if isinstance(v, str):
+                    decisions.append(decide(a.filename, Measurement(Kind.INVALID, a.digest, tool=tool, reason=v),
                                             policy))
                     continue
                 m = self._known(a.digest, store, tool)
                 note = None
+                if m is not None:                          # a stored result is used only for the content verified NOW
+                    v = self._current(a, v, control, budget)
+                    if isinstance(v, str):
+                        decisions.append(decide(a.filename, Measurement(Kind.INVALID, a.digest, tool=tool, reason=v),
+                                                policy))
+                        continue
                 if m is None:
-                    m, persisted = self._measure(a, control, store)
+                    m, persisted = self._measure(a, v, control, store, budget)
                     measured += 1
                     if m.kind in (Kind.VALID, Kind.UNMEASURABLE) and not persisted:
                         unpersisted += 1
@@ -128,14 +169,18 @@ class GainPlanner:
                    satisfied=plan.satisfied, applied=sum(1 for d in decisions if d.state.value == 'applied'))
         return plan
 
-    def _measure(self, a: Asset, control: Control, store: MeasurementStore) -> tuple[Measurement, bool]:
-        """(measurement, persisted). Only a result of exactly the content that was verified is ever returned as
-        a measurement of it; an interrupted or inconsistent attempt is never stored."""
+    def _measure(self, a: Asset, v: Verified, control: Control, store: MeasurementStore,
+                 budget: list) -> tuple[Measurement, bool]:
+        """(measurement, persisted). The measurement is attached to `a.digest` only if the file still has the
+        signature of the verification when the analysis starts and when its result is accepted; an interrupted or
+        inconsistent attempt is never stored, never remembered and never becomes a decision."""
         self.on_activity('waiting', a.filename)
         while True:
             control.gate()                         # blocks while playback is active; raises when cancelled
             self.on_activity('analyzing', a.filename)
-            before = signature(a.path)
+            v = self._current(a, v, control, budget)    # the identity verified EARLIER, not a fresh baseline
+            if isinstance(v, str):
+                return Measurement(Kind.INVALID, a.digest, tool=self.analyser._tool, reason=v), False
             m = self.analyser.measure(a.path, a.digest, stop=control.stop_reason,
                                       preempt=lambda: not control.idle())
             if m.kind is Kind.CANCELLED:
@@ -150,7 +195,7 @@ class GainPlanner:
         control.check()                            # cancelled or timed out meanwhile: never commit
         if m.kind is Kind.TIMEOUT and control.stop_reason():
             control.check()
-        if m.kind in (Kind.VALID, Kind.UNMEASURABLE) and signature(a.path) != before:
+        if m.kind in (Kind.VALID, Kind.UNMEASURABLE) and signature(a.path) != v.signature:
             logs.event(logging.ERROR, 'content_changed_during_analysis', filename=a.filename, digest=a.digest[:12])
             return Measurement(Kind.INVALID, a.digest, tool=m.tool, reason='content changed during analysis'), False
         logs.event(logging.INFO if m.valid else logging.WARNING, 'loudness_measured', digest=a.digest[:12],

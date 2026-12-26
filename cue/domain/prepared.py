@@ -12,8 +12,9 @@ Intents returned by command(): 'play', 'stop' (cancel, then re-arm the same cue 
 audio). An 'abort' intent is a REQUEST, not evidence: the state stays STOPPING on the same instance until the
 `aborted` acknowledgement for that instance arrives, and only then is the interrupted cue re-armed. Until
 then GO, navigation and further STOPs are refused, and a late `released`, `stopped` or `ended` cannot advance
-or re-arm anything. A failed abort is ERROR with silence unconfirmed: nothing may re-arm until a late
-`aborted` confirms termination, after which the operator acknowledges the error as usual.
+or re-arm anything. A failed abort is ERROR with silence unconfirmed: nothing may re-arm, start or be loaded (sequence
+replacement is refused too) until a late `aborted` confirms termination, after which the operator acknowledges
+the error as usual and ordinary loading resumes.
 """
 from dataclasses import dataclass
 
@@ -46,11 +47,24 @@ class PreparedCueEngine:
         return self.state in ACTIVE
 
     @property
+    def termination_unconfirmed(self) -> bool:
+        """True while a requested hard abort has not been acknowledged, including after it failed. This is
+        independent of the visible state: ERROR does not by itself mean the appliance is silent."""
+        return self._unconfirmed or (self.state == State.STOPPING and self._abort)
+
+    @property
+    def safe_to_replace(self) -> bool:
+        return not self.active and not self.termination_unconfirmed
+
+    @property
     def session(self) -> int | None:
-        return self.generation if self.active else None
+        """The playback instance that is, or may still be, sounding: active, or owing an abort acknowledgement."""
+        return self.generation if self.active or self.termination_unconfirmed else None
 
     def load(self, cues: tuple[SimCue, ...]) -> bool:
-        if self.active or not cues:
+        """Replace the sequence. Refused, changing nothing, while playback is active or termination is
+        unconfirmed: replacement would discard the instance identity that the acknowledgement needs."""
+        if not self.safe_to_replace or not cues:
             return False
         self.cues, self.index, self.state, self.error = tuple(cues), 0, State.READY, None
         self._release = self._abort = self._unconfirmed = False

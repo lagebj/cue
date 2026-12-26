@@ -8,11 +8,12 @@ import re
 from dataclasses import dataclass, replace
 from enum import Enum
 
-ID_PATTERN = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:\-]{0,127}$')
+# Matched with fullmatch(): `$` alone would also accept a trailing newline.
+ID_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:\-]{0,127}')
 # Provisional fixture choice, not a compatibility decision: the algorithm the existing cache already uses
 # (cue.cache.sha256_file). `value` length is fixed per algorithm.
 SUPPORTED_DIGESTS = {'sha256': 64}
-_HEX = re.compile(r'^[0-9a-f]+$')
+_HEX = re.compile(r'[0-9a-f]+')
 
 
 class Termination(str, Enum):
@@ -58,7 +59,7 @@ class ContentDigest:
         if not isinstance(self.algorithm, str) or not isinstance(self.value, str):
             return False
         n = SUPPORTED_DIGESTS.get(self.algorithm)
-        return bool(n) and len(self.value) == n and bool(_HEX.match(self.value))
+        return bool(n) and len(self.value) == n and bool(_HEX.fullmatch(self.value))
 
 
 @dataclass(frozen=True)
@@ -175,7 +176,7 @@ class Build:
 def id_violations(value, path: str, what: str) -> list[Violation]:
     if value is None or value == '':
         return [Violation('MISSING_ID', path, f'{what} identity is required')]
-    if not isinstance(value, str) or not ID_PATTERN.match(value):
+    if not isinstance(value, str) or not ID_PATTERN.fullmatch(value):
         return [Violation('INVALID_ID', path, f'{what} identity {value!r} is not a valid identifier')]
     return []
 

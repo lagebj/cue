@@ -28,6 +28,7 @@ from cue.normalization import (TRUE_PEAK_UNCERTAINTY_DB, Asset, GainState, Norma
 from cue.planner import NOT_PERSISTED, GainPlanner
 from tests import audio
 from tests.helpers import FakePlayer, TempDirCase, needs_media, read_bytes, write_bytes
+from tests.rig import Rig, setlist
 from tests.test_loudness import PROBE, SUMMARY, _script
 from tests.test_normalization_config import USB
 from tests.test_normalization_import import POLICY, NormRig, ScriptedAnalyser, children
@@ -1078,18 +1079,6 @@ class F07BoundIdentity(Media, TempDirCase):
         os.makedirs(self.store.directory)
         return self.store.path(self.digest)
 
-    def test_a_just_written_file_is_settled_past_the_timestamp_tick_before_it_is_a_baseline(self):
-        from cue import measurements as ms
-        write_bytes(self.target, self.loud_bytes)
-        pauses = []
-        sig = ms.settled_signature(self.target, pause=pauses.append)
-        self.assertEqual(len(pauses), 1)
-        self.assertLessEqual(pauses[0], ms.RACY_NS / 1e9)
-        with mock.patch.object(ms.time, 'time_ns', lambda: sig[4] + ms.RACY_NS + 1):
-            ms.settled_signature(self.target, pause=pauses.append)
-        self.assertEqual(len(pauses), 1)                              # an older file is not delayed at all
-        self.assertIsNone(ms.settled_signature(os.path.join(self.tmp, 'missing')))
-
     # -- 12: independence from the lock and from GO --------------------------------------------------------
     def test_no_verification_or_signature_check_happens_under_the_arbitration_lock(self):
         from cue import planner as pl_mod
@@ -1146,6 +1135,288 @@ class F07Handoff(F01ContentIdentity):
         self.assertEqual(self.analyser.decodes, decodes)                  # the quiet record was NOT applied to loud bytes
         self.assertNotEqual(self.store.state.active, self.gid)            # the damaged generation was not promoted
         self.assertEqual(self.app.snapshot().import_status.state, 'failed')
+
+
+# ---------------------------------------------------------------------------------------------------------------
+class FakeClock:
+    """Injected wall clock and sleep: nothing ever really waits, and the clock can be made to lie."""
+
+    def __init__(self, now_ns, advance=True):
+        self.now, self.pauses, self.on_pause, self.advance = now_ns, [], None, advance
+
+    def __call__(self):
+        return self.now
+
+    def pause(self, secs):
+        self.pauses.append(secs)
+        if self.advance:
+            self.now += int(secs * 1e9)                   # time passes while we "sleep"
+        if self.on_pause:
+            self.on_pause(self, secs)
+
+    @property
+    def total(self):
+        return sum(self.pauses)
+
+
+class F08BoundedSettling(TempDirCase):
+    """The timestamp settling wait never exceeds its bound, whatever the wall clock or the file timestamps say."""
+
+    def setUp(self):
+        super().setUp()
+        from cue import measurements as ms
+        self.ms = ms
+        self.path = os.path.join(self.tmp, 'a.wav')
+        write_bytes(self.path, b'x' * 100)
+        self.ctime = os.lstat(self.path).st_ctime_ns
+        self.bound = ms.RACY_NS / 1e9
+
+    def settle(self, now, mutate=None, advance=True):
+        clock = FakeClock(now, advance)
+        clock.on_pause = mutate
+        sig, trusted = self.ms.settled_signature(self.path, clock.pause, clock)
+        self.assertLessEqual(max(clock.pauses, default=0.0), self.bound + 1e-9)             # every wait
+        self.assertLessEqual(clock.total, self.bound * self.ms.SETTLE_ATTEMPTS + 1e-9)       # and the whole call
+        return sig, trusted, clock
+
+    def test_a_recent_change_waits_the_remainder_once_and_is_then_trusted(self):
+        sig, trusted, c = self.settle(self.ctime + 10_000_000)
+        self.assertEqual(len(c.pauses), 1)
+        self.assertAlmostEqual(c.pauses[0], 0.040, places=6)
+        self.assertTrue(trusted)
+
+    def test_an_old_file_is_not_delayed(self):
+        sig, trusted, c = self.settle(self.ctime + 1_000_000_000)
+        self.assertEqual((c.pauses, trusted), ([], True))
+
+    def test_a_change_exactly_now_waits_the_full_interval_and_no_more(self):
+        sig, trusted, c = self.settle(self.ctime)
+        self.assertEqual(c.pauses, [self.bound])
+        self.assertTrue(trusted)
+
+    def test_a_timestamp_slightly_in_the_future_never_waits_and_is_untrusted(self):
+        sig, trusted, c = self.settle(self.ctime - 1_000_000)
+        self.assertEqual((c.pauses, trusted), ([], False))
+
+    def test_a_timestamp_a_day_or_years_in_the_future_never_waits_and_is_untrusted(self):
+        for ahead in (86400 * 10 ** 9, 5 * 365 * 86400 * 10 ** 9):                          # a reset CMOS clock
+            sig, trusted, c = self.settle(self.ctime - ahead)
+            self.assertEqual((c.pauses, trusted), ([], False), ahead)
+            self.assertIsNotNone(sig)
+
+    def test_the_clock_stepping_backwards_while_settling_is_untrusted_and_still_bounded(self):
+        sig, trusted, c = self.settle(self.ctime + 10_000_000, mutate=lambda c, s: setattr(c, 'now', self.ctime - 10 ** 12))
+        self.assertFalse(trusted)
+
+    def test_the_clock_stepping_forwards_while_settling_is_bounded_and_trusted(self):
+        sig, trusted, c = self.settle(self.ctime + 10_000_000, mutate=lambda c, s: setattr(c, 'now', self.ctime + 10 ** 18))
+        self.assertTrue(trusted)
+        self.assertEqual(len(c.pauses), 1)
+
+    def test_a_file_that_keeps_changing_while_settling_is_bounded_and_untrusted(self):
+        n = []
+
+        def touch(clock, secs):
+            n.append(1)
+            write_bytes(self.path, b'y' * (100 + len(n)))                                   # a new signature every time
+        self.ctime = os.lstat(self.path).st_ctime_ns
+        sig, trusted, c = self.settle(time.time_ns(), mutate=touch, advance=False)
+        self.assertFalse(trusted)
+        self.assertLessEqual(len(c.pauses), self.ms.SETTLE_ATTEMPTS)
+
+    def test_a_missing_file_is_reported_not_waited_for(self):
+        self.assertEqual(self.ms.settled_signature(os.path.join(self.tmp, 'nope'), lambda s: self.fail('waited')),
+                         (None, False))
+
+    def test_cancellation_and_an_expired_deadline_end_the_wait_through_the_control(self):
+        pl = GainPlanner(NormalizationPolicy(True, -18.0, -2.0), Analyser(), lambda: None)
+        asset = Asset('a.wav', self.path, 'a' * 64)
+        write_bytes(self.path, b'x' * 100)                                                  # just written: it would wait
+        cancel = threading.Event()
+        cancel.set()
+        t0 = time.monotonic()
+        with self.assertRaises(Cancelled):
+            pl._settle(asset, Control(cancel))
+        self.assertLess(time.monotonic() - t0, 1.0)
+        write_bytes(self.path, b'x' * 101)
+        with self.assertRaises(ImportFailure):
+            pl._settle(asset, Control(timeout=1e-9))
+
+    def test_the_real_wait_is_bounded_by_the_interval_on_a_real_clock(self):
+        write_bytes(self.path, b'x' * 100)
+        t0 = time.monotonic()
+        sig, trusted = self.ms.settled_signature(self.path)
+        self.assertLess(time.monotonic() - t0, self.bound * self.ms.SETTLE_ATTEMPTS + 0.5)
+        self.assertTrue(trusted)
+
+
+class F08V1Isolation(Rig):
+    """With no level policy the importer is exactly the V1 importer: no settling, no signatures, no clock."""
+
+    def boom(self, *a, **k):
+        raise AssertionError('normalization-specific timestamp handling ran with normalization disabled')
+
+    def setUp(self):
+        super().setUp()
+        from cue import importer as imp
+        self.imp = imp
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.object(imp, 'settled_signature', self.boom).start()
+        mock.patch.object(imp, 'signature', self.boom).start()
+        self.assertIsNone(self.importer.planner)
+
+    def run_import(self, files):
+        r = self.importer.run(self.source(files), Control())
+        if r.candidate is not None:
+            self.importer.activate(r.candidate)
+        return r
+
+    def test_a_newly_staged_import_performs_no_normalization_timestamp_settling(self):
+        self.assertEqual(self.run_import(setlist(1, 2)).outcome, 'ready')
+
+    def test_retained_generation_reuse_performs_no_normalization_timestamp_settling(self):
+        self.run_import(setlist(1, 2))
+        self.run_import(setlist(2, 1))
+        r = self.run_import(setlist(1, 2))
+        self.assertEqual((r.outcome, r.candidate.reuse_previous), ('ready', True))
+
+    def test_a_wall_clock_far_behind_the_file_timestamps_cannot_stall_or_prevent_import(self):
+        from types import SimpleNamespace
+        from cue import measurements as ms
+        slept = []
+        shim = SimpleNamespace(time_ns=lambda: 0, sleep=lambda s: slept.append(s))
+        with mock.patch.object(ms, 'time', shim):
+            t0 = time.monotonic()
+            self.assertEqual(self.run_import(setlist(1, 2)).outcome, 'ready')
+            self.run_import(setlist(2, 1))
+            r = self.run_import(setlist(1, 2))
+            self.assertEqual((r.outcome, r.candidate.reuse_previous), ('ready', True))
+            self.assertLess(time.monotonic() - t0, 10)
+        self.assertEqual(slept, [])
+        self.assertEqual(self.store.state.active, r.fingerprint)
+
+    def test_content_integrity_checks_are_unchanged(self):
+        self.run_import(setlist(1, 2))
+        self.run_import(setlist(2, 1))
+        prev = self.store.state.previous
+        victim = os.path.join(self.store.audio_dir(prev), sorted(os.listdir(self.store.audio_dir(prev)))[0])
+        data = read_bytes(victim)
+        write_bytes(victim, data[:-1] + bytes([data[-1] ^ 1]))                              # same size, one bit flipped
+        self.assertTrue(self.store.check_generation(prev, checksums=True))
+        r = self.run_import(setlist(1, 2))                                                   # not silently reused
+        self.assertEqual(r.outcome, 'ready')
+        self.assertFalse(r.candidate.reuse_previous)
+
+
+@needs_media
+class F08Enabled(Media, NormRig):
+    """With a level policy: bounded settling, correct verification, and F07 intact under a lying clock."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.build()
+        cls.loud_bytes, cls.quiet_bytes = read_bytes(cls.loud), read_bytes(cls.quiet)
+
+    def liar(self, delta_ns):
+        """A wall clock `delta_ns` away from real time, for this module only; sleeping is recorded, not performed."""
+        from types import SimpleNamespace
+        from cue import measurements as ms
+        slept = []
+        shim = SimpleNamespace(time_ns=lambda: time.time_ns() + delta_ns, sleep=lambda s: slept.append(s))
+        patcher = mock.patch.object(ms, 'time', shim)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return slept
+
+    def test_an_ordinary_import_is_prepared_normally(self):
+        self.insert('uuid:A', {'01_a.wav': self.loud_bytes})
+        self.settle()
+        self.assertEqual(self.app.snapshot().import_status.state, 'activated')
+        self.assertEqual(self.app._plan.for_file('01_a.wav').gain_db, -17.0)
+
+    def test_a_clock_a_day_or_years_behind_the_timestamps_still_prepares_correctly_and_never_waits_long(self):
+        for years in (1 / 365, 5):
+            with self.subTest(years=years):
+                slept = self.liar(-int(years * 365 * 86400 * 1e9))
+                t0 = time.monotonic()
+                self.provider.devices.clear()                                  # one stick at a time
+                self.insert(f'uuid:{years}', {'01_a.wav': self.loud_bytes + b'\0' * (0 if years < 1 else 2)})
+                self.settle()
+                self.assertLess(time.monotonic() - t0, 30)
+                self.assertEqual(slept, [])
+                self.assertEqual(self.app.snapshot().import_status.state in ('activated', 'unchanged'), True)
+                self.assertEqual(self.app._plan.for_file('01_a.wav').gain_db, -17.0)
+
+    def planner_with_future_clock(self):
+        target = os.path.join(self.tmp, 'asset.wav')
+        write_bytes(target, self.loud_bytes)
+        import hashlib
+        digest = hashlib.sha256(self.loud_bytes).hexdigest()
+        ctime = os.lstat(target).st_ctime_ns
+        clock = FakeClock(ctime - 86400 * 10 ** 9)                       # the file's change time is 24 h in the future
+        pl = GainPlanner(self.level, Analyser(), lambda: self.store.measurements, None, {'pause': clock.pause, 'now_ns': clock})
+        return pl, Asset('asset.wav', target, digest), target, clock
+
+    def test_an_untrusted_timestamp_is_backed_by_content_hashing_at_every_check(self):
+        pl, asset, target, clock = self.planner_with_future_clock()
+        d = pl.plan('s', [asset], Control()).for_file('asset.wav')
+        self.assertEqual((d.state, d.gain_db), (GainState.APPLIED, -17.0))
+        self.assertEqual(clock.pauses, [])                               # no wait on an untrusted baseline
+        self.assertGreaterEqual(len(pl.hashed), 3)                       # verification, before analysis, after analysis
+
+    def test_a_swap_after_verification_is_refused_even_when_timestamps_cannot_be_trusted(self):
+        pl, asset, target, clock = self.planner_with_future_clock()
+        swapped = []
+
+        def activity(state, detail=None):
+            if state == 'analyzing' and not swapped:
+                swapped.append(1)
+                write_bytes(target, self.quiet_bytes)
+        pl.on_activity = activity
+        d = pl.plan('s', [asset], Control()).for_file('asset.wav')
+        self.assertEqual((d.state, d.ceiling_verified, d.lufs), (GainState.FAILED, False, None))
+        self.assertEqual(self.store.measurements.entries(), [])           # nothing persisted
+        self.assertEqual(list(pl._memory), [])                            # nothing retained in memory
+        write_bytes(target, self.loud_bytes)                              # the genuine file returns
+        d2 = pl.plan('s', [asset], Control()).for_file('asset.wav')
+        self.assertEqual((d2.state, d2.gain_db), (GainState.APPLIED, -17.0))
+
+    def test_a_same_signature_swap_is_caught_by_the_content_hash_when_timestamps_are_untrusted(self):
+        pl, asset, target, clock = self.planner_with_future_clock()
+        from cue import planner as pl_mod
+        real = pl_mod.signature
+        frozen = {}
+
+        def collide(path):                                               # a collision: the signature never moves
+            frozen.setdefault(path, real(path))
+            return frozen[path] if real(path) is not None else None
+        swapped = []
+
+        def activity(state, detail=None):
+            if state == 'analyzing' and not swapped:
+                swapped.append(1)
+                write_bytes(target, self.quiet_bytes)
+        pl.on_activity = activity
+        with mock.patch.object(pl_mod, 'signature', collide):
+            d = pl.plan('s', [asset], Control()).for_file('asset.wav')
+        self.assertEqual(d.state, GainState.FAILED)
+        self.assertEqual(self.store.measurements.entries(), [])
+        self.assertEqual(list(pl._memory), [])
+
+    def test_no_settling_hashing_or_signature_work_happens_under_the_lock_or_in_go(self):
+        from cue import planner as pl_mod
+        held = []
+        real_s, real_g = pl_mod.settled_signature, pl_mod.signature
+        with mock.patch.object(pl_mod, 'settled_signature', lambda *a, **k: (held.append(self.app._lock._is_owned()), real_s(*a, **k))[1]), \
+                mock.patch.object(pl_mod, 'signature', lambda p: (held.append(self.app._lock._is_owned()), real_g(p))[1]):
+            self.insert('uuid:A', {'01_a.wav': self.loud_bytes})
+            self.settle()
+            n = len(held)
+            self.assertTrue(n)
+            self.assertFalse(any(held))
+            self.assertTrue(self.app.execute('go').accepted)
+            self.assertEqual(len(held), n)                                # GO touched none of it
 
 
 # ---------------------------------------------------------------------------------------------------------------

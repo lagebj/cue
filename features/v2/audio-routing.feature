@@ -159,6 +159,14 @@ Feature: Independent stereo buses, routing safety and loudness
     Then the quiet content is never measured under the loud digest, nothing is stored or remembered, and no verified gain is created
     And the restored original is verified again and receives its correct attenuation
 
+  # PR 26 third review (2026-12-26): F08 bounded timestamp settling, independent of the wall clock, absent when disabled.
+  @status:implemented @spec:A13 @adr:0022 @adr:0003 @test:tests.test_normalization_review.F08BoundedSettling.test_a_timestamp_a_day_or_years_in_the_future_never_waits_and_is_untrusted @test:tests.test_normalization_review.F08BoundedSettling.test_the_clock_stepping_backwards_while_settling_is_untrusted_and_still_bounded @test:tests.test_normalization_review.F08BoundedSettling.test_a_file_that_keeps_changing_while_settling_is_bounded_and_untrusted @test:tests.test_normalization_review.F08V1Isolation.test_a_wall_clock_far_behind_the_file_timestamps_cannot_stall_or_prevent_import @test:tests.test_normalization_review.F08V1Isolation.test_retained_generation_reuse_performs_no_normalization_timestamp_settling @test:tests.test_normalization_review.F08V1Isolation.test_content_integrity_checks_are_unchanged @test:tests.test_normalization_review.F08Enabled.test_an_untrusted_timestamp_is_backed_by_content_hashing_at_every_check @test:tests.test_normalization_review.F08Enabled.test_a_swap_after_verification_is_refused_even_when_timestamps_cannot_be_trusted @test:tests.test_normalization_review.F08Enabled.test_no_settling_hashing_or_signature_work_happens_under_the_lock_or_in_go
+  Scenario: Timestamp settling is bounded and never depends on the system clock
+    Given a system clock days or years away from the cached files' change times
+    When USB content is imported or a retained generation is reused, with or without normalisation
+    Then no wait exceeds the 50 ms settling bound and the legacy import is not delayed or prevented
+    And with normalisation an untrusted timestamp is backed by content hashing and never verifies a swapped file
+
   @status:hardware @spec:A13 @adr:0022
   Scenario: Listening qualification of the exploratory loudness policy with the band and FOH
     Given the operator procedure in docs/LOUDNESS.md is followed on the OptiPlex and the rehearsal PA

@@ -40,35 +40,36 @@ NOT_PERSISTED = 'measurement not persisted (storage limit); it may be measured a
 class Verified:
     """The authoritative identity of the content of ONE preparation attempt: these exact bytes (as identified by
     `signature`) were hashed and have this SHA-256. A measurement may be made, stored, reused or turned into a
-    decision only while the file still has this signature; any change invalidates it."""
+    decision only while the file still has this signature; any change invalidates it. `trusted` is False when the
+    file's timestamps could not be related to the clock (a future change time, a file still changing): the signature
+    then proves nothing by itself and every later check is backed by hashing the content again."""
     digest: str
     signature: tuple
+    trusted: bool = True
 
 
 class GainPlanner:
     def __init__(self, policy: NormalizationPolicy, analyser: Analyser, store: Callable[[], MeasurementStore],
-                 on_activity: Callable[[str, str | None], None] | None = None):
+                 on_activity: Callable[[str, str | None], None] | None = None, clock=None):
         self.policy, self.analyser, self._store = policy, analyser, store
         self.on_activity = on_activity or (lambda state, detail=None: None)
+        self._clock = clock or {}                  # {'pause': fn, 'now_ns': fn}: injectable time (tests only)
         self._memory: OrderedDict[str, Measurement] = OrderedDict()     # valid but not persisted
         self._seen: OrderedDict[str, tuple] = OrderedDict()             # path -> (signature, digest) verified
         self.hashed: list[str] = []                                      # filenames hashed here (diagnostics)
 
     # -- identity ----------------------------------------------------------------------------------------
-    def _verify(self, a: Asset, control: Control) -> Verified | str:
-        """`Verified` when the bytes now at `a.path` hash to `a.digest`, bound to the signature they had while they
-        were read; else a short refusal reason. The file is opened once: the descriptor, the path and the signature
-        must agree before and after the read, so a rewrite during the read is a mismatch, not a success."""
-        sig = signature(a.path)
-        if sig is None:
-            return 'file not readable'
-        if a.verified and sig == a.signature:
-            return Verified(a.digest, sig)               # hashed by this import moments ago, and untouched since
-        if self._seen.get(a.path) == (sig, a.digest):
-            return Verified(a.digest, sig)               # hashed by this process; the signature is unchanged
-        sig = settled_signature(a.path)                  # a baseline that a later write cannot collide with
-        if sig is None:
-            return 'file not readable'
+    def _settle(self, a: Asset, control: Control):
+        """(signature, trusted) of `a.path`, settled for at most a few tens of milliseconds whatever the clock says;
+        cancellation and the import deadline end the wait."""
+        pause = self._clock.get('pause') or (lambda secs: control.cancel.wait(secs))
+        sig, trusted = settled_signature(a.path, pause, self._clock.get('now_ns'))
+        control.check()
+        return sig, trusted
+
+    def _hash(self, a: Asset, sig: tuple, control: Control) -> str | None:
+        """None when the bytes at `a.path` hash to `a.digest` and the file did not move while it was read (one open
+        descriptor; descriptor, path and `sig` must agree before and after); else a short refusal reason."""
         h = hashlib.sha256()
         try:
             with open(a.path, 'rb') as f:
@@ -91,16 +92,45 @@ class GainPlanner:
         if h.hexdigest() != a.digest:
             logs.event(logging.ERROR, 'content_identity_mismatch', filename=a.filename, digest=a.digest[:12])
             return 'content does not match its recorded identity'
-        self._seen[a.path] = (sig, a.digest)
-        while len(self._seen) > VERIFIED_LIMIT:
-            self._seen.popitem(last=False)
-        return Verified(a.digest, sig)
+        return None
+
+    def _verify(self, a: Asset, control: Control) -> Verified | str:
+        """`Verified` when the bytes now at `a.path` hash to `a.digest`, bound to the signature they had while they
+        were read; else a short refusal reason."""
+        sig = signature(a.path)
+        if sig is None:
+            return 'file not readable'
+        if a.verified and sig == a.signature:
+            return Verified(a.digest, sig)               # hashed by this import moments ago (its signature trusted)
+        if self._seen.get(a.path) == (sig, a.digest):
+            return Verified(a.digest, sig)               # hashed by this process; the signature is unchanged
+        sig, trusted = self._settle(a, control)          # a baseline that a later write cannot collide with
+        if sig is None:
+            return 'file not readable'
+        why = self._hash(a, sig, control)
+        if why:
+            return why
+        if trusted:
+            self._seen[a.path] = (sig, a.digest)
+            while len(self._seen) > VERIFIED_LIMIT:
+                self._seen.popitem(last=False)
+        return Verified(a.digest, sig, trusted)
+
+    def _unchanged(self, a: Asset, v: Verified, control: Control) -> str | None:
+        """None while the file is still what `v` verified; else why not. A trusted signature is enough; an untrusted
+        one (timestamps that cannot be related to the clock) is backed by hashing the content again."""
+        if signature(a.path) != v.signature:
+            return 'content changed since verification'
+        return None if v.trusted else self._hash(a, v.signature, control)
 
     def _current(self, a: Asset, v: Verified, control: Control, budget: list) -> Verified | str:
-        """`v` while the file still has the signature it was verified with; otherwise the verification is void and
-        the expected digest is verified again against the file as it is now (bounded by `budget`), never assumed."""
-        if signature(a.path) == v.signature:
+        """`v` while the file is still what it verified; otherwise the verification is void and the expected digest is
+        verified again against the file as it is now (bounded by `budget`), never assumed."""
+        why = self._unchanged(a, v, control)
+        if why is None:
             return v
+        if signature(a.path) == v.signature:             # untrusted baseline and the hash disagrees: the content differs
+            return why
         logs.event(logging.WARNING, 'content_changed_since_verification', filename=a.filename, digest=a.digest[:12])
         self._seen.pop(a.path, None)
         if budget[0] <= 0:
@@ -195,7 +225,7 @@ class GainPlanner:
         control.check()                            # cancelled or timed out meanwhile: never commit
         if m.kind is Kind.TIMEOUT and control.stop_reason():
             control.check()
-        if m.kind in (Kind.VALID, Kind.UNMEASURABLE) and signature(a.path) != v.signature:
+        if m.kind in (Kind.VALID, Kind.UNMEASURABLE) and self._unchanged(a, v, control) is not None:
             logs.event(logging.ERROR, 'content_changed_during_analysis', filename=a.filename, digest=a.digest[:12])
             return Measurement(Kind.INVALID, a.digest, tool=m.tool, reason='content changed during analysis'), False
         logs.event(logging.INFO if m.valid else logging.WARNING, 'loudness_measured', digest=a.digest[:12],

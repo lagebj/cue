@@ -39,20 +39,39 @@ def signature(path: str):
 # leave identical modification and change times (and, rewritten in place, the same inode and size). A signature taken
 # less than RACY after the last change therefore cannot prove that a LATER write did not happen. Taking it only once
 # the file is older than RACY removes that blind spot: any write after that moment lands in a later tick.
+#
+# Cue runs offline on hardware with a doubtful battery-backed clock, so the wall clock is never trusted for HOW LONG
+# to wait: one settling pass waits at most RACY, the whole call at most SETTLE_ATTEMPTS * RACY, whatever the clock or
+# the file timestamps say. A timestamp in the future (or a clock that went backwards) says nothing about age: that
+# baseline is reported UNTRUSTED and the caller must back it with a content hash instead of the signature alone.
 RACY_NS = 50_000_000
+SETTLE_ATTEMPTS = 3
 
 
-def settled_signature(path: str, pause=time.sleep):
-    """`signature(path)` taken only when the file's last change is at least RACY old (waiting at most RACY, and
-    only for a file that was just written). Use it as the baseline of a verification, never for a cheap look."""
+def settled_signature(path: str, pause=None, now_ns=None, attempts: int = SETTLE_ATTEMPTS):
+    """(signature, trusted). `trusted` is True only when the file's last change was at least RACY before the
+    baseline was taken AND the signature did not move while settling. Otherwise it is False (a timestamp ahead of the
+    clock, or a file still changing after `attempts` passes) and a signature alone proves nothing. Never waits more
+    than RACY per pass; `pause(seconds)` and `now_ns()` are injectable. (None, False): unreadable."""
+    pause = pause or time.sleep
+    now_ns = now_ns or time.time_ns
     sig = signature(path)
-    if sig is None:
-        return None
-    age = time.time_ns() - sig[4]
-    if age < RACY_NS:
-        pause(max(0.0, (RACY_NS - age) / 1e9))
-        sig = signature(path)
-    return sig
+    for _ in range(max(1, attempts)):
+        if sig is None:
+            return None, False
+        age = now_ns() - sig[4]
+        if age < 0:
+            return sig, False                       # change time in the future: the clock cannot tell us the age
+        if age >= RACY_NS:
+            return sig, True
+        pause(min(RACY_NS - age, RACY_NS) / 1e9)    # strictly at most RACY, by construction
+        again = signature(path)
+        if again == sig and now_ns() - sig[4] >= 0:
+            # settled: the clock moved on without the file changing. (If the clock stepped back meanwhile the
+            # relationship is no longer trustworthy and we say so.)
+            return sig, now_ns() - sig[4] >= RACY_NS
+        sig = again                                  # changed again while settling: look once more, boundedly
+    return sig, False
 
 
 class MeasurementStore:

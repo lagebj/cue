@@ -207,16 +207,16 @@ class Importer:
             return ImportResult('unchanged', 'identical to the active setlist', fingerprint=fp,
                                 deferred=control.deferred, warnings=d.warnings, plan=plan)
         adir = self.store.audio_dir(fp)
-        pre = ({c.filename: settled_signature(os.path.join(adir, c.filename)) for c in d.cues}
-               if fp == st.previous else {})
+        pre = ({c.filename: self._baseline(os.path.join(adir, c.filename), control) for c in d.cues}
+               if fp == st.previous and self.planner is not None else {})
         if fp == st.previous and not self.store.check_generation(fp, checksums=True):
             disc = self.store.load_discovery(fp)
             logs.event(logging.INFO, 'import_reuses_previous', fingerprint=fp)
             # check_generation(checksums=True) just hashed these bytes. Only a file whose signature is the same
             # before and after that hashing is vouched for; any other is left for the planner to hash itself.
             plan = self._plan(fp, adir, zip([c.filename for c in d.cues], digests), control,
-                              {n: sg for n, sg in pre.items()
-                               if sg is not None and signature(os.path.join(adir, n)) == sg})
+                              {n: sg for n, (sg, ok) in pre.items()
+                               if ok and sg is not None and signature(os.path.join(adir, n)) == sg})
             if plan is not None and not plan.satisfied:
                 raise PolicyRefused(plan)
             return ImportResult('ready', None, Candidate(fp, disc, None, None, total, True, plan), fp,
@@ -245,12 +245,16 @@ class Importer:
         for c, size, want in zip(d.cues, sizes, digests):
             control.gate()
             staged_path = os.path.join(tx.audio, c.filename)
-            before = settled_signature(staged_path)                 # the identity of the bytes ABOUT to be hashed
+            before, trusted = None, False
+            if self.planner is not None:       # level policy only: with it off this is exactly the V1 verification
+                before, trusted = self._baseline(staged_path, control)  # the identity of the bytes ABOUT to be hashed
             if self._digest(staged_path, size, control, None, advise=True) != want:
                 raise ImportFailure(f'integrity check failed for staged {c.filename}')
-            if before is None or signature(staged_path) != before:  # rewritten while hashed: nothing is vouched for
-                raise ImportFailure(f'staged {c.filename} changed during verification')
-            sigs[c.filename] = before                                # exactly the bytes that were hashed
+            if self.planner is not None:
+                if before is None or signature(staged_path) != before:  # rewritten while hashed: nothing is vouched for
+                    raise ImportFailure(f'staged {c.filename} changed during verification')
+                if trusted:                                          # an untrusted baseline is hashed again by the planner
+                    sigs[c.filename] = before                        # exactly the bytes that were hashed
             done += size
             self._progress('verifying', done, total, c.filename)
 
@@ -282,6 +286,14 @@ class Importer:
                             d.warnings)
 
     # ------------------------------------------------------------------
+    @staticmethod
+    def _baseline(path, control):
+        """(signature, trusted) for the planner's identity hand-over; the settling wait is bounded, ends at once on
+        cancellation and honours the import deadline."""
+        out = settled_signature(path, lambda secs: control.cancel.wait(secs))
+        control.check()
+        return out
+
     def _plan(self, fp, audio_dir, named_digests, control, verified=None):
         """The gain plan of the files in `audio_dir`. `verified` maps a filename to the stat signature of bytes
         this import has just hashed against their digests (staged files, a checksum-verified previous generation);

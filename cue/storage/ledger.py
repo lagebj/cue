@@ -23,7 +23,7 @@ from typing import Mapping
 from . import policy as P
 
 MAX_PENDING = 64
-MAX_UNOBSERVED = 256
+MAX_UNOBSERVED = 64     # a bound on entries; reaching it CONSOLIDATES (never discards): see `_note`
 
 
 @dataclass(frozen=True)
@@ -67,7 +67,7 @@ class Ledger:
         self._usage: dict[str, int] = {}
         self._usage_k = 0
         self._pending: dict[int, tuple] = {}      # token -> (category, final, peak, staging_category)
-        self._unobserved: list[tuple] = []        # (category, bytes, commit counter)
+        self._unobserved: list[tuple] = []        # (category, bytes, tick, unresolved)
         self._ids = itertools.count(1)
         self._max_pending = max_pending
 
@@ -94,8 +94,14 @@ class Ledger:
         floor = min(sk, self._usage_k)
         self._unobserved = [e for e in self._unobserved if e[2] >= floor]
 
+    def _unresolved(self) -> bool:
+        """True while physical bytes beyond an authorisation are not yet reflected by a reading and a scan."""
+        _, sk = self.sampler.observed()
+        floor = min(sk, self._usage_k)
+        return any(u and at >= floor for _, _, at, u in self._unobserved)
+
     def _unreflected(self, k: int, cat: str | None = None) -> int:
-        return sum(b for c, b, at in self._unobserved if at >= k and (cat is None or c == cat))
+        return sum(b for c, b, at, _ in self._unobserved if at >= k and (cat is None or c == cat))
 
     def usage(self) -> dict[str, int]:
         """Resident bytes by category: the last scan plus committed writes it cannot have seen."""
@@ -104,7 +110,7 @@ class Ledger:
 
     def _effective_usage(self):
         out = dict(self._usage)
-        for c, b, at in self._unobserved:
+        for c, b, at, _ in self._unobserved:
             if at >= self._usage_k:
                 out[c] = out.get(c, 0) + b
         return out
@@ -137,7 +143,8 @@ class Ledger:
         with self._lock:
             peak, _ = self._pending_locked()
             view = self._view()
-        return P.evaluate(view, self.policy, peak, self.sampler.age())
+            unresolved = self._unresolved()
+        return P.evaluate(view, self.policy, peak, self.sampler.age(), unresolved)
 
     # -- decisions ---------------------------------------------------------------------------------------
     def _decide(self, req: Request, skip: int | None = None) -> Decision:
@@ -152,6 +159,8 @@ class Ledger:
         view = self._view()
         if view is None:
             return Decision(False, (P.STORAGE_STATE_UNKNOWN,))
+        if self._unresolved():
+            return Decision(False, (P.RECONCILIATION_REQUIRED,))
         if skip is None and len(self._pending) >= self._max_pending:
             return Decision(False, (P.TOO_MANY_PENDING,), {'pending': len(self._pending)})
         peak, charged = self._pending_locked(skip)
@@ -200,55 +209,104 @@ class Ledger:
             return d
 
     def recheck(self, token: int, remaining: int) -> Decision:
-        """While writing: the reserve must still hold for what is left to write, against the current view (fresh
-        reading minus unobserved consumption). Callers refresh the sampler first; external growth, an unknown
-        state or a failed measurement stops the work safely."""
-        with self._lock:
-            view = self._view()
-            if view is None:
-                return Decision(False, (P.STORAGE_STATE_UNKNOWN,))
-            if token not in self._pending or not _natural(remaining):
-                return Decision(False, (P.REQUEST_INVALID,))
-            others, _ = self._pending_locked(skip=token)
-            room = view.available - others - remaining
-            if room < self.policy.reserve_bytes:
-                return Decision(False, (P.RESERVE_WOULD_BE_BREACHED,),
-                                {'reserve': self.policy.reserve_bytes, 'would_remain': room})
-            return Decision(True, (), {}, token)
-
-    def _note(self, cat: str, n: int):
-        if n > 0:
-            self._unobserved.append((cat, n, self.sampler.count()))
-            del self._unobserved[:-MAX_UNOBSERVED]      # bounded; the oldest are long since reflected
-
-    def release(self, token: int, remaining: int = 0) -> bool:
-        """The work failed or was cancelled. `remaining` is the number of bytes it left on disk (staging that was not
-        reclaimed); they stay counted as unobserved consumption until a reading after this call includes them. Only
-        bytes actually reclaimed are given back. Idempotent."""
-        with self._lock:
-            held = self._pending.pop(token, None)
-            if held is None:
-                return False
-            cat, final, peak, st = held
-            if _natural(remaining) and remaining:
-                self._note(st or ('temporary' if 'temporary' in self.policy.categories else cat), min(remaining, peak))
-            return True
-
-    def commit(self, token: int, actual_bytes: int | None = None, residue: int = 0) -> Decision:
-        """The work is published. `actual_bytes` (default: the reserved final) is what now stays on disk and may not
-        exceed the reservation: growing needs `expand` first. `residue` is staging left behind. Both stay counted
-        as unobserved consumption until a reading and a scan that began after this call exist."""
+        """Validation of EXISTING admitted work while it writes; never an implicit expansion. `remaining` is what the
+        operation may still write: at most its admitted peak footprint (growth needs `expand`), within the category
+        and staging allocations it was admitted under and the global reserve, judged against the current view (fresh
+        reading minus unobserved consumption). Callers refresh the sampler first; external growth, an unknown state
+        or a failed measurement stops the work safely."""
         with self._lock:
             held = self._pending.get(token)
             if held is None:
                 return Decision(False, (P.RESERVATION_UNKNOWN,))
-            cat, final, peak, st = held
-            n = final if actual_bytes is None else actual_bytes
-            if not _natural(n) or not _natural(residue):
+            if not _natural(remaining):
                 return Decision(False, (P.REQUEST_INVALID,))
-            if n > final or n + residue > peak:
-                return Decision(False, (P.COMMIT_EXCEEDS_RESERVATION,), {'reserved': final, 'actual': n})
-            del self._pending[token]
-            self._note(cat, n)
-            self._note(st or cat, residue)
-            return Decision(True, (), {}, token)
+            view = self._view()
+            if view is None:
+                return Decision(False, (P.STORAGE_STATE_UNKNOWN,))
+            cat, final, peak, st = held
+            if remaining > peak:
+                return Decision(False, (P.RECHECK_EXCEEDS_RESERVATION,), {'admitted': peak, 'requested': remaining})
+            reasons, detail = [], {}
+            others, charged = self._pending_locked(skip=token)
+            usage = self._effective_usage()
+            main = min(remaining, final)
+            charges = {cat: main}
+            extra = remaining - main
+            if extra:
+                charges[st or cat] = charges.get(st or cat, 0) + extra
+            for cid, add in charges.items():
+                c = self.policy.categories[cid]
+                held_c = usage.get(cid, 0) + charged.get(cid, 0)
+                if c.ceiling is not None and held_c + add > c.ceiling:
+                    reasons.append(P.CATEGORY_CEILING_EXCEEDED)
+                    detail.update(category=cid, ceiling=c.ceiling)
+            room = view.available - others - remaining
+            if room < self.policy.reserve_bytes:
+                reasons.append(P.RESERVE_WOULD_BE_BREACHED)
+                detail.update(reserve=self.policy.reserve_bytes, would_remain=room)
+            return Decision(False, tuple(dict.fromkeys(reasons)), detail) if reasons else Decision(True, (), {}, token)
+
+    def _note(self, cat: str, n: int, unresolved: bool = False):
+        """Record physical bytes a finished or failed operation left on disk, until a reading AND a scan that began
+        later include them. Never discards: past the bound, entries of one category and flag are CONSOLIDATED into
+        one whose tick is the latest of them, so they leave accounting only when the newest is reconciled (always
+        conservative, never lossy). The bound is entries, and the consolidated size is at most categories x 2."""
+        if n <= 0:
+            return
+        self._unobserved.append((cat, n, self.sampler.count(), unresolved))
+        self._prune()
+        if len(self._unobserved) > MAX_UNOBSERVED:
+            merged: dict[tuple, list] = {}
+            for c, b, at, u in self._unobserved:
+                m = merged.setdefault((c, u), [0, 0])
+                m[0] += b
+                m[1] = max(m[1], at)
+            self._unobserved = [(c, b, at, u) for (c, u), (b, at) in merged.items()]
+
+    def _spend(self, token: int, held: tuple, actual, residue, outcome: str) -> Decision:
+        """Remove the reservation and account what is physically there, under the lock. `actual` stays (the final
+        bytes), `residue` is staging left behind. Anything beyond what was authorised is still accounted (a refusal
+        never erases bytes that exist), flagged unresolved, and restricts admission until reconciled."""
+        cat, final, peak, st = held
+        del self._pending[token]
+        stage_cat = st or cat
+        stage_allow = peak - final
+        if not (_natural(actual) and _natural(residue)):
+            # unknown or invalid: conservatively the whole admitted footprint may be on disk
+            self._note(cat, final, True)
+            self._note(stage_cat, stage_allow, True)
+            return Decision(False, (P.REQUEST_INVALID,), {'accounted_bytes': peak, 'unresolved': True})
+        if outcome == 'release':       # a failed operation may have left anything up to its whole admitted footprint
+            over = residue > peak
+        else:
+            over = actual > final or residue > stage_allow or actual + residue > peak
+        self._note(cat, actual, over and actual > final)
+        self._note(stage_cat, residue, over)
+        if over:
+            return Decision(False, (P.COMMIT_EXCEEDS_RESERVATION if outcome == 'commit' else P.RELEASE_EXCEEDS_RESERVATION,),
+                            {'reserved_final': final, 'reserved_staging': stage_allow, 'actual': actual,
+                             'residue': residue, 'accounted_bytes': actual + residue, 'unresolved': True})
+        return Decision(True, (), {'accounted_bytes': actual + residue}, token)
+
+    def release(self, token: int, remaining=0) -> Decision:
+        """The work failed or was cancelled. `remaining` is the number of bytes it left on disk; 0 states that
+        everything was confirmed reclaimed. Residue is accounted in full even if it exceeds the reservation (the
+        decision then reports the violation and admission is restricted until a later reading and scan reconcile
+        it). An unknown or invalid report is accounted as the whole admitted footprint. Unknown tokens are refused,
+        so a repeated release is safe."""
+        with self._lock:
+            held = self._pending.get(token)
+            if held is None:
+                return Decision(False, (P.RESERVATION_UNKNOWN,))
+            return self._spend(token, held, 0, remaining, 'release')
+
+    def commit(self, token: int, actual_bytes: int | None = None, residue=0) -> Decision:
+        """The work is published. `actual_bytes` (default: the reserved final) stays on disk and may not exceed the
+        reservation's final bytes; `residue` is staging left behind and may not exceed the reserved staging bytes
+        (growth needs `expand` BEFORE writing). A report beyond that is refused AND accounted: the reservation ends
+        as a failed, unresolved operation, because the bytes exist. Repeating a commit is refused."""
+        with self._lock:
+            held = self._pending.get(token)
+            if held is None:
+                return Decision(False, (P.RESERVATION_UNKNOWN,))
+            return self._spend(token, held, held[1] if actual_bytes is None else actual_bytes, residue, 'commit')

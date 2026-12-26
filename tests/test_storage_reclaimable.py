@@ -92,8 +92,10 @@ class PartialBackupTests(unittest.TestCase):
     def test_a_performance_backup_reports_separate_coverage_and_risk(self):
         v = view_of(self.inv())
         s = v.backup('perf')
-        self.assertEqual(s['removable'], {'covered_by_this_backup_bytes': 300, 'not_covered_by_this_backup_bytes': 1000,
-                                          'protected_bytes': 0, 'note': 'This is a playback-only backup: editable material is not in it.'})
+        r = s['removable']
+        self.assertEqual((r['covered_by_this_backup_bytes'], r['not_covered_by_this_backup_bytes'],
+                          r['protected_bytes'], r['jointly_reclaimable_bytes']), (300, 1000, 0, 1300))
+        self.assertEqual(r['note'], 'This is a playback-only backup: editable material is not in it.')
         row = s['songs'][0]
         self.assertEqual(row['not_covered_roles'], ['editable'])
         self.assertIn('also removes 1000 bytes this backup does not contain (editable material)', row['consequence'])
@@ -120,7 +122,10 @@ class PartialBackupTests(unittest.TestCase):
                                   receipt('perf', {'c': 1}, profile='performance', closure=('sha256:c',))))
         row = view_of(inv).backup('perf')['songs'][0]
         self.assertTrue(row['also_covered_by_another_verified_backup'])
-        self.assertEqual((row['covered_by_this_backup_bytes'], row['not_covered_by_this_backup_bytes']), (300, 1000))
+        self.assertEqual((row['individually_reclaimable_covered_bytes'], row['individually_reclaimable_not_covered_bytes']), (300, 1000))
+        r = view_of(inv).backup('perf')['removable']
+        self.assertEqual((r['covered_by_this_backup_bytes'], r['covered_by_another_verified_backup_bytes'],
+                          r['not_covered_by_any_verified_backup_bytes']), (300, 1000, 0))
         self.assertEqual(view_of(inv).backup('perf')['media'], 'not_rechecked')   # a receipt is not proof of the medium
 
     def test_a_changed_revision_inherits_no_coverage_and_a_failed_backup_creates_none(self):

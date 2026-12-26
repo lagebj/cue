@@ -1,6 +1,6 @@
 # ADR 0036: Persist assets and metadata as content-addressed files, immutable manifests and an atomic pointer
 
-Status: Proposed (V4.1 recommendation from investigation I15, software part; **corrected 2026-12-26 after independent review finding F04; the owner agrees with the general direction but ADR 0036 stays Proposed until the corrected contract has been independently reviewed**). Nothing of this ADR is implemented in the runtime; only isolated prototypes exist (`tests/prototypes/i15_persistence.py`). Accepting [ADR 0020](0020-storage-policy-and-transactional-publication.md) (2026-12-26) did **not** accept this technology.
+Status: Accepted (owner, 2026-12-26, after the independent review of the corrected contract, PR 27). Accepted: content-addressed immutable asset files; JSON manifests; atomic filesystem metadata transactions; derived reference accounting; separate retained library and active/previous performance selection; immutable published revisions independent of activation; complete retention-root accounting; conservative garbage collection; explicit operator-authorised removal of meaningful musical content; non-destructive software rollback; preservation of committed V2 data when returning to an earlier release; no database or additional runtime dependency without a demonstrated need. **Not accepted by this decision:** the exact persistence schema (layout names, JSON fields, migration steps remain a V4.2 decision), production implementation of durable persistence, completion of V4.2, physical SSD or power-loss qualification (A21, A22 NOT RUN) and deployment. Nothing of this ADR is implemented in the runtime; only isolated prototypes exist (`tests/prototypes/i15_persistence.py`, `tests/prototypes/i15_library.py`). History: first proposed and corrected on 2026-12-26 after review finding F04.
 
 Proposal reference: P08, P11 (spec §11.3). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md). Evidence: [INVESTIGATIONS-I15](../INVESTIGATIONS-I15.md).
 
@@ -51,7 +51,7 @@ Forward-recovery consequence: after a rollback of the software release, V2 featu
 ## Acceptance gates
 
 - **Contract gate (no hardware):** none (technology ADR; the contract is ADR 0020).
-- **Technology gate:** independent review of the corrected contract, then owner acceptance of this recommendation; fault-injection and stress evidence at the V4.2 implementation (A21, A22) on simulated storage.
+- **Technology gate:** owner acceptance of the corrected contract (**done 2026-12-26**); fault-injection and stress evidence at the V4.2 implementation (A21, A22) on simulated storage.
 - **Qualification (separate, never a contract gate):** power-loss and ENOSPC behaviour on the OptiPlex SSD (A21, A22), NOT RUN.
 
 ## Alternatives
@@ -67,7 +67,7 @@ Simple, inspectable, rsync- and tar-able persistence that the recovery baseline 
 
 ## Prerequisites for V4.2 (none satisfied by this PR)
 
-Independent review of this corrected ADR and owner acceptance; a decision on the exact catalog/revision/selection schema and its migration from format 1; a real-code repeat of the prototype tests (`tests/test_i15_library.py`) including child-process death and ENOSPC at each boundary; the retention roots of every entity type that exists by then; the ADR 0020 persistent-activation preconditions; physical power-loss and ENOSPC on the OptiPlex (A21, A22, NOT RUN).
+The independent review and owner acceptance of this ADR are done (2026-12-26). Still required: a decision on the exact catalog/revision/selection schema and its migration from format 1; a real-code repeat of the prototype tests (`tests/test_i15_library.py`) including child-process death and ENOSPC at each boundary; the retention roots of every entity type that exists by then; the ADR 0020 persistent-activation preconditions; physical power-loss and ENOSPC on the OptiPlex (A21, A22, NOT RUN).
 
 ## Validation
 

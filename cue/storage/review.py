@@ -211,40 +211,77 @@ def backup_summary(inv: I.Inventory, receipt_id: str) -> dict | None:
            'dismissable': True, 'preselected': [], 'default_action': None, 'offer': None,
            'removable': None,
            'preserves': 'playback and editable material' if r.profile == 'full' else 'playback only'}
-    songs, elig, holders = [], eligibility(inv), inv.holders()
-    covered_removable = uncovered_removable = protected = 0
-    for sid, rev in sorted(r.songs.items())[:MAX_SELECTION * 4]:
+    elig, holders = eligibility(inv), inv.holders()
+    this_digests = frozenset(r.closure)
+    cands = []        # (song id, song) of the exact revisions this verified backup covers; none for a failed one
+    if r.verified:
+        for sid, rev in sorted(r.songs.items()):
+            s = inv.song(sid)
+            if s is not None and not s.archived and s.revision == rev:
+                cands.append((sid, s))
+    keys = {('song', sid) for sid, _ in cands}
+    # PHYSICAL totals are set based: the union of the candidates' assets, each asset classified once by who holds it.
+    # (Summing per-song figures double counts shared assets, and under-counts jointly held ones.)
+    closure = {d for _, s in cands for d in s.assets if d in inv.assets}
+    other_covered = set()
+    for _, s in cands:
+        other_covered |= I.coverage(inv, s)['covered'] - this_digests
+    prot, joint, outside = set(), set(), set()
+    for d in closure:
+        hs = set(holders.get(d, ()))
+        if any(not elig.get(h, False) for h in hs):
+            prot.add(d)                                 # a protected (or retained, ineligible) holder keeps it
+        elif hs <= keys:
+            joint.add(d)                                # freed only when every holder here is selected and eligible
+        else:
+            outside.add(d)                              # an eligible holder outside this backup also needs selecting
+    size = lambda ds: sum(inv.assets[d].size for d in ds)
+    songs = []
+    for sid, rev in sorted(r.songs.items()):
         s = inv.song(sid)
         row = {'id': sid, 'exported_revision': rev, 'current': bool(s and s.revision == rev)}
-        if r.verified and s is not None and not s.archived and s.revision == rev:
-            this = frozenset(r.closure) & set(s.assets)
+        if ('song', sid) in keys:
+            this = this_digests & set(s.assets)
             cov = I.coverage(inv, s)
             fg = figures(inv, ('song', sid), s.assets, this, elig, holders)
-            other = bool(cov['covered'] - this)
             row.update({'label': s.label, 'removable_now': bool(elig.get(('song', sid))),
-                        'covered_by_this_backup_bytes': fg['backed'], 'not_covered_by_this_backup_bytes': fg['unbacked'],
-                        'protected_bytes': fg['protected'],
+                        # INDIVIDUAL figures: what removing this song alone would free. They overlap when songs
+                        # share assets and must never be added together; the totals below are set based.
+                        'individually_reclaimable_bytes': fg['reclaimable'],
+                        'individually_reclaimable_covered_bytes': fg['backed'],
+                        'individually_reclaimable_not_covered_bytes': fg['unbacked'],
+                        'shared_with_other_eligible_bytes': fg['shared'], 'protected_bytes': fg['protected'],
                         'not_covered_roles': sorted({role for d, role in s.assets.items() if d not in this}),
-                        'also_covered_by_another_verified_backup': other})
+                        'also_covered_by_another_verified_backup': bool(cov['covered'] - this)})
             note = []
             if fg['unbacked']:
                 note.append(f'Removing this song also removes {fg["unbacked"]} bytes this backup does not contain'
                             + (' (editable material)' if I.EDITABLE in row['not_covered_roles'] else '') + '.')
             if fg['protected']:
                 note.append('Part of it is protected and stays.')
+            if fg['shared']:
+                note.append('Part of it is shared with another song and is freed only when both are selected.')
             row['consequence'] = ' '.join(note)
-            covered_removable += fg['backed']
-            uncovered_removable += fg['unbacked']
-            protected += fg['protected']
         songs.append(row)
-    out['songs'] = songs
+    out['songs'] = songs[:MAX_SELECTION * 4]
+    out['songs_total'], out['songs_shown'] = len(songs), len(out['songs'])
+    out['truncated'] = len(songs) > len(out['songs'])
     if r.verified:
         out['offer'] = 'review_material_for_removal'
-        out['removable'] = {'covered_by_this_backup_bytes': covered_removable,
-                            'not_covered_by_this_backup_bytes': uncovered_removable,
-                            'protected_bytes': protected,
-                            'note': ('This is a playback-only backup: editable material is not in it.'
-                                     if r.profile != 'full' else 'This backup holds playback and editable material.')}
+        out['removable'] = {
+            'basis': 'unique physical bytes across the songs of this backup (shared assets counted once); '
+                     'informational only: nothing here is selected or executable',
+            'jointly_reclaimable_bytes': size(joint),
+            'covered_by_this_backup_bytes': size(joint & this_digests),
+            'covered_by_another_verified_backup_bytes': size((joint - this_digests) & other_covered),
+            'not_covered_by_this_backup_bytes': size(joint - this_digests),
+            'not_covered_by_any_verified_backup_bytes': size((joint - this_digests) - other_covered),
+            'needs_other_eligible_entities_bytes': size(outside),
+            'protected_bytes': size(prot),
+            'note': ('This is a playback-only backup: editable material is not in it.'
+                     if r.profile != 'full' else 'This backup holds playback and editable material.'),
+            'jointly_note': 'Jointly reclaimable bytes are freed only if every eligible song of this backup is '
+                            'selected; selecting one song frees only its individually reclaimable bytes.'}
     return out
 
 

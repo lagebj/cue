@@ -16,7 +16,7 @@ Which storage and transaction mechanism gives atomic publication, recovery and b
 
 | Candidate | What it is | Verdict |
 |---|---|---|
-| **A. Directory and pointer (extend ADR 0006)** | content-addressed immutable object files, one immutable JSON manifest per build, one atomically replaced pointer naming active and previous; references derived from manifests | **recommended (ADR 0036, Proposed)** |
+| **A. Directory and pointer (extend ADR 0006)** | content-addressed immutable object files, one immutable JSON manifest per build, one atomically replaced pointer naming active and previous; references derived from manifests | **recommended and accepted (ADR 0036, Accepted 2026-12-26 after correction)** |
 | B. SQLite (stdlib) for metadata, audio stays in files | one transaction publishes a build; `user_version` for the schema | measured equal on correctness; not selected: no demonstrated benefit, extra side files and a binary format |
 | C. Stored reference counters | counters updated beside the data | rejected: drift after a crash between write and counter |
 | D. Embedded key-value library | new runtime dependency | rejected (AGENTS.md), no benefit shown |

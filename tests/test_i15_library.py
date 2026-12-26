@@ -1,7 +1,7 @@
 """I15 corrected model (V4.1 remediation F04): retained library, published revisions, active/previous selection and
 pending transactions are separate; references are derived from every retention root. ARCHITECTURAL PROTOTYPE tests
 over tests/prototypes/i15_library.py in isolated temporary directories: they are not the V4.2 implementation, prove
-nothing about power loss or the OptiPlex SSD (A21, A22 NOT RUN), and select no technology (ADR 0036 is Proposed)."""
+nothing about power loss or the OptiPlex SSD (A21, A22 NOT RUN), and fix no schema (ADR 0036 is Accepted; the schema and implementation are V4.2)."""
 import json
 import os
 import shutil

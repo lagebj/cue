@@ -28,11 +28,15 @@ CATEGORY_CEILING_EXCEEDED = 'CATEGORY_CEILING_EXCEEDED'
 ITEM_CEILING_EXCEEDED = 'ITEM_CEILING_EXCEEDED'
 CATEGORY_UNKNOWN = 'CATEGORY_UNKNOWN'
 COMMIT_EXCEEDS_RESERVATION = 'COMMIT_EXCEEDS_RESERVATION'
+RECHECK_EXCEEDS_RESERVATION = 'RECHECK_EXCEEDS_RESERVATION'
+RELEASE_EXCEEDS_RESERVATION = 'RELEASE_EXCEEDS_RESERVATION'
+RECONCILIATION_REQUIRED = 'RECONCILIATION_REQUIRED'
 RESERVATION_UNKNOWN = 'RESERVATION_UNKNOWN'
 REQUEST_INVALID = 'REQUEST_INVALID'
 TOO_MANY_PENDING = 'TOO_MANY_PENDING'
 REFUSAL_REASONS = (STORAGE_STATE_UNKNOWN, RESERVE_WOULD_BE_BREACHED, CATEGORY_CEILING_EXCEEDED, ITEM_CEILING_EXCEEDED,
-                   CATEGORY_UNKNOWN, REQUEST_INVALID, TOO_MANY_PENDING, COMMIT_EXCEEDS_RESERVATION, RESERVATION_UNKNOWN)
+                   CATEGORY_UNKNOWN, REQUEST_INVALID, TOO_MANY_PENDING, COMMIT_EXCEEDS_RESERVATION, RESERVATION_UNKNOWN,
+                   RECHECK_EXCEEDS_RESERVATION, RELEASE_EXCEEDS_RESERVATION, RECONCILIATION_REQUIRED)
 
 GiB = 1 << 30
 MiB = 1 << 20
@@ -224,7 +228,8 @@ def used_percent(total: int, free: int) -> float:
     return (total - free) * 1000 // total / 10
 
 
-def evaluate(sample: Sample | None, policy: Policy, pending: int = 0, age: float | None = None) -> Health:
+def evaluate(sample: Sample | None, policy: Policy, pending: int = 0, age: float | None = None,
+             unresolved: bool = False) -> Health:
     """The health of the storage from one fresh reading. No reading (never measured, failed or stale) is UNKNOWN,
     never zero use, unlimited space or a healthy state. The reserve is checked on its own: reaching it is CRITICAL
     and write-restricted at once, long before 95 % on a disk whose reserve is large."""
@@ -245,6 +250,8 @@ def evaluate(sample: Sample | None, policy: Policy, pending: int = 0, age: float
         level = NORMAL
     if reserve_hit:
         admission = 'restricted'
+    elif unresolved:                     # physical bytes beyond an authorisation await a later reading and scan
+        admission, cause = 'restricted', cause or 'reconciliation'
     elif admissible == 0:
         admission, cause = 'restricted', cause or 'pending'
     else:

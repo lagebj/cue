@@ -178,7 +178,7 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     When the collector measures it
     Then the parts are reported, only disposable technical bytes are called disposable and nothing changes
 
-  # ---- planned for V4.2: publication, activation, rollback, recovery, pinned gains (ADR 0020; technology ADR 0036 is Proposed) ----
+  # ---- planned for V4.2: publication, activation, rollback, recovery, pinned gains (ADR 0020; technology ADR 0036 is Accepted, schema undecided) ----
 
   @status:planned @spec:A20 @spec:§11.5.6 @adr:0020 @adr:0022
   Scenario: A published build pins the approved normalisation gain with its provenance
@@ -216,5 +216,25 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
   Scenario: Retention derives from every retention root and not from the active and previous pointers
     Given retained songs outside any setlist, an inactive published revision and retained captures and editable material
     When the active build changes, publication happens and recovery and collection run
-    Then publishing does not activate, nothing retained is reclaimed, a reference that cannot be understood stops collection, and software rollback never deletes committed musical material (ADR 0036 is Proposed; prototype evidence only)
+    Then publishing does not activate, nothing retained is reclaimed, a reference that cannot be understood stops collection, and software rollback never deletes committed musical material (ADR 0036 is Accepted; the implementation is V4.2 and only prototype evidence exists)
+
+  # ---- V4.1 second review remediation (PR 27: F02a to F02c) ----
+
+  @status:implemented @spec:A22 @spec:A104 @spec:§11.5.5 @adr:0020 @test:tests.test_storage_accounting_bound.UnobservedNeverForgottenTests.test_the_reviewed_300_operation_reproduction @test:tests.test_storage_accounting_bound.UnobservedNeverForgottenTests.test_the_accounting_stays_bounded_without_losing_a_byte @test:tests.test_storage_accounting_bound.UnobservedNeverForgottenTests.test_many_operations_across_categories @test:tests.test_storage_accounting_bound.UnobservedNeverForgottenTests.test_interleaved_commits_and_failures_with_residue @test:tests.test_storage_accounting_bound.UnobservedNeverForgottenTests.test_a_reading_that_predates_a_write_cannot_erase_it_even_at_the_bound @test:tests.test_storage_accounting_bound.UnobservedNeverForgottenTests.test_a_scan_that_predates_a_write_cannot_erase_it_even_at_the_bound @test:tests.test_storage_accounting_bound.UnobservedNeverForgottenTests.test_reconciliation_restores_capacity_exactly_once @test:tests.test_storage_accounting_bound.UnobservedNeverForgottenTests.test_a_reading_alone_does_not_release_what_a_scan_has_not_yet_shown @test:tests.test_storage_accounting_bound.UnobservedNeverForgottenTests.test_a_failed_measurement_does_not_expand_admission @test:tests.test_storage_accounting_bound.UnobservedNeverForgottenTests.test_concurrent_reservations_and_commits_at_the_accounting_bound
+  Scenario: Unobserved consumption is never forgotten to keep a structure bounded
+    Given a 1000 byte filesystem with a 100 byte reserve and 300 committed 3 byte writes with no new reading
+    When new work is requested, readings and scans are delayed, fail or arrive, and reservations and commits race at the bound
+    Then the reserve holds, no accounting record is evicted, a reading or scan that predates a write cannot erase it, a failed measurement never expands admission, and one later reading and scan restore exactly the reconciled capacity without double counting
+
+  @status:implemented @spec:A22 @spec:§11.5.5 @adr:0020 @test:tests.test_storage_accounting_bound.RecheckIsNotExpansionTests.test_recheck_cannot_exceed_the_admitted_footprint @test:tests.test_storage_accounting_bound.RecheckIsNotExpansionTests.test_within_and_at_the_exact_authorised_boundary @test:tests.test_storage_accounting_bound.RecheckIsNotExpansionTests.test_after_a_successful_expansion_the_new_boundary_applies @test:tests.test_storage_accounting_bound.RecheckIsNotExpansionTests.test_after_a_refused_expansion_the_old_boundary_stays @test:tests.test_storage_accounting_bound.RecheckIsNotExpansionTests.test_expansion_refused_by_a_category_ceiling_or_the_global_reserve @test:tests.test_storage_accounting_bound.RecheckIsNotExpansionTests.test_recheck_respects_a_ceiling_that_others_have_since_consumed @test:tests.test_storage_accounting_bound.RecheckIsNotExpansionTests.test_after_release_or_commit_the_token_is_unknown @test:tests.test_storage_accounting_bound.RecheckIsNotExpansionTests.test_after_external_growth_and_unknown_state
+  Scenario: Recheck validates admitted work and never expands a reservation
+    Given a reservation of 10 bytes
+    When recheck asks for 200 bytes, for the exact boundary, after a successful or refused expansion, after release, or after external growth
+    Then only what admission or expansion granted passes, with stable refusal reasons for the ceiling, the reserve and an unknown reservation
+
+  @status:implemented @spec:A21 @spec:A22 @spec:§11.5.5 @adr:0020 @test:tests.test_storage_accounting_bound.FailureResidueTests.test_residue_larger_than_the_reservation_is_accounted_in_full_and_reported @test:tests.test_storage_accounting_bound.FailureResidueTests.test_residue_equal_to_and_smaller_than_the_reservation @test:tests.test_storage_accounting_bound.FailureResidueTests.test_unknown_or_invalid_residue_is_accounted_as_the_whole_admitted_footprint @test:tests.test_storage_accounting_bound.FailureResidueTests.test_residue_after_cancellation_and_confirmed_cleanup @test:tests.test_storage_accounting_bound.FailureResidueTests.test_out_of_budget_residue_is_reconciled_by_a_later_reading_and_scan @test:tests.test_storage_accounting_bound.FailureResidueTests.test_a_commit_beyond_the_staging_category_allocation_is_refused_and_still_accounted @test:tests.test_storage_accounting_bound.FailureResidueTests.test_a_commit_beyond_the_final_category_allocation_is_refused_and_still_accounted @test:tests.test_storage_accounting_bound.FailureResidueTests.test_unused_reservation_in_one_category_does_not_authorise_another @test:tests.test_storage_accounting_bound.FailureResidueTests.test_an_explicit_expansion_authorises_the_larger_footprint_and_a_refused_one_changes_nothing @test:tests.test_storage_accounting_bound.FailureResidueTests.test_repeated_releases_and_commits_are_refused_without_double_accounting
+  Scenario: Bytes that exist are accounted even when they exceed what was authorised
+    Given an operation that fails or commits leaving more bytes than it reserved, or more in one category than allocated
+    When the ledger is told what is physically on disk
+    Then the report is refused as a violation but accounted in full, admission is restricted until a later reading and scan reconcile it, an invalid report is accounted as the whole footprint, confirmed cleanup returns the bytes only after measurement and repeated reports are refused
 

@@ -90,7 +90,13 @@ class ReservationLimitsTests(unittest.TestCase):
         d = self.led.admit(Request('created', 10 * GiB, 12 * GiB))
         r = self.led.commit(d.token, 11 * GiB)
         self.assertEqual(r.reasons, (P.COMMIT_EXCEEDS_RESERVATION,))
-        self.assertEqual(self.led.pending()[0], 12 * GiB)           # still reserved, nothing accepted
+        self.assertEqual(self.led.pending()[0], 0)                  # the reservation ended as a failed operation ...
+        self.assertEqual(self.led.usage()['created'], 11 * GiB)     # ... and the bytes that exist stay accounted
+        self.assertEqual(self.led.admit(Request('created', 1, 1)).reasons, (P.RECONCILIATION_REQUIRED,))
+        self.assertEqual(self.led.health().admission, 'restricted')
+        reading(self.disk, self.sampler, 11 * GiB)               # a later reading and scan reconcile it
+        self.led.set_usage({'created': 11 * GiB}, self.led.begin_scan())
+        d = self.led.admit(Request('created', 10 * GiB, 12 * GiB))
         self.assertTrue(self.led.commit(d.token, 10 * GiB, residue=2 * GiB).ok)
 
     def test_growth_needs_a_successful_expansion(self):

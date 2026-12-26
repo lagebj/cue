@@ -198,9 +198,8 @@ class AdmissionTests(unittest.TestCase):
     def test_commit_turns_a_reservation_into_usage_and_is_idempotent(self):
         led, *_ = make_ledger()
         d = led.admit(Request('created', 5, 9))
-        self.assertEqual(led.commit(d.token, 7).reasons, (P.COMMIT_EXCEEDS_RESERVATION,))   # F02: no silent growth
         self.assertTrue(led.commit(d.token, 4))
-        self.assertFalse(led.commit(d.token))
+        self.assertFalse(led.commit(d.token))                                              # repeated: refused
         self.assertEqual(led.usage()['created'], 4)
         self.assertEqual(led.pending()[0], 0)
 

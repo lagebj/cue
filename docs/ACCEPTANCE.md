@@ -740,5 +740,5 @@ Software evidence only: simulated filesystem readings, simulated inventory and r
 | A21, A22 | Power loss and ENOSPC on the OptiPlex SSD | **NOT RUN** (I15 prototype evidence only) |
 | A42, A46 | Real removable media, USB removal during export, clean-instance restore | **NOT RUN** (I17 prototype evidence only) |
 | V4-1 | ADR 0037 (archive) accepted by the owner | **DONE 2026-12-26 (owner, PR 27 review); implementation is V4.3, media NOT RUN** |
-| V4-2 | ADR 0036 (persistence) accepted by the owner | **NOT DONE (Proposed; corrected after finding F04, awaiting independent review)** |
+| V4-2 | ADR 0036 (persistence) accepted by the owner | **DONE 2026-12-26 (owner, PR 27 second review); schema and implementation are V4.2; SSD/power loss NOT RUN** |
 

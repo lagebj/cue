@@ -35,16 +35,11 @@ def categories(policy: P.Policy, usage: dict, temporary_within_cache: int = 0) -
 
 
 def _protected_and_reclaimable(inv: I.Inventory):
-    holders = inv.holders()
-    prot_keys, ok_keys = set(), set()
-    for s in inv.songs:
-        if s.archived:
-            continue
-        (prot_keys if I.protections(inv, s) else ok_keys).add(('song', s.song_id))
-    for d in inv.drafts:
-        (ok_keys if d.disposable and not d.in_use else prot_keys).add(('draft', d.draft_id))
-    protected = {d for d, hs in holders.items() if any(h in prot_keys for h in hs)}
-    reclaim = {d for d, hs in holders.items() if hs and all(h in ok_keys for h in hs)}
+    """Overview figures from the one eligibility rule: bytes some non-removable holder keeps, and bytes held only by
+    removable holders (what removing ALL of them would free)."""
+    holders, elig = inv.holders(), R.eligibility(inv)
+    protected = {d for d, hs in holders.items() if any(not elig.get(h, False) for h in hs)}
+    reclaim = {d for d, hs in holders.items() if hs and all(elig.get(h, False) for h in hs)}
     size = lambda ds: sum(inv.assets[d].size for d in ds if d in inv.assets)
     return size(protected), size(reclaim)
 
@@ -98,17 +93,21 @@ class StorageView:
         inv = self._inventory()
         if inv is None:
             return {'available': False, 'songs': [], 'setlists': [], 'drafts': []}
-        holders = inv.holders()
+        holders, elig = inv.holders(), R.eligibility(inv)
         songs = []
         for s in sorted(inv.songs, key=lambda x: (x.label, x.song_id)):
-            alone = sum(inv.assets[d].size for d in s.assets if d in inv.assets
-                        and set(holders.get(d, ())) == {('song', s.song_id)})
             cov = I.coverage(inv, s)
+            fg = R.figures(inv, ('song', s.song_id), {} if s.archived else s.assets, cov['covered'], elig, holders)
             songs.append({'id': s.song_id, 'label': s.label, 'states': list(I.song_states(inv, s)),
-                          'bytes': 0 if s.archived else I.song_asset_bytes(inv, s.assets),
-                          'reclaimable_bytes': 0 if s.archived else alone, 'unbacked': list(cov['unbacked_roles'])})
-        drafts = [{'id': d.draft_id, 'label': d.label, 'disposable': d.disposable, 'in_use': d.in_use,
-                   'bytes': I.song_asset_bytes(inv, d.assets)} for d in sorted(inv.drafts, key=lambda x: (x.label, x.draft_id))]
+                          'bytes': fg['total'], 'protected_bytes': fg['protected'],
+                          'reclaimable_bytes': fg['reclaimable'],            # zero whenever it cannot be removed now
+                          'shared_with_other_eligible_bytes': fg['shared'],
+                          'unbacked': list(cov['unbacked_roles'])})
+        drafts = []
+        for d in sorted(inv.drafts, key=lambda x: (x.label, x.draft_id)):
+            fg = R.figures(inv, ('draft', d.draft_id), d.assets, frozenset(), elig, holders)
+            drafts.append({'id': d.draft_id, 'label': d.label, 'disposable': d.disposable, 'in_use': d.in_use,
+                           'bytes': fg['total'], 'protected_bytes': fg['protected'], 'reclaimable_bytes': fg['reclaimable']})
         sl = [{'id': x.setlist_id, 'label': x.label, 'role': x.role, 'songs': len(x.songs)}
               for x in sorted(inv.setlists, key=lambda x: (x.label, x.setlist_id))]
         return {'available': True, 'inventory_revision': inv.revision,

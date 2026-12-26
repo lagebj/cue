@@ -1,6 +1,6 @@
 # ADR 0031: Provide transactional setlist export, revision-aware backup evidence, explicit archival and silent restoration
 
-Status: Accepted (owner, 2026-12-26, milestone V4 prompt). Contract only; nothing of export, restore or archival is implemented (V4.3), and the archive container is NOT accepted (ADR 0037 is Proposed). V4.1 implements only the backup-evidence and reclamation-review **contracts** over simulated inventory.
+Status: Accepted (owner, 2026-12-26, milestone V4 prompt). Contract only; nothing of export, restore or archival is implemented (V4.3), and the archive container is ADR 0037 (Accepted 2026-12-26 as an architecture; unimplemented). V4.1 implements only the backup-evidence and reclamation-review **contracts** over simulated inventory.
 
 Proposal reference: P14 (spec §11.4). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md).
 
@@ -47,7 +47,7 @@ The appliance has about 128 GB of SSD and, in V2, accumulates imported samples, 
 ## Acceptance gates
 
 - **Contract gate (no hardware):** owner decision on the profiles, evidence model and archival policy (**accepted 2026-12-26**); I17 (software) on the archive container and large-file handling (**software part complete 2026-12-26**, [INVESTIGATIONS-I17](../INVESTIGATIONS-I17.md); recommendation in ADR 0037, Proposed).
-- **Technology gate:** archive container, serialization and checksum after I17, and receipt storage with the I15 mechanism: **open** until the owner accepts ADR 0037 and ADR 0036.
+- **Technology gate:** archive container, serialization and checksum after I17, and receipt storage with the I15 mechanism: archive container: **ADR 0037 Accepted 2026-12-26**; receipt storage with the I15 mechanism stays **open** until ADR 0036 is accepted.
 - **Qualification (separate, never a contract gate):** real removable media (USB removal during export, FAT32, exFAT and ext4 targets) on the OptiPlex, and a restore into a clean appliance.
 
 ## Alternatives
@@ -76,4 +76,7 @@ Archive container and extension, serialization, checksum algorithm and chunking 
 - Versioning: integer format version; every release restores every earlier version; a newer version is refused with an "update Cue" message, never read best-effort.
 - Restore conflicts: first release offers only restore as a copy or skip; never overwrite.
 - Archival without a verified export is allowed with the doubled confirmation above.
+- **The appliance owns the doubled confirmation (owner decision 2026-12-26, review finding F01).** A flag asserted by the controller is not evidence that an earlier confirmation happened. The core issues the first challenge (the consequences), records its completion for that exact session, control epoch, operation, selection and domain revision, issues a second, distinct challenge, and only after that revalidates everything and runs the executor. The second stage cannot be obtained directly; tokens are single use; a disconnect, an epoch or revision change, another selection, changed backup evidence or protection voids the first stage; the state is bounded; no confirmation overrides a protection. Material covered by a verified backup of its current revision, and imported-only material, needs one confirmation.
+- **Reclaimable and backed-up figures (finding F03).** Bytes that cannot currently be removed are never reported as reclaimable; the completion review separates removable bytes the backup covers, removable bytes it does not cover (for a Performance backup, the editable material) and protected bytes, says that removing a whole song also removes its uncovered editable material, and never presents a Performance backup as a full one.
+- **Status of the container: Accepted (ADR 0037, owner 2026-12-26).** Real export, restore and archival remain V4.3 work.
 - Raw input captures need not be retained; approved renders and published assets are always protected and exported.

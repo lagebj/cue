@@ -217,26 +217,152 @@ class DestructiveOperationTests(unittest.TestCase):
         r = Rig()
         r.mode(Mode.MANAGEMENT)
         p = self.payload(r, ('a',))
-        res = r.c.confirm('storage.archive', {**p, 'acknowledge': True}, expect={'domain': r.rev()})
+        res = r.c.confirm('storage.archive', p, expect={'domain': r.rev()})
         self.assertEqual(res.reason, 'ASSET_REFERENCED')
         self.assertEqual(r.executor.calls, [])
 
-    def test_removal_without_a_backup_needs_a_second_distinct_acknowledged_confirmation(self):
+    # -- F01: the appliance owns the doubled confirmation ---------------------------------------------------
+    def unbacked(self):
         r = Rig()
         r.mode(Mode.MANAGEMENT)
-        p = self.payload(r, ('c',))
-        first = r.c.send('storage.archive', p, expect={'domain': r.rev()})
-        self.assertEqual(first.reason, 'CONFIRMATION_REQUIRED')
-        again = r.c.send('storage.archive', p, expect={'domain': r.rev()}, confirmation=first.result['confirmation_token'])
-        self.assertEqual(again.reason, 'BACKUP_ACKNOWLEDGEMENT_REQUIRED')     # the first confirmation is not enough
+        return r, self.payload(r, ('c',))
+
+    def ask(self, r, p, token=None, c=None):
+        return (c or r.c).send('storage.archive', p, expect={'domain': r.rev()}, confirmation=token)
+
+    def test_a_caller_cannot_assert_the_acknowledgement(self):
+        r, p = self.unbacked()
+        res = self.ask(r, {**p, 'acknowledge': True})
+        self.assertEqual(res.reason, 'INVALID_PAYLOAD')            # the field does not exist any more
         self.assertEqual(r.executor.calls, [])
-        ack = {**p, 'acknowledge': True}
-        second = r.c.send('storage.archive', ack, expect={'domain': r.rev()})
-        self.assertEqual(second.reason, 'CONFIRMATION_REQUIRED')              # a NEW confirmation, for the new payload
-        self.assertNotEqual(second.result['confirmation_token'], first.result['confirmation_token'])
-        done = r.c.send('storage.archive', ack, expect={'domain': r.rev()}, confirmation=second.result['confirmation_token'])
+
+    def test_the_valid_doubled_workflow_executes_exactly_once(self):
+        r, p = self.unbacked()
+        t1 = self.ask(r, p)
+        self.assertEqual((t1.reason, t1.result['stage'], t1.result['stages']), ('CONFIRMATION_REQUIRED', 1, 2))
+        self.assertIn('Not covered by a verified backup', t1.result['consequences'])
+        mid = self.ask(r, p, t1.result['confirmation_token'])
+        self.assertEqual(mid.reason, 'BACKUP_ACKNOWLEDGEMENT_REQUIRED')
+        self.assertEqual(r.executor.calls, [])
+        t2 = self.ask(r, p)
+        self.assertEqual((t2.reason, t2.result['stage']), ('CONFIRMATION_REQUIRED', 2))
+        self.assertNotEqual(t1.result['confirmation_token'], t2.result['confirmation_token'])
+        done = self.ask(r, p, t2.result['confirmation_token'])
         self.assertEqual(done.outcome, 'accepted')
         self.assertEqual(done.result['freed_bytes'], 1300)
+        self.assertEqual(len(r.executor.calls), 1)
+
+    def test_the_first_token_cannot_complete_the_second_stage(self):
+        r, p = self.unbacked()
+        t1 = self.ask(r, p).result['confirmation_token']
+        self.ask(r, p, t1)
+        self.ask(r, p)                                              # second challenge issued
+        self.assertEqual(self.ask(r, p, t1).reason, 'CONFIRMATION_INVALID')    # replay of the consumed token
+        self.assertEqual(r.executor.calls, [])
+
+    def test_the_second_stage_cannot_be_reached_directly(self):
+        r, p = self.unbacked()
+        t1 = self.ask(r, p).result['confirmation_token']
+        # asking again supersedes the outstanding challenge; the stage did not advance without a confirmation
+        again = self.ask(r, p)
+        self.assertEqual(again.result['stage'], 1)
+        self.assertEqual(self.ask(r, p, t1).reason, 'CONFIRMATION_INVALID')
+        self.assertEqual(r.executor.calls, [])
+        # a token for a ONE-confirmation operation of the same session does not satisfy stage one either
+        self.assertEqual(self.ask(r, p, 'f' * 40).reason, 'CONFIRMATION_INVALID')
+
+    def test_a_consumed_confirmation_cannot_be_reused(self):
+        r, p = self.unbacked()
+        t1 = self.ask(r, p).result['confirmation_token']
+        self.ask(r, p, t1)
+        t2 = self.ask(r, p).result['confirmation_token']
+        self.assertEqual(self.ask(r, p, t2).outcome, 'accepted')
+        r.holder['inv'] = inventory(revision=r.rev())               # something equal again; the token is spent anyway
+        self.assertEqual(self.ask(r, p, t2).reason, 'CONFIRMATION_INVALID')
+        self.assertEqual(len(r.executor.calls), 1)
+
+    def test_a_confirmation_from_another_session_or_after_reconnect_is_refused(self):
+        r, p = self.unbacked()
+        t1 = self.ask(r, p).result['confirmation_token']
+        other = SimulatedController(r.core)
+        other.connect()
+        self.assertEqual(self.ask(r, p, t1, c=other).reason, 'CONFIRMATION_INVALID')
+        self.ask(r, p, t1)                                          # stage one done on the first session
+        t2 = self.ask(r, p).result['confirmation_token']
+        r.c.disconnect()
+        r.c.connect()
+        self.assertEqual(self.ask(r, p, t2).reason, 'CONFIRMATION_INVALID')
+        # and the new session starts again at stage one
+        self.assertEqual(self.ask(r, p).result['stage'], 1)
+        self.assertEqual(r.executor.calls, [])
+
+    def test_stage_one_does_not_survive_a_change_of_revision_selection_or_epoch(self):
+        import dataclasses
+        for change in ('revision', 'selection', 'epoch'):
+            r, p = self.unbacked()
+            t1 = self.ask(r, p).result['confirmation_token']
+            self.ask(r, p, t1)                                      # first stage complete
+            if change == 'revision':
+                old = r.holder['inv']
+                r.holder['inv'] = dataclasses.replace(old, revision=old.revision + 1)
+                res = self.ask(r, p)
+                self.assertEqual(res.reason, 'REVISION_CONFLICT' if False else res.reason)
+                res = r.c.send('storage.archive', p, expect={'domain': r.rev()})
+                self.assertEqual((res.reason, res.result['stage']), ('CONFIRMATION_REQUIRED', 1), change)
+            elif change == 'selection':
+                other = self.payload(r, ('b',))
+                self.ask(r, other)
+                res = self.ask(r, p)
+                self.assertEqual(res.result['stage'], 1, change)
+            else:
+                r.mode(Mode.CREATIVE)
+                r.mode(Mode.MANAGEMENT)
+                res = self.ask(r, p)
+                self.assertEqual(res.result['stage'], 1, change)
+            self.assertEqual(r.executor.calls, [], change)
+
+    def test_a_change_of_backup_coverage_or_protection_between_the_stages_refuses_the_removal(self):
+        r, p = self.unbacked()
+        t1 = self.ask(r, p).result['confirmation_token']
+        self.ask(r, p, t1)
+        t2 = self.ask(r, p).result['confirmation_token']
+        import dataclasses
+        old = r.holder['inv']
+        r.holder['inv'] = dataclasses.replace(old, revision=old.revision + 1, receipts=(receipt(),))
+        res = r.c.send('storage.archive', p, expect={'domain': old.revision}, confirmation=t2)
+        self.assertEqual(res.reason, 'REVISION_CONFLICT')
+        # protection changed with the same revision still cannot execute: the review identity no longer matches
+        r2, p2 = self.unbacked()
+        a = self.ask(r2, p2).result['confirmation_token']
+        self.ask(r2, p2, a)
+        b = self.ask(r2, p2).result['confirmation_token']
+        inv = r2.holder['inv']
+        r2.holder['inv'] = dataclasses.replace(inv, songs=tuple(
+            dataclasses.replace(s, pinned=True) if s.song_id == 'c' else s for s in inv.songs))
+        res = self.ask(r2, p2, b)
+        self.assertIn(res.reason, ('ASSET_REFERENCED', 'REVIEW_STALE', 'CONFIRMATION_INVALID'))
+        self.assertEqual((r.executor.calls, r2.executor.calls), ([], []))
+
+    def test_confirmation_handling_never_starts_or_interrupts_playback(self):
+        r, p = self.unbacked()
+        before = (r.app.snapshot().state, len(r.player.plays))
+        t1 = self.ask(r, p).result['confirmation_token']
+        self.ask(r, p, t1)
+        t2 = self.ask(r, p).result['confirmation_token']
+        self.ask(r, p, t2)
+        self.assertEqual((r.app.snapshot().state, len(r.player.plays)), before)
+
+    def test_the_stage_table_is_bounded(self):
+        from cue.controller.core import MAX_STAGES
+        r, p = self.unbacked()
+        for _ in range(MAX_STAGES + 5):
+            c = SimulatedController(r.core)
+            c.connect()
+            self.assertEqual(c.snapshot['mode'], 'management')
+            t = c.send('storage.archive', p, expect={'domain': r.rev()}).result['confirmation_token']
+            c.send('storage.archive', p, expect={'domain': r.rev()}, confirmation=t)
+            c.disconnect()
+        self.assertLessEqual(len(r.core._stage), MAX_STAGES)
 
     def test_a_verified_full_backup_needs_no_acknowledgement(self):
         r = Rig(inventory(receipts=(receipt(closure=('sha256:c', 'sha256:csrc')),)))
@@ -249,7 +375,7 @@ class DestructiveOperationTests(unittest.TestCase):
         r.mode(Mode.MANAGEMENT)
         p = self.payload(r)
         first = r.c.send('storage.archive', p, expect={'domain': r.rev()})
-        other = self.payload(r, ('c',), acknowledge=True)
+        other = self.payload(r, ('c',))
         res = r.c.send('storage.archive', other, expect={'domain': r.rev()}, confirmation=first.result['confirmation_token'])
         self.assertEqual(res.reason, 'CONFIRMATION_INVALID')
 

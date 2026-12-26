@@ -48,12 +48,21 @@ class StorageProvider(CapabilityProvider):
             inv = self.view._inventory()
             if inv is None:
                 return Handled('rejected', 'CAPABILITY_UNAVAILABLE')
-            why = R.revalidate(inv, op, list(payload['entity_ids']), payload['review_id'],
-                               bool(payload.get('acknowledge', False)))
+            # The core owns the confirmation sequence (`confirmation_stages`): a request reaches this commit only after
+            # every stage it needs was confirmed and consumed, so the acknowledgement is not a field a caller can set.
+            why = R.revalidate(inv, op, list(payload['entity_ids']), payload['review_id'], acknowledged=True)
             if why:
                 return Handled('rejected', why)
             return self.executor.execute(op, list(payload['entity_ids']), payload['review_id'])
         return Handled('rejected', 'CAPABILITY_UNAVAILABLE')
+
+    def confirmation_stages(self, operation: str, payload: Mapping) -> int:
+        if operation not in ('storage.archive', 'storage.remove'):
+            return 1
+        inv = self.view._inventory()
+        p = None if inv is None else R.plan(inv, R.ARCHIVE if operation == 'storage.archive' else R.REMOVE,
+                                            list(payload.get('entity_ids', ())))
+        return 2 if p is not None and p.requires_acknowledgement else 1
 
     def consequences(self, operation: str, payload: Mapping) -> str:
         inv = self.view._inventory()

@@ -1,6 +1,6 @@
 # ADR 0037: Export to a versioned, chunked directory archive with a manifest, per-chunk digests and a completion marker
 
-Status: Proposed (V4.1 recommendation from investigation I17, software part; owner approval required). Nothing of this ADR is implemented in the runtime; only isolated prototypes exist (`tests/prototypes/i17_archive.py`). Accepting [ADR 0031](0031-setlist-export-archival-and-restoration.md) (2026-12-26) did **not** accept an archive format.
+Status: Accepted (owner, 2026-12-26, V4.1 review decision). The architecture below is accepted: versioned directory archives, a JSON manifest, content-addressed audio assets, SHA-256 verification, the recommended 1 GiB chunk size, streaming export without a large local temporary copy, read-back verification, an explicit completion marker, transactional completion and safe, non-overwriting restoration. **Acceptance does not authorise V4.3 implementation in the V4.1 PR**, and physical qualification on real removable media (A42, A46) remains NOT RUN. Nothing of this ADR is implemented in the runtime; only isolated prototypes exist (`tests/prototypes/i17_archive.py`).
 
 Proposal reference: P14 (spec §11.4.3). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md). Evidence: [INVESTIGATIONS-I17](../INVESTIGATIONS-I17.md).
 

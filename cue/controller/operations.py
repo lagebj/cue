@@ -118,7 +118,7 @@ _ENUMS = {
 }
 _NUMBERS = {'gain_db': (-60.0, 12.0), 'prominence': (0.0, 1.0), 'placement': (-1.0, 1.0)}
 _INTS = {'position': (0, 1000)}
-_BOOLS = ('enabled', 'foreground', 'acknowledge')
+_BOOLS = ('enabled', 'foreground')
 _NAMES = ('name',)
 _IDS = ('draft_id', 'session_id', 'slot_id', 'capture_id', 'take_id', 'layer_id', 'instrument_id', 'profile_id',
         'candidate_id', 'job_id', 'route_id', 'song_id', 'setlist_id', 'asset_id', 'proposal_id', 'material_id',
@@ -184,7 +184,7 @@ def _build():
     add('inspect', 'inspect.storage_entities')
     add('inspect', 'inspect.storage_review', ['disposition', 'entity_ids'])
     add('inspect', 'inspect.backup_review', ['receipt_id'])
-    add('reclaim', 'storage.archive storage.remove', ['entity_ids', 'review_id'], ['acknowledge'],
+    add('reclaim', 'storage.archive storage.remove', ['entity_ids', 'review_id'], [],
         expects=('domain',), confirm=True)
     add('instrument_select', 'layer.select_instrument', ['layer_id', 'instrument_id'])
     add('instrument_select', 'layer.select_profile', ['layer_id', 'profile_id'])

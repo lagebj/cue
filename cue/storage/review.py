@@ -30,14 +30,23 @@ class Item:
     backup: str | None         # backed_up | partly_backed_up | changed_since_backup | not_backed_up (songs)
     covered_by: str | None     # receipt that covers the CURRENT revision
     unbacked_roles: tuple      # 'playback' / 'editable' material not in any verified backup of this revision
-    reclaimable_bytes: int     # physical bytes freed if this item alone were removed
+    reclaimable_bytes: int     # physical bytes freed if this item alone were removed NOW; 0 when it is not eligible
     capabilities_lost: tuple   # 'editing', 'playback'
     ack_required: bool = False  # created or approved content with no verified backup of this revision
+    total_bytes: int = 0       # everything the item holds locally
+    protected_bytes: int = 0   # bytes that cannot currently be removed (whole item when protected; shared bytes a protected holder keeps)
+    shared_bytes: int = 0      # bytes also held by another ELIGIBLE item: freed only when that one is selected too
+    reclaimable_backed_bytes: int = 0     # of reclaimable_bytes, bytes in a verified backup of the current revision
+    reclaimable_unbacked_bytes: int = 0   # of reclaimable_bytes, bytes in no verified backup of the current revision
 
     def view(self) -> dict:
         return {'id': self.entity_id, 'kind': self.kind, 'label': self.label, 'eligible': self.eligible,
                 'protected_by': list(self.protected_by), 'backup': self.backup, 'covered_by': self.covered_by,
                 'unbacked': list(self.unbacked_roles), 'reclaimable_bytes': self.reclaimable_bytes,
+                'total_bytes': self.total_bytes, 'protected_bytes': self.protected_bytes,
+                'shared_with_other_eligible_bytes': self.shared_bytes,
+                'reclaimable_backed_up_bytes': self.reclaimable_backed_bytes,
+                'reclaimable_not_backed_up_bytes': self.reclaimable_unbacked_bytes,
                 'would_lose': list(self.capabilities_lost), 'ack_required': self.ack_required}
 
 
@@ -46,9 +55,12 @@ class Plan:
     operation: str
     inventory_revision: int
     items: tuple
-    freed_bytes: int           # physical bytes actually freed by the WHOLE selection (shared assets counted once)
+    freed_bytes: int           # physical bytes freed if this exact selection executes (shared once); 0 unless executable
     review_id: str             # digest of everything the decision rests on
     requires_acknowledgement: bool
+    freed_backed_bytes: int = 0       # of freed_bytes: in a verified backup of the current revision
+    freed_unbacked_bytes: int = 0     # of freed_bytes: in no verified backup (lost for good if removed)
+    eligible_subset_bytes: int = 0    # information only: what the eligible items alone would free (needs a NEW review)
 
     @property
     def executable(self) -> bool:
@@ -57,8 +69,47 @@ class Plan:
     def view(self) -> dict:
         return {'operation': self.operation, 'inventory_revision': self.inventory_revision, 'review': self.review_id,
                 'items': [i.view() for i in self.items], 'freed_bytes': self.freed_bytes,
+                'freed_backed_up_bytes': self.freed_backed_bytes, 'freed_not_backed_up_bytes': self.freed_unbacked_bytes,
+                'eligible_subset_bytes': self.eligible_subset_bytes,
+                'blocked': [i.entity_id for i in self.items if not i.eligible],
                 'executable': self.executable, 'requires_backup_acknowledgement': self.requires_acknowledgement,
                 'preselected': [], 'default_action': None}
+
+
+def eligibility(inv: I.Inventory) -> dict:
+    """The ONE eligibility rule: key -> eligible, over every entity that holds local bytes. Reviews, listings, the
+    overview and the post-backup review all use it, so they cannot disagree."""
+    out = {}
+    for s in inv.songs:
+        if not s.archived:
+            out[('song', s.song_id)] = not I.protections(inv, s)
+    for d in inv.drafts:
+        out[('draft', d.draft_id)] = bool(d.disposable and not d.in_use)
+    return out
+
+
+def figures(inv: I.Inventory, key, assets, covered=frozenset(), elig=None, holders=None) -> dict:
+    """Byte figures of one entity from the single eligibility rule. A protected entity reclaims nothing; an asset an
+    eligible entity shares with a protected one stays; an asset it shares with another eligible one is freed only
+    when both go (`shared`)."""
+    elig = eligibility(inv) if elig is None else elig
+    holders = inv.holders() if holders is None else holders
+    f = dict(total=0, protected=0, reclaimable=0, shared=0, backed=0, unbacked=0)
+    for d in assets:
+        if d not in inv.assets:
+            continue
+        n, hs = inv.assets[d].size, set(holders.get(d, ()))
+        f['total'] += n
+        if not elig.get(key, False):
+            f['protected'] += n
+        elif hs == {key}:
+            f['reclaimable'] += n
+            f['backed' if d in covered else 'unbacked'] += n
+        elif any(not elig.get(h, False) for h in hs if h != key):
+            f['protected'] += n
+        else:
+            f['shared'] += n
+    return f
 
 
 def _entity(inv, operation, entity_id):
@@ -81,8 +132,9 @@ def plan(inv: I.Inventory, operation: str, selection) -> Plan | None:
     if any(e is None for _, e in found):
         return None
     holders = inv.holders()
+    elig = eligibility(inv)
     chosen = {(kind, e.song_id if kind == 'song' else e.draft_id) for _, (kind, e) in found}
-    items, eligible_keys = [], set()
+    items, eligible_keys, covered_all = [], set(), set()
     for eid, (kind, e) in found:
         if kind == 'song':
             prot = () if e.archived else I.protections(inv, e)
@@ -101,18 +153,24 @@ def plan(inv: I.Inventory, operation: str, selection) -> Plan | None:
             key, assets = ('draft', e.draft_id), e.assets
         if ok:
             eligible_keys.add(key)
-        alone = sum(inv.assets[d].size for d in assets if d in inv.assets and set(holders.get(d, ())) == {key})
-        items.append(Item(eid, kind, e.label, ok, prot, backup, cov_by, tuple(unbacked), alone, lost, ack))
+        cov_set = cov['covered'] if kind == 'song' else frozenset()
+        covered_all |= cov_set
+        fg = figures(inv, key, assets, cov_set, elig, holders)
+        items.append(Item(eid, kind, e.label, ok, prot, backup, cov_by, tuple(unbacked), fg['reclaimable'], lost, ack,
+                          fg['total'], fg['protected'], fg['shared'], fg['backed'], fg['unbacked']))
     freed = {d for d, hs in holders.items() if hs and all(h in eligible_keys for h in hs)
              and any(h in chosen for h in hs)}
-    freed_bytes = sum(inv.assets[d].size for d in freed if d in inv.assets)
+    subset = sum(inv.assets[d].size for d in freed if d in inv.assets)
+    executable = bool(items) and all(i.eligible for i in items)
+    freed_bytes = subset if executable else 0
+    fb = sum(inv.assets[d].size for d in freed if d in inv.assets and d in covered_all) if executable else 0
     ack = any(i.ack_required for i in items)
     basis = {'op': operation, 'rev': inv.revision,
              'items': [[i.entity_id, i.eligible, list(i.protected_by), i.backup, i.covered_by, list(i.unbacked_roles),
                         _revision(inv, i)] for i in items],
-             'freed': sorted(freed), 'bytes': freed_bytes}
+             'freed': sorted(freed), 'bytes': subset, 'backed': sorted(d for d in freed if d in covered_all)}
     rid = hashlib.sha256(json.dumps(basis, sort_keys=True, separators=(',', ':')).encode()).hexdigest()[:32]
-    return Plan(operation, inv.revision, tuple(items), freed_bytes, rid, ack)
+    return Plan(operation, inv.revision, tuple(items), freed_bytes, rid, ack, fb, freed_bytes - fb, subset)
 
 
 def _revision(inv, item):
@@ -140,25 +198,53 @@ def revalidate(inv: I.Inventory, operation: str, selection, review_id, acknowled
 # -- post-backup review (spec 8.12.6) -----------------------------------------------------------------------------
 def backup_summary(inv: I.Inventory, receipt_id: str) -> dict | None:
     """What a finished export tells the operator. It is information only: dismissing it changes nothing, nothing is
-    selected, and no deletion is offered unless the backup was verified."""
+    selected, and no deletion is offered unless the backup was verified. The removable figures are split so a partial
+    backup is never presented as full: bytes this backup (or another verified receipt of the same revision) covers,
+    bytes nothing covers, and bytes that cannot be removed at all."""
     r = inv.receipt(receipt_id)
     if r is None:
         return None
-    songs, reclaim = [], 0
     out = {'receipt': r.receipt_id, 'profile': r.profile, 'status': r.status, 'verified': r.verified,
            'target': r.target, 'exported_bytes': r.exported_bytes, 'songs': [], 'safe_to_remove_media':
            r.media_safe_to_remove if r.verified else False,
            'media': 'not_rechecked',     # a receipt is history: it does not prove the medium is present or readable
-           'dismissable': True, 'preselected': [], 'default_action': None, 'offer': None, 'reclaimable_bytes': None,
+           'dismissable': True, 'preselected': [], 'default_action': None, 'offer': None,
+           'removable': None,
            'preserves': 'playback and editable material' if r.profile == 'full' else 'playback only'}
+    songs, elig, holders = [], eligibility(inv), inv.holders()
+    covered_removable = uncovered_removable = protected = 0
+    for sid, rev in sorted(r.songs.items())[:MAX_SELECTION * 4]:
+        s = inv.song(sid)
+        row = {'id': sid, 'exported_revision': rev, 'current': bool(s and s.revision == rev)}
+        if r.verified and s is not None and not s.archived and s.revision == rev:
+            this = frozenset(r.closure) & set(s.assets)
+            cov = I.coverage(inv, s)
+            fg = figures(inv, ('song', sid), s.assets, this, elig, holders)
+            other = bool(cov['covered'] - this)
+            row.update({'label': s.label, 'removable_now': bool(elig.get(('song', sid))),
+                        'covered_by_this_backup_bytes': fg['backed'], 'not_covered_by_this_backup_bytes': fg['unbacked'],
+                        'protected_bytes': fg['protected'],
+                        'not_covered_roles': sorted({role for d, role in s.assets.items() if d not in this}),
+                        'also_covered_by_another_verified_backup': other})
+            note = []
+            if fg['unbacked']:
+                note.append(f'Removing this song also removes {fg["unbacked"]} bytes this backup does not contain'
+                            + (' (editable material)' if I.EDITABLE in row['not_covered_roles'] else '') + '.')
+            if fg['protected']:
+                note.append('Part of it is protected and stays.')
+            row['consequence'] = ' '.join(note)
+            covered_removable += fg['backed']
+            uncovered_removable += fg['unbacked']
+            protected += fg['protected']
+        songs.append(row)
+    out['songs'] = songs
     if r.verified:
         out['offer'] = 'review_material_for_removal'
-        p = review_from_receipt(inv, receipt_id)
-        out['reclaimable_bytes'] = p.freed_bytes if p else 0
-    for sid, rev in sorted(r.songs.items()):
-        s = inv.song(sid)
-        songs.append({'id': sid, 'exported_revision': rev, 'current': bool(s and s.revision == rev)})
-    out['songs'] = songs[:MAX_SELECTION * 4]
+        out['removable'] = {'covered_by_this_backup_bytes': covered_removable,
+                            'not_covered_by_this_backup_bytes': uncovered_removable,
+                            'protected_bytes': protected,
+                            'note': ('This is a playback-only backup: editable material is not in it.'
+                                     if r.profile != 'full' else 'This backup holds playback and editable material.')}
     return out
 
 

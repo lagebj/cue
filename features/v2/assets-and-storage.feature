@@ -191,3 +191,30 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     Given an active and a previous published build and no creative engine, instrument or model
     When the appliance starts and plays
     Then both builds play from their own verified bytes and rollback while idle swaps them without audio
+
+  # ---- V4.1 review remediation (PR 27, findings F02 to F04, owner decisions) ----
+
+  @status:implemented @spec:A104 @spec:A22 @spec:§11.5.5 @adr:0020 @test:tests.test_storage_accounting.ReviewedReproductionTests.test_a_committed_write_is_not_forgotten_before_the_next_reading @test:tests.test_storage_accounting.ReviewedReproductionTests.test_health_reports_the_same_available_space_as_admission @test:tests.test_storage_accounting.ReviewedReproductionTests.test_a_reading_after_the_commit_includes_it_and_is_not_counted_twice @test:tests.test_storage_accounting.ReviewedReproductionTests.test_a_reading_that_began_before_the_commit_cannot_restore_capacity @test:tests.test_storage_accounting.ReviewedReproductionTests.test_a_delayed_usage_scan_cannot_overwrite_a_newer_scan_or_lose_commits @test:tests.test_storage_accounting.ReservationLimitsTests.test_commit_cannot_exceed_the_reservation @test:tests.test_storage_accounting.ReservationLimitsTests.test_growth_needs_a_successful_expansion @test:tests.test_storage_accounting.ReservationLimitsTests.test_peak_footprint_counts_against_the_category_ceiling @test:tests.test_storage_accounting.ReservationLimitsTests.test_failure_with_remaining_staging_keeps_those_bytes_counted @test:tests.test_storage_accounting.ReservationLimitsTests.test_cancellation_with_everything_reclaimed_gives_everything_back @test:tests.test_storage_accounting.ReservationLimitsTests.test_recheck_sees_external_growth_and_unknown_state @test:tests.test_storage_accounting.ConcurrencyTests.test_admission_and_commit_races_never_oversubscribe @test:tests.test_storage_accounting.ConcurrencyTests.test_measurement_and_reservation_races
+  Scenario: A committed write is not forgotten before the next filesystem reading
+    Given a 100 GiB filesystem with a 20 GiB reserve, a committed 60 GiB write and a reading that predates it
+    When another 60 GiB reservation is requested, a delayed collector result arrives or reservations, commits and measurements race
+    Then the request is refused, the delayed result cannot restore capacity, nothing is counted twice after a later reading, a commit cannot exceed its reservation, peak footprints respect ceilings, failures release only reclaimed bytes, unknown state fails closed and health reports what admission uses
+
+  @status:planned @spec:A22 @spec:A104 @spec:§11.5.1 @adr:0020
+  Scenario: Transient imported USB cache content is appliance-managed and a retained imported song is operator-managed
+    Given an ordinary USB import and an imported song the operator explicitly retained in the musical library
+    When storage pressure rises and the appliance cleans up
+    Then the cache generations follow the unchanged ADR 0007 retention and limits, the retained song is never removed for disuse or age, and it leaves only through an explicit operator-approved storage action
+
+  @status:implemented @spec:A104 @spec:§11.5.2 @adr:0020 @test:tests.test_storage_accounting.ThresholdsAreHealthNotAdmissionTests.test_critical_utilisation_alone_does_not_refuse_an_admissible_request @test:tests.test_storage_accounting.ThresholdsAreHealthNotAdmissionTests.test_a_request_is_refused_below_the_low_threshold_when_it_would_breach_the_reserve
+  Scenario: The health thresholds are not write-admission thresholds
+    Given a filesystem at 96 percent used with the protected reserve intact and one at 60 percent where a request would breach the reserve
+    When the indicator is read and new work is requested
+    Then the first is CRITICAL but a request that fits the reserve is still admitted, the second is NORMAL but the oversized request is refused, and the reserve restricts unsafe writes immediately
+
+  @status:planned @spec:A20 @spec:A21 @spec:A22 @spec:§11.5.6 @adr:0036
+  Scenario: Retention derives from every retention root and not from the active and previous pointers
+    Given retained songs outside any setlist, an inactive published revision and retained captures and editable material
+    When the active build changes, publication happens and recovery and collection run
+    Then publishing does not activate, nothing retained is reclaimed, a reference that cannot be understood stops collection, and software rollback never deletes committed musical material (ADR 0036 is Proposed; prototype evidence only)
+

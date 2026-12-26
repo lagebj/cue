@@ -1,6 +1,6 @@
 # I17 evidence note: portable archive container (software)
 
-Investigation I17, **software part**, run 2026-12-26 for milestone V4.1 (ADR 0031). Class: software. Environment: Debian 13 devcontainer, aarch64, Python 3.13.5 (standard library only), overlay filesystem, unprivileged user. Nothing was installed. Prototype: `tests/prototypes/i17_archive.py`; reproducible assertions: `tests/test_investigations_v4.py`; the large-file measurement: `python3 -m tests.prototypes.i17_archive`. The recommendation is the **Proposed** [ADR 0037](adr/0037-portable-directory-archive.md); **no archive format was finalised and nothing writes a real archive.**
+Investigation I17, **software part**, run 2026-12-26 for milestone V4.1 (ADR 0031). Class: software. Environment: Debian 13 devcontainer, aarch64, Python 3.13.5 (standard library only), overlay filesystem, unprivileged user. Nothing was installed. Prototype: `tests/prototypes/i17_archive.py`; reproducible assertions: `tests/test_investigations_v4.py`; the large-file measurement: `python3 -m tests.prototypes.i17_archive`. The recommendation became [ADR 0037](adr/0037-portable-directory-archive.md), **Accepted by the owner on 2026-12-26** (architecture only; the exact manifest schema is a V4.3 detail); **nothing writes a real archive yet** (V4.3).
 
 **Not covered, still NOT RUN:** real FAT32, exFAT, NTFS and ext4 media, USB removal during export, a clean-instance restore and Windows or macOS accessibility on real systems (A42, A46). `TargetRules` simulates FAT32's file-size, name and entry limits; a simulation is not removable-media evidence. The 4.5 GiB measurement used a sparse file (zeros) on the devcontainer filesystem, so its timing says nothing about a USB stick.
 
@@ -12,7 +12,7 @@ Which portable archive container and serialization support multi-gigabyte assets
 
 | Candidate | Verdict |
 |---|---|
-| **Directory with `manifest.json`, content-addressed chunk files and a completion marker (the working direction)** | **recommended (ADR 0037, Proposed)** |
+| **Directory with `manifest.json`, content-addressed chunk files and a completion marker (the working direction)** | **recommended (ADR 0037, Accepted 2026-12-26)** |
 | One tar or zip file | rejected: FAT32 cannot hold a file of 4 GiB or more, whole-file passes for verification, an interrupted streaming write looks like a backup, one song cannot be checked alone |
 | Split volumes | rejected: no per-asset verification or deduplication; a lost volume invalidates the rest |
 | SQLite or another binary container with audio inside | rejected: file-size limit, binary format, not inspectable |
@@ -43,7 +43,7 @@ Which portable archive container and serialization support multi-gigabyte assets
 
 ## Recommendation
 
-The directory archive of ADR 0037. Open for the owner: the 1 GiB chunk size (recorded in the manifest, so changeable without a format change), whether to add resumable export, and the final manifest schema.
+The directory archive of ADR 0037 (Accepted). The 1 GiB chunk size is recorded in the manifest, so it is changeable without a format change; resumable export and the final manifest schema are V4.3 details.
 
 ## Limits of this evidence
 

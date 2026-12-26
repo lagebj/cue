@@ -27,10 +27,12 @@ RESERVE_WOULD_BE_BREACHED = 'RESERVE_WOULD_BE_BREACHED'
 CATEGORY_CEILING_EXCEEDED = 'CATEGORY_CEILING_EXCEEDED'
 ITEM_CEILING_EXCEEDED = 'ITEM_CEILING_EXCEEDED'
 CATEGORY_UNKNOWN = 'CATEGORY_UNKNOWN'
+COMMIT_EXCEEDS_RESERVATION = 'COMMIT_EXCEEDS_RESERVATION'
+RESERVATION_UNKNOWN = 'RESERVATION_UNKNOWN'
 REQUEST_INVALID = 'REQUEST_INVALID'
 TOO_MANY_PENDING = 'TOO_MANY_PENDING'
 REFUSAL_REASONS = (STORAGE_STATE_UNKNOWN, RESERVE_WOULD_BE_BREACHED, CATEGORY_CEILING_EXCEEDED, ITEM_CEILING_EXCEEDED,
-                   CATEGORY_UNKNOWN, REQUEST_INVALID, TOO_MANY_PENDING)
+                   CATEGORY_UNKNOWN, REQUEST_INVALID, TOO_MANY_PENDING, COMMIT_EXCEEDS_RESERVATION, RESERVATION_UNKNOWN)
 
 GiB = 1 << 30
 MiB = 1 << 20
@@ -79,9 +81,15 @@ def measure_fs(path: str, clock: Callable[[], float] = time.monotonic) -> Sample
 
 class Sampler:
     """Collects filesystem readings OFF every real-time path. `refresh` is called by a collector (never by GO, STOP,
-    navigation or a HID handler): it measures first and holds the lock only to swap the pointer, so a stalled
-    measurement can never block `current`, which is O(1) and lock-light. A failed or invalid measurement REMOVES the
-    reading: a failure is never read as permission to write, nor as an old healthy state."""
+    navigation or a HID handler): it measures first and holds the lock only to publish, so a stalled measurement can
+    never block `current`, which is O(1) and lock-light. A failed or invalid measurement REMOVES the reading: a
+    failure is never read as permission to write, nor as an old healthy state.
+
+    Causal identity (V4.1 remediation F02). Age alone does not say whether a reading reflects a write that finished
+    after it was taken. Every measurement and every usage scan begins by taking a number from one logical counter
+    (`tick`); a reading carries the number it began with, and a result that began earlier than the one already
+    published is discarded, so a delayed collector can never restore capacity that a newer reading has shown consumed.
+    The ledger compares these numbers with the counter value it recorded at each commit."""
 
     def __init__(self, path: str, measure: Callable[[str], Sample] | None = None,
                  clock: Callable[[], float] = time.monotonic):
@@ -90,9 +98,22 @@ class Sampler:
         self._measure = measure or (lambda p: measure_fs(p, clock))
         self._lock = threading.Lock()
         self._sample: Sample | None = None
+        self._k = 0              # the tick the published reading began with
+        self._count = 0
         self.failure: str | None = None
 
+    def tick(self) -> int:
+        """Begin a measurement or a usage scan: the number that identifies what it can have observed."""
+        with self._lock:
+            self._count += 1
+            return self._count
+
+    def count(self) -> int:
+        with self._lock:
+            return self._count
+
     def refresh(self) -> Sample | None:
+        k = self.tick()
         try:
             s = self._measure(self.path)
             if not isinstance(s, Sample) or not s.valid():
@@ -101,16 +122,21 @@ class Sampler:
         except (OSError, ValueError) as e:
             s, fail = None, f'{type(e).__name__}'
         with self._lock:
-            self._sample, self.failure = s, fail
+            if k > self._k:                  # an older, delayed result never overwrites a newer one
+                self._sample, self._k, self.failure = s, k, fail
         return s
 
-    def current(self, stale_after: float = STALE_AFTER) -> Sample | None:
-        """The reading, or None when there is none or it is older than the snapshot freshness rule."""
+    def observed(self, stale_after: float = STALE_AFTER) -> tuple[Sample | None, int]:
+        """(reading, the tick it began with); the reading is None when there is none or it is older than the
+        snapshot freshness rule. Freshness by age is necessary, not sufficient: see the class note."""
         with self._lock:
-            s = self._sample
+            s, k = self._sample, self._k
         if s is None or self._clock() - s.taken > stale_after or self._clock() < s.taken:
-            return None
-        return s
+            return None, k
+        return s, k
+
+    def current(self, stale_after: float = STALE_AFTER) -> Sample | None:
+        return self.observed(stale_after)[0]
 
     def age(self) -> float | None:
         with self._lock:

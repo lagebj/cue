@@ -175,7 +175,7 @@ def coverage(inv: Inventory, song: SongEntry) -> dict:
     else:
         state = CHANGED if older else NOT_BACKED_UP
     return {'state': state, 'receipt': receipt_id, 'unbacked_roles': unbacked,
-            'covers_editing': EDITABLE not in unbacked}
+            'covers_editing': EDITABLE not in unbacked, 'covered': frozenset(covered)}
 
 
 def song_states(inv: Inventory, song: SongEntry) -> tuple:

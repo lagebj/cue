@@ -204,7 +204,8 @@ class PostBackupReviewTests(unittest.TestCase):
         self.assertEqual((s['offer'], s['dismissable'], s['preselected'], s['default_action']),
                          ('review_material_for_removal', True, [], None))
         self.assertEqual((s['profile'], s['target'], s['exported_bytes'], s['verified']), ('full', 'BACKUP-USB', 1300, True))
-        self.assertEqual(s['reclaimable_bytes'], 1300)
+        self.assertEqual(s['removable']['covered_by_this_backup_bytes'], 1300)
+        self.assertEqual(s['removable']['not_covered_by_this_backup_bytes'], 0)
         self.assertTrue(s['safe_to_remove_media'])
         self.assertEqual(s['media'], 'not_rechecked')
         self.assertEqual(len(inv.songs), 3)           # the summary is a pure read; the inventory is unchanged
@@ -214,7 +215,7 @@ class PostBackupReviewTests(unittest.TestCase):
             inv = inventory(receipts=(receipt(status=status, closure=('sha256:c', 'sha256:csrc'),
                                               media_safe_to_remove=True),))
             s = R.backup_summary(inv, 'r1')
-            self.assertEqual((s['offer'], s['reclaimable_bytes'], s['safe_to_remove_media']), (None, None, False), status)
+            self.assertEqual((s['offer'], s['removable'], s['safe_to_remove_media']), (None, None, False), status)
             self.assertIsNone(R.review_from_receipt(inv, 'r1'))
 
     def test_protected_songs_in_the_backup_stay_protected_and_free_nothing(self):
@@ -224,7 +225,10 @@ class PostBackupReviewTests(unittest.TestCase):
         by = {i.entity_id: i for i in p.items}
         self.assertFalse(by['a'].eligible)
         self.assertEqual(by['a'].protected_by, (I.IN_CURRENT,))
-        self.assertEqual(p.freed_bytes, 1300)       # only c; a's bytes are not reclaimable
+        self.assertEqual(p.freed_bytes, 0)          # not executable as a whole: nothing is claimed as freed
+        self.assertEqual(p.eligible_subset_bytes, 1300)   # information only; needs a new review of that selection
+        self.assertEqual(by['a'].reclaimable_bytes, 0)
+        self.assertEqual(by['a'].protected_bytes, by['a'].total_bytes)
         self.assertFalse(p.executable)
 
     def test_songs_modified_since_the_backup_are_not_in_its_review(self):

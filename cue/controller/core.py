@@ -41,6 +41,8 @@ from .operations import (OPERATIONS, ROWS, Context, Invalid, admit, missing_revi
                          validate_payload)
 from .sessions import Refusal, Session, SessionTable
 
+MAX_STAGES = 64      # bounded: one entry per live session at most
+
 EMPTY = MappingProxyType({})
 HEARTBEAT_SECONDS = 0.25   # snapshot publication interval a transport adapter should drive (as the v1 status, ADR 0015)
 
@@ -92,6 +94,12 @@ class CapabilityProvider:
     def consequences(self, operation: str, payload: Mapping) -> str:
         return 'The change is applied as soon as it is confirmed.'
 
+    def confirmation_stages(self, operation: str, payload: Mapping) -> int:
+        """QUICK and in-memory (under the lock): how many distinct confirmations this exact request needs. The core,
+        not the caller, owns the sequence: a second stage is reached only after the first was confirmed and consumed
+        for the same session, epoch, operation, payload and domain revision."""
+        return 1
+
     def activity(self) -> Mapping | None:
         return None
 
@@ -138,6 +146,7 @@ class ControllerCore:
         # last-admitted-wins fencing of conflicting operations (see `_commit_provider`); keyed by the static
         # resource classes of operations.RESOURCES, so both maps are bounded by construction
         self._resource_seq: dict[str, int] = {}
+        self._stage: dict[str, tuple] = {}     # session id -> the request whose FIRST confirmation was consumed
         self._resource_done: dict[str, int] = {}
         self._rev = 1                 # state revision; only written under the application lock
         self._sinks: dict[str, object] = {}
@@ -490,9 +499,25 @@ class ControllerCore:
             if want is not None and want != domain:
                 return self._answer('REVISION_CONFLICT', 'The data changed since it was read.', req=req), None, None
             if op.confirm:
-                confirm = self._confirm(req, op, sess, domain, result={'_consequences': True})
+                stages = self.provider.confirmation_stages(op.id, thaw(req.payload))
+                key = (req.epoch, op.id, domain, json.dumps(thaw(req.payload), sort_keys=True))
+                held = self._stage.get(sess.id)
+                if held is not None and held != key:
+                    del self._stage[sess.id]          # another selection or revision: the first stage is void
+                    held = None
+                stage = 1 if (stages > 1 and held == key) else 0
+                confirm = self._confirm(req, op, sess, domain if stages <= 1 else [domain, stage],
+                                        result={'_consequences': True, 'stage': stage + 1, 'stages': stages})
                 if confirm is not None:
                     return confirm, 'consequences', None
+                if stages > 1 and stage == 0:         # the first confirmation is spent; nothing is executed
+                    self._stage.pop(sess.id, None)
+                    self._stage[sess.id] = key
+                    while len(self._stage) > MAX_STAGES:
+                        del self._stage[next(iter(self._stage))]
+                    return self._answer('BACKUP_ACKNOWLEDGEMENT_REQUIRED',
+                                        codes.meaning('BACKUP_ACKNOWLEDGEMENT_REQUIRED'), req=req), None, None
+                self._stage.pop(sess.id, None)        # single use: the second stage is spent as it is consumed
             ticket = None
             if op.spec.idle:
                 ticket = self.app.begin_transaction()

@@ -103,6 +103,78 @@ class TransitionTests(unittest.TestCase):
         self.assertEqual(called, [])
 
 
+class ModeBoundaryTests(unittest.TestCase):
+    """F04: mode values are normalised to Mode before any rule runs; the quiescence rule cannot be bypassed."""
+
+    def in_creative(self):
+        ms = all_modes()
+        self.assertTrue(ms.request(Mode.CREATIVE, audio_active=False).accepted)
+        return ms
+
+    def test_returning_to_performance_without_quiescence_is_refused_for_enum_and_string(self):
+        for target in (Mode.PERFORMANCE, 'performance'):
+            ms = self.in_creative()
+            r = ms.request(target, audio_active=False)
+            self.assertEqual((r.accepted, r.reason), (False, 'CANNOT_QUIESCE'), target)
+            self.assertEqual((ms.mode, ms.epoch), (Mode.CREATIVE, 1))
+
+    def test_a_string_target_behaves_exactly_like_the_enum(self):
+        ms = self.in_creative()
+        self.assertTrue(ms.request('performance', audio_active=False, quiesce_creative=lambda: True).accepted)
+        self.assertIs(ms.mode, Mode.PERFORMANCE)
+        self.assertIsInstance(ms.mode, Mode)
+        self.assertEqual(ms.epoch, 2)
+        self.assertTrue(ms.request('creative', audio_active=False).accepted)
+
+    def test_malformed_and_unsupported_targets_are_refused_without_effect(self):
+        for bad in ('PERFORMANCE', 'Performance', ' performance', 'ambient', '', None, 0, 1.5, True, [], ['performance'],
+                    {}, object(), b'performance'):
+            ms = self.in_creative()
+            r = ms.request(bad, audio_active=False, quiesce_creative=lambda: True)
+            self.assertEqual((r.accepted, r.reason), (False, 'MODE_INVALID'), bad)
+            self.assertEqual((ms.mode, ms.epoch), (Mode.CREATIVE, 1), bad)
+
+    def test_a_disabled_mode_given_as_a_string_is_not_enabled(self):
+        ms = ModeState()
+        self.assertEqual(ms.request('creative', audio_active=False).reason, 'MODE_NOT_ENABLED')
+        self.assertEqual(ms.request('management', audio_active=False).reason, 'MODE_NOT_ENABLED')
+        self.assertEqual((ms.mode, ms.epoch), (Mode.PERFORMANCE, 0))
+
+    def test_the_enabled_set_is_validated_and_normalised(self):
+        self.assertEqual(ModeState(enabled=('performance', 'creative')).enabled, (Mode.PERFORMANCE, Mode.CREATIVE))
+        for bad in (('creative',), ('performance', 'ambient'), ('performance', None), 'performance', (['performance'],)):
+            with self.assertRaises(ValueError):
+                ModeState(enabled=bad)
+
+    def test_an_invalid_target_cannot_bypass_idle_or_quiescence_checks(self):
+        ms = self.in_creative()
+        for target in ('performance', Mode.PERFORMANCE):
+            self.assertEqual(ms.request(target, audio_active=True, quiesce_creative=lambda: True).reason, 'AUDIO_ACTIVE')
+            self.assertEqual(ms.request(target, audio_active=None, quiesce_creative=lambda: True).reason, 'AUDIO_ACTIVE')
+            self.assertEqual(ms.request(target, audio_active=False, quiesce_creative=lambda: False).reason, 'CANNOT_QUIESCE')
+            self.assertEqual(ms.request(target, audio_active=False, quiesce_creative=lambda: 1 / 0).reason, 'CANNOT_QUIESCE')
+        self.assertEqual((ms.mode, ms.epoch), (Mode.CREATIVE, 1))
+
+    def test_admission_tolerates_malformed_commands_and_epochs(self):
+        ms = ModeState()
+        for bad in (None, 1, [], {}, ['go'], b'go'):
+            self.assertFalse(ms.admit(bad, edge_epoch=0).accepted)
+        for bad in (None, '0', 0.0, True, [0]):
+            self.assertEqual(ms.admit('go', edge_epoch=bad).reason, 'STALE_EPOCH')
+        self.assertTrue(ms.admit('go', edge_epoch=0).accepted)
+
+    def test_a_successful_transition_invalidates_every_obsolete_epoch(self):
+        ms = all_modes()
+        old = [ms.epoch]
+        for target in ('creative', 'management'):
+            self.assertTrue(ms.request(target, audio_active=False).accepted)
+            old.append(ms.epoch)
+        self.assertTrue(ms.request('performance', audio_active=False, quiesce_creative=lambda: True).accepted)
+        for e in old:
+            self.assertEqual(ms.admit('go', edge_epoch=e).reason, 'STALE_EPOCH')
+        self.assertTrue(ms.admit('go', edge_epoch=ms.epoch).accepted)
+
+
 class AdmissionTests(unittest.TestCase):
     def test_performance_admits_exactly_the_five_semantic_commands(self):
         ms = ModeState()
@@ -197,6 +269,23 @@ class CueAppIntegrationTests(unittest.TestCase):
         o = a.request_mode(Mode.CREATIVE)
         self.assertFalse(o.accepted)
         self.assertEqual(a.snapshot().state, State.STARTING)
+
+    def test_malformed_mode_requests_are_refused_without_exception_or_effect(self):
+        a, p = self.app()
+        epoch = a.control_epoch
+        for bad in ('performance ', 'ambient', None, 7, [], {}, object(), 'creative', 'management', Mode.CREATIVE):
+            o = a.request_mode(bad)
+            self.assertFalse(o.accepted, bad)
+        self.assertEqual((a.mode, a.control_epoch, p.log, a.snapshot().state), (Mode.PERFORMANCE, epoch, [], State.READY))
+
+    def test_a_string_request_for_the_current_mode_is_a_harmless_no_op(self):
+        a, p = self.app()
+        o = a.request_mode('performance')
+        self.assertEqual((o.accepted, a.control_epoch, p.log), (False, 0, []))
+
+    def test_deployed_app_keeps_performance_the_only_enabled_mode(self):
+        a, _ = self.app()
+        self.assertEqual(a._modes.enabled, (Mode.PERFORMANCE,))
 
     def test_a_current_epoch_command_behaves_exactly_like_one_without_an_epoch(self):
         a, _ = self.app()

@@ -8,8 +8,12 @@ to CueEngine (exhaustive differential test in tests/test_prepared_cues.py), so t
 and later folded into the one engine without changing USB-only behaviour.
 
 Intents returned by command(): 'play', 'stop' (cancel, then re-arm the same cue on `stopped`), 'release'
-(authored release, normal termination, then arm next on `released`) and 'abort' (stop in-appliance audio at
-once; the interrupted cue is re-armed immediately and its instance invalidated).
+(authored release, normal termination, then arm next on `released`) and 'abort' (hard abort of in-appliance
+audio). An 'abort' intent is a REQUEST, not evidence: the state stays STOPPING on the same instance until the
+`aborted` acknowledgement for that instance arrives, and only then is the interrupted cue re-armed. Until
+then GO, navigation and further STOPs are refused, and a late `released`, `stopped` or `ended` cannot advance
+or re-arm anything. A failed abort is ERROR with silence unconfirmed: nothing may re-arm until a late
+`aborted` confirms termination, after which the operator acknowledges the error as usual.
 """
 from dataclasses import dataclass
 
@@ -32,6 +36,8 @@ class PreparedCueEngine:
         self.generation = 0
         self.error: str | None = None
         self._release = False
+        self._abort = False          # hard abort requested, termination not yet acknowledged
+        self._unconfirmed = False    # ERROR raised by a failed abort: silence is not confirmed
         if cues:
             self.load(tuple(cues))
 
@@ -46,7 +52,8 @@ class PreparedCueEngine:
     def load(self, cues: tuple[SimCue, ...]) -> bool:
         if self.active or not cues:
             return False
-        self.cues, self.index, self.state, self.error, self._release = tuple(cues), 0, State.READY, None, False
+        self.cues, self.index, self.state, self.error = tuple(cues), 0, State.READY, None
+        self._release = self._abort = self._unconfirmed = False
         self.generation += 1
         return True
 
@@ -54,10 +61,13 @@ class PreparedCueEngine:
         return self.cues[self.index].termination if self.cues else None
 
     def _arm(self, index: int) -> None:
-        self.index, self.state, self.error, self._release = index, State.READY, None, False
+        self.index, self.state, self.error = index, State.READY, None
+        self._release = self._abort = self._unconfirmed = False
 
     def command(self, command: str) -> str | None:
         s = self.state
+        if s == State.ERROR and self._unconfirmed:
+            return None                         # silence is not confirmed: nothing may re-arm or start
         if command == 'go' and s == State.READY:
             self.generation += 1
             self.state = State.STARTING
@@ -73,9 +83,8 @@ class PreparedCueEngine:
                     self._release = True
                     return 'release'
                 return 'stop'
-            if s == State.STOPPING and kind != Termination.LEGACY:
-                self.generation += 1          # the aborted instance can no longer report anything
-                self._arm(self.index)
+            if s == State.STOPPING and kind != Termination.LEGACY and not self._abort:
+                self._abort = True            # request only: the same instance must acknowledge termination
                 return 'abort'
             if s == State.ERROR and self.cues:
                 self._arm(self.index)
@@ -101,12 +110,17 @@ class PreparedCueEngine:
         if generation != self.generation:
             return False
         if event == 'error' and self.active:
-            self.state, self.error, self._release = State.ERROR, detail or 'playback error', False
+            self.state, self.error = State.ERROR, detail or 'playback error'
+            self._unconfirmed, self._abort, self._release = self._abort, False, False
+        elif event == 'aborted' and self.state == State.STOPPING and self._abort:
+            self._arm(self.index)
+        elif event == 'aborted' and self.state == State.ERROR and self._unconfirmed:
+            self._unconfirmed = False           # termination confirmed late; the error still needs acknowledging
         elif event == 'started' and self.state == State.STARTING:
             self.state = State.PLAYING
-        elif event == 'stopped' and self.state == State.STOPPING and not self._release:
+        elif event == 'stopped' and self.state == State.STOPPING and not self._release and not self._abort:
             self._arm(self.index)
-        elif event == 'released' and self.state == State.STOPPING and self._release:
+        elif event == 'released' and self.state == State.STOPPING and self._release and not self._abort:
             self._advance()
         elif event == 'ended' and self.state == State.PLAYING and self._kind() != Termination.OPERATOR_ENDED:
             self._advance()

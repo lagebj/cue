@@ -168,11 +168,10 @@ class SharedSongTests(unittest.TestCase):
             base_library().with_setlist(Setlist('set', 'Show', ('ghost',)))
         self.assertIn('DANGLING_SONG', [v.code for v in ctx.exception.violations])
 
-    def test_a_song_may_appear_once_per_setlist(self):
-        lib = published(base_library())
-        with self.assertRaises(DomainError) as ctx:
-            lib.with_setlist(Setlist('set', 'Show', ('s1', 's1')))
-        self.assertIn('DUPLICATE_ID', [v.code for v in ctx.exception.violations])
+    def test_a_song_may_appear_more_than_once_in_a_setlist(self):
+        lib = published(base_library()).with_setlist(Setlist('set', 'Show', ('s1', 's1')))
+        self.assertEqual(lib.setlist('set').songs, ('s1', 's1'))    # ADR 0017: an ordered collection of references
+        self.assertEqual(len(lib.songs), 1)
 
 
 class BuildTests(unittest.TestCase):

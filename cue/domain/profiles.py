@@ -7,7 +7,9 @@ persists, stages, activates or plays anything.
 from dataclasses import dataclass
 from enum import Enum
 
-from .model import Build, ContentDigest
+from .model import Build, ContentDigest, closure_asset_ids, validate_build
+
+CLOSURE_CODES = ('DANGLING_ASSET', 'INCONSISTENT_CLOSURE')
 
 
 class ActivationProfile(str, Enum):
@@ -60,15 +62,30 @@ class Readiness:
 
 
 def selected_build_readiness(build: Build | None, present: dict[str, ContentDigest]) -> Readiness:
-    """READY only when the selected build is complete; otherwise an explicit NOT READY. Never substitutes another show."""
+    """READY only when the selected build is a structurally valid, playable and fully available snapshot;
+    otherwise an explicit NOT READY. Judged on the layers' actual dependency closure, never on the declared
+    asset collection alone, and through the same `validate_build` that manifest loading and dumping use.
+    Never substitutes another show."""
     if build is None:
         return Readiness(False, 'NO_SELECTED_BUILD')
-    if not build.entries:
+    if not isinstance(build, Build):
+        return Readiness(False, 'BUILD_INVALID', ('MALFORMED',))
+    if isinstance(build.entries, tuple) and not build.entries:
         return Readiness(False, 'EMPTY_BUILD')
-    missing = tuple(a.asset_id for a in build.assets if a.asset_id not in present)
+    problems = validate_build(build)
+    closure = tuple(sorted({v.code for v in problems if v.code in CLOSURE_CODES}))
+    other = tuple(sorted({v.code for v in problems if v.code not in CLOSURE_CODES}))
+    if other:
+        return Readiness(False, 'BUILD_INVALID', other)
+    if closure:
+        return Readiness(False, 'INCOMPLETE_CLOSURE', closure)
+    if build.playable_cue_count() == 0:     # songs may be empty; a show still needs one cue to trigger
+        return Readiness(False, 'NO_PLAYABLE_CUES')
+    needed = [a for a in build.assets if a.asset_id in set(closure_asset_ids(build.entries))]
+    missing = tuple(a.asset_id for a in needed if a.asset_id not in present)
     if missing:
         return Readiness(False, 'ASSET_MISSING', missing)
-    corrupt = tuple(a.asset_id for a in build.assets if present[a.asset_id] != a.digest)
+    corrupt = tuple(a.asset_id for a in needed if present[a.asset_id] != a.digest)
     if corrupt:
         return Readiness(False, 'ASSET_CORRUPT', corrupt)
     return Readiness(True)

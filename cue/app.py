@@ -179,15 +179,15 @@ class CueApp:
         with self._lock:
             return self._modes.epoch
 
-    def request_mode(self, target: Mode) -> Outcome:
+    def request_mode(self, target) -> Outcome:
         """Explicit idle-only mode change. Only PERFORMANCE is enabled, so every request is refused today;
         the mechanism (epoch, admission, quiescence) exists for the milestones that add CREATIVE/MANAGEMENT.
         Never starts audio and never alters the cue state."""
         with self._lock:
             d = self._modes.request(target, audio_active=self.engine.active)
             if not d.accepted:
-                logs.event(logging.INFO, 'mode_request_refused', mode=target.value, reason=d.reason)
-            return Outcome(d.accepted, d.reason or target.value)
+                logs.event(logging.INFO, 'mode_request_refused', mode=repr(target)[:40], reason=d.reason)
+            return Outcome(d.accepted, d.reason or 'MODE_CHANGED')
 
     # -- commands ----------------------------------------------------------------
     def execute(self, command: str, epoch: int | None = None) -> Outcome:

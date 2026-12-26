@@ -57,6 +57,13 @@ Feature: Songs, setlists and the appliance library
     When a different valid stick is staged
     Then the status shows staged, not applied, and the active show is unchanged until the operator applies it while idle
 
+  @status:implemented @spec:§5.1 @adr:0017 @test:tests.test_domain_remediation.SetlistRepetitionTests.test_a_song_may_be_referenced_twice_in_order_sharing_song_and_assets @test:tests.test_domain_remediation.SetlistRepetitionTests.test_repeats_survive_the_manifest_and_keep_distinct_positions @test:tests.test_domain_remediation.SetlistRepetitionTests.test_the_simulated_sequence_has_one_instance_per_occurrence
+  Scenario: Foundation: a setlist may reference the same song more than once, in order
+    Given an in-memory setlist that references one song twice
+    When it is resolved, serialised in the logical manifest and turned into the simulated cue sequence
+    Then the song and its assets exist once, each reference keeps its own position and revision pin, and each occurrence is a separate cue instance
+    # Occurrence identity is the position only; no persistent occurrence identifier is defined.
+
   @status:planned @spec:A06 @spec:§5.1 @adr:0017
   Scenario: A song shared by two setlists is stored once
     Given two setlists with overlapping but not identical songs
@@ -76,11 +83,11 @@ Feature: Songs, setlists and the appliance library
     Then the active show is unchanged, including during performance
     And the revision reaches the show only through an explicit activation while idle
 
-  @status:implemented @spec:A20 @adr:0017 @test:tests.test_domain_model.DraftVersusPublishedTests.test_setlist_follows_latest_published_and_ignores_a_newer_draft @test:tests.test_domain_model.BuildTests.test_a_published_revision_after_resolution_does_not_alter_the_resolved_build @test:tests.test_domain_model.BuildTests.test_resolving_a_new_build_does_not_mutate_a_previous_one @test:tests.test_domain_model.SharedSongTests.test_a_song_is_shared_by_several_setlists_without_duplicate_entities
+  @status:implemented @spec:A20 @adr:0017 @test:tests.test_domain_model.DraftVersusPublishedTests.test_setlist_follows_latest_published_and_ignores_a_newer_draft @test:tests.test_domain_model.BuildTests.test_a_published_revision_after_resolution_does_not_alter_the_resolved_build @test:tests.test_domain_model.BuildTests.test_resolving_a_new_build_does_not_mutate_a_previous_one @test:tests.test_domain_model.SharedSongTests.test_a_song_is_shared_by_several_setlists_without_duplicate_entities @test:tests.test_domain_remediation.PinnedBuildTests.test_a_valid_build_round_trips_exactly @test:tests.test_domain_remediation.PinnedBuildTests.test_a_conflicting_asset_digest_under_the_same_identity_is_refused @test:tests.test_domain_remediation.PinnedBuildTests.test_later_revisions_and_setlist_changes_do_not_affect_a_pinned_build
   Scenario: Foundation: the logical model resolves the latest published revisions into an immutable build
     Given an in-memory library with songs shared by setlists, published revisions and a newer draft
     When a setlist is resolved and a newer revision is published afterwards
-    Then the build pins the latest published revisions and assets, ignores drafts and is unchanged by later publication
+    Then the build pins the latest published revisions and assets, ignores drafts, is unchanged by later publication and is serialised only against a library that agrees with every pinned revision and digest
     # Domain values only: no activation, persistence or rollback exists; the scenarios above stay planned.
 
   @status:planned @spec:A30 @spec:§5.1 @adr:0017
@@ -89,11 +96,11 @@ Feature: Songs, setlists and the appliance library
     When the operator rehearses it alone
     Then a temporary unsaved setlist of that song is played by the same engine and commands as a concert
 
-  @status:implemented @spec:A06 @spec:§5.1 @adr:0017 @test:tests.test_domain_manifest.RejectionTests.test_duplicate_identities @test:tests.test_domain_manifest.RejectionTests.test_dangling_and_invalid_references @test:tests.test_domain_manifest.RejectionTests.test_invalid_or_ambiguous_ordering @test:tests.test_domain_manifest.RejectionTests.test_invalid_cue_termination_policy @test:tests.test_domain_manifest.RejectionTests.test_an_invalid_manifest_leaves_a_previously_loaded_state_intact @test:tests.test_domain_manifest.RejectionTests.test_unsupported_or_missing_schema_version
+  @status:implemented @spec:A06 @spec:§5.1 @adr:0017 @test:tests.test_domain_manifest.RejectionTests.test_duplicate_identities @test:tests.test_domain_manifest.RejectionTests.test_dangling_and_invalid_references @test:tests.test_domain_manifest.RejectionTests.test_invalid_or_ambiguous_ordering @test:tests.test_domain_manifest.RejectionTests.test_invalid_cue_termination_policy @test:tests.test_domain_manifest.RejectionTests.test_an_invalid_manifest_leaves_a_previously_loaded_state_intact @test:tests.test_domain_manifest.RejectionTests.test_unsupported_or_missing_schema_version @test:tests.test_domain_remediation.StrictManifestTests.test_every_string_field_rejects_wrong_types_with_a_structured_error @test:tests.test_domain_remediation.DeepImmutabilityTests.test_mutating_the_input_after_loading_changes_nothing_loaded
   Scenario: Foundation: the logical manifest contract rejects invalid identities, references, ordering and termination
     Given the minimal versioned logical manifest in its in-memory fixture form
-    When a manifest has a missing or duplicate identity, a dangling reference, ambiguous ordering, an invalid termination policy or an unsupported schema version
-    Then loading fails with every violation and a previously loaded valid state is unchanged
+    When a manifest has a missing or duplicate identity, a dangling reference, ambiguous ordering, an invalid termination policy or an unsupported schema version, or a field of the wrong type
+    Then loading fails with every violation as a structured error, retains no alias to the input and a previously loaded valid state is unchanged
     # No manifest format, storage or activation is chosen or exists.
 
   @status:planned @spec:A23 @spec:§5.1 @adr:0017

@@ -83,20 +83,94 @@ class StopSemanticsTests(unittest.TestCase):
         e.event('released', g)
         self.assertEqual((e.state, e.index), (State.COMPLETE, 0))
 
-    def test_a_second_stop_during_stopping_hard_aborts_and_rearms_the_interrupted_cue(self):
+    def hard_abort(self, *terms):
+        e = engine(*terms)
+        g = go(e)
+        e.event('started', g)
+        e.command('stop')
+        self.assertEqual(e.command('stop'), 'abort')
+        return e, g
+
+    def test_a_second_stop_during_stopping_requests_a_hard_abort_without_claiming_termination(self):
         for terms in ((O, F), (F, F)):
             with self.subTest(terms):
-                e = engine(*terms)
-                g = go(e)
-                e.event('started', g)
-                e.command('stop')
-                self.assertEqual(e.command('stop'), 'abort')
-                self.assertEqual((e.state, e.index), (State.READY, 0))
-                self.assertIsNone(e.session)
-                self.assertGreater(e.generation, g)
-                for late in ('released', 'stopped', 'ended', 'error'):   # nothing from the aborted instance counts
-                    self.assertFalse(e.event(late, g), late)
-                self.assertEqual((e.state, e.index), (State.READY, 0))
+                e, g = self.hard_abort(*terms)
+                self.assertEqual((e.state, e.index), (State.STOPPING, 0))    # termination is not yet confirmed
+                self.assertEqual(e.session, g)                                # the instance is still the one to confirm
+                self.assertIsNone(e.command('stop'))                          # a third STOP changes nothing
+
+    def test_go_and_navigation_are_refused_until_the_abort_is_acknowledged(self):
+        e, g = self.hard_abort(O, F, F)
+        before = (e.state, e.index, e.generation)
+        for c in ('go', 'next', 'previous', 'reset', 'stop'):
+            self.assertIsNone(e.command(c), c)
+        self.assertEqual((e.state, e.index, e.generation), before)
+
+    def test_the_acknowledgement_rearms_the_interrupted_cue_and_only_then_may_go_start(self):
+        for terms in ((O, F), (F, F)):
+            e, g = self.hard_abort(*terms)
+            self.assertTrue(e.event('aborted', g))
+            self.assertEqual((e.state, e.index, e.session), (State.READY, 0, None))
+            self.assertEqual(e.command('go'), 'play')
+            self.assertGreater(e.generation, g)
+
+    def test_delayed_release_stop_or_completion_cannot_advance_after_an_abort_request(self):
+        for terms in ((O, F), (F, F)):
+            e, g = self.hard_abort(*terms)
+            for late in ('released', 'stopped', 'ended', 'started'):
+                self.assertFalse(e.event(late, g), late)
+            self.assertEqual((e.state, e.index), (State.STOPPING, 0))
+            e.event('aborted', g)
+            self.assertEqual((e.state, e.index), (State.READY, 0))     # re-armed, never advanced
+
+    def test_a_repeated_acknowledgement_is_harmless_including_after_a_new_go(self):
+        e, g = self.hard_abort(O, F)
+        self.assertTrue(e.event('aborted', g))
+        self.assertFalse(e.event('aborted', g))
+        g2 = go(e)
+        e.event('started', g2)
+        self.assertFalse(e.event('aborted', g))
+        self.assertFalse(e.event('released', g))
+        self.assertEqual((e.state, e.index, e.session), (State.PLAYING, 0, g2))
+
+    def test_a_failed_abort_is_an_explicit_error_never_ready_and_never_an_advance(self):
+        e, g = self.hard_abort(O, F)
+        self.assertTrue(e.event('error', g, 'abort failed'))
+        self.assertEqual((e.state, e.index, e.error), (State.ERROR, 0, 'abort failed'))
+        for c in ('go', 'stop', 'next', 'previous', 'reset'):       # silence is unconfirmed: nothing may re-arm
+            self.assertIsNone(e.command(c), c)
+        self.assertEqual((e.state, e.index), (State.ERROR, 0))
+        self.assertFalse(e.event('released', g))
+        self.assertTrue(e.event('aborted', g))                        # late confirmation: the operator may now acknowledge
+        self.assertEqual(e.state, State.ERROR)
+        e.command('stop')
+        self.assertEqual((e.state, e.index, e.error), (State.READY, 0, None))
+
+    def test_obsolete_events_cannot_affect_the_instance_started_after_confirmation(self):
+        e, g1 = self.hard_abort(O, F)
+        e.event('aborted', g1)
+        g2 = go(e)
+        e.event('started', g2)
+        for name in ('ended', 'stopped', 'error', 'released', 'aborted'):
+            self.assertFalse(e.event(name, g1), name)
+        self.assertEqual((e.state, e.index), (State.PLAYING, 0))
+
+    def test_ordinary_release_and_natural_completion_are_unchanged(self):
+        e = engine(O, F)
+        g = go(e); e.event('started', g)
+        self.assertEqual(e.command('stop'), 'release')
+        self.assertFalse(e.event('aborted', g))
+        self.assertTrue(e.event('released', g))
+        self.assertEqual((e.state, e.index), (State.READY, 1))
+
+    def test_an_abort_requested_during_starting_is_acknowledged_the_same_way(self):
+        e = engine(F, F)
+        g = go(e)
+        e.command('stop')
+        self.assertEqual(e.command('stop'), 'abort')
+        self.assertIsNone(e.command('go'))
+        e.event('aborted', g)
+        self.assertEqual((e.state, e.index), (State.READY, 0))
 
     def test_stop_is_a_no_op_when_nothing_plays(self):
         e = engine(O, F)
@@ -131,6 +205,8 @@ class StopSemanticsTests(unittest.TestCase):
         g = go(e); e.event('started', g)
         self.assertEqual(e.command('stop'), 'stop')
         self.assertEqual(e.command('stop'), 'abort')
+        self.assertTrue(e.event('aborted', g))
+        self.assertEqual((e.state, e.index), (State.READY, 2))
 
 
 class FailureTests(unittest.TestCase):
@@ -254,14 +330,6 @@ class OrderingTests(unittest.TestCase):
         self.assertEqual((e.state, e.index), (State.PLAYING, 0))
         self.assertTrue(e.event('ended', g2))
         self.assertEqual(e.index, 1)
-
-    def test_a_hard_abort_followed_by_a_new_go_ignores_the_aborted_instances_events(self):
-        e = engine(O, F)
-        g1 = go(e); e.event('started', g1); e.command('stop'); e.command('stop')
-        g2 = go(e)
-        e.event('started', g2)
-        self.assertFalse(e.event('released', g1))
-        self.assertEqual((e.state, e.index), (State.PLAYING, 0))
 
     def test_a_load_invalidates_every_outstanding_instance(self):
         e = engine(F)

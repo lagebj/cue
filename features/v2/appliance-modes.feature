@@ -66,11 +66,11 @@ Feature: Appliance modes and preservation of the USB-only workflow
     Then no audio starts, creative jobs are stopped before PERFORMANCE and a held pedal sends no command across the transition
     And a mode change while any audio is active is refused
 
-  @status:implemented @spec:A25 @adr:0016 @test:tests.test_modes.TransitionTests.test_a_transition_is_refused_while_any_audio_is_active_and_changes_nothing @test:tests.test_modes.TransitionTests.test_entering_performance_requires_creative_work_to_be_cancelled_and_joined @test:tests.test_modes.AdmissionTests.test_a_command_from_before_a_transition_is_stale_after_it_and_after_the_return @test:tests.test_modes.CueAppIntegrationTests.test_the_app_cannot_enter_an_unfinished_mode
+  @status:implemented @spec:A25 @adr:0016 @test:tests.test_modes.TransitionTests.test_a_transition_is_refused_while_any_audio_is_active_and_changes_nothing @test:tests.test_modes.TransitionTests.test_entering_performance_requires_creative_work_to_be_cancelled_and_joined @test:tests.test_modes.AdmissionTests.test_a_command_from_before_a_transition_is_stale_after_it_and_after_the_return @test:tests.test_modes.CueAppIntegrationTests.test_the_app_cannot_enter_an_unfinished_mode @test:tests.test_modes.ModeBoundaryTests.test_returning_to_performance_without_quiescence_is_refused_for_enum_and_string @test:tests.test_modes.ModeBoundaryTests.test_malformed_and_unsupported_targets_are_refused_without_effect @test:tests.test_modes.CueAppIntegrationTests.test_malformed_mode_requests_are_refused_without_exception_or_effect
   Scenario: Foundation: the mode mechanism is idle-only, epoch-fenced and PERFORMANCE-only in the deployed core
     Given the mode mechanism of CueApp with PERFORMANCE the only enabled mode, and simulated instances with every mode enabled
     When transitions are requested while audio is active, while creative work cannot be joined, and across a held press
-    Then they are refused without change, no transition starts audio, a command from an earlier control epoch is stale, and the deployed CueApp refuses CREATIVE and MANAGEMENT
+    Then they are refused without change, a mode given as text is normalised and can never bypass the quiescence rule, malformed modes are refused, no transition starts audio, a command from an earlier control epoch is stale, and the deployed CueApp refuses CREATIVE and MANAGEMENT
     # Contract foundation only: no CREATIVE or MANAGEMENT mode is operational; the scenario above stays planned until one is.
 
   @status:planned @spec:A25 @adr:0025
@@ -91,9 +91,9 @@ Feature: Appliance modes and preservation of the USB-only workflow
     When another USB stick is inserted
     Then it may be staged but the selected show, its order and its asset bytes do not change
 
-  @status:implemented @spec:A24 @adr:0017 @test:tests.test_domain_profiles.ProfileTests.test_usb_only_activates_silently_when_idle_and_defers_while_playing @test:tests.test_domain_profiles.ProfileTests.test_prepared_show_only_stages_and_never_replaces_the_selected_show @test:tests.test_domain_profiles.ReadinessTests.test_a_missing_asset_is_not_ready @test:tests.test_domain_profiles.ReadinessTests.test_a_different_valid_show_is_never_substituted
+  @status:implemented @spec:A24 @adr:0017 @test:tests.test_domain_profiles.ProfileTests.test_usb_only_activates_silently_when_idle_and_defers_while_playing @test:tests.test_domain_profiles.ProfileTests.test_prepared_show_only_stages_and_never_replaces_the_selected_show @test:tests.test_domain_profiles.ReadinessTests.test_a_missing_asset_is_not_ready @test:tests.test_domain_profiles.ReadinessTests.test_a_different_valid_show_is_never_substituted @test:tests.test_domain_remediation.ReadinessClosureTests.test_a_cue_asset_missing_from_the_builds_asset_collection_is_not_ready @test:tests.test_domain_remediation.ReadinessClosureTests.test_song_entries_without_any_cue_are_not_playable @test:tests.test_domain_remediation.ReadinessClosureTests.test_no_fallback_to_another_valid_build
   Scenario: Foundation: the logical profile contract distinguishes USB-only from prepared show on fixtures
     Given the profile contract functions and fixture builds
     When an import arrives in each profile, with and without playback, and a selected build is incomplete
-    Then USB-only activates silently when idle or defers while playing, prepared show only stages and applies only by explicit idle action, and an incomplete selected build is NOT READY with no substitution
+    Then USB-only activates silently when idle or defers while playing, prepared show only stages and applies only by explicit idle action, and a selected build is READY only when its layers' complete asset closure is present, valid and playable, and otherwise NOT READY with no substitution
     # Logical contract only: no profile selector, persistent selection or prepared-show activation exists in the appliance.

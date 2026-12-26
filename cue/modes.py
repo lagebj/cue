@@ -33,15 +33,36 @@ class Decision:
     reason: str | None = None
 
 
+def normalise_mode(value) -> Mode | None:
+    """The one mode-value boundary: a Mode, or its exact lowercase value as text, becomes a Mode; anything
+    else (wrong case, other types, unknown names) is None. Every rule below compares only normalised Modes."""
+    if isinstance(value, Mode):
+        return value
+    if isinstance(value, str):
+        try:
+            return Mode(value)
+        except ValueError:
+            return None
+    return None
+
+
 class ModeState:
     """The mode and control epoch. Every start is PERFORMANCE at epoch 0, silent: there is deliberately no way
     to construct another start, so boot, recovery and reconnection cannot land in, or resume, another mode."""
 
-    def __init__(self, enabled: tuple[Mode, ...] = (Mode.PERFORMANCE,)):
-        enabled = tuple(enabled)
-        if Mode.PERFORMANCE not in enabled:
+    def __init__(self, enabled=(Mode.PERFORMANCE,)):
+        if isinstance(enabled, (str, bytes)) or not isinstance(enabled, (tuple, list)):
+            raise ValueError('enabled modes must be a sequence of modes')
+        modes = []
+        for m in enabled:
+            n = normalise_mode(m)
+            if n is None:
+                raise ValueError(f'unknown mode {m!r}')
+            if n not in modes:
+                modes.append(n)
+        if Mode.PERFORMANCE not in modes:
             raise ValueError('PERFORMANCE must always be enabled')
-        self.enabled = enabled
+        self.enabled = tuple(modes)
         self._mode = Mode.PERFORMANCE
         self._epoch = 0
 
@@ -53,32 +74,38 @@ class ModeState:
     def epoch(self) -> int:
         return self._epoch
 
-    def request(self, target: Mode, *, audio_active: bool | None, quiesce_creative=None) -> Decision:
-        """Explicit mode change. Refused, changing nothing, unless the appliance is provably idle and, when
+    def request(self, target, *, audio_active: bool | None, quiesce_creative=None) -> Decision:
+        """Explicit mode change. `target` is normalised first; a malformed value is refused (MODE_INVALID)
+        before any rule runs. Refused, changing nothing, unless the appliance is provably idle and, when
         entering PERFORMANCE, creative work has been cancelled and joined (`quiesce_creative()` returns True).
         Unknown audio state counts as active. Success increments the control epoch."""
-        if target not in self.enabled:
+        mode = normalise_mode(target)
+        if mode is None:
+            return Decision(False, 'MODE_INVALID')
+        if mode not in self.enabled:
             return Decision(False, 'MODE_NOT_ENABLED')
-        if target is self._mode:
+        if mode is self._mode:
             return Decision(False, 'ALREADY_IN_MODE')
         if audio_active is not False:
             return Decision(False, 'AUDIO_ACTIVE')
-        if target is Mode.PERFORMANCE:
+        if mode is Mode.PERFORMANCE:
             try:
-                joined = bool(quiesce_creative()) if quiesce_creative is not None else False
+                joined = quiesce_creative is not None and quiesce_creative() is True
             except Exception:
                 joined = False
             if not joined:
                 return Decision(False, 'CANNOT_QUIESCE')
-        self._mode = target
+        self._mode = mode
         self._epoch += 1
         return Decision(True)
 
-    def admit(self, command: str, *, edge_epoch: int) -> Decision:
+    def admit(self, command, *, edge_epoch) -> Decision:
         """Central admission of a semantic command. `edge_epoch` is the epoch in force when its physical edge
         occurred: anything from another epoch (a press held across a transition, a replayed event) is stale."""
-        if edge_epoch != self._epoch:
+        if type(edge_epoch) is not int or edge_epoch != self._epoch:
             return Decision(False, 'STALE_EPOCH')
+        if not isinstance(command, str):
+            return Decision(False, 'COMMAND_NOT_ADMITTED')
         if command in ADMITTED_COMMANDS[self._mode]:
             return Decision(True)
         known = any(command in s for s in ADMITTED_COMMANDS.values())

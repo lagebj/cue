@@ -57,6 +57,18 @@ class Admission:
             raise E.StoreError(E.STORAGE_REFUSED, 'storage can no longer take this write: ' + ', '.join(d.reasons),
                                {'reasons': list(d.reasons)})
 
+    def add(self, request: Request) -> int:
+        """Admit one more reservation to this operation (content whose owning category was only discovered while
+        ingesting). Refused growth leaves the operation exactly as it was. Returns the new reservation's index."""
+        self.shared.sampler.refresh()
+        d = self.shared.ledger.admit(request)
+        if not d.ok:
+            raise E.StoreError(E.STORAGE_REFUSED, 'storage cannot take the category this content belongs to: '
+                               + ', '.join(d.reasons), {'reasons': list(d.reasons)})
+        self.tokens.append(d.token)
+        self.requests.append(request)
+        return len(self.tokens) - 1
+
     def expand(self, index: int, request: Request) -> None:
         self.shared.sampler.refresh()
         d = self.shared.ledger.expand(self.tokens[index], request)

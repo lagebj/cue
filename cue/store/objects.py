@@ -137,8 +137,10 @@ class ObjectStore:
             return E.UNSAFE_LAYOUT
         try:
             got, n = fsio.sha256_path(p)
-        except (OSError, E.StoreError):
+        except FileNotFoundError:
             return E.OBJECT_MISSING
+        except (OSError, E.StoreError):
+            return E.OBJECT_UNREADABLE            # could not be read: not proof of damage, only that it is unverified
         if size is not None and n != size:
             return E.OBJECT_SIZE
         return None if got == digest else E.OBJECT_CORRUPT

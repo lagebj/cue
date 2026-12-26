@@ -172,6 +172,8 @@ class Store:
         self._prepared: dict = {}              # build_id -> PublishedBuild verified in THIS session (closure hashed)
         self._damaged: dict = {}               # build_id -> tuple(problem codes) found by inspection or verification
         self._bad_digests: dict = {}           # content digest -> problem code: integrity is a property of CONTENT
+        self._pending_obs: dict = {}           # observations made during planning, flushed before any decision
+        self._unverifiable: dict = {}          # build_id -> reasons: verification could not be performed
         self._support: dict = {}       # build_id -> (manifest sha256, playback support): immutable, so cacheable
 
     # -- paths -----------------------------------------------------------------------------------------------
@@ -379,17 +381,23 @@ class Store:
         is a potentially committed transaction: the visible catalog or selection does not prove it is durable. Before
         any of its evidence may be cleared, the metadata directories are synchronised and that must succeed. If it
         fails the transaction stays unresolved: intent kept, cleanup refused, writes refused, until `reconcile()`."""
-        if self._uncertain:
-            return
-        visible = [it for it in self._intents if self._intent_committed(it)]
+        visible = sorted((it for it in self._intents if self._intent_committed(it)), key=lambda i: i.txn)
         if not visible:
+            return
+        selection = any(it.kind in ('activate', 'rollback') for it in visible)
+        if self._uncertain:                      # already unresolved: it must still describe EVERY outstanding intent
+            if selection:
+                self._uncertain['selection'] = True
+            self._uncertain['txns'] = sorted(set(self._uncertain.get('txns', ())) | {it.txn for it in visible})
             return
         try:
             self._sync_metadata()
         except OSError as e:
-            it = visible[0]
-            self._uncertain = {'txn': it.txn, 'label': 'recovery.' + it.kind, 'kind': it.kind,
-                               'cause': str(e), 'selection': it.kind in ('activate', 'rollback')}
+            first = next((it for it in visible if it.kind in ('activate', 'rollback')), visible[0])
+            self._uncertain = {'txn': first.txn, 'label': 'recovery.' + first.kind, 'kind': first.kind,
+                               'cause': str(e), 'selection': selection, 'catalog': any(
+                                   it.kind in ('commit', 'publish') for it in visible),
+                               'txns': [it.txn for it in visible]}
 
     def _intent_committed(self, it: S.Intent) -> bool:
         if it.kind in ('commit', 'publish'):
@@ -494,7 +502,8 @@ class Store:
                     self._bad_digests[d] = E.OBJECT_SIZE
                 elif self._bad_digests.get(d) in (E.OBJECT_MISSING, E.OBJECT_SIZE):
                     self._bad_digests.pop(d)        # present and the right size again; only a hash re-proves it
-            codes += [self._bad_digests[d] for d in rec.digests if d in self._bad_digests]
+            codes += [self._bad_digests[d] for d in rec.digests
+                      if self._bad_digests.get(d, E.OBJECT_UNREADABLE) != E.OBJECT_UNREADABLE]
             if codes:
                 damage[rec.build_id] = tuple(sorted(set(codes)))
         self._damaged = damage
@@ -632,6 +641,7 @@ class Store:
             self._need_catalog()
             pb, prob = self._load_build(L.need_uuid(build_id))
             if pb is None:
+                self._note_manifest_damage(build_id, prob.code)
                 raise StoreError(E.BUILD_UNKNOWN if prob.code == E.BUILD_MISSING and self.catalog.build(build_id) is None
                                  else E.INTEGRITY_FAILED, prob.message or prob.code, {'problem': prob.code})
             return pb
@@ -768,7 +778,8 @@ class Store:
         staging are exactly what the visible commit needs). Authoritative state is re-read from disk; the store refuses
         further mutation until `reconcile`; the whole admitted footprint stays accounted. Returns the error to raise."""
         self._uncertain = {'txn': txn, 'label': u.cu.label, 'kind': kind, 'cause': str(u.cu.cause),
-                           'selection': kind in ('activate', 'rollback')}
+                           'selection': kind in ('activate', 'rollback'),
+                           'catalog': kind not in ('activate', 'rollback')}
         try:
             adm.fail(None)
         except Exception:
@@ -917,6 +928,31 @@ class Store:
                     self._write_intent(S.Intent(txn, 'commit', base.base_generation, base.base_seq, digests), sdir,
                                        'intent2')
                     adm.recheck(0, self._remaining(adm, written))
+                    # Identity discovered while ingesting is resolved against the authoritative catalog BEFORE anything
+                    # is published: retained content is owned by its RECORDED category, whatever the caller named. The
+                    # growth is admitted (and rechecked) there, or the transaction is refused with nothing published.
+                    discovered: dict = {}
+                    for _, st in staged:
+                        if st.path is None or st.digest in discovered or st.digest not in cat.objects:
+                            continue
+                        dest = self.objects.path(st.digest)
+                        have = fsio.physical_bytes(dest) if fsio.kind(dest) == 'file' else 0
+                        discovered[st.digest] = (cat.objects[st.digest].category, max(0, L.alloc(st.size) - have))
+                    owed: dict = {}
+                    for owner, grow in discovered.values():
+                        if owner != category:
+                            owed[owner] = owed.get(owner, 0) + grow
+                    for c, grow in sorted(owed.items()):
+                        if c in extra_cats:
+                            i = 1 + extra_cats.index(c)
+                            if grow > adm.requests[i].final_bytes:
+                                adm.expand(i, Request(c, grow, grow, 'temporary'))
+                        elif grow:
+                            i = adm.add(Request(c, grow, grow, 'temporary'))
+                            extra_cats.append(c)
+                        else:
+                            continue
+                        adm.recheck(i, grow)
                     new_objects = {}
                     actual = 0
                     grown: dict = {}
@@ -991,7 +1027,7 @@ class Store:
                 mode = 'hash'
             elif d is not None and d in cat.objects:
                 info = cat.objects[d]
-                if info.size == s.size and self.objects.verify(d, s.size) is None:
+                if info.size == s.size and self._observe(d, s.size) is None:
                     mode = 'hash'
                 else:
                     dest = self.objects.path(d)
@@ -1008,6 +1044,7 @@ class Store:
                 final += L.alloc(s.size)
                 temp += L.alloc(s.size)                        # the staged copy is a temporary requirement of its own
             modes.append(mode)
+        self._flush_observations()                  # damage found while planning counts even if admission refuses
         return modes, final, temp, repairs
 
     def _plan_sources(self, sources, cat: S.Catalog) -> list:
@@ -1200,9 +1237,10 @@ class Store:
     def _closure_problems(self, build, sizes: dict) -> list:
         out = []
         for d, size in sizes.items():
-            code = self.objects.verify(d, size)
+            code = self._observe(d, size)
             if code:
                 out.append(Problem(code, d[:16], 'required asset'))
+        self._flush_observations()                  # recorded even though the publication is about to be refused
         return out
 
     def _pin_gains(self, build, policy, decisions):
@@ -1257,15 +1295,15 @@ class Store:
         closure is complete, and every asset is read and hashed. Raises ACTIVATION_REFUSED with the stable reason."""
         pb, prob = self._load_build(build_id)
         if pb is None:
+            self._note_manifest_damage(build_id, prob.code)
             raise StoreError(E.BUILD_UNKNOWN if prob.code == E.BUILD_MISSING and self.catalog.build(build_id) is None
                              else E.ACTIVATION_REFUSED, prob.message, {'reason': prob.code})
         present, bad = {}, {}
         for a in pb.build.assets:
             d = a.digest.value
-            code = self.objects.verify(d, pb.objects[d])
+            code = self._observe(d, pb.objects[d])
             if code is None:
                 present[a.asset_id] = a.digest
-                self._bad_digests.pop(d, None)
                 continue
             bad[d] = code
             if fsio.kind(self.objects.path(d)) == 'file':
@@ -1273,8 +1311,7 @@ class Store:
                     present[a.asset_id] = ContentDigest('sha256', fsio.sha256_path(self.objects.path(d))[0])
                 except (OSError, StoreError):
                     pass
-        if bad:
-            self._note_damage(bad)                  # every build sharing this content is affected, not only this one
+        self._flush_observations()                  # every build sharing this content is affected, not only this one
         ready = selected_build_readiness(pb.build, present)
         if not ready.ready:
             raise StoreError(E.ACTIVATION_REFUSED, f'the build cannot be selected: {ready.reason}',
@@ -1354,6 +1391,33 @@ class Store:
                 'prepared': True, 'playback_ready': ok, 'audio_started': False}
 
     # -- preparation: the boundary between "valid on disk once" and "ready now" ------------------------------------
+    def _observe(self, digest: str, size: int | None) -> str | None:
+        """The ONE way the store verifies an object: it reads and hashes it, and whatever it learns is recorded against
+        the content identity and propagated to every dependent build before the caller decides anything else. A
+        verification that could not be performed (`OBJECT_UNREADABLE`) is recorded as such, not as damage."""
+        code = self.objects.verify(digest, size)
+        if code is None:
+            self._bad_digests.pop(digest, None)
+        else:
+            self._pending_obs[digest] = code
+        return code
+
+    def _flush_observations(self) -> None:
+        if self._pending_obs:
+            obs, self._pending_obs = self._pending_obs, {}
+            self._note_damage(obs)
+
+    def _note_manifest_damage(self, build_id: str, code: str) -> None:
+        """A damaged manifest is a fact about that build only."""
+        if self.catalog is None or self.catalog.build(build_id) is None:
+            return
+        self._prepared.pop(build_id, None)
+        self._damaged[build_id] = (code,)
+        try:
+            self._publish_snapshot()
+        except Exception as e:
+            self._note_cleanup_failure('diagnostics', e)
+
     def _note_damage(self, bad: dict) -> None:
         """Record an integrity observation about content identities and propagate it to EVERY published build that
         depends on them: their preparation is withdrawn and they are reported damaged, whichever build was being
@@ -1362,8 +1426,12 @@ class Store:
         for rec in self.catalog.builds:
             hit = {self._bad_digests[d] for d in rec.digests if d in self._bad_digests}
             if hit:
-                self._damaged[rec.build_id] = tuple(sorted(hit | set(self._damaged.get(rec.build_id, ()))))
                 self._prepared.pop(rec.build_id, None)
+                real = {c for c in hit if c != E.OBJECT_UNREADABLE}
+                if real:                                     # confirmed damage
+                    self._damaged[rec.build_id] = tuple(sorted(real | set(self._damaged.get(rec.build_id, ()))))
+                else:                                        # could not be verified: not the same condition
+                    self._unverifiable[rec.build_id] = ('VERIFICATION_UNAVAILABLE',)
         try:
             self._publish_snapshot()
         except Exception as e:
@@ -1372,6 +1440,7 @@ class Store:
     def _mark_prepared(self, pb) -> None:
         self._prepared[pb.build_id] = pb
         self._damaged.pop(pb.build_id, None)
+        self._unverifiable.pop(pb.build_id, None)
 
     def prepare(self, build_id: str | None = None) -> dict:
         """Verify the complete closure of the active (or a named) build NOW (every asset read and hashed) and, only on
@@ -1387,7 +1456,7 @@ class Store:
                 pb = self._validate_for_selection(bid)
             except StoreError as e:
                 self._prepared.pop(bid, None)
-                if bid not in self._damaged:
+                if bid not in self._damaged and bid not in self._unverifiable:
                     self._damaged[bid] = (str(e.detail.get('reason') or e.code),)
                 self._publish_snapshot()
                 raise
@@ -1406,6 +1475,8 @@ class Store:
             return 'unreconciled', ('SELECTION_UNRECONCILED',)       # the selection's durability is not confirmed
         if build_id in self._prepared:
             return 'prepared', ()
+        if build_id in self._unverifiable:
+            return 'unverified', self._unverifiable[build_id]
         return 'unverified', ('NOT_PREPARED',)
 
     def playback_plan(self, build_id: str | None = None) -> tuple:
@@ -1462,12 +1533,18 @@ class Store:
                 codes = [prob.code] if prob else []
                 if prob:
                     out.append(prob)
-                codes += [bad_objects[d] for d in rec.digests if d in bad_objects]
+                codes += [bad_objects[d] for d in rec.digests if bad_objects.get(d, E.OBJECT_UNREADABLE) != E.OBJECT_UNREADABLE]
+                unread = any(bad_objects.get(d) == E.OBJECT_UNREADABLE for d in rec.digests)
                 if codes:
                     self._damaged[rec.build_id] = tuple(sorted(set(codes)))
                     self._prepared.pop(rec.build_id, None)
                 else:
                     self._damaged.pop(rec.build_id, None)
+                if unread and not codes:                 # could not be verified: not the same condition as damage
+                    self._prepared.pop(rec.build_id, None)
+                    self._unverifiable[rec.build_id] = ('VERIFICATION_UNAVAILABLE',)
+                else:
+                    self._unverifiable.pop(rec.build_id, None)
             if self.selection:
                 for role in ('active', 'previous'):
                     bid = getattr(self.selection, role)

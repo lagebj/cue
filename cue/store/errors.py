@@ -33,6 +33,7 @@ LIMIT_EXCEEDED = 'LIMIT_EXCEEDED'             # a document would exceed a bound 
 PLAYBACK_NOT_READY = 'PLAYBACK_NOT_READY'     # the build is not prepared (verified in this session) or is damaged
 
 # Integrity problems (Problem.code): reported, never repaired by guessing
+OBJECT_UNREADABLE = 'OBJECT_UNREADABLE'   # exists but could not be read: damage is NOT established, verification failed
 OBJECT_MISSING = 'OBJECT_MISSING'
 OBJECT_CORRUPT = 'OBJECT_CORRUPT'
 OBJECT_SIZE = 'OBJECT_SIZE'

@@ -19,6 +19,13 @@ Feature: Songs, setlists and the appliance library
     Then each file becomes a song with one cue named after the file, in the existing ADR 0002 order
     And the stick is never written
 
+  @status:implemented @spec:A01 @spec:A06 @adr:0017 @test:tests.test_domain_legacy.LegacyAdapterTests.test_every_ordering_fixture_is_represented_in_exactly_the_discovered_order @test:tests.test_domain_legacy.LegacyAdapterTests.test_each_file_becomes_one_song_one_cue_one_layer_one_asset @test:tests.test_domain_legacy.LegacyAdapterTests.test_the_stick_is_only_read @test:tests.test_domain_legacy.LegacyAdapterTests.test_the_adapter_and_the_app_agree_on_the_armed_sequence
+  Scenario: Foundation: the legacy adapter represents an existing stick root as one-cue songs in the existing order
+    Given the existing discovery of a temporary stick root with numbered, mixed, Unicode and ignored files
+    When the legacy adapter represents the discovery result
+    Then each file is one song with one cue, one layer and one asset in exactly the discovered order and the stick is only read
+    # The adapter is not wired to import or to a prepared-show profile; the scenario above stays planned.
+
   @status:planned @spec:A06 @spec:§5.1 @adr:0017
   Scenario: Songs are grouped in MANAGEMENT and the grouping survives re-insertion of the same stick
     Given several imported files grouped into one song in MANAGEMENT
@@ -30,6 +37,13 @@ Feature: Songs, setlists and the appliance library
     Given a stick with a renamed, replaced, added or removed file
     When it is imported
     Then it is staged, matches are never made by filename alone, and applying it needs an explicit reconcile while idle
+
+  @status:implemented @spec:A06 @spec:§5.1 @adr:0017 @test:tests.test_domain_profiles.ReconcileTests.test_the_same_filename_with_different_bytes_is_never_associated @test:tests.test_domain_profiles.ReconcileTests.test_a_rename_is_matched_by_digest_but_needs_resolution @test:tests.test_domain_profiles.ReconcileTests.test_an_identical_stick_reattaches_automatically @test:tests.test_domain_profiles.ReconcileTests.test_added_and_removed_files
+  Scenario: Foundation: logical reconciliation outcomes never associate content by filename alone
+    Given fixture listings of a previous and an incoming stick
+    When they are reconciled logically
+    Then outcomes are unchanged, renamed, replaced, added, removed or ambiguous, matches follow the content digest only and anything but an unchanged stick needs explicit resolution
+    # No staging, persistence or reconcile workflow exists; the scenario above stays planned.
 
   @status:planned @spec:A02 @spec:A25 @adr:0016
   Scenario: Import is allowed in every mode and never interrupts playback
@@ -62,11 +76,25 @@ Feature: Songs, setlists and the appliance library
     Then the active show is unchanged, including during performance
     And the revision reaches the show only through an explicit activation while idle
 
+  @status:implemented @spec:A20 @adr:0017 @test:tests.test_domain_model.DraftVersusPublishedTests.test_setlist_follows_latest_published_and_ignores_a_newer_draft @test:tests.test_domain_model.BuildTests.test_a_published_revision_after_resolution_does_not_alter_the_resolved_build @test:tests.test_domain_model.BuildTests.test_resolving_a_new_build_does_not_mutate_a_previous_one @test:tests.test_domain_model.SharedSongTests.test_a_song_is_shared_by_several_setlists_without_duplicate_entities
+  Scenario: Foundation: the logical model resolves the latest published revisions into an immutable build
+    Given an in-memory library with songs shared by setlists, published revisions and a newer draft
+    When a setlist is resolved and a newer revision is published afterwards
+    Then the build pins the latest published revisions and assets, ignores drafts and is unchanged by later publication
+    # Domain values only: no activation, persistence or rollback exists; the scenarios above stay planned.
+
   @status:planned @spec:A30 @spec:§5.1 @adr:0017
   Scenario: Rehearsing one song uses a temporary setlist on the same engine
     Given a song in the library
     When the operator rehearses it alone
     Then a temporary unsaved setlist of that song is played by the same engine and commands as a concert
+
+  @status:implemented @spec:A06 @spec:§5.1 @adr:0017 @test:tests.test_domain_manifest.RejectionTests.test_duplicate_identities @test:tests.test_domain_manifest.RejectionTests.test_dangling_and_invalid_references @test:tests.test_domain_manifest.RejectionTests.test_invalid_or_ambiguous_ordering @test:tests.test_domain_manifest.RejectionTests.test_invalid_cue_termination_policy @test:tests.test_domain_manifest.RejectionTests.test_an_invalid_manifest_leaves_a_previously_loaded_state_intact @test:tests.test_domain_manifest.RejectionTests.test_unsupported_or_missing_schema_version
+  Scenario: Foundation: the logical manifest contract rejects invalid identities, references, ordering and termination
+    Given the minimal versioned logical manifest in its in-memory fixture form
+    When a manifest has a missing or duplicate identity, a dangling reference, ambiguous ordering, an invalid termination policy or an unsupported schema version
+    Then loading fails with every violation and a previously loaded valid state is unchanged
+    # No manifest format, storage or activation is chosen or exists.
 
   @status:planned @spec:A23 @spec:§5.1 @adr:0017
   Scenario: The setlist stick is never written and created audio is not exported to it
@@ -103,3 +131,10 @@ Feature: Songs, setlists and the appliance library
     Given a provisional song draft created in CREATIVE and an existing setlist
     When the setlist is shown or activated
     Then the draft is not part of it until a song revision is published in MANAGEMENT and added by an explicit setlist operation
+
+  @status:implemented @spec:A100 @spec:§8.10.13 @adr:0034 @adr:0017 @test:tests.test_domain_model.DraftVersusPublishedTests.test_a_provisional_draft_needs_no_name_cue_setlist_or_audio @test:tests.test_domain_model.DraftVersusPublishedTests.test_creating_and_naming_a_draft_never_publishes_or_enters_a_setlist @test:tests.test_domain_model.DraftVersusPublishedTests.test_a_draft_cannot_be_placed_in_a_setlist_before_publication @test:tests.test_domain_manifest.RejectionTests.test_a_draft_in_a_setlist_is_refused
+  Scenario: Foundation: a provisional song draft is representable without a name, cue, setlist or audio and never publishes or activates
+    Given the in-memory domain model
+    When a provisional draft is created, named and edited
+    Then it needs no final name, playable cue, setlist or published audio, never becomes published, enters no setlist and activates no build
+    # Domain and admission foundation only: no creative authoring workflow or draft persistence exists; the proposed scenario above is unchanged.

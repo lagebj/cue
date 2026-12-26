@@ -74,6 +74,13 @@ Feature: Composite cues, layers, silence and termination
     When GO is pressed
     Then nothing starts and nothing is queued
 
+  @status:implemented @spec:A08 @spec:A09 @spec:§6.2 @adr:0018 @test:tests.test_prepared_cues.NaturalCompletionTests.test_a_finite_prepared_cue_completes_and_arms_the_next_without_playing @test:tests.test_prepared_cues.StopSemanticsTests.test_early_stop_of_a_finite_prepared_cue_rearms_it @test:tests.test_prepared_cues.StopSemanticsTests.test_stop_of_an_operator_ended_cue_requests_the_release_and_advances_only_after_it @test:tests.test_prepared_cues.StopSemanticsTests.test_a_second_stop_during_stopping_hard_aborts_and_rearms_the_interrupted_cue @test:tests.test_prepared_cues.FailureTests.test_a_failed_release_fails_safe_to_silence_without_advancing @test:tests.test_prepared_cues.OrderingTests.test_repeated_go_starts_one_cue @test:tests.test_prepared_cues.OrderingTests.test_a_completion_from_an_older_instance_never_affects_a_newer_cue @test:tests.test_prepared_cues.LegacyEquivalenceTests.test_legacy_kind_is_identical_to_the_deployed_engine_for_every_sequence
+  Scenario: Foundation: simulated prepared-cue termination, advancement and racing events follow ADR 0018 and leave legacy cues unchanged
+    Given a deterministic simulated state model driven by commands and playback events, with finite, operator-ended and legacy cues
+    When GO, STOP, navigation and delayed, duplicate, stale, failed and racing events are applied
+    Then finite completion arms the next cue silently, early STOP re-arms, operator-ended STOP releases then arms the next, a second STOP aborts and re-arms, failures never advance, stale events are ignored and legacy cues behave exactly as the deployed engine
+    # Simulation of the state contract only: no release, layer, scheduler or audio exists; the scenarios above and below stay planned until the composite engine (V5) implements them.
+
   @status:planned @spec:A08 @spec:§6.4 @adr:0019
   Scenario: A failed required layer aborts the whole cue visibly
     Given a composite cue

@@ -2,6 +2,8 @@
 
 Status: Accepted (owner, 2026-12-25). Clarifies ADR 0017 and supersedes nothing. Not implemented; V2 development was authorised on 2026-12-25 (docs/ROADMAP.md), which does not change any other ADR's status.
 
+Implementation (V1 milestone, 2026-12-26): logical foundations only, see [DOMAIN-MODEL](../DOMAIN-MODEL.md); this does not change the status above and the deployed appliance behaviour is unchanged.
+
 Proposal reference: OD-01 (spec §8.10.2, §8.10.13). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md).
 
 Clarifies: ADR 0017 (Accepted, 2026-12-20). ADR 0017's decision text is not rewritten; it carries a pointer to this ADR.

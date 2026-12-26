@@ -584,10 +584,16 @@ class ControllerCore:
                 return self._answer('NOT_IDLE', codes.meaning('NOT_IDLE'), req=req), None, None
             if op.id == 'config.apply':
                 # ownership of the exact validated proposal passes to the transaction at this definitive step
-                st = cfg.begin_apply(sess.id, req.epoch, req.payload['proposal_id'], pre['staged'][1])
+                try:
+                    st = cfg.begin_apply(sess.id, req.epoch, req.payload['proposal_id'], pre['staged'][1])
+                except BaseException:
+                    self.app.end_transaction(ticket)       # an exception here may strand neither reservation nor pin
+                    raise
                 if isinstance(st, Result):
                     self.app.end_transaction(ticket)
-                    return self._config_answer(req, st), None, None
+                    # a refusal is only DECIDED here; its answer needs the file revision, so it is built after the
+                    # lock is released (in-memory work only under the arbitration lock)
+                    return None, None, st
                 pre['pinned'] = st
             return None, ticket, None
         refused, ticket, discarded = self.app.atomically(admit_phase)
@@ -609,10 +615,16 @@ class ControllerCore:
                 return self._config_answer(req, cfg.execute_apply(pre['pinned'], want))
             return self._config_answer(req, cfg.rollback(want, base))
         finally:
-            if pre.get('pinned') is not None:
-                cfg.abort_apply(pre['pinned'])      # idempotent: released on every path
-            if ticket is not None:
-                self.app.end_transaction(ticket)
+            try:
+                if pre.get('pinned') is not None:
+                    cfg.abort_apply(pre['pinned'])      # idempotent: released on every path
+                if self._sessions.get(sess.id) is not sess:
+                    # the owner left while its admitted transaction ran: a proposal that survived a terminal failure
+                    # would be inaccessible under a closed session, so it is dropped (never moved, never retried)
+                    cfg.session_closed(sess.id)
+            finally:
+                if ticket is not None:
+                    self.app.end_transaction(ticket)
 
     def _config_answer(self, req, r) -> Response:
         rev = self.config.revision()

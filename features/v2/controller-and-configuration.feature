@@ -206,3 +206,15 @@ Feature: Dedicated controller lifecycle and validated configuration
     When capture and generation are requested
     Then only a deferred session refuses generation during capture, an immediate one does not run it beside the capture, nothing is inferred from the organisation and STOP behaves the same
 
+  @status:implemented @spec:A24 @adr:0023 @test:tests.test_controller_remediation3.OrphanedProposalTests.test_disconnect_after_admission_then_success_applies_and_leaves_nothing @test:tests.test_controller_remediation3.OrphanedProposalTests.test_a_disconnected_owner_leaves_no_proposal_after_an_unchanged_verified_failure @test:tests.test_controller_remediation3.OrphanedProposalTests.test_a_disconnected_owner_leaves_no_proposal_after_a_verified_restoration @test:tests.test_controller_remediation3.OrphanedProposalTests.test_no_proposal_is_transferred_or_retried_on_reconnection @test:tests.test_controller_remediation3.OrphanedProposalTests.test_a_connected_owner_keeps_its_failed_proposal_and_can_discard_it @test:tests.test_controller_remediation3.OrphanedProposalTests.test_an_unexpected_exception_releases_the_reservation_and_the_pin @test:tests.test_controller_remediation3.OrphanedProposalTests.test_an_unexpected_exception_after_the_owner_left_also_leaves_nothing @test:tests.test_controller_remediation3.OrphanedProposalTests.test_recovery_required_stays_fail_closed
+  Scenario: A failed admitted configuration transaction leaves no proposal under a closed session
+    Given an admitted apply whose owner disconnects and whose filesystem step then fails
+    When a new controller session connects
+    Then it can stage a new change, nothing was transferred or retried, the reservation and pin were released, and recovery-required still blocks every session
+
+  @status:implemented @spec:A26 @adr:0016 @adr:0023 @test:tests.test_controller_remediation3.AdmissionIoBoundaryTests.test_successful_admission_and_application_do_no_io_under_the_lock @test:tests.test_controller_remediation3.AdmissionIoBoundaryTests.test_a_discarded_proposal_is_refused_without_io_under_the_lock @test:tests.test_controller_remediation3.AdmissionIoBoundaryTests.test_changed_ownership_is_refused_without_io_under_the_lock @test:tests.test_controller_remediation3.AdmissionIoBoundaryTests.test_recovery_required_is_refused_without_io_under_the_lock @test:tests.test_controller_remediation3.AdmissionIoBoundaryTests.test_an_exception_during_proposal_admission_strands_nothing @test:tests.test_controller_remediation3.AdmissionIoBoundaryTests.test_other_configuration_refusals_read_the_revision_outside_the_lock_too
+  Scenario: Configuration admission and its refusals perform no filesystem I/O under the arbitration lock
+    Given an instrumented filesystem adapter and a proposal discarded, re-owned or blocked after the pre-reads
+    When the apply is admitted or refused
+    Then no adapter method runs with the lock held, the response still carries the revision, and no reservation or pin leaks
+

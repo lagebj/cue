@@ -141,3 +141,23 @@ Feature: Non-destructive layer editing, locking and selective regeneration
     Given an active published arrangement
     When a gain, timing behaviour or fallback change is requested in PERFORMANCE or REHEARSAL
     Then it is refused, and editing a published arrangement only ever creates a draft
+
+  # ---- PR 29 remediation: attenuation-only layer gain (owner decision O6; ADR 0041, Proposed) -----------------
+
+  @status:planned @spec:A115 @adr:0041
+  Scenario: A previously attenuated layer can be raised back toward unity but not beyond
+    Given a layer whose authored gain was reduced
+    When the operator raises it toward its original rendered level
+    Then the gain is accepted up to unity and no hidden makeup gain is applied anywhere
+
+  @status:planned @spec:A115 @adr:0041
+  Scenario: A layer gain above its original rendered level is rejected
+    Given a layer at unity gain
+    When a gain above unity is requested
+    Then the request is refused as out of bounds, the stored gain is unchanged and layer, cue, normalisation, bus and interface or FOH gain stay distinct
+
+  @status:planned @spec:A115 @adr:0041
+  Scenario: A layer can be muted or disabled through the arrangement workflow without amplifying the others
+    Given an arrangement with several enabled layers
+    When one layer is muted or disabled
+    Then the other layers keep their authored gains and none is raised to compensate

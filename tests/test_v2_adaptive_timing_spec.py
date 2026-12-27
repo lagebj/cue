@@ -1,8 +1,11 @@
-"""Governance tests for the adaptive-timing specification refinement (2026-12-27).
+"""Governance tests for the adaptive-timing specification (owner direction of 2026-12-27; PR 29 remediation).
 
-Structural and lifecycle-aware, like tests/test_v2_features.py: they check that the refinement is recorded as Proposed, keeps the
-existing boundary, is traceable and implements nothing. They never pin an ADR's future status beyond 'not silently Accepted by this
-change' for the ADRs they name as unaccepted, and they say nothing about hardware or concert readiness.
+Lifecycle-aware: every assertion holds in each legal state of an ADR (Proposed, then Accepted, ...) and of a scenario
+(planned, then implemented, then hardware-qualified). They validate identity, valid dependency relationships, absence of
+cycles, traceability, consistency between acceptance state and implementation state, and the preservation of the V1 and V2
+guarantees. They never pin an ADR to Proposed, never pin proposal wording, and never forbid a scenario from gaining a test
+once its decision is Accepted. Controlled valid and invalid transitions run on temporary fixture trees in
+tests/test_v2_governance.py, so the real repository's acceptance state is never changed to prove a rule.
 """
 import glob
 import os
@@ -13,14 +16,28 @@ from tests import gherkin
 from tests import v2_governance as g
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-NEW_ADRS = ('0038', '0039', '0040', '0041')
-NEW_ROWS = ['A%d' % n for n in range(107, 125)]
+TIMING_ADRS = ('0038', '0039', '0040', '0041')
+NEW_ROWS = ['A%d' % n for n in range(107, 128)]
+HARDWARE_ROWS = ('A122', 'A123', 'A124')
 NEW_INVESTIGATIONS = ['I%d' % n for n in range(28, 38)]
 SPEC = os.path.join('docs', 'specs', 'creative-performance-appliance.md')
+# ADRs that govern storage, playback, routing, creative arrangement and workload isolation but not timing: none of them may
+# become an acceptance dependency of a timing ADR that would gate V4.3 or another milestone (the dependency-class rule, spec 15.4)
+NOT_TIMING = ('0019', '0024', '0025', '0026', '0027')
+# words that exist in the code only once the capability is built; each needs an implemented scenario of its Accepted ADR
+CAPABILITY_WORDS = {'0039': r'\bREHEARSAL\b', '0038': r'(?i)musical_clock|MusicalClock', '0041': r'PULSE_FOLLOWING|BEAT_SYNCHRONISED',
+                    '0040': r'(?i)timing_profile|TimingProfile'}
 
 
 def text(*parts):
     return g.read(os.path.join(ROOT, *parts))
+
+
+def all_scenarios():
+    out = []
+    for f in sorted(glob.glob(os.path.join(ROOT, 'features', 'v2', '*.feature'))):
+        out += gherkin.parse_file(f)
+    return out
 
 
 def scenarios(name):
@@ -28,91 +45,205 @@ def scenarios(name):
 
 
 class AdaptiveTimingAdrTests(unittest.TestCase):
-    def test_the_four_adrs_exist_are_proposed_and_registered(self):
+    def test_the_four_adrs_exist_have_a_valid_lifecycle_state_and_are_registered(self):
         recs, problems = g.adrs(ROOT)
         self.assertEqual(problems, [])
         register = text('docs', 'V2-DECISIONS.md')
-        for n in NEW_ADRS:
-            self.assertEqual(recs[n]['status'], 'proposed', n)
+        for n in TIMING_ADRS:
+            self.assertIn(recs[n]['status'], g.ADR_STATUSES, n)
             self.assertTrue(recs[n]['proposal'], n)
             self.assertIn('adr/%s-' % n, register, n)
-            self.assertIn('Nothing implemented', recs[n]['text'], n)
+            if recs[n]['status'] == 'proposed':
+                self.assertIn('Nothing implemented', recs[n]['text'], n)
+        self.assertEqual(g.check_register(ROOT), [])
+        self.assertEqual(g.check_adrs(ROOT), [])
 
-    def test_accepted_adrs_are_not_rewritten_and_no_unrelated_adr_is_accepted(self):
+    def test_the_normative_dependency_graph_is_acyclic_and_names_only_live_adrs(self):
+        self.assertEqual(g.check_adr_graph(ROOT), [])
+        recs, _ = g.adrs(ROOT)
+        graph = {n: [d for d in r['depends'] if d in recs] for n, r in recs.items()}
+        self.assertIsNone(g.adr_cycle(graph))
+        # the pair that once required each other
+        self.assertFalse({'0038', '0041'} <= set(recs['0038']['depends']) | set(recs['0041']['depends'])
+                         and '0041' in recs['0038']['depends'] and '0038' in recs['0041']['depends'])
+
+    def test_timing_adrs_name_no_unrelated_proposed_adr_as_an_acceptance_dependency(self):
+        recs, _ = g.adrs(ROOT)
+        for n in TIMING_ADRS:
+            for d in recs[n]['depends']:
+                self.assertNotIn(d, NOT_TIMING, f'ADR {n} must not require ADR {d} for acceptance (implementation prerequisite only)')
+            for d in recs[n]['depends']:
+                if d not in TIMING_ADRS:
+                    self.assertEqual(recs[d]['status'], 'accepted', f'ADR {n} depends on non-timing ADR {d}')
+
+    def test_the_storage_contract_adr_gates_nothing_in_timing_playback_or_routing(self):
+        """V4.3 independence: ADR 0040 may rest only on storage and persistence decisions."""
+        recs, _ = g.adrs(ROOT)
+        self.assertEqual(sorted(set(recs['0040']['depends']) & (set(NOT_TIMING) | {'0038', '0039', '0041'})), [])
+        # and no storage milestone lists a timing ADR as its contract or waits for a timing sub-wave
+        v4 = g.milestones(ROOT)['V4']
+        self.assertEqual([a for a in re.findall(r'\b\d{4}\b', v4['contract adrs']) if a in TIMING_ADRS], [])
+        self.assertNotRegex(v4['depends on'], r'V\d+T')
+
+    def test_no_milestone_other_than_a_sub_wave_has_a_timing_adr_as_a_contract_decision(self):
+        for mid, r in g.milestones(ROOT).items():
+            self.assertEqual([a for a in re.findall(r'\b\d{4}\b', r['contract adrs']) if a in TIMING_ADRS], [], mid)
+
+    def test_every_timing_adr_separates_the_four_dependency_kinds_and_records_its_owner_decisions(self):
+        recs, _ = g.adrs(ROOT)
+        decisions = {'0038': ('O1', 'O7', 'O8'), '0039': ('O2', 'O3'), '0040': ('O4', 'O5'), '0041': ('O6',)}
+        for n in TIMING_ADRS:
+            body = recs[n]['text']
+            self.assertIn('Dependency classes', body, n)
+            self.assertRegex(body, r'(?i)implementation prerequisites', n)
+            self.assertRegex(body, r'(?i)hardware integration prerequisites', n)
+            self.assertRegex(body, r'(?i)qualification prerequisites', n)
+            self.assertIn('Acceptance readiness', body, n)
+            for o in decisions[n]:
+                self.assertRegex(body, r'\*\*%s\*\*' % o, (n, o))
+
+    def test_acceptance_state_is_consistent_with_the_boundary_text_and_agents_instructions(self):
+        recs, _ = g.adrs(ROOT)
+        agents = text('AGENTS.md')
+        spec = text(SPEC)
+        original = 'In Performance Mode there is no audio generation, input-driven synthesis, AI interpretation, transcription or creative rendering.'
+        if recs['0038']['status'] == 'accepted':
+            self.assertRegex(agents, r'(?i)bounded rhythmic', 'accepting ADR 0038 amends AGENTS.md in the same change')
+        else:
+            self.assertIn('performance is deterministic and plays approved bytes only', agents)
+            self.assertIn(original, spec)
+            self.assertIn('stand', spec.split('#### 7.5.2')[1].split('#### 7.5.3')[0])
+
+    def test_the_capability_exists_in_the_code_only_when_its_adr_is_accepted_and_a_scenario_is_implemented(self):
+        recs, _ = g.adrs(ROOT)
+        scs = all_scenarios()
+        for adr, pattern in CAPABILITY_WORDS.items():
+            hits = []
+            for path in glob.glob(os.path.join(ROOT, 'cue', '**', '*.py'), recursive=True):
+                if re.search(pattern, g.read(path)):
+                    hits.append(os.path.relpath(path, ROOT))
+            implemented = [s for s in scs if adr in s.tagged('@adr:') and s.tagged('@status:') == ['implemented']]
+            if hits:
+                self.assertEqual(recs[adr]['status'], 'accepted', f'{hits} implement ADR {adr}, which is {recs[adr]["status"]}')
+                self.assertTrue(implemented, f'{hits} implement ADR {adr} without an implemented scenario')
+
+    def test_accepted_adrs_are_not_rewritten_by_the_timing_adrs(self):
         recs, _ = g.adrs(ROOT)
         for n in ('0016', '0018', '0022'):
             self.assertEqual(recs[n]['status'], 'accepted', n)
-        for n in ('0019', '0024', '0025', '0026', '0027', '0033'):
-            self.assertEqual(recs[n]['status'], 'proposed', n)
-        for n in NEW_ADRS:
+        for n in TIMING_ADRS:
             self.assertNotRegex(recs[n]['text'], r'(?m)^Supersedes:', n)
-        # ADR 0016 only gains a pointer and keeps its decision text
-        self.assertIn('0039', recs['0016']['text'])
         self.assertIn('Modes PERFORMANCE (default after every boot, silent), CREATIVE and MANAGEMENT', recs['0016']['text'])
-        self.assertNotIn('Creative Session', recs['0016']['text'])
+        self.assertIn('0039', recs['0016']['text'])
 
-    def test_the_adrs_choose_no_mechanism_and_no_number(self):
+    def test_the_adrs_choose_no_mechanism_and_invent_no_number_while_they_say_so(self):
         recs, _ = g.adrs(ROOT)
-        for n in NEW_ADRS:
-            body = recs[n]['text'].split('## Explicitly not decided')[1].lower()
-            self.assertTrue(body.strip(), n)
+        for n in TIMING_ADRS:
+            body = recs[n]['text']
+            self.assertNotRegex(body, r'\b\d+\s?(?:BPM|bpm)\b', n)
+            self.assertIn('## Explicitly not decided', body, n)
+            undecided = body.split('## Explicitly not decided')[1]
+            self.assertTrue(undecided.strip(), n)
+            if 'numerical' in undecided.lower():
+                self.assertNotRegex(re.sub(r'85 % and 95 %|85 %|95 %', '', body), r'\b\d+\s?(?:ms|Hz|kHz)\b', n)
         undecided = recs['0038']['text'].split('## Explicitly not decided')[1].lower()
-        for word in ('estimator', 'stretcher', 'numerical bounds', 'schema'):
+        for word in ('estimator', 'stretcher', 'numerical bounds'):
             self.assertIn(word, undecided)
-        for n in NEW_ADRS:
-            self.assertNotRegex(recs[n]['text'], r'\b\d+\s?(?:BPM|bpm)\b', n)
-
-    def test_contract_gates_wait_for_no_hardware_investigation(self):
-        self.assertEqual(g.check_register(ROOT), [])
-        self.assertEqual(g.check_roadmap(ROOT), [])
 
 
 class AdaptiveTimingBoundaryTests(unittest.TestCase):
-    def test_the_existing_prohibitions_are_preserved_not_deleted(self):
-        spec = text(SPEC)
-        self.assertIn('In Performance Mode there is no audio generation, input-driven synthesis, AI interpretation, transcription or creative rendering.', spec)
-        self.assertIn('No loop that requires live riff, tempo or note recognition in PERFORMANCE.', spec)
-        self.assertIn('live adaptation against input in PERFORMANCE', spec)
-        self.assertIn('No hidden auto-warp.', spec)
-        self.assertIn('the sentence above stands until the owner accepts it', spec)
-
-    def test_still_prohibited_and_newly_proposed_are_both_listed(self):
-        spec = text(SPEC)
-        for word in ('Live generative composition', 'AI inference', 'Autonomous cue triggering', 'Persistent learning', 'Mutation of published content',
-                     'Unbounded background analysis', 'Lightweight rhythmic reference observation', 'Volatile tracking state'):
+    def test_the_exception_is_limited_and_the_standing_prohibitions_are_listed_in_every_state(self):
+        spec = text(SPEC).split('#### 7.5.2')[1].split('#### 7.5.3')[0]
+        for word in ('Live generative composition', 'AI inference', 'Autonomous cue triggering', 'Persistent learning',
+                     'Mutation of published content', 'Unbounded background analysis', 'Lightweight rhythmic reference observation',
+                     'Volatile tracking state', 'generative AI', 'unqualified processing combinations', 'never compromises'):
             self.assertIn(word, spec, word)
 
-    def test_modes_are_reconciled_and_the_matrix_stays_single(self):
+    def test_the_original_prohibition_sentences_are_never_deleted_silently(self):
         spec = text(SPEC)
-        self.assertIn('| REHEARSAL *(proposed, ADR 0039)* |', spec)
-        self.assertIn('Not a creative-generation mode', spec)
+        for sentence in ('No loop that requires live riff, tempo or note recognition in PERFORMANCE.', 'No hidden auto-warp.',
+                         'live adaptation against input in PERFORMANCE'):
+            self.assertIn(sentence, spec, sentence)
+
+    def test_the_mode_matrix_is_single_and_every_pending_row_obeys_the_lifecycle_rule(self):
+        spec = text(SPEC)
+        self.assertRegex(spec, r'(?m)^\| REHEARSAL ')
         count = sum(len([l for l in g.read(f).splitlines() if l.startswith('| Operation | Admitted mode')])
                     for f in glob.glob(os.path.join(ROOT, 'docs', '**', '*.md'), recursive=True))
         self.assertEqual(count, 1)
         self.assertIn('the operation admission matrix of §10.4 is the single authority', spec)
+        rows = [l for l in spec.split('| Operation | Admitted mode')[1].splitlines() if l.startswith('| ')]
+        names = ' '.join(rows)
+        for needed in ('Enter or leave REHEARSAL', 'rehearsal observation run', 'temporary rehearsal arrangement',
+                       'candidate timing profile for a trial', 'Approve a candidate timing profile'):
+            self.assertIn(needed, names, needed)
+        for row in rows:
+            cell = row.split('|')[1].strip()
+            exempt, problem = g.matrix_exemption(ROOT, cell, represented=False)
+            self.assertIsNone(problem, problem)
 
-    def test_no_numerical_limit_or_fixed_tempo_is_proposed(self):
+    def test_the_clock_distinguishes_the_nine_concepts_and_tempo_is_never_phase(self):
+        section = text(SPEC).split('#### 7.5.3')[1].split('#### 7.5.4')[0]
+        for word in ('Audio sample clock', 'Monotonic elapsed time', 'Estimated tempo', 'Observed pulse', 'Estimated beat phase',
+                     'Authored musical anchor', 'Provisional GO-derived anchor', 'Timing confidence', 'Evidence freshness'):
+            self.assertIn(word, section, word)
+        self.assertIn('never establishes the current beat phase', section)
+
+    def test_anchors_clock_relationship_and_failure_behaviour_are_specified_per_layer(self):
+        spec = text(SPEC)
+        anchors = spec.split('#### 7.5.10')[1].split('#### 7.5.11')[0]
+        for word in ('provisional', 'not proof', 'bounded, smooth correction', 'expires', 'disagrees', 'retroactive', 'catch-up'):
+            self.assertIn(word, anchors, word)
+        clocks = spec.split('#### 7.5.11')[1].split('#### 7.5.12')[0]
+        for word in ('capture stream', 'full-duplex', 'drift', 'latency', 'does not claim that beat-synchronised operation is supported', 'Tempo-only'):
+            self.assertIn(word, clocks, word)
+        failures = spec.split('#### 7.5.12')[1].split('### 7.6')[0]
+        for situation in ('Missing rhythmic input at song start', 'Reliable tempo, unreliable beat phase', 'Late acquisition of beat phase',
+                          'Stale observations', 'Significant disagreement with the learned profile', 'Temporary rhythmic ambiguity',
+                          'Input overload or clipping', 'Resource exhaustion', 'Loss, then reacquisition'):
+            self.assertIn(situation, failures, situation)
+        self.assertIn('No single global fallback', failures)
+
+    def test_the_rehearsal_workflow_is_complete_and_needs_no_new_operator_burden(self):
+        spec = text(SPEC)
+        flow = spec.split('#### 8.12.6')[1].split('#### 8.12.7')[0]
+        self.assertGreaterEqual(len(re.findall(r'(?m)^\d+\. ', flow)), 10)
+        for word in ('no learned profile', 'every generated layer is silent', 'explicitly starts', 'completed', 'cancelled', 'aborted',
+                     'no** manual tempo entry', 'automatic recording because audio is present'):
+            self.assertIn(word, flow, word)
+        obs = spec.split('#### 8.12.7')[1].split('#### 8.12.8')[0]
+        for word in ('never raw rehearsal audio', 'Cancelled run', 'Repeated runs', 'Attribution', 'Bounded resources'):
+            self.assertIn(word, obs, word)
+        cand = spec.split('#### 8.12.8')[1].split('#### 8.12.9')[0]
+        for word in ('Transient timing estimate', 'Unapproved candidate', 'Approved profile', 'pinned to a published performance revision', 'Never'):
+            self.assertIn(word, cand, word)
+        temp = spec.split('#### 8.12.9')[1].split('## 9.')[0]
+        for word in ('Explicit selection and deselection', 'Validation', 'Retention protection', 'Revision identity', 'Isolation',
+                     'Safe transition back', 'Stale selections', 'unapproved draft is never rehearsal material'):
+            self.assertIn(word, temp, word)
+
+    def test_the_no_numerical_limit_and_no_fixed_tempo_rule_holds(self):
         section = text(SPEC).split('### 7.5 Adaptive musical timing')[1].split('## 8. Creative workflow')[0]
-        self.assertIn('No value is proposed', section)
-        self.assertNotRegex(section, r'\b\d+\s?(?:BPM|bpm)\b')
         self.assertIn('no hard-coded starting tempo', section)
+        self.assertNotRegex(section, r'\b\d+\s?(?:BPM|bpm)\b')
 
-    def test_the_gain_concepts_stay_distinct_and_no_amplification_is_approved(self):
+    def test_layer_gain_is_attenuation_only_and_the_gain_concepts_stay_distinct(self):
         section = text(SPEC).split('### 7.6 Per-layer gain')[1].split('## 8. Creative workflow')[0]
-        for word in ('Attenuation-only loudness normalisation', 'Authored layer balance', 'Temporary audition monitoring level'):
-            self.assertIn(word, section)
-        self.assertIn('not permission for unrestricted amplification', section)
-        self.assertIn('none is proposed here', section)
+        for word in ('Attenuation-only loudness normalisation', 'Authored layer balance', 'Temporary audition monitoring level',
+                     'attenuation-only', 'not** amplify', 'No hidden makeup gain', 'cue-level gain'):
+            self.assertIn(word, section, word)
+        names = [s.name for s in scenarios('layer-editing')] + [s.name for s in scenarios('audio-routing')]
+        self.assertTrue(any('rejected' in n and 'above its original rendered level' in n for n in names))
+        self.assertTrue(any('raised back toward unity' in n for n in names))
 
 
 class AdaptiveTimingTraceabilityTests(unittest.TestCase):
-    def test_every_new_row_has_a_scenario_an_owner_and_a_software_owner_not_depending_on_its_extender(self):
+    def test_every_new_row_has_a_scenario_an_owner_and_an_owner_not_depending_on_its_extender(self):
         spec_rows, _ = g.spec_ids(text(SPEC))
         self.assertLessEqual(set(NEW_ROWS), spec_rows)
         covered = set()
-        for f in glob.glob(os.path.join(ROOT, 'features', 'v2', '*.feature')):
-            for s in gherkin.parse_file(f):
-                covered |= set(s.tagged('@spec:'))
+        for s in all_scenarios():
+            covered |= set(s.tagged('@spec:'))
         self.assertEqual(sorted(set(NEW_ROWS) - covered), [])
         ms = g.milestones(ROOT)
         owners = {r['acceptance row']: r for r in g.table(os.path.join(ROOT, 'docs', 'ROADMAP.md'), 'Acceptance row')}
@@ -123,32 +254,54 @@ class AdaptiveTimingTraceabilityTests(unittest.TestCase):
             for ext in re.findall(r'V\d+', owners[a]['extended by']):
                 self.assertNotIn(ext, g.closure(ms, owner.group(0)), a)
 
-    def test_the_dedicated_feature_file_is_planned_or_hardware_only_and_claims_no_test(self):
-        scs = scenarios('musical-timing')
-        self.assertGreaterEqual(len(scs), 40)
-        for s in scs:
-            self.assertEqual(len(s.tagged('@status:')), 1, s.name)
-            self.assertIn(s.tagged('@status:')[0], ('planned', 'hardware'), s.name)
-            self.assertEqual(s.tagged('@test:'), [], s.name)
-        self.assertEqual(sorted(a for s in scs if s.tagged('@status:') == ['hardware'] for a in s.tagged('@spec:')), ['A122', 'A123', 'A124'])
-
-    def test_no_new_scenario_in_any_file_is_implemented_or_claims_a_test_for_the_new_rows(self):
-        for f in glob.glob(os.path.join(ROOT, 'features', 'v2', '*.feature')):
-            for s in gherkin.parse_file(f):
-                if set(s.tagged('@spec:')) & set(NEW_ROWS):
-                    self.assertIn(s.tagged('@status:')[0], ('planned', 'hardware'), s.name)
+    def test_scenario_lifecycle_is_valid_for_the_whole_repository_and_hardware_rows_stay_hardware(self):
+        self.assertEqual(g.check_scenarios(ROOT), [])
+        recs, _ = g.adrs(ROOT)
+        for s in all_scenarios():
+            status = s.tagged('@status:')[0]
+            adrs_ = [a for a in s.tagged('@adr:') if a in TIMING_ADRS]
+            if set(s.tagged('@spec:')) & set(HARDWARE_ROWS):
+                self.assertEqual(status, 'hardware', s.name)
+                self.assertEqual(s.tagged('@test:'), [], s.name)
+            for a in adrs_:
+                if status == 'implemented':
+                    self.assertEqual(recs[a]['status'], 'accepted', f'{s.name}: implemented against ADR {a} ({recs[a]["status"]})')
+                    self.assertTrue(s.tagged('@test:'), s.name)
+                if recs[a]['status'] != 'accepted':
+                    self.assertIn(status, ('planned', 'proposed', 'hardware'), s.name)
                     self.assertEqual(s.tagged('@test:'), [], s.name)
 
-    def test_the_thirty_four_required_topics_are_covered(self):
-        names = ' | '.join(s.name.lower() for f in glob.glob(os.path.join(ROOT, 'features', 'v2', '*.feature')) for s in gherkin.parse_file(f))
-        needles = ('free-running cues play without any rhythmic reference', 'follows sufficient rhythmic evidence', 'approved learned opening prior', 'early tempo acquisition',
-                   'adapts gradually', 'beat phase is estimated', 'half-time and double-time', 'sparse, irregular', 'reference loss during an active cue', 'recovery after reference loss',
-                   'refusal when the required timing prerequisites', 'no unapproved fallback', 'free-running and adaptive layers play together', 'bus a and bus b play simultaneously',
-                   'existing usb-only playback is unchanged', 'rehearsal is entered and left', 'repeated rehearsals improve', 'unreliable or anomalous observations',
-                   'performance does not persist learning', 'no automatic change to an approved profile', 'explicit profile approval and rollback', 'song-level, cue-level and passage-level',
-                   'rehearsal repetition and navigation', 'silent intervals between cues', 'recommends a timing behaviour', 'adjusts the gain of each enabled layer', 'audition-only gain',
-                   'reuse every unchanged stem', 'published gains are pinned', 'combined output headroom', 'resource overload does not compromise stop', 'full project backup preserves',
-                   'restored timing-dependent performance exposes missing capabilities', 'cannot enter the performance timing path')
+    def test_the_dedicated_feature_file_is_classified_and_all_unimplemented_without_tests_until_accepted(self):
+        scs = scenarios('musical-timing')
+        self.assertGreaterEqual(len(scs), 60)
+        for s in scs:
+            self.assertEqual(len(s.tagged('@status:')), 1, s.name)
+        self.assertEqual(sorted(a for s in scs if s.tagged('@status:') == ['hardware'] for a in s.tagged('@spec:')), sorted(HARDWARE_ROWS))
+
+    def test_the_required_topics_are_covered(self):
+        names = ' | '.join(s.name.lower() for s in all_scenarios())
+        needles = (
+            # direction and clock
+            'free-running cues play without any rhythmic reference', 'nine different things are reported separately', 'half-time and double-time',
+            'sparse, irregular', 'adapts gradually', 'beat phase is estimated',
+            # openings, refusal, degradation
+            'approved learned opening prior', 'early tempo acquisition', 'refusal when the required timing prerequisites', 'no unapproved fallback',
+            'reference loss during an active cue', 'recovery after reference loss', 'resource overload does not compromise stop',
+            'failure of the timing subsystem never compromises usb playback or stop', 'the stage readiness levels are independent',
+            # remediation scenarios
+            'a first rehearsal of a song with no profile', 'reference-only rehearsal run works while every generated layer is silent',
+            'cancelling a rehearsal run', 'an approved but unpublished arrangement can be selected temporarily for rehearsal',
+            'releasing a temporary selection returns safely', 'an unapproved candidate can be selected for evaluation',
+            'an unapproved candidate never enters performance', 'a free-running layer starts without any timing evidence',
+            'a pulse-following layer starts from an approved prior', 'beat-synchronised playback is refused when only tempo is known',
+            'explicitly authored provisional go anchor', 'measured phase replaces a provisional anchor',
+            'substantial disagreement between provisional and measured phase', 'a timing failure is resolved per layer',
+            'a previously attenuated layer can be raised back toward unity', 'a layer gain above its original rendered level is rejected',
+            'performance revision identity is unchanged by rehearsal', 'full project backup preserves', 'restored timing-dependent performance exposes missing capabilities',
+            'export, verification, restore and reclamation need no timing capability',
+            # modes and storage
+            'rehearsal is entered and left', 'performance does not persist learning', 'no automatic change to an approved profile',
+            'explicit profile approval and rollback', 'existing usb-only playback is unchanged', 'cannot enter the performance timing path')
         for n in needles:
             self.assertIn(n, names, n)
 
@@ -173,24 +326,70 @@ class AdaptiveTimingTraceabilityTests(unittest.TestCase):
             for col in cols:
                 self.assertTrue(r[col], (i, col))
 
-    def test_the_roadmap_adds_sub_waves_without_changing_the_milestone_graph(self):
+    def test_the_clock_relationship_and_offline_experiments_are_investigated(self):
+        section = text('docs', 'INVESTIGATIONS.md').split('## Adaptive timing investigations')[1].split('\n## ')[0]
+        for word in ('timestamp', 'drift', 'full-duplex', 'latency'):
+            self.assertIn(word, section.lower(), word)
+        for word in ('synthetic', 'licensed', 'owner-provided'):
+            self.assertIn(word, text('docs', 'ROADMAP.md') + section, word)
+
+    def test_owner_decisions_o1_to_o8_are_recorded_consistently(self):
+        register = text('docs', 'V2-DECISIONS.md')
+        spec = text(SPEC)
+        for n in range(1, 9):
+            self.assertRegex(register, r'(?m)^\| O%d \| \*\*Approved' % n, n)
+            self.assertIn('**O%d**' % n, spec, n)
+        self.assertRegex(text('docs', 'ROADMAP.md') + register + spec, r'not accepting an ADR|does not accept an ADR|not acceptance of an ADR')
+
+
+class AdaptiveTimingRoadmapTests(unittest.TestCase):
+    def test_the_milestone_graph_is_unchanged_and_independence_is_preserved(self):
         ms = g.milestones(ROOT)
         self.assertEqual(len(ms), 13)
-        road = text('docs', 'ROADMAP.md')
-        for w in ('V6T1', 'V6T2', 'V6T3', 'V6T4', 'V6T5', 'V7T', 'V11T', 'V12T'):
-            self.assertIn(w, road, w)
         self.assertNotIn('V6', g.closure(ms, 'V5'))
         self.assertNotIn('V7', g.closure(ms, 'V5'))
         self.assertNotIn('V5', g.closure(ms, 'V7'))
-        self.assertIn('do not silently expand V6', road)
+        self.assertEqual(g.check_roadmap(ROOT), [])
 
-    def test_the_refinement_is_recorded_as_specification_only(self):
+    def test_sub_wave_graph_is_valid_and_distinguishes_the_experiment_classes(self):
+        sw = g.subwaves(ROOT)
+        self.assertEqual(g.check_subwaves(ROOT), [])
+        classes = {w: r['experiment class'].lower() for w, r in sw.items()}
+        for w in ('V6T2a', 'V6T4a'):
+            self.assertTrue(classes[w].startswith('software-only'), w)
+        for w in ('V6T3a', 'V6T4b', 'V5T', 'V2T', 'V4T'):
+            self.assertTrue(classes[w].startswith('fixture-based'), w)
+        for w in ('V6T2b', 'V6T3b', 'V6T4c', 'V6T5', 'V6T1'):
+            self.assertTrue(classes[w].startswith('appliance'), w)
+        self.assertTrue(classes['V12T'].startswith('real band'))
+        for w in ('V6T0', 'V6T1', 'V6T2a', 'V6T2b', 'V6T3a', 'V6T3b', 'V6T4a', 'V6T4b', 'V6T4c', 'V6T5', 'V7T', 'V11T', 'V12T'):
+            self.assertIn(w, sw, w)
+
+    def test_resource_protection_precedes_experimental_adaptive_playback_and_readiness_levels_are_independent(self):
         road = text('docs', 'ROADMAP.md')
-        self.assertIn('specification and architecture only', road)
-        self.assertIn('no V4.3, no V5, no hardware evidence', road)
-        self.assertIn('Persistence format 1 is not changed', text(SPEC) + text('docs', 'adr', '0040-learned-timing-profiles-and-approval.md'))
+        self.assertIn('Minimum resource safeguards before any experimental adaptive playback', road)
+        self.assertIn('four independent levels', text(SPEC))
+        self.assertIn('never invalidates level 1 or 2', road)
+        sw = g.subwaves(ROOT)
+        for cell in ('simultaneously', 'ZenPad communication', 'HID control', 'STOP'):
+            self.assertIn(cell, ' '.join(sw['V6T5'].values()), cell)
+
+    def test_v4_3_stays_independently_deliverable(self):
+        v4 = g.milestones(ROOT)['V4']
+        road = text('docs', 'ROADMAP.md')
+        self.assertIn('V4.3 independence', road)
+        for word in ('reserved timing capability fixtures', 'unknown or unsupported capability data', 'no** musical clock'):
+            self.assertIn(word, v4['scope'] if 'scope' in v4 else ' '.join(v4.values()), word)
+        self.assertNotRegex(' '.join(v4.values()), r'V6T|V5T|V7T')
+
+    def test_the_adaptive_support_gate_needs_more_than_automated_tests(self):
+        road = text('docs', 'ROADMAP.md')
+        self.assertIn('Passing automated tests alone is never sufficient', road)
+        self.assertIn('owner explicitly approves the supported configuration', road)
+
+    def test_persistence_format_1_is_not_changed_by_the_specification(self):
+        self.assertIn('Persistence format 1 is not changed', text('docs', 'adr', '0040-learned-timing-profiles-and-approval.md'))
         self.assertIn('NOT RUN', text('docs', 'V2-QUALIFICATION.md'))
-        self.assertIn('Nothing run', text('docs', 'V2-QUALIFICATION.md'))
 
 
 if __name__ == '__main__':

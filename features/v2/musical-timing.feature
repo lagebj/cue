@@ -36,11 +36,11 @@ Feature: Following the band without a click: musical clock, timing states, rehea
     And the musical clock never replaces the sample-frame schedule
 
   @status:planned @spec:A108 @adr:0038
-  Scenario: Six different things are reported separately
+  Scenario: Nine different things are reported separately
     Given a running musical clock
     When its state is inspected
-    Then the sample clock, elapsed time, estimated tempo, estimated beat phase, the musical position relative to an authored anchor and the confidence and validity of the evidence are distinct values
-    And a tempo estimate never implies a beat phase and neither implies a musical position
+    Then the audio sample clock, monotonic elapsed time, estimated tempo, observed pulse, estimated beat phase, the authored musical anchor, the provisional GO-derived anchor, timing confidence (separately for tempo and for phase) and evidence freshness are distinct values
+    And a tempo estimate never implies a beat phase, a learned tempo profile never establishes the current beat phase, and no single BPM value or single confidence indicator stands for them
 
   @status:planned @spec:A108 @adr:0038
   Scenario: All timing-sensitive layers of a cue follow one musical clock
@@ -333,3 +333,166 @@ Feature: Following the band without a click: musical clock, timing states, rehea
     Given the OptiPlex with Bus A and Bus B playing, the display and controller connected and adaptive and free-running layers
     When a prolonged soak records CPU, single-core saturation, deadlines, xruns, temperature, RAM, swap, latency and combined peaks including adaptation extremes
     Then the supported combinations are those recorded and every other combination is not ready
+
+  # ---- PR 29 remediation: rehearsal workflow, candidate evaluation, anchors and the clock relationship --------
+  # Planned against Proposed ADR 0038, 0039, 0040, 0041. Owner decisions O1 to O8 are approved (2026-12-27); no ADR is accepted by this change.
+
+  @status:planned @spec:A125 @adr:0039 @adr:0040
+  Scenario: A first rehearsal of a song with no profile, no prior and no reliable beat phase can still learn
+    Given a song with timing-sensitive generated material, no learned profile, no approved tempo prior and no reliable beat phase
+    When the operator selects the song in REHEARSAL and explicitly starts an observation run and the band plays without a click
+    Then the configured rhythmic reference is observed with bounded compact observations
+    And timing-sensitive layers that cannot safely begin are withheld without ending the run
+    And when the operator stops the run a candidate timing profile is produced or "not enough evidence" is reported, never an invented profile
+
+  @status:planned @spec:A125 @adr:0039
+  Scenario: A reference-only rehearsal run works while every generated layer is silent
+    Given a rehearsal run for a song whose generated layers are all silent
+    When the band plays and the operator stops the run
+    Then timing observations were collected and evaluated and no generated audio was started
+    And learning did not depend on any timing-sensitive playback succeeding
+
+  @status:planned @spec:A125 @adr:0039
+  Scenario: A rehearsal run starts and ends only by explicit operator action
+    Given REHEARSAL is entered, a song is selected and audio is present at the reference input
+    When nothing is explicitly started
+    Then no run exists, nothing is observed for learning and nothing is recorded
+    And a run needs no manual tempo, tap tempo or new pedal combination, and GO and STOP keep their meaning
+
+  @status:planned @spec:A125 @adr:0039 @adr:0040
+  Scenario: Cancelling a rehearsal run discards everything it gathered
+    Given a running observation run that has gathered observations
+    When the operator cancels the run
+    Then its evidence is discarded, no candidate is created or changed, no approved profile changes and the previous state is intact
+    And an interrupted run (an abort) likewise leaves no partial profile data
+
+  @status:planned @spec:A125 @adr:0040
+  Scenario: Observations are attributed to the right song and passage and retained compactly
+    Given an observation run through a song with authored passage landmarks
+    When the run is completed
+    Then each observation is attributed to the selected song, cue and authored passage by the armed position and the operator's actions, never by autonomous section recognition
+    And unattributable observations are discarded and only compact timing observations, never raw rehearsal audio, are retained within the bounds
+
+  @status:planned @spec:A125 @spec:A113 @adr:0040
+  Scenario: Repeated runs contribute conservatively to one candidate
+    Given several completed runs of the same song, one of them anomalous
+    When their evidence is combined
+    Then the candidate is refined by the reliable runs and the anomalous run neither overwrites nor dominates
+
+  @status:planned @spec:A113 @adr:0040 @adr:0039
+  Scenario: An unapproved candidate can be selected for evaluation in a later rehearsal
+    Given a candidate timing profile that has not been approved
+    When the operator selects it for evaluation in REHEARSAL
+    Then the run uses it as a volatile selection and the display says it is an unapproved candidate
+    And it does not bypass the minimum timing confidence or the adaptive playback safety constraints
+
+  @status:planned @spec:A113 @spec:A120 @adr:0040
+  Scenario: An unapproved candidate never enters PERFORMANCE
+    Given an unapproved candidate profile and the active performance revision
+    When PERFORMANCE is entered, a cue is armed and GO is pressed
+    Then only the approved profile pinned to the published revision is used and the candidate is not selectable, applied or promoted
+    And approving the candidate later still creates a new immutable performance revision only through publication
+
+  @status:planned @spec:A113 @adr:0040
+  Scenario: The four timing objects are distinguished
+    Given a transient estimate of the current run, an unapproved candidate, an approved profile revision and an approved profile pinned to a published revision
+    When the rehearsal display and the inspection are read
+    Then each is identified as exactly one of the four kinds and none is reported as another
+
+  @status:planned @spec:A127 @adr:0038 @adr:0041
+  Scenario: A free-running layer starts without any timing evidence while a beat-synchronised layer waits
+    Given a cue with a free-running drone and a beat-synchronised piano motif and no timing evidence
+    When the operator presses GO
+    Then the drone starts and is not stretched or resynchronised
+    And the piano motif follows its authored fallback or the cue is refused as not ready, and no tempo is invented
+
+  @status:planned @spec:A110 @adr:0038 @adr:0041
+  Scenario: A pulse-following layer starts from an approved prior and adapts gradually
+    Given a cue with a pulse-following synthesiser texture and an approved tempo prior for its song
+    When the operator presses GO before any live evidence exists
+    Then the layer starts on the approved prior and adapts gradually as reliable observations arrive, never snapping
+
+  @status:planned @spec:A127 @adr:0038 @adr:0041
+  Scenario: Beat-synchronised playback is refused when only tempo is known
+    Given a beat-synchronised layer with no reliable observed beat phase and no authored provisional anchor strategy, but a reliable tempo estimate or an approved prior
+    When the operator presses GO
+    Then the layer is not started on tempo alone and follows its authored fallback or the cue is refused as not ready
+
+  @status:planned @spec:A127 @adr:0038 @adr:0041
+  Scenario: A beat-synchronised layer may start from an explicitly authored provisional GO anchor
+    Given a beat-synchronised layer whose approved arrangement authors a provisional GO anchor and its fallback
+    When the operator presses GO
+    Then the layer starts from a provisional anchor shown as provisional, not as tracking
+    And the anchor is treated as an operator-provided reference, not proof that the band is in phase
+
+  @status:planned @spec:A127 @adr:0038
+  Scenario: Measured phase replaces a provisional anchor through bounded smooth correction
+    Given a layer running on a provisional anchor
+    When reliable observed beat phase arrives within the correctable range
+    Then the layer converges smoothly to the measured phase with no abrupt phase jump, no catch-up playback and no retroactive triggering of missed events
+
+  @status:planned @spec:A127 @adr:0038 @adr:0041
+  Scenario: Substantial disagreement between provisional and measured phase follows the authored fallback
+    Given a layer on a provisional anchor and measured phase that disagrees beyond the qualified bound
+    When the evidence is reliable
+    Then the layer does not chase it and follows its authored fallback and other layers of the cue are decided on their own
+
+  @status:planned @spec:A127 @adr:0038 @adr:0041
+  Scenario: A provisional anchor expires when reliable observations do not arrive
+    Given a layer on a provisional anchor and no reliable observation for the qualified time
+    When the time passes
+    Then the anchor expires, the layer follows its authored fallback and the provisional anchor is never held indefinitely nor reported as measured
+
+  @status:planned @spec:A127 @adr:0038
+  Scenario: Late acquisition of phase never plays missed events
+    Given a beat-synchronised layer that was held and a phase that becomes reliable late
+    When the layer re-enters
+    Then it enters only at its next authored entry point that is still in the future and no past event is played and no other cue is started
+
+  @status:planned @spec:A112 @adr:0038 @adr:0041
+  Scenario Outline: A timing failure is resolved per layer from its class, fallback and importance
+    Given a cue with free-running, pulse-following and beat-synchronised layers and the situation "<situation>"
+    When the situation occurs
+    Then each layer behaves as its authored fallback and importance prescribe, free-running layers continue, and no global fallback is applied
+
+    Examples:
+      | situation |
+      | missing rhythmic input at song start |
+      | reliable tempo but unreliable beat phase |
+      | stale observations |
+      | significant disagreement with the learned profile |
+      | temporary rhythmic ambiguity |
+      | input overload or clipping |
+      | resource exhaustion |
+      | loss and reacquisition of timing confidence |
+
+  @status:planned @spec:A127 @adr:0038
+  Scenario: Beat-synchronised operation is not claimed where the capture and playback clock relationship is unknown
+    Given a configuration whose capture and playback devices have no qualified clock relationship
+    When beat-synchronised layers are checked for readiness
+    Then they are not ready and the configuration is not described as supporting beat-synchronised operation
+    And pulse-following adaptation remains available only if independently qualified, and free-running cues are unaffected
+
+  @status:planned @spec:A127 @adr:0038
+  Scenario: Input observations are timestamped on the capture clock and mapped through declared latencies
+    Given a qualified full-duplex interface profile with declared capture, processing and output latency
+    When an observation is placed on the playback timeline
+    Then it is timestamped on the capture stream's sample counter, compensated by the declared latencies, and a variable latency is reported as a finding
+
+  @status:planned @spec:A119 @adr:0038
+  Scenario: Failure of the timing subsystem never compromises USB playback or STOP
+    Given USB setlist playback and a generated cue with adaptive layers are playing and the timing worker stops, hangs or crashes
+    When STOP is pressed
+    Then USB playback and STOP respond as before, the timing path degrades or stops as authored and no unapproved musical fallback occurs
+
+  @status:planned @spec:A119 @adr:0038
+  Scenario: The stage readiness levels are independent
+    Given an appliance qualified at the V1 level and the free-running level but not at the adaptive level
+    When readiness is reported
+    Then the V1 and free-running levels stay supported and only the adaptive level is not claimed
+
+  @status:planned @spec:A113 @spec:A126 @adr:0040 @adr:0036
+  Scenario: Performance revision identity is unchanged by rehearsal, evaluation and approval
+    Given an active and a previous performance revision and a rehearsal that produced and approved a new profile
+    When the revisions are inspected before publishing
+    Then both revisions keep their identity, digests and pinned profile, and only a new publication creates a new immutable revision referencing the new profile and the unchanged assets

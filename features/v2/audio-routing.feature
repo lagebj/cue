@@ -220,4 +220,4 @@ Feature: Independent stereo buses, routing safety and loudness
   Scenario: Layer gain is not permission for unrestricted amplification
     Given a layer gain request that would amplify beyond the attenuation-only guarantee
     When it is submitted
-    Then it is refused as out of bounds unless an approved, bounded amplification policy exists, and none is approved
+    Then it is refused as out of bounds because layer gain is attenuation-only (owner decision O6) and no amplification policy exists

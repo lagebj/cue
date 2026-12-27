@@ -111,7 +111,7 @@ It does **not** accept an exact persistence schema, production implementation, c
 
 ## Owner direction of 2026-12-27 (specification refinement: adaptive musical timing, rehearsal learning and layer gain)
 
-An owner **product direction**, recorded as requirements. It is **not** acceptance of any ADR, mechanism or number, it authorises no implementation of the capability and it starts neither V4.3 nor V5. The four ADRs it produced (0038 to 0041) are **Proposed**.
+An owner **product direction**, recorded as requirements. It is **not** acceptance of any ADR, mechanism or number, it authorises no implementation of the capability and it starts neither V4.3 nor V5. The four ADRs it produced (0038 to 0041) are **Proposed**. **Update, PR 29 review of 2026-12-27:** the owner **approved decisions O1 to O8** (table below). Approval records the direction and the requirements; it does not accept an ADR. ADR 0038 to 0041 stay Proposed because the remediation added contract text (reference-only rehearsal, temporary rehearsal selection, tempo versus phase versus anchors, the capture and playback clock relationship, per-layer failure behaviour) that the owner has not yet reviewed; their normative dependencies are now acyclic and satisfiable (ADR 0038: 0016, 0018; 0039: 0016; 0041: 0018, 0022, 0038; 0040: 0017, 0020, 0031, 0036, 0037), and ADR 0040 does not gate V4.3.
 
 | Class | Items | Where |
 |---|---|---|
@@ -131,11 +131,24 @@ An owner **product direction**, recorded as requirements. It is **not** acceptan
 | Immutable publication versus progressive timing learning | ADR 0040: separate kinds, candidate versus approved, new performance revision by reference |
 | Performance backup independence versus a declared rhythmic reference requirement | ADR 0040: the requirement is declared and exposed, never substituted silently |
 | Gain adjustment versus attenuation-only normalisation (ADR 0022 Accepted) | ADR 0041: three different gain concepts; 0022 unchanged; no amplification proposed |
-| Workload isolation (ADR 0025 Proposed) and real-time resource limits | New workload classes in spec §7.5.9 and ADR 0038; 0025 stays Proposed and unaccepted |
-| Timing profile approval authority | ADR 0040 and open question O4 |
+| Workload isolation (ADR 0025 Proposed) and real-time resource limits | New workload classes in spec §7.5.9 and ADR 0038; ADR 0025 becomes an *implementation prerequisite* of the timing waves (V6T0), not an acceptance dependency of ADR 0038; it stays Proposed and unaccepted |
+| Timing profile approval authority | ADR 0040; owner decision O4 (approval while playback is stopped, never modifying a published revision) |
 | Cue termination and required-layer failure (ADR 0018 Accepted) versus authored fallback | ADR 0041 clarifies: fallback is the contract working; an uncovered essential loss is treated as the existing failure |
 
-**Recommended owner decisions** (recommendations, not decisions; the alternative is in each ADR): O1 accept ADR 0038 (or keep the prohibition and ship free-running material only); O2 accept ADR 0039; O3 allow rehearsing an approved but unpublished arrangement revision; O4 allow approval in REHEARSAL or CREATIVE while idle, with reset in MANAGEMENT only; O5 take the persistence-format decision for timing data before V4.3 completes, and until then test V4.3 with reserved capability fixtures only; O6 approve no amplification beyond attenuation-only; O7 state that adaptive timing is "supported" only after V6T1 to V6T5 and the V12 timing qualification; O8 refuse (not ready) a timing-sensitive opening with no evidence and no approved prior unless the cue authors a fallback. ADR 0019 and ADR 0025 are **not** accepted by this change.
+**Recorded owner decisions O1 to O8 (approved 2026-12-27, PR 29 review).**
+
+| # | Decision | Recorded in |
+|---|---|---|
+| O1 | **Approved.** PERFORMANCE may perform bounded, lightweight rhythmic reference analysis, musical clock tracking and approved tempo adaptation of existing musical material, as a narrow exception. It does not permit generative AI, composition, instrument rendering or generation, persistent learning, timing profile modification, unbounded analysis or unqualified processing combinations; loss of evidence or capacity degrades gracefully without compromising playback and STOP | ADR 0038, spec §7.5.2 |
+| O2 | **Approved.** REHEARSAL is a distinct mode between CREATIVE and PERFORMANCE; not another creative mode, not an unrestricted PERFORMANCE | ADR 0039, spec §4 |
+| O3 | **Approved, with explicit temporary selection** of approved but unpublished material, validated and isolated from the performance configuration | ADR 0039, spec §8.12.9 |
+| O4 | **Approved.** Review, test and explicitly approve a candidate profile in a CREATIVE or REHEARSAL workflow while playback is stopped; never silently modifies an active or published revision; publishing creates a new immutable revision | ADR 0040, spec §8.12.4 |
+| O5 | **Approved.** The logical persistence, backup, restoration, compatibility and retention contracts are resolved; V4.3 does not wait for the adaptive timing architecture; reserved capability fixtures allowed; a concrete timing persistence format must be decided and reviewed before any timing data is persisted | ADR 0040, spec §11.6, ROADMAP V4T |
+| O6 | **Approved as attenuation-only.** Reduce, restore toward unity, mute or disable; never amplify beyond the original rendered level; no hidden makeup gain; layer, cue, normalisation, bus and interface or FOH gain stay distinct | ADR 0041, spec §7.6 |
+| O7 | **Approved.** Adaptive timing is supported in PERFORMANCE only after accepted decisions, completed timing waves, qualified real hardware, measured workload combinations, STOP protected under load, integrated band rehearsal qualification and the owner's explicit approval; automated tests alone never suffice | ROADMAP gate, spec §14 |
+| O8 | **Approved.** No invented tempo and no unreliable estimate presented as established; use an approved prior, an authored provisional GO anchor or another approved fallback, otherwise withhold or degrade as authored; free-running layers and USB setlist playback unaffected | ADR 0038, spec §7.5.5, §7.5.10 |
+
+**Remaining decisions not made by O1 to O8, each needing the owner:** (1) confirmation of the remediation's contract text, then acceptance of ADR 0039, 0038, 0040 and then 0041 in the acyclic order of spec §15.4 (0040 is independent of the others and of V4.3); accepting 0038 also amends `AGENTS.md`; (2) ADR 0019 and ADR 0025, implementation prerequisites that stay Proposed; (3) the consistency of ADR 0024 with the input exception; (4) the persisted timing schema and format; (5) the estimator, tracker, stretcher and stem-representation technology ADRs; (6) the supported reference channel, feed and interface; (7) every numerical bound, by measurement. ADR 0019 and ADR 0025 are **not** accepted by this change.
 
 ## Items not carried by an ADR
 

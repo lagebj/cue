@@ -145,3 +145,35 @@ Feature: Appliance modes and preservation of the USB-only workflow
     Given the USB-only profile with raw root files, no rhythmic reference input and the new modes present but unused
     When a setlist is imported and played
     Then ordering, one-GO-one-cue, STOP re-arm, natural completion arming the next cue, idle activation and offline operation are exactly as before
+
+  # ---- PR 29 remediation: temporary rehearsal selection (owner decision O3; ADR 0039, Proposed) --------------
+
+  @status:planned @spec:A126 @adr:0039
+  Scenario: An approved but unpublished arrangement can be selected temporarily for rehearsal
+    Given an approved arrangement revision that is not published and an active performance revision
+    When the operator explicitly selects it for rehearsal in REHEARSAL while idle
+    Then its asset integrity and compatibility are validated, it is shown as a temporary rehearsal selection with its revision identity, and the active and previous performance revisions are unchanged
+
+  @status:planned @spec:A126 @adr:0039
+  Scenario: An unapproved draft is never rehearsal material
+    Given an unapproved draft arrangement
+    When it is selected for rehearsal
+    Then the selection is refused with a plain reason and nothing changes
+
+  @status:planned @spec:A126 @adr:0039 @adr:0036
+  Scenario: A temporary selection is protected from housekeeping and never survives a restart
+    Given a temporary rehearsal selection and a housekeeping pass
+    When housekeeping runs and later the appliance restarts
+    Then the selected revision and its assets were retained while selected, and after the restart no selection exists and the previous performance configuration is selected
+
+  @status:planned @spec:A126 @adr:0039
+  Scenario: Releasing a temporary selection returns safely to the active performance configuration
+    Given a temporary rehearsal selection
+    When it is released, another revision is selected or the mode is left
+    Then the previously selected performance configuration is exactly as before, nothing starts, and the selection is never active in PERFORMANCE
+
+  @status:planned @spec:A126 @adr:0039 @adr:0016
+  Scenario: Commands issued before a mode transition are stale after it
+    Given a selection or run command issued in REHEARSAL
+    When the mode changes before the command is admitted
+    Then it is refused as stale, a selection whose revision became unavailable is released with a reason, and nothing starts

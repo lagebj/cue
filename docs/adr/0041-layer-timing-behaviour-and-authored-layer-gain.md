@@ -4,7 +4,11 @@ Status: Proposed (V2; owner approval required). Nothing implemented.
 
 Proposal reference: P24 (spec §7.5.7, §7.5.8, §7.6). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md).
 
-Depends on: ADR 0018, ADR 0019, ADR 0022, ADR 0024, ADR 0038
+Depends on: ADR 0018, ADR 0022, ADR 0038
+
+Dependency classes (spec §15.4). **Normative acceptance dependencies:** the line above. ADR 0018 and ADR 0022 are Accepted; ADR 0038 is Proposed and does **not** depend on this ADR (the previous mutual dependency was removed: ADR 0038 defines the clock and timing states, this ADR defines the layer classes and authored behaviour that consume them). **Coordinates with, not an acceptance dependency:** ADR 0040 (pinning of approved profiles in a performance revision), ADR 0039. **Implementation prerequisites:** ADR 0019 (scheduler, Proposed) and ADR 0024 (creative arrangement, Proposed); neither is accepted by this change. **Hardware integration prerequisites:** none for the contract. **Qualification prerequisites:** I34, A124.
+
+Owner decision recorded (2026-12-27, PR 29 review): **O6** per-layer gain is **attenuation-only**: the operator may reduce a layer's gain, raise a previously attenuated layer back toward unity and mute or disable a layer through the arrangement workflow; the operator may **not** amplify a layer beyond its original rendered level through this control; no hidden makeup gain and no automatic amplification; instrument layer gain, cue-level gain, loudness normalisation, output bus gain and external interface or FOH gain stay distinct.
 
 Clarifies (does not amend): ADR 0022 (attenuation-only loudness normalisation is one of three different gain concepts and is unchanged), ADR 0018 (a timing-driven fallback is not a layer failure; an unrecoverable essential timing loss is treated as the existing required-layer failure). Both stay Accepted.
 
@@ -29,11 +33,16 @@ Timing behaviour is **not an intrinsic property of an instrument type**; it is c
 
 **Adaptive playback of approved stems.** The original approved stem bytes remain immutable. A timing transformation is an explicitly approved playback operation, not regeneration or modification of the asset. It must preserve pitch, stereo relationships and authored gain; keep stable loop boundaries; keep acceptable attacks and articulation; avoid audible jumps; preserve STOP and release semantics; and stay within bounded latency and processing demand. The initial implementation direction stays pre-rendered approved audio; prepared independent layer stems, source-relative timing metadata, beat-relative anchors, bounded pitch-preserving time stretching, timing-sensitive segments, pre-rendered alternatives and a mixed approach (only selected stems adaptive) are investigated (I32, I33, I34). A future deterministic event-based renderer is not implicitly approved.
 
-**Per-layer gain.** Logical per-layer parameter in dB, bounded, adjustable independently for each enabled layer, with stable layer identity and non-destructive editing. Three gain concepts are distinct and never merged: (1) attenuation-only loudness normalisation (ADR 0022, unchanged); (2) **authored layer balance**, a stored part of the arrangement; (3) **temporary audition monitoring level** with audition-only mute and solo, never stored. A gain-only change needs only a mix rebuild (spec §8.6.3 class 1) and never regenerates unchanged stems. Approval pins the effective gains into the published performance revision (immutable); there is no operator-facing change to an active published arrangement in PERFORMANCE and no uncontrolled live automatic gain. Layer gain is not permission for unrestricted amplification: any gain policy permitting amplification beyond the attenuation-only guarantees needs explicit bounds, validation and a separate owner approval (open question O6; this ADR proposes none). **Combined bus headroom and peak validation** include worst-case loop overlap, release tails and the peak changes timing adaptation can cause; they are findings, not automatic gain changes (SP-30).
+**Per-layer gain.** Logical per-layer parameter in dB, bounded, adjustable independently for each enabled layer, with stable layer identity and non-destructive editing. Three gain concepts are distinct and never merged: (1) attenuation-only loudness normalisation (ADR 0022, unchanged); the further levels (cue-level gain, output bus gain, external interface and FOH gain) are also separate; (2) **authored layer balance**, a stored part of the arrangement; (3) **temporary audition monitoring level** with audition-only mute and solo, never stored. A gain-only change needs only a mix rebuild (spec §8.6.3 class 1) and never regenerates unchanged stems. Approval pins the effective gains into the published performance revision (immutable); there is no operator-facing change to an active published arrangement in PERFORMANCE and no uncontrolled live automatic gain. Layer gain is **attenuation-only (owner decision O6)**: its range ends at the layer's original rendered level (unity); an operator can reduce it, restore an attenuated layer toward unity, and mute or disable the layer, and can never amplify beyond it through this control; no hidden makeup gain and no automatic amplification exist. The lower bound is a measured, qualified value (none invented here). A request above unity is refused (`GAIN_OUT_OF_BOUNDS`). **Combined bus headroom and peak validation** include worst-case loop overlap, release tails and the peak changes timing adaptation can cause; they are findings, not automatic gain changes (SP-30).
+
+## Timing behaviour and phase (contract refinements)
+
+- A learned tempo does not establish beat phase (ADR 0038, spec §7.5.10). Opening by class: **FREE_RUNNING** may begin without any reliable musical clock and is never needlessly stretched or resynchronised; **PULSE_FOLLOWING** may begin from an approved tempo prior where its authored behaviour permits and adapts gradually as reliable observations arrive; **BEAT_SYNCHRONISED** needs sufficiently reliable observed beat phase or an explicitly authored and approved provisional anchor strategy (a GO-derived provisional anchor, a bounded start window or another approved opening), and is otherwise refused (not ready) or follows its authored fallback.
+- Each timing-sensitive layer carries an importance (essential or optional, as ADR 0018 required layers) and its approved fallback; the failure table of spec §7.5.12 resolves every timing failure per layer from its class, fallback and importance. No global fallback is applied to the whole arrangement.
 
 ## Acceptance gates
 
-- **Contract gate (no hardware):** owner decision.
+- **Contract gate (no hardware):** owner decision (O6 recorded as approved).
 - **Technology gate:** time-stretching and stem representation after I32 and I33; numerical bounds after measurement.
 - **Qualification (separate, never a contract gate):** listening to adaptive piano, trumpet, strings, synths and rhythmic atmospheres at varying tempo (I34), headroom with adaptation on the rig and FOH (A124).
 
@@ -51,6 +60,10 @@ The arrangement gains two authored attributes per layer and a degradation contra
 
 Fixture tests: classes recommended and overridden, class immutable in PERFORMANCE, every timing-sensitive layer has an approved strategy, gain-only change keeps stem digests, pinned gains immutable, combined headroom validated including simulated adaptation extremes, fallback never silent, recovery never starts audio.
 
+## Acceptance readiness
+
+Normative dependency ADR 0038 is itself unaccepted, so this ADR cannot be accepted before it (the order is fixed and acyclic: 0038, then 0041). O6 covers gain; the class, anchor and fallback refinements were written in the PR 29 remediation and need the owner's confirmation. Stays Proposed.
+
 ## Explicitly not decided
 
-Time-stretch method; stem or segment representation; numerical gain, amplification and timing bounds; ZenPad layout; wire operations.
+Time-stretch method; stem or segment representation; numerical gain lower bound and timing bounds (amplification is not permitted by O6); ZenPad layout; wire operations.

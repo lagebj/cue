@@ -277,3 +277,17 @@ Feature: Setlist export, archival and restoration
     Given the format 1 store and a fixture carrying a reserved future timing capability
     When it is read by the current release
     Then format 1 is unchanged, an unknown capability is refused with an update message and nothing is rewritten or deleted
+
+  # ---- PR 29 remediation: V4.3 independence (owner decision O5; ADR 0040, Proposed) --------------------------
+
+  @status:planned @spec:A117 @adr:0031 @adr:0037
+  Scenario: Export, verification, restore and reclamation need no timing capability
+    Given an appliance with no musical clock, no tempo estimator, no rhythmic reference input and no adaptive playback, and no timing ADR accepted
+    When a setlist is exported, verified, restored as a copy and an obsolete song is archived
+    Then every step works and nothing in the storage contract waits for any timing decision
+
+  @status:planned @spec:A117 @adr:0040
+  Scenario: Reserved or unknown timing capability data is preserved, reported and never interpreted
+    Given a backup fixture carrying reserved timing capability data this release does not understand
+    When it is verified and restored
+    Then the data is preserved byte for byte, reported as unsupported, never silently discarded and never interpreted, and persistence format 1 is unchanged

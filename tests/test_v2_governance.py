@@ -264,6 +264,131 @@ class RoadmapGateTests(GovernanceBase):
         self.assertIn('unknown milestone V9', p)
 
 
+class AdrDependencyGraphTests(GovernanceBase):
+    """Normative acceptance dependencies are acyclic and name live ADRs; legal and illegal acceptance orders (fixtures only)."""
+
+    def graph(self, deps):
+        for n, d in deps.items():
+            self.t.adr(n, 'Proposed', extra=('Depends on: ' + ', '.join('ADR ' + x for x in d) + '\n') if d else '')
+        self.t.register([('0001', 'Accepted', 'x')] + [(n, 'Proposed', 'I01') for n in deps if n != '0001'])
+
+    def test_a_mutual_dependency_is_a_cycle_and_is_detected(self):
+        self.graph({'0002': ['0003'], '0003': ['0002']})
+        self.assertTrue(any('ADR dependency cycle: 0002 -> 0003 -> 0002' in p for p in self.problems(scenarios=False)))
+
+    def test_a_longer_cycle_and_a_self_dependency_are_detected(self):
+        self.graph({'0002': ['0003'], '0003': ['0004'], '0004': ['0002']})
+        self.assertTrue(any('ADR dependency cycle' in p for p in self.problems(scenarios=False)))
+        self.graph({'0002': ['0002'], '0003': [], '0004': []})
+        self.assertTrue(any('depends on itself' in p for p in self.problems(scenarios=False)))
+
+    def test_a_chain_and_a_diamond_are_valid(self):
+        self.graph({'0002': ['0003', '0004'], '0003': ['0005'], '0004': ['0005'], '0005': ['0001']})
+        self.assertEqual([p for p in self.problems(scenarios=False) if 'cycle' in p], [])
+        self.assertIsNone(g.adr_cycle({'a': ['b', 'c'], 'b': ['d'], 'c': ['d'], 'd': []}))
+
+    def test_a_dependency_must_be_accepted_before_its_dependant_and_acceptance_in_the_right_order_is_valid(self):
+        self.graph({'0002': ['0003'], '0003': ['0001']})
+        self.t.adr('0002', 'Accepted', extra='Depends on: ADR 0003\n')
+        self.t.register([('0001', 'Accepted', 'x'), ('0002', 'Accepted', 'I01'), ('0003', 'Proposed', 'I01')])
+        self.assertTrue(any('Accepted but depends on ADR 0003' in p for p in self.problems(scenarios=False)))
+        self.t.adr('0003', 'Accepted', extra='Depends on: ADR 0001\n')
+        self.t.register([('0001', 'Accepted', 'x'), ('0002', 'Accepted', 'I01'), ('0003', 'Accepted', 'I01')])
+        self.assertEqual(self.problems(scenarios=False), [])
+
+    def test_a_live_adr_cannot_depend_on_a_rejected_one(self):
+        self.graph({'0002': ['0003'], '0003': []})
+        self.t.adr('0003', 'Rejected')
+        self.t.register([('0001', 'Accepted', 'x'), ('0002', 'Proposed', 'I01'), ('0003', 'Rejected', 'I01')])
+        self.assertTrue(any('depends on ADR 0003, which is rejected' in p for p in self.problems(scenarios=False)))
+
+
+class PendingOperationRowTests(GovernanceBase):
+    """The controller-admission exemption is tied to a recognised ADR, a valid lifecycle state and an implementing milestone."""
+
+    def setUp(self):
+        super().setUp()
+        self.t.write('docs/ROADMAP.md', ROADMAP.replace('| V2 | Next | V1 | 0002 |', '| V2 | Next | V1 | 0002 0003 |'))
+
+    def exempt(self, cell, represented=False):
+        return g.matrix_exemption(self.t.root, cell, represented)
+
+    def test_a_proposed_adr_with_an_implementing_milestone_exempts_its_row(self):
+        self.assertEqual(self.exempt('Enter *(proposed, ADR 0002)*'), (True, None))
+
+    def test_arbitrary_proposal_wording_exempts_nothing(self):
+        for cell in ('Enter *(proposed)*', 'Enter *(proposed, someday)*', 'Enter *(accepted)*', 'Enter *(proposed ADR 0002)*'):
+            exempt, problem = self.exempt(cell)
+            self.assertFalse(exempt, cell)
+            self.assertIn('malformed pending marker', problem, cell)
+
+    def test_an_unmarked_row_is_never_exempt_and_never_a_problem(self):
+        self.assertEqual(self.exempt('Plain operation'), (False, None))
+
+    def test_the_marker_must_name_an_existing_adr(self):
+        self.assertIn('missing ADR 0099', self.exempt('Enter *(proposed, ADR 0099)*')[1])
+
+    def test_the_marker_must_match_the_lifecycle_state_of_the_adr(self):
+        exempt, problem = self.exempt('Enter *(accepted, not implemented, ADR 0002)*')
+        self.assertFalse(exempt)
+        self.assertIn('ADR 0002 is proposed', problem)
+        self.t.adr('0002', 'Accepted')
+        self.assertEqual(self.exempt('Enter *(accepted, not implemented, ADR 0002)*'), (True, None))
+        self.assertIn('is accepted', self.exempt('Enter *(proposed, ADR 0002)*')[1])
+
+    def test_a_rejected_adr_no_longer_exempts_its_row(self):
+        self.t.adr('0002', 'Rejected')
+        exempt, problem = self.exempt('Enter *(proposed, ADR 0002)*')
+        self.assertFalse(exempt)
+        self.assertIn('is rejected', problem)
+
+    def test_an_adr_without_an_implementing_milestone_exempts_nothing(self):
+        self.t.write('docs/ROADMAP.md', ROADMAP.replace('| V2 | Next | V1 | 0002 |', '| V2 | Next | V1 | 0001 |'))
+        self.assertIn('no implementing milestone or sub-wave', self.exempt('Enter *(proposed, ADR 0002)*')[1])
+
+    def test_a_sub_wave_that_names_the_adr_is_a_valid_implementing_point(self):
+        self.t.write('docs/ROADMAP.md', ROADMAP.replace('| V2 | Next | V1 | 0002 |', '| V2 | Next | V1 | 0001 |') + '\n| Sub-wave | Kind | Scope | Depends on | Experiment class |\n|---|---|---|---|---|\n'
+                     '| V2T | Timing extension | x | The contract deliverable of V2; ADR 0002 Accepted | Fixture-based |\n')
+        self.assertEqual(g.implementing_waves(self.t.root, '0002'), ['V2T'])
+
+    def test_a_row_that_is_implemented_must_drop_its_marker(self):
+        exempt, problem = self.exempt('Enter *(proposed, ADR 0002)*', represented=True)
+        self.assertFalse(exempt)
+        self.assertIn('remove the pending marker', problem)
+
+
+class SubWaveGraphTests(GovernanceBase):
+    """Sub-waves depend on named deliverables, software-only experiments wait for nothing, appliance experiments follow V6T0."""
+
+    TABLE = (ROADMAP + '\n| Sub-wave | Kind | Scope | Depends on (named deliverables) | Experiment class |\n|---|---|---|---|---|\n' +
+             '{rows}\n')
+
+    def rows(self, *rows):
+        self.t.write('docs/ROADMAP.md', self.TABLE.format(rows='\n'.join(rows)))
+        return g.check_roadmap(self.t.root)
+
+    def test_a_valid_set_has_no_problem(self):
+        self.assertEqual(self.rows('| V2T | e | s | The contract deliverable of V2 | Fixture-based |',
+                                   '| V2T1 | e | s | Nothing | Software-only |'), [])
+
+    def test_a_sub_wave_cannot_wait_for_its_whole_parent_wave(self):
+        self.assertTrue(any('bare V2' in p for p in self.rows('| V2T | e | s | V2 | Fixture-based |')))
+
+    def test_a_software_only_experiment_waits_for_nothing(self):
+        self.assertTrue(any('software-only experiment' in p for p in self.rows(
+            '| V2T | e | s | Nothing | Fixture-based |', '| V2T1 | e | s | V2T | Software-only |')))
+
+    def test_a_cycle_and_an_unknown_dependency_are_detected(self):
+        problems = self.rows('| V2T | e | s | V2T1 | Fixture-based |', '| V2T1 | e | s | V2T | Fixture-based |')
+        self.assertTrue(any('sub-wave cycle' in p for p in problems))
+        self.assertTrue(any('unknown sub-wave V2T9' in p for p in self.rows('| V2T | e | s | V2T9 | Fixture-based |')))
+
+    def test_an_appliance_experiment_needs_the_minimum_safeguards_first(self):
+        base = ['| V2T0 | e | s | The deliverable of V2 | Fixture-based |']
+        self.assertTrue(any('not preceded by the minimum safeguards' in p for p in self.rows(
+            *base, '| V2T3 | e | s | Nothing | Appliance |', '| V6T0 | e | s | The deliverable of V6 | Fixture-based |')))
+
+
 class GherkinParserTests(unittest.TestCase):
     TEXT = textwrap.dedent('''\
         @feature-tag

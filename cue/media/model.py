@@ -27,6 +27,7 @@ BOOT_DEVICE, INTERNAL_DISK, STORE_DEVICE, SYSTEM_MOUNT, SWAP_ACTIVE = (
 LVM_MEMBER, RAID_MEMBER, DEPENDENT_DEVICE = 'LVM_MEMBER', 'RAID_MEMBER', 'DEPENDENT_DEVICE'
 IDENTITY_AMBIGUOUS, TOPOLOGY_UNREADABLE, NOT_USB, NO_CAPACITY = (
     'IDENTITY_AMBIGUOUS', 'TOPOLOGY_UNREADABLE', 'NOT_USB', 'NO_CAPACITY')
+INSTANCE_UNKNOWN, HELPER_CONFIG = 'INSTANCE_UNKNOWN', 'HELPER_CONFIG_UNAVAILABLE'
 IMPORT_SOURCE, IN_TRANSACTION = 'IMPORT_SOURCE', 'IN_TRANSACTION'
 # operation refusals / failures
 MEDIA_UNKNOWN, NOT_IDLE, CONFIRMATION_INVALID, CONFIRMATION_STALE = (
@@ -36,11 +37,12 @@ DEVICE_REPLACED, DEVICE_GONE, PRIVILEGE_UNAVAILABLE, UTILITY_MISSING = (
 FORMAT_FAILED, VERIFY_FAILED, REQUEST_INVALID, HELPER_FAILED, NOT_PREPARED, NOT_MOUNTED = (
     'FORMAT_FAILED', 'VERIFICATION_FAILED', 'REQUEST_INVALID', 'HELPER_FAILED', 'NOT_PREPARED', 'NOT_MOUNTED')
 BUSY, TOO_MANY_PENDING = 'MEDIA_BUSY', 'TOO_MANY_PENDING'
+READ_ONLY = 'MEDIA_READ_ONLY'
 # conditions of media that is not an eligibility problem
 MARKER_NEWER, MARKER_MALFORMED = 'MARKER_NEWER', 'MARKER_MALFORMED'
 # a protection is a fact about the device that no confirmation or role can override
 PROTECTIONS = frozenset((BOOT_DEVICE, INTERNAL_DISK, STORE_DEVICE, SYSTEM_MOUNT, SWAP_ACTIVE, LVM_MEMBER, RAID_MEMBER,
-                         DEPENDENT_DEVICE, IDENTITY_AMBIGUOUS, TOPOLOGY_UNREADABLE, NOT_USB, NO_CAPACITY))
+                         DEPENDENT_DEVICE, IDENTITY_AMBIGUOUS, TOPOLOGY_UNREADABLE, NOT_USB, NO_CAPACITY, INSTANCE_UNKNOWN))
 
 BACKUP_LABEL = 'CUE_BACKUP'
 MARKER_NAME = '.cue-backup-media'
@@ -143,6 +145,9 @@ class RawDevice:
     marker_bytes: bytes | None = None
     has_archives: bool = False                  # at least one directory archive with a completion marker
     free_bytes: int | None = None
+    diskseq: str | None = None                  # kernel disk sequence number: unique per device INSTANCE (never reused)
+    devt: str | None = None                     # 'major:minor' of the whole disk (may be reused by a replacement)
+    import_active: bool = False                 # the disk carries a mount under the configured import root
 
     def primary(self):
         return self.partitions[0] if self.partitions else None
@@ -170,7 +175,7 @@ def _under_removable(mp: str) -> bool:
 def topology_revision(raw: RawDevice) -> str:
     """Changes whenever anything relevant to the safety of a destructive operation changes (identity, capacity,
     transport, partition layout, mounts, holders, swap, protections). Not content: file listings are excluded."""
-    doc = [raw.identity, raw.size_bytes, raw.transport, raw.removable, raw.boot, raw.store, raw.unreadable,
+    doc = [raw.identity, raw.diskseq, raw.devt, raw.size_bytes, raw.transport, raw.removable, raw.boot, raw.store, raw.unreadable,
            list(raw.holders),
            [[p.name, p.size_bytes, p.fstype, sorted(p.mountpoints), p.mount_ro, p.swap, p.lvm_member, p.raid_member,
              list(p.holders)] for p in raw.partitions]]
@@ -201,7 +206,17 @@ class MediaDescriptor:
                 (AVAILABLE if self.eligible_for_preparation else REFUSED if self.role == PROTECTED else self.role),
                 'eligible_for_preparation': self.eligible_for_preparation,
                 'refusal_reasons': list(self.refusal_reasons), 'archive_capable': self.archive_capable,
-                'marker': self.marker, 'in_use': self.busy is not None}
+                'marker': self.marker, 'in_use': self.busy is not None, 'uses': self.uses()}
+
+    def uses(self) -> dict:
+        """What the appliance can do with this medium RIGHT NOW (F04). Read-only media is a valid restore source and never a
+        backup destination; only an eligible, idle, unprepared-or-not medium can be prepared; release needs a mounted volume."""
+        prim = self.raw.primary() if self.raw is not None else None
+        mounted = bool(self.raw is not None and self.raw.mount_root)
+        ro = bool(prim and prim.mount_ro)
+        usable = self.archive_capable and mounted and self.busy is None
+        return {'read': usable, 'restore': usable, 'backup': usable and not ro, 'read_only': ro,
+                'prepare': self.eligible_for_preparation, 'release': mounted and self.busy is None}
 
 
 def _safe_label(s: str | None) -> str:
@@ -215,6 +230,8 @@ def classify(raw: RawDevice, *, import_identities=frozenset(), busy: dict | None
     prim = raw.primary()
     if raw.identity is None:
         reasons.append(IDENTITY_AMBIGUOUS)
+    if raw.diskseq is None or raw.devt is None:
+        reasons.append(INSTANCE_UNKNOWN)             # without a kernel instance number a replacement cannot be told apart
     if raw.unreadable:
         reasons.append(TOPOLOGY_UNREADABLE)
     if raw.transport != 'usb':
@@ -245,12 +262,12 @@ def classify(raw: RawDevice, *, import_identities=frozenset(), busy: dict | None
     fs = fs_family(prim.fstype if prim else None)
     audio = any(n.lower().endswith(AUDIO_EXTENSIONS) for n in raw.root_names)
     holder = (busy or {}).get(mid)
-    if raw.identity is not None and raw.identity in import_identities:
+    if raw.import_active or (raw.identity is not None and raw.identity in import_identities):
         reasons.append(IMPORT_SOURCE)
     if holder:
         reasons.append(IN_TRANSACTION)
     if protected:
-        role = PROTECTED if not (set(reasons) & {IDENTITY_AMBIGUOUS, TOPOLOGY_UNREADABLE}) or raw.boot or raw.store \
+        role = PROTECTED if not (set(reasons) & {IDENTITY_AMBIGUOUS, TOPOLOGY_UNREADABLE, INSTANCE_UNKNOWN}) or raw.boot or raw.store \
             else UNKNOWN
     elif mstatus == 'newer' or fs == 'none' or (fs == 'other'):
         role = DAMAGED_OR_UNSUPPORTED

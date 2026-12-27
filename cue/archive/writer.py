@@ -51,6 +51,7 @@ class ExportSource:
     reserved: Mapping = None
     required: tuple = ()
     version: str = '1'
+    build: object = None                # schema.BuildInfo of the published build exported (F03), or None
 
     def closure(self) -> tuple:
         return tuple(sorted({d for s in self.songs for d in s.assets}))
@@ -90,7 +91,7 @@ def _map_oserror(e: OSError, target, stage: str, partial) -> ArchiveError:
     if e.errno in (errno.EROFS, errno.EACCES, errno.EPERM):
         return ArchiveError(A.TARGET_NOT_WRITABLE, 'the medium is not writable', stage=stage, partial=partial)
     try:
-        gone = not target.still_present()
+        gone = not target.still_present(fresh=True)
     except Exception:
         gone = True
     if gone or e.errno in (errno.ENODEV, errno.ENXIO, errno.ESHUTDOWN, errno.ENOMEDIUM):
@@ -114,6 +115,10 @@ def manifest_document(source: ExportSource, assets: dict, export_id: str, create
                              'reserved': dict(source.reserved or {})},
             'creative': dict(source.creative or {}),
             'assets': assets,
+            'build': None if source.build is None else {
+                'build_id': source.build.build_id, 'setlist_id': source.build.setlist_id,
+                'library_generation': source.build.library_generation, 'policy': dict(source.build.policy),
+                'entries': [list(e) for e in source.build.entries]},
             'receipt': {'export_id': export_id, 'profile': source.profile,
                         'songs': {s.song_id: s.revision_index for s in source.songs}, 'closure': closure}}
 
@@ -126,7 +131,7 @@ def export(source: ExportSource, target, name: str, *, export_id: str, created: 
     if not A.valid_name(name):
         raise bad(A.BAD_NAME, 'the archive name is not one Cue generates')
     root = target.root
-    if fsio.kind(root) != 'dir':
+    if not os.path.isdir(root):                 # the anchored root is a magic link to the held directory: follow it
         raise bad(A.TARGET_NOT_WRITABLE, 'the medium is not available as a directory')
     final, partial = os.path.join(root, name), os.path.join(root, name + A.PARTIAL)
     if fsio.kind(final) is not None or fsio.kind(partial) is not None:
@@ -150,7 +155,7 @@ def export(source: ExportSource, target, name: str, *, export_id: str, created: 
     def check(stage):
         if cancel and cancel():
             raise ArchiveError(A.CANCELLED, 'the export was cancelled', stage=stage, partial=name + A.PARTIAL)
-        if not target.still_present():
+        if not target.still_present(fresh=stage in ('manifest', 'verifying', 'completing')):
             raise ArchiveError(A.TARGET_REMOVED, 'the medium is no longer the one selected', stage=stage,
                                partial=name + A.PARTIAL)
 
@@ -213,7 +218,11 @@ def export(source: ExportSource, target, name: str, *, export_id: str, created: 
             raise ArchiveError(A.NAME_EXISTS, 'an archive of this name appeared; nothing was overwritten', stage=stage,
                                partial=name + A.PARTIAL)
         fault('archive.rename')
-        os.rename(partial, final)
+        try:                    # NEVER replaces an existing entry, even one that appeared a moment ago
+            fsio.rename_noreplace(partial, final)
+        except FileExistsError:
+            raise ArchiveError(A.NAME_EXISTS, 'an archive of this name appeared; nothing was overwritten', stage=stage,
+                               partial=name + A.PARTIAL) from None
         stage = 'renamed'
         fault('archive.renamed')
     except ArchiveError as e:
@@ -227,7 +236,7 @@ def export(source: ExportSource, target, name: str, *, export_id: str, created: 
         raise _map_oserror(e, target, stage, name + A.PARTIAL if fsio.kind(partial) else None) from e
     try:
         fault('archive.parent.syncing')
-        fsio.fsync_dir(root)
+        fsio.fsync_dir(root, follow=True)
         fault('archive.parent.synced')
     except Exception as e:
         raise ArchiveError(A.SYNC_FAILED, 'the archive is complete under its final name but its durability could not '

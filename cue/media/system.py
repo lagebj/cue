@@ -5,6 +5,7 @@ simulation, including removal, replacement at the same kernel name and topology 
 import os
 from dataclasses import replace
 
+from ..store import fsio
 from . import facts
 from .model import RawDevice, make_media_id
 
@@ -23,33 +24,58 @@ class MediaSystem:
         return None
 
 
+    def verify_volume(self, raw: RawDevice, fd: int) -> str | None:
+        """Is the open directory descriptor `fd` the ROOT OF THE MOUNTED FILESYSTEM of this exact device? None when it is;
+        otherwise the reason ('NOT_MOUNTED' or 'MEDIA_CHANGED'). Fail closed: the base class cannot verify anything."""
+        return 'MEDIA_CHANGED'
+
+    def sync_volume(self, fd: int) -> bool:
+        """Flush the filesystem `fd` lives on. True only when the kernel confirmed it."""
+        return fsio.sync_filesystem(fd)
+
+
 class LinuxMediaSystem(MediaSystem):
     """Read-only discovery from /sys, /proc and /dev. `store_paths`: paths of the durable Cue store (their disks are
-    protected); `resolve_disk(path) -> kernel disk name | None` is injectable for tests."""
+    protected); `resolve_disk(path) -> kernel disk name(s) | None` is injectable for tests."""
 
-    def __init__(self, sys_root='/sys', proc_root='/proc', dev_root='/dev', store_paths=(), resolve_disk=None):
+    def __init__(self, sys_root='/sys', proc_root='/proc', dev_root='/dev', store_paths=(), resolve_disk=None,
+                 import_roots=()):
+        self._import_roots = tuple(import_roots)
         self._sys, self._proc, self._dev = sys_root, proc_root, dev_root
         self._store_paths = tuple(store_paths)
         self._resolve = resolve_disk or self._default_resolve
 
-    def _default_resolve(self, path: str) -> str | None:
+    def _default_resolve(self, path: str):
+        d = facts.disks_of_path(self._sys, path)
+        return d
+
+    def verify_volume(self, raw: RawDevice, fd: int) -> str | None:
+        """The held descriptor must be a MOUNT ROOT (its device differs from its parent's: an unmounted mount point is just a
+        directory of the appliance's own disk) whose device number is that of THIS device's partition (read from sysfs, never
+        from a name). A directory on the internal SSD, another filesystem or a replacement device all fail."""
         try:
-            st = os.stat(path)
-            link = os.path.realpath(os.path.join(self._sys, 'dev', 'block', f'{os.major(st.st_dev)}:{os.minor(st.st_dev)}'))
+            st = os.fstat(fd)
+            parent = os.stat('..', dir_fd=fd)
         except OSError:
-            return None
-        return facts._parent_disk(self._sys, os.path.basename(link))
+            return 'MEDIA_CHANGED'
+        if st.st_dev == parent.st_dev:
+            return 'NOT_MOUNTED'
+        part = raw.primary()
+        want = facts._read(os.path.join(self._sys, 'class', 'block', part.name, 'dev'), 32) if part else None
+        if want != f'{os.major(st.st_dev)}:{os.minor(st.st_dev)}':
+            return 'MEDIA_CHANGED'
+        return None
 
     def scan(self) -> tuple:
         store = set()
         unresolved = False
         for p in self._store_paths:
             n = self._resolve(p)
-            if n is None:
+            if not n:
                 unresolved = True
             else:
-                store |= facts._slaves_closure(self._sys, n) or {n}
-        devs = facts.read_devices(self._sys, self._proc, self._dev, store_disks=store)
+                store |= set(n) if not isinstance(n, str) else {n}
+        devs = facts.read_devices(self._sys, self._proc, self._dev, store_disks=store, import_roots=self._import_roots)
         if unresolved:                       # the store's device is unknown: nothing may be called safe to erase
             devs = tuple(replace(d, unreadable=True) for d in devs)
         return devs
@@ -76,6 +102,23 @@ class FakeMediaSystem(MediaSystem):
 
     def mutate(self, name: str, **changes) -> None:
         self.devices[name] = replace(self.devices[name], **changes)
+
+    volume_fault: str | None = None          # simulate the volume no longer being the confirmed mount ('NOT_MOUNTED' ...)
+    sync_fails: bool = False
+
+    def verify_volume(self, raw: RawDevice, fd: int) -> str | None:
+        """A directory stands in for the mounted volume. The held descriptor must still be THAT directory: if the path was
+        unmounted and a different directory (the appliance's own disk) took its place, the inode differs and it is refused."""
+        if self.volume_fault:
+            return self.volume_fault
+        try:
+            a, b = os.fstat(fd), os.stat(raw.mount_root)
+        except (OSError, TypeError):
+            return 'MEDIA_CHANGED'
+        return None if (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino) else 'MEDIA_CHANGED'
+
+    def sync_volume(self, fd: int) -> bool:
+        return not self.sync_fails and fsio.sync_filesystem(fd)
 
     def scan(self) -> tuple:
         self.scans += 1

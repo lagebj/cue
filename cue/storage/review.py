@@ -143,7 +143,7 @@ def plan(inv: I.Inventory, operation: str, selection) -> Plan | None:
             cov = I.coverage(inv, e)
             ok = not prot
             backup, cov_by, unbacked = cov['state'], cov['receipt'], cov['unbacked_roles']
-            lost = tuple(x for x in ('editing' if I.EDITABLE in e.assets.values() else None,
+            lost = tuple(x for x in ('editing' if (e.has_editable or I.EDITABLE in e.assets.values()) else None,
                                      'playback' if I.PLAYBACK in e.assets.values() else None) if x)
             ack = bool(unbacked) and e.created and ok
             key, assets = ('song', e.song_id), e.assets
@@ -175,7 +175,7 @@ def plan(inv: I.Inventory, operation: str, selection) -> Plan | None:
 
 def _revision(inv, item):
     s = inv.song(item.entity_id) if item.kind == 'song' else None
-    return s.revision if s else None
+    return (s.revision, s.playback_fp, s.editable_fp) if s else None
 
 
 def revalidate(inv: I.Inventory, operation: str, selection, review_id, acknowledged: bool = False) -> str | None:

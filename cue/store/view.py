@@ -5,6 +5,7 @@ lock, no hashing, so serving them can never wait for a transaction or touch play
 A device sees songs, setlists, builds and states; never paths, digests, manifests or directories. Capability is stated
 honestly: what exists (inspection) and what does not (publish, activate and rollback have no controller operation yet;
 export, restore and archival are V4.3)."""
+from ..domain import fingerprint as FP
 from ..storage import inventory as I
 from . import errors as E
 from .store import Snapshot
@@ -122,9 +123,11 @@ def inventory_from_snapshot(snap: Snapshot) -> I.Inventory | None:
         raw = {d[7:] for d in assets}
         # created or approved material (a draft, or content the appliance itself holds as created) is never silently
         # re-obtainable from a USB import, so removing it unbacked needs the separate acknowledgement (ADR 0020)
-        made = s.draft is not None or any(snap.objects[d].category == 'created' for d in raw if d in snap.objects)
+        extra = FP.has_editable_material(lib, s.song_id)
+        made = extra or any(snap.objects[d].category == 'created' for d in raw if d in snap.objects)
+        pfp, efp = FP.song_fingerprints(lib, s.song_id)
         songs.append(I.SongEntry(s.song_id, s.label or s.song_id, len(s.revisions), assets, made, s.draft is not None,
-                                 bool(raw & pinned), bool(raw & held_by_txn)))
+                                 bool(raw & pinned), bool(raw & held_by_txn), False, pfp, efp, extra))
     sls = []
     # every published build is a retained performance whose songs are those it pinned, regardless of what the editable
     # setlists say now: active and previous with their role, every other one as another retained performance
@@ -143,7 +146,7 @@ def inventory_from_snapshot(snap: Snapshot) -> I.Inventory | None:
         receipts.append(I.Receipt(r.receipt_id, {s: i for s, i, _ in r.songs}, r.profile,
                                   r.status if r.status in ('verified', 'failed', 'cancelled', 'unverified', 'interrupted')
                                   else 'unverified', frozenset(key(d) for d in r.closure), r.media_label,
-                                  r.exported_bytes, None))
+                                  r.exported_bytes, None, {sid: (p, e) for sid, p, e in r.fingerprints}))
     return I.Inventory(snap.revision, stored, tuple(songs), tuple(sls), (), tuple(receipts), {}, _retained_by_roots(snap))
 
 

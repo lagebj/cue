@@ -31,6 +31,7 @@ import re
 from dataclasses import dataclass
 from types import MappingProxyType
 
+from ..domain import capabilities as CAP
 from ..domain import manifest as M
 from ..domain.model import Extent, Termination, bad_id
 
@@ -64,7 +65,7 @@ _CAP = re.compile(r'[a-z][a-z0-9_]{0,47}')
 _CHUNK = re.compile(r'([0-9a-f]{64})\.([0-9]{5})')
 
 # What this release can PLAY. A required capability outside it is reported, never ignored (spec 11.6, V4.3).
-PLAYBACK_CAPABILITIES = frozenset(('legacy_cue',))
+PLAYBACK_CAPABILITIES = CAP.PLAYBACK_CAPABILITIES
 
 # Stable codes: refusals of archive validation and of export.
 UNSUPPORTED_FORMAT = 'ARCHIVE_UNSUPPORTED_FORMAT'
@@ -135,6 +136,17 @@ class SongOut:
 
 
 @dataclass(frozen=True)
+class BuildInfo:
+    """The identity of the immutable published build an archive was exported from: what a restore needs to re-create it
+    exactly (the pinned gains travel in `Manifest.gains`, the capability metadata in required/reserved)."""
+    build_id: str
+    setlist_id: str
+    library_generation: int
+    policy: dict                 # {enabled, revision, target_lufs, true_peak_ceiling_dbtp}
+    entries: tuple               # ((song_id, revision_id), ...) in setlist order: the EXACT revisions pinned
+
+
+@dataclass(frozen=True)
 class Manifest:
     profile: str
     export_id: str
@@ -151,6 +163,7 @@ class Manifest:
     creative: object
     assets: object               # digest -> {'size': int, 'chunks': tuple[(index, size, sha256)]}
     receipt: object
+    build: object = None         # BuildInfo when the export is of a PUBLISHED BUILD (F03), else None
 
     @property
     def total_bytes(self) -> int:
@@ -179,39 +192,11 @@ def _exact(doc, keys, what):
 
 
 def _small_json(v, budget, depth=0):
-    """Bounded generic JSON: depth <= 4, finite numbers, short strings; returns the size it consumed."""
-    if depth > 4:
-        raise bad(MANIFEST_INVALID, 'a reserved structure is nested too deeply')
-    if v is None or isinstance(v, bool):
-        return 1
-    if isinstance(v, int):
-        return 8
-    if isinstance(v, float):
-        if v != v or v in (float('inf'), float('-inf')):
-            raise bad(MANIFEST_INVALID, 'a reserved structure holds a non-finite number')
-        return 8
-    if isinstance(v, str):
-        if len(v) > 512:
-            raise bad(MANIFEST_INVALID, 'a reserved text is too long')
-        return len(v) + 2
-    n = 2
-    if isinstance(v, list):
-        if len(v) > 256:
-            raise bad(MANIFEST_INVALID, 'a reserved list is too long')
-        for x in v:
-            n += _small_json(x, budget, depth + 1) + 1
-    elif isinstance(v, dict):
-        if len(v) > 64:
-            raise bad(MANIFEST_INVALID, 'a reserved mapping is too large')
-        for k, x in v.items():
-            if not isinstance(k, str) or len(k) > 64:
-                raise bad(MANIFEST_INVALID, 'a reserved key is invalid')
-            n += len(k) + 3 + _small_json(x, budget, depth + 1)
-    else:
-        raise bad(MANIFEST_INVALID, 'a reserved structure holds an unsupported value')
-    if n > budget:
-        raise bad(MANIFEST_INVALID, 'a reserved structure is too large')
-    return n
+    """Bounded generic JSON (shared with the durable store); an invalid structure is a manifest error."""
+    try:
+        return CAP.small_json(v, budget, depth)
+    except (ValueError, RecursionError) as e:
+        raise bad(MANIFEST_INVALID, f'a reserved structure is invalid: {e}') from None
 
 
 def _date(v):
@@ -234,20 +219,8 @@ def song_closure(library, song_id: str, profile: str) -> tuple:
 
 
 def required_capabilities(library) -> tuple:
-    """What PLAYBACK of the exported revisions needs beyond a legacy cue. Derived from the content, never asserted by
-    the writer alone: a composite or multi-bus or indefinite cue needs the capability that plays it."""
-    need = set()
-    for s in library.songs:
-        for r in s.revisions:
-            for c in r.cues:
-                if c.termination is not Termination.LEGACY:
-                    need.add('composite_scheduling')
-                for l in c.layers:
-                    if l.bus != 'A':
-                        need.add('bus_routing')
-                    if l.extent is Extent.INDEFINITE:
-                        need.add('sustained_layers')
-    return tuple(sorted(need or {'legacy_cue'}))
+    """What PLAYBACK of the exported revisions needs beyond a legacy cue (derived from the content)."""
+    return CAP.required_for_library(library)
 
 
 def validate_manifest(doc) -> Manifest:
@@ -264,7 +237,7 @@ def validate_manifest(doc) -> Manifest:
     if f < 1:
         raise bad(MANIFEST_INVALID, 'an unsupported format version')
     _exact(doc, ('format', 'kind', 'profile', 'export', 'writer', 'scope', 'library', 'songs', 'gains', 'capabilities',
-                 'creative', 'assets', 'receipt'), 'the manifest')
+                 'creative', 'assets', 'receipt', 'build'), 'the manifest')
     if doc['kind'] != KIND or doc['profile'] not in PROFILES:
         raise bad(MANIFEST_INVALID, 'the manifest is not a Cue archive manifest of a known profile')
     profile = doc['profile']
@@ -326,6 +299,8 @@ def validate_manifest(doc) -> Manifest:
             raise bad(DEPENDENCY_MISSING, 'the setlist names a song the archive does not hold')
     if sc['kind'] == 'setlist' and len(lib.setlists) != 1:
         raise bad(MANIFEST_INVALID, 'a setlist archive holds exactly that setlist')
+    # --- the published build the export came from (F03) ---------------------------------------------------------------------
+    build = _validate_build_block(doc['build'], sc, lib)
     # --- gains, capabilities, creative ----------------------------------------------------------------------------------
     gains = doc['gains']
     if not isinstance(gains, dict) or len(gains) > MAX_GAINS:
@@ -341,6 +316,10 @@ def validate_manifest(doc) -> Manifest:
                 raise bad(MANIFEST_INVALID, 'a pinned gain text is too long')
             if isinstance(v, float) and (v != v or v in (float('inf'), float('-inf'))):
                 raise bad(MANIFEST_INVALID, 'a pinned gain is not finite')
+    if build is None and gains:
+        raise bad(MANIFEST_INVALID, 'pinned gains belong to a published build and this archive names none')
+    if build is not None:
+        _validate_build_gains(build, gains, lib)
     cap = doc['capabilities']
     _exact(cap, ('required', 'reserved'), 'the capabilities block')
     req = cap['required']
@@ -350,6 +329,10 @@ def validate_manifest(doc) -> Manifest:
     if not isinstance(cap['reserved'], dict) or not all(isinstance(k, str) and _CAP.fullmatch(k) for k in cap['reserved']):
         raise bad(MANIFEST_INVALID, 'the reserved capabilities are invalid')
     _small_json(cap['reserved'], MAX_JSON_EXTRA)
+    if build is not None:
+        need = set(CAP.required_for_revisions(lib.song(sid).revision(rid) for sid, rid in build.entries))
+        if not need <= set(req):
+            raise bad(MANIFEST_INVALID, 'the required capabilities state less than the pinned revisions need')
     cr = doc['creative']
     if not isinstance(cr, dict) or not all(isinstance(k, str) and _CAP.fullmatch(k) for k in cr):
         raise bad(MANIFEST_INVALID, 'the creative block is invalid')
@@ -392,7 +375,54 @@ def validate_manifest(doc) -> Manifest:
     return Manifest(profile, e['id'], e['created'], e['clock'], w['version'], sc['kind'], sc['setlist_id'], lib,
                     tuple(songs), MappingProxyType({k: dict(v) for k, v in gains.items()}), tuple(req),
                     MappingProxyType(dict(cap['reserved'])), MappingProxyType(dict(cr)), MappingProxyType(assets),
-                    MappingProxyType({'songs': dict(rc['songs']), 'closure': tuple(rc['closure'])}))
+                    MappingProxyType({'songs': dict(rc['songs']), 'closure': tuple(rc['closure'])}), build)
+
+
+def _validate_build_block(b, sc, lib):
+    if b is None:
+        return None
+    _exact(b, ('build_id', 'setlist_id', 'library_generation', 'policy', 'entries'), 'the build block')
+    if sc['kind'] != 'setlist' or b['setlist_id'] != sc['setlist_id'] or not (isinstance(b['build_id'], str)
+                                                                              and _UUID.fullmatch(b['build_id'])):
+        raise bad(MANIFEST_INVALID, 'the build block does not match the archive scope')
+    if not _nat(b['library_generation']):
+        raise bad(MANIFEST_INVALID, 'the build generation is invalid')
+    p = b['policy']
+    _exact(p, ('enabled', 'revision', 'target_lufs', 'true_peak_ceiling_dbtp'), 'the build policy')
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) != float('inf')
+    if type(p['enabled']) is not bool or not _text(p['revision'], 64) or (
+            p['enabled'] and not (num(p['target_lufs']) and num(p['true_peak_ceiling_dbtp']))) or (
+            not p['enabled'] and (p['revision'] != 'off' or p['target_lufs'] is not None
+                                  or p['true_peak_ceiling_dbtp'] is not None)):
+        raise bad(MANIFEST_INVALID, 'the build policy is invalid')
+    es = b['entries']
+    sl = lib.setlists[0] if len(lib.setlists) == 1 else None
+    if sl is None or not isinstance(es, list) or [e[0] if isinstance(e, list) and len(e) == 2 else None for e in es] \
+            != list(sl.songs):
+        raise bad(MANIFEST_INVALID, 'the build entries do not follow the setlist order')
+    rows = []
+    for sid, rid in es:
+        try:
+            lib.song(sid).revision(rid)
+        except (KeyError, StopIteration):
+            raise bad(DEPENDENCY_MISSING, 'a pinned revision is not in the archive') from None
+        rows.append((sid, rid))
+    return BuildInfo(b['build_id'], b['setlist_id'], b['library_generation'], dict(p), tuple(rows))
+
+
+def _validate_build_gains(build, gains, lib):
+    from ..store import schema as SS
+    by_id = {a.asset_id: a for a in lib.assets}
+    need = set()
+    for sid, rid in build.entries:
+        need |= {l.asset_id for c in lib.song(sid).revision(rid).cues for l in c.layers}
+    if set(gains) != need:
+        raise bad(MANIFEST_INVALID, 'the pinned gains do not cover exactly the pinned revisions')
+    pol = SS.PinnedPolicy(**build.policy)
+    for aid, g in gains.items():
+        pg = SS.PinnedGain(aid, **{k: g[k] for k in SS._GAIN_KEYS})
+        if SS.gain_problems(pg, pol) or pg.digest != by_id[aid].digest.value:
+            raise bad(MANIFEST_INVALID, 'a pinned gain is not valid for its policy or its content')
 
 
 def unknown_required(m: Manifest) -> tuple:

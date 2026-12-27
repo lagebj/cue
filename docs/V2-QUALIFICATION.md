@@ -69,3 +69,8 @@ Nothing in this list has been performed. A simulated test is never a pass. Recor
 | Q43-10 | Archive a backed-up song and reclaim; verify the freed bytes against the real filesystem; restore it again | NOT RUN |
 | Q43-11 | Throughput and thermal behaviour of a multi-GiB backup; no interference with a concurrent GO in PERFORMANCE (backup is refused there) | NOT RUN |
 | Q43-12 | The ZenPad storage and backup screens (V11) | NOT RUN |
+| Q43-13 | Unplug and remount a real backup stick during an export; confirm no byte reaches the appliance SSD and the held-volume check fires (PR 30 F04) | NOT RUN |
+| Q43-14 | `renameat2(RENAME_NOREPLACE)` and `syncfs` on exFAT, ext4 and FAT32 sticks; a pre-existing archive name is never replaced | NOT RUN |
+| Q43-15 | A read-only medium (write-protected stick) is offered as a restore source and refused as a backup destination | NOT RUN |
+| Q43-16 | `media.release` is reported safe only after `syncfs`; pull the stick immediately after and verify the archive from a second machine | NOT RUN |
+| Q43-17 | Responsiveness: GO/STOP and status stay prompt during a multi-GiB backup to a slow stick and while a stick is being unplugged | NOT RUN |

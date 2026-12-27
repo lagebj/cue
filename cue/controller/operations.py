@@ -98,6 +98,8 @@ def _rows():
              'BACKUP_ACKNOWLEDGEMENT_REQUIRED', 'REVISION_CONFLICT', 'CONFIRMATION_REQUIRED'), idle=True,
             needs_revision=True),
         # V4.3 (ADR 0031, 0037, 0042): authorised by those ADRs and docs/CONTROLLER-PROTOCOL.md, not by a matrix row
+        Row('reclaim_remove', frozenset((M,)), None,
+            (mna, 'CAPABILITY_UNAVAILABLE'), idle=True, needs_revision=True),
         Row('storage_inspect', frozenset((M,)), None, (mna, 'MEDIA_UNAVAILABLE', 'MEDIA_NOT_PREPARED', 'SELECTION_INVALID',
                                                       'ARCHIVE_UNAVAILABLE', 'ARCHIVE_INVALID', 'ARCHIVE_UNSUPPORTED_FORMAT',
                                                       'CAPABILITY_UNAVAILABLE')),
@@ -116,7 +118,8 @@ def _rows():
 
 
 ROWS = MappingProxyType(_rows())
-CONFIRMING_ROWS = frozenset(('remove_instrument', 'remove_synthesis', 'delete_asset', 'reclaim', 'media', 'backup'))
+CONFIRMING_ROWS = frozenset(('remove_instrument', 'remove_synthesis', 'delete_asset', 'reclaim', 'reclaim_remove', 'media',
+                             'backup'))
 
 # -- payload vocabulary: one global type per field name, so no operation can invent a free-form field --------
 _ENUMS = {
@@ -136,7 +139,7 @@ _INTS = {'position': (0, 1000)}
 _BOOLS = ('enabled', 'foreground')
 _NAMES = ('name',)
 _IDS = ('draft_id', 'session_id', 'slot_id', 'capture_id', 'take_id', 'layer_id', 'instrument_id', 'profile_id',
-        'candidate_id', 'job_id', 'route_id', 'song_id', 'setlist_id', 'asset_id', 'proposal_id', 'material_id',
+        'candidate_id', 'job_id', 'route_id', 'song_id', 'setlist_id', 'build_id', 'asset_id', 'proposal_id', 'material_id',
         'cue_id', 'strategy_id', 'effect_id', 'replacement_id', 'receipt_id', 'review_id', 'media_id', 'archive_id')
 _ID_LISTS = {'job_ids': 16, 'cue_ids': 16, 'candidate_ids': 4, 'entity_ids': 16}
 FIELDS = frozenset(_ENUMS) | frozenset(_NUMBERS) | frozenset(_INTS) | frozenset(_BOOLS) | frozenset(_NAMES) \
@@ -199,22 +202,24 @@ def _build():
     add('inspect', 'inspect.storage_entities')
     add('inspect', 'inspect.storage_review', ['disposition', 'entity_ids'])
     add('inspect', 'inspect.backup_review', ['receipt_id'])
-    add('reclaim', 'storage.archive storage.remove', ['entity_ids', 'review_id'], [],
-        expects=('domain',), confirm=True)
+    add('reclaim', 'storage.archive', ['entity_ids', 'review_id'], [], expects=('domain',), confirm=True)
+    # F07: removal without a durable archive has no representation yet; it is listed as unavailable, never as an offer
+    add('reclaim_remove', 'storage.remove', ['entity_ids', 'review_id'], [], expects=('domain',), confirm=True)
     # V4.3: backup, restoration and removable-media preparation. Controllers name musical entities, a profile and an opaque
     # media/archive identity; they never name a path, a device node, a command or a file.
     add('inspect', 'inspect.backup_status inspect.transaction')
     add('storage_inspect', 'inspect.media', perm='inspect')
     add('storage_inspect', 'inspect.archives', ['media_id'], perm='inspect')
-    add('storage_inspect', 'inspect.backup_plan', ['profile', 'media_id'], ['entity_ids', 'setlist_id'], perm='inspect')
+    add('storage_inspect', 'inspect.backup_plan', ['profile', 'media_id'], ['entity_ids', 'setlist_id', 'build_id'], perm='inspect')
     add('storage_inspect', 'inspect.restore_plan', ['media_id', 'archive_id'], ['entity_ids', 'conflict'], perm='inspect')
     add('media', 'media.prepare', ['media_id'], confirm=True)
     add('media', 'media.release', ['media_id'])
-    add('backup', 'storage.backup', ['profile', 'media_id', 'review_id'], ['entity_ids', 'setlist_id'],
+    add('backup', 'storage.backup', ['profile', 'media_id', 'review_id'], ['entity_ids', 'setlist_id', 'build_id'],
         expects=('domain',), confirm=True)
     add('backup', 'storage.restore', ['media_id', 'archive_id', 'review_id'], ['entity_ids', 'conflict'],
         expects=('domain',), confirm=True)
     add('storage_job', 'storage.cancel')
+    add('storage_job', 'storage.reconcile', ['media_id'])
     add('instrument_select', 'layer.select_instrument', ['layer_id', 'instrument_id'])
     add('instrument_select', 'layer.select_profile', ['layer_id', 'profile_id'])
     add('layer_edit', 'layer.add', ['draft_id'], ['instrument_id', 'profile_id'], expects=('domain',))

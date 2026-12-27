@@ -88,7 +88,11 @@ _ALL = (
        ('ARCHIVE_UNAVAILABLE', 'The archive is not present, or never completed.'),
        ('ARCHIVE_INVALID', 'The archive failed validation; nothing was restored.'),
        ('ARCHIVE_UNSUPPORTED_FORMAT', 'This archive was written by a newer release; update Cue to restore it.'),
-       ('PRIVILEGE_UNAVAILABLE', 'Preparing media is not available on this appliance.')) +
+       ('PRIVILEGE_UNAVAILABLE', 'Preparing media is not available on this appliance.'),
+       ('MEDIA_READ_ONLY', 'The medium is read-only: it can be restored from but not backed up to.'),
+       ('NO_PUBLISHED_BUILD', 'This setlist has no published build to back up; publish one first.'),
+       ('EVIDENCE_NOT_RECORDED', 'The archive is complete but the appliance could not record it; it is not counted as a backup.'),
+       ('STORAGE_UNRESPONSIVE', 'The storage or media subsystem did not answer in time; nothing was changed.')) +
     _r('revision', 'matrix',
        ('REVISION_CONFLICT', 'The expected revision is not the current one.'),
        ('REVISION_STALE', 'The revision a queued target was built on is stale.')) +

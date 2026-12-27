@@ -333,3 +333,49 @@ class PreparationFlowTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class HonestCapabilityTests(unittest.TestCase):
+    """F07: an operation that can only ever reject is listed as unavailable with its reason, never offered."""
+
+    def refused(self, w):
+        return w.c.send('inspect.operations').result['refused'].get('CAPABILITY_UNAVAILABLE', ())
+
+    def test_removal_without_a_durable_archive_is_unavailable_and_never_offered(self):
+        w = Wired()
+        self.addCleanup(w.close)
+        self.assertIn('storage.remove', self.refused(w))
+        admitted = {o if isinstance(o, str) else dict(o)['id'] for o in w.c.send('inspect.operations').result['admitted']}
+        self.assertNotIn('storage.remove', admitted)
+        self.assertLessEqual({'storage.archive', 'storage.backup', 'storage.restore', 'media.prepare', 'media.release',
+                              'storage.reconcile'}, admitted)
+        r = w.c.send('storage.remove', {'entity_ids': ['s1'], 'review_id': 'x'}, expect=w.rev())
+        self.assertEqual((r.outcome, r.reason), ('unavailable', 'CAPABILITY_UNAVAILABLE'))
+
+    def test_without_a_backup_service_every_storage_and_media_operation_is_unavailable(self):
+        w = Wired(with_service=False)
+        self.addCleanup(w.close)
+        self.assertLessEqual({'storage.archive', 'storage.remove', 'storage.backup', 'storage.restore', 'media.prepare',
+                              'media.release', 'storage.reconcile'}, set(self.refused(w)))
+
+    def test_a_backup_names_its_published_build_through_the_protocol_and_nothing_else_is_accepted(self):
+        w = Wired()
+        self.addCleanup(w.close)
+        mid = w.media_id()
+        plan = w.c.send('inspect.backup_plan', {'profile': 'performance', 'media_id': mid, 'setlist_id': 'show',
+                                                'build_id': w.l.build_id}).result
+        self.assertTrue(plan['executable'])
+        self.assertEqual(plan['build']['id'], w.l.build_id)
+        self.assertEqual(w.c.send('inspect.backup_plan', {'profile': 'performance', 'media_id': mid, 'setlist_id': 'show',
+                                                          'build_id': '/etc/passwd'}).reason, 'INVALID_PAYLOAD')
+
+    def test_a_reconcile_is_a_management_idle_operation_that_cannot_name_a_path(self):
+        w = Wired()
+        self.addCleanup(w.close)
+        w.to(Mode.CREATIVE)
+        self.assertEqual(w.c.send('storage.reconcile', {'media_id': 'm'}).reason, 'MODE_NOT_ADMITTED')
+        w.to(Mode.MANAGEMENT)
+        self.assertEqual(w.c.send('storage.reconcile', {'media_id': w.media_id(), 'path': '/x'}).reason, 'INVALID_PAYLOAD')
+        r = w.c.send('storage.reconcile', {'media_id': w.media_id()})
+        self.assertEqual(r.outcome, 'in_progress')
+        w.wait()

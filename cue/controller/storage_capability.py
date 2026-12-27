@@ -19,7 +19,7 @@ from .core import CapabilityProvider, Handled
 
 INSPECTIONS = ('inspect.storage', 'inspect.storage_entities', 'inspect.storage_review', 'inspect.backup_review')
 LIBRARY_INSPECTION = 'inspect.library'
-BACKUP_OPS = ('inspect.media', 'inspect.archives', 'inspect.backup_plan', 'inspect.restore_plan', 'inspect.backup_status',
+BACKUP_OPS = ('storage.reconcile', 'inspect.media', 'inspect.archives', 'inspect.backup_plan', 'inspect.restore_plan', 'inspect.backup_status',
               'inspect.transaction', 'media.prepare', 'media.release', 'storage.backup', 'storage.restore',
               'storage.cancel')
 BACKUP_ROWS = ('storage_inspect', 'media', 'backup', 'storage_job')
@@ -54,11 +54,15 @@ class StorageProvider(CapabilityProvider):
         self.view = view
         self.backup = backup         # None: no backup, restore or media capability exists
         self.executor = executor or (ArchiveExecutor(backup) if backup is not None else None)
+        self.observe_timeout = 2.0   # seconds the device scan may take before the request is refused (F06)
         self.library = library       # None: no durable library; else a callable returning the in-memory library view
 
     def available(self, row: str) -> bool:
         if row in BACKUP_ROWS:
             return self.backup is not None
+        # F07: `reclaim_remove` (removal that is not an archival) has no durable representation in the production executor
+        if row == 'reclaim_remove':
+            return self.executor is not None and not isinstance(self.executor, ArchiveExecutor)
         return row == 'inspect' or (row == 'reclaim' and self.executor is not None)
 
     def foreground_active(self) -> bool:
@@ -75,19 +79,26 @@ class StorageProvider(CapabilityProvider):
     def quiesce(self) -> bool:
         return self.backup is None or not self.backup.busy()
 
-    def confirmation_context(self, operation: str, payload: Mapping):
+    def observe(self, operation: str, payload: Mapping):
+        """SLOW and bounded by the core, outside the arbitration lock: the one scan of the medium the confirmation is bound to.
+        `preflight` and `confirmation_context` only read this result (F06: a stalled device scan never holds the lock)."""
         if operation != 'media.prepare' or self.backup is None or self.backup.media is None:
             return None
-        d = self.backup.media.descriptor(payload.get('media_id'))
-        return None if d is None else {'media': d.media_id, 'topology': d.topology_revision}
+        return self.backup.observe_media(payload.get('media_id'), self.observe_timeout)
 
-    def preflight(self, operation: str, payload: Mapping):
+    def confirmation_context(self, operation: str, payload: Mapping, observed=None):
+        if operation != 'media.prepare' or not observed or observed == self.backup.UNRESPONSIVE:
+            return None
+        return {'media': observed.media_id, 'topology': observed.topology_revision}
+
+    def preflight(self, operation: str, payload: Mapping, observed=None):
         if operation != 'media.prepare' or self.backup is None or self.backup.media is None:
             return None
-        d = self.backup.media.descriptor(payload.get('media_id'))
-        if d is None:
+        if observed == self.backup.UNRESPONSIVE:
+            return 'STORAGE_UNRESPONSIVE'
+        if not observed:
             return 'MEDIA_UNAVAILABLE'
-        return None if d.eligible_for_preparation else 'MEDIA_NOT_ELIGIBLE'
+        return None if observed.eligible_for_preparation else 'MEDIA_NOT_ELIGIBLE'
 
     def second_stage_reason(self, operation: str) -> str:
         return 'DESTRUCTIVE_CONFIRMATION_REQUIRED' if operation == 'media.prepare' else super().second_stage_reason(operation)
@@ -123,12 +134,16 @@ class StorageProvider(CapabilityProvider):
                 return b.backup_status()
             if op == 'inspect.transaction':
                 return b.status()
+            if op == 'media.release':        # a real filesystem synchronisation: SLOW, so never under the arbitration lock
+                return b.release_media(p['media_id'])
+            if op == 'storage.reconcile':
+                return {'token': True}
             if op == 'inspect.backup_plan':
-                return b.plan_backup(p['profile'], p['media_id'], entity_ids=_ids(p), setlist_id=p.get('setlist_id'))
+                return b.plan_backup(p['profile'], p['media_id'], entity_ids=_ids(p), setlist_id=p.get('setlist_id'), build_id=p.get('build_id'))
             if op == 'inspect.restore_plan':
                 return b.plan_restore(p['media_id'], p['archive_id'], entity_ids=_ids(p), conflict=p.get('conflict', 'copy'))
             if op == 'storage.backup':
-                b.check_backup(p['review_id'], p['profile'], p['media_id'], entity_ids=_ids(p), setlist_id=p.get('setlist_id'))
+                b.check_backup(p['review_id'], p['profile'], p['media_id'], entity_ids=_ids(p), setlist_id=p.get('setlist_id'), build_id=p.get('build_id'))
             elif op == 'storage.restore':
                 b.check_restore(p['review_id'], p['media_id'], p['archive_id'], entity_ids=_ids(p),
                                 conflict=p.get('conflict', 'copy'))
@@ -154,9 +169,12 @@ class StorageProvider(CapabilityProvider):
                     return Handled('rejected', 'OPERATION_STATE_INVALID', 'No cancellable storage transaction is running.')
                 return Handled('accepted', None, 'Cancellation requested; the transaction stops at its next safe boundary.')
             if op == 'media.release':
-                return Handled('accepted', None, 'Removal status.', b.release_media(p['media_id']))
+                return Handled('accepted', None, 'Removal status.', {**prepared, 'media': p['media_id']})
+            if op == 'storage.reconcile':
+                r = b.reconcile_evidence(p['media_id'])
+                return Handled('in_progress', None, 'Started. Read the outcome with inspect.transaction.', r)
             if op == 'storage.backup':
-                r = b.launch_backup(p['review_id'], p['profile'], p['media_id'], entity_ids=_ids(p), setlist_id=p.get('setlist_id'))
+                r = b.launch_backup(p['review_id'], p['profile'], p['media_id'], entity_ids=_ids(p), setlist_id=p.get('setlist_id'), build_id=p.get('build_id'))
             elif op == 'storage.restore':
                 r = b.launch_restore(p['review_id'], p['media_id'], p['archive_id'], entity_ids=_ids(p),
                                      conflict=p.get('conflict', 'copy'))

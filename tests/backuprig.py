@@ -35,8 +35,9 @@ class Lifecycle:
     def media_id(self):
         return self.manager.scan()[0].media_id
 
-    def seed(self, n=3, setlist=True):
-        """n retained and published songs (a setlist of them when asked)."""
+    def seed(self, n=3, setlist=True, publish=True):
+        """n retained and published songs (a setlist of them when asked, and an immutable published build of that setlist:
+        a performance backup is of a build)."""
         srcs = [self.r.source(i) for i in range(1, n + 1)]
         if setlist:
             edit = add_songs_and_setlist([(f's{i}', f'Song {i}', i - 1) for i in range(1, n + 1)])
@@ -46,12 +47,20 @@ class Lifecycle:
                     lib = _with_song(lib, one_cue_song(f's{k + 1}', f'Song {k + 1}', a.asset_id))
                 return lib
         self.r.store.commit_library(sources=srcs, edit=edit)
+        if setlist and publish:
+            self.build_id = self.r.store.publish_build('show')
 
     def backup(self, profile='performance', **sel):
         sel = sel or {'setlist_id': 'show'}
         plan = self.service.plan_backup(profile, self.media_id, **sel)
         self.service.start_backup(plan['plan'], profile, self.media_id, **sel)
         return plan, self.service.status()['transaction']
+
+    def restart(self):
+        """Restart the durable store (a new process in effect) and rebind the service to it."""
+        store = self.r.reopen()
+        self.service.store = store
+        return store
 
     def archives(self):
         return sorted(n for n in os.listdir(self.media_dir) if not n.startswith('.'))

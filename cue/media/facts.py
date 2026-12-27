@@ -15,7 +15,7 @@ SKIP = re.compile(r'(loop|ram|zram|dm-|md|sr|fd|nbd)\d*')
 _NAME = re.compile(r'[a-z][a-z0-9]{0,30}')
 MAX_ROOT_NAMES = 256
 MAX_ARCHIVE_DIRS = 64
-SYSTEM_MOUNTS = ('/', '/boot', '/boot/efi', '/usr', '/var', '/home', '/etc')
+SYSTEM_MOUNTS = ('/', '/boot', '/boot/efi', '/efi', '/usr', '/var', '/home', '/etc', '/srv', '/opt')
 
 
 def _read(path: str, limit: int = 4096) -> str | None:
@@ -51,22 +51,82 @@ def sniff_fstype(head: bytes) -> str | None:
     return None
 
 
-def _mounts(proc_root: str) -> dict:
-    """kernel device name -> [(mountpoint, fstype, read_only)] from proc/mounts. Source paths resolve through links."""
-    out: dict = {}
-    txt = _read(os.path.join(proc_root, 'mounts'), 1 << 20) or ''
+def _mountinfo(proc_root: str):
+    """[(major:minor, mountpoint, fstype, read_only)] from /proc/self/mountinfo, or None when it cannot be read or parsed
+    (an unreadable mount table is never evidence that nothing is mounted)."""
+    txt = _read(os.path.join(proc_root, 'self', 'mountinfo'), 1 << 22)
+    if not txt:
+        return None
+    out = []
     for line in txt.splitlines():
         f = line.split(' ')
-        if len(f) < 4 or not f[0].startswith('/dev/'):
-            continue
-        src = os.path.realpath(f[0]) if os.path.exists(f[0]) else f[0]
-        out.setdefault(os.path.basename(src), []).append((_unescape(f[1]), f[2], 'ro' in f[3].split(',')))
+        if '-' not in f[6:]:
+            return None
+        i = f.index('-', 6)
+        if len(f) < i + 3 or not re.fullmatch(r'\d+:\d+', f[2]):
+            return None
+        out.append((f[2], _unescape(f[4]), f[i + 1], 'ro' in f[5].split(',')))
     return out
 
 
-def _swaps(proc_root: str) -> set:
-    txt = _read(os.path.join(proc_root, 'swaps'), 1 << 16) or ''
-    return {os.path.basename(os.path.realpath(l.split()[0])) for l in txt.splitlines()[1:] if l.split()}
+def _swaps(proc_root: str):
+    """Swap targets (device paths or files) from /proc/swaps, or None when unreadable."""
+    txt = _read(os.path.join(proc_root, 'swaps'), 1 << 16)
+    if txt is None:
+        return None
+    return [_unescape(l.split()[0]) for l in txt.splitlines()[1:] if l.split()]
+
+
+def _majmin_real(sys_root: str, mm: str):
+    p = os.path.join(sys_root, 'dev', 'block', mm)
+    return os.path.realpath(p) if os.path.lexists(p) else None
+
+
+def _leaf_disks(sys_root: str, name: str, seen=None):
+    """Whole physical disks beneath a device-mapper or md device (partitions resolved to their parent disk). None when the
+    dependency list cannot be read: an unknown dependency is never treated as none."""
+    seen = seen if seen is not None else set()
+    if name in seen:
+        return set()
+    seen.add(name)
+    try:
+        slaves = os.listdir(os.path.join(sys_root, 'block', name, 'slaves'))
+    except OSError:
+        return None
+    out = set()
+    for s in slaves:
+        d = _parent_disk(sys_root, s)
+        if d.startswith(('dm-', 'md')):
+            sub = _leaf_disks(sys_root, d, seen)
+            if sub is None:
+                return None
+            out |= sub
+        else:
+            out.add(d)
+    return out
+
+
+def disks_of_majmin(sys_root: str, mm: str):
+    """The whole physical disks that back a mounted device number; set() for anonymous devices (major 0); None if unknown."""
+    if mm.startswith('0:'):
+        return set()
+    real = _majmin_real(sys_root, mm)
+    if real is None:
+        return None
+    name = os.path.basename(real)
+    disk = os.path.basename(os.path.dirname(real)) if os.path.exists(os.path.join(real, 'partition')) else name
+    if disk.startswith(('dm-', 'md')):
+        return _leaf_disks(sys_root, disk)
+    return {disk}
+
+
+def disks_of_path(sys_root: str, path: str):
+    """The physical disks that hold `path` (None when that cannot be established)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return disks_of_majmin(sys_root, f'{os.major(st.st_dev)}:{os.minor(st.st_dev)}')
 
 
 def _identity(real: str, sys_root: str) -> str | None:
@@ -91,27 +151,12 @@ def _transport(real: str, name: str) -> str:
     return 'nvme' if name.startswith('nvme') else 'other'
 
 
-def _holders(path: str) -> tuple:
+def _holders(path: str):
+    """Names of the devices stacked on this one, or None when the list cannot be read."""
     try:
         return tuple(sorted(os.listdir(os.path.join(path, 'holders'))))
     except OSError:
-        return ()
-
-
-def _slaves_closure(sys_root: str, name: str, seen=None) -> set:
-    """Whole disks beneath a dm/md device (so a root on LVM or RAID marks its backing disks as boot devices)."""
-    seen = seen if seen is not None else set()
-    if name in seen:
-        return set()
-    seen.add(name)
-    try:
-        slaves = os.listdir(os.path.join(sys_root, 'block', name, 'slaves'))
-    except OSError:
-        return set()
-    out = set()
-    for s in slaves:
-        out |= _slaves_closure(sys_root, s, seen) or {s}
-    return out
+        return None
 
 
 def _parent_disk(sys_root: str, name: str) -> str:
@@ -167,43 +212,89 @@ def _label(dev_root: str, name: str) -> str | None:
     return None
 
 
-def read_devices(sys_root='/sys', proc_root='/proc', dev_root='/dev', *, store_disks=(), sniffer=None) -> tuple:
-    """RawDevice for every whole disk. Duplicate identities are made ambiguous (None) for BOTH devices. Unknown or
-    unreadable topology is flagged, never guessed: if '/' cannot be mapped to a disk, every device is unreadable."""
+def _under(mp: str, root: str) -> bool:
+    root = root.rstrip('/') or '/'
+    return mp == root or mp.startswith(root + '/')
+
+
+def read_devices(sys_root='/sys', proc_root='/proc', dev_root='/dev', *, store_disks=(), store_paths=(),
+                 import_roots=(), sniffer=None) -> tuple:
+    """RawDevice for every whole disk. Fail closed: a mount table, swap list, holder list, dependency list or device
+    number that cannot be read, or a root filesystem that cannot be mapped to a disk, flags the devices unreadable (never
+    safe). Duplicate identities are made ambiguous (None) for BOTH devices. `store_paths` (the durable store, cache) and
+    `import_roots` (where setlist media is mounted) come from the caller's trusted configuration."""
     blk = os.path.join(sys_root, 'block')
-    mounts, swaps = _mounts(proc_root), _swaps(proc_root)
+    mi, swp = _mountinfo(proc_root), _swaps(proc_root)
     try:
         names = sorted(os.listdir(blk))
     except OSError:
         return ()
-    boot_disks = set()
-    for mp_name, entries in mounts.items():
-        for mp, _fs, _ro in entries:
-            if mp in SYSTEM_MOUNTS:
-                disks = _slaves_closure(sys_root, mp_name) if mp_name.startswith(('dm-', 'md')) else \
-                    {_parent_disk(sys_root, mp_name)}
-                boot_disks |= disks
-    root_unmapped = not any(e[0] == '/' for m in mounts.values() for e in m)
+    global_bad = mi is None or swp is None
+    mi, swp = mi or [], swp or []
+    boot_disks, import_disks, store_all, mounts, swap_names, swap_disks = set(), set(), set(store_disks), {}, set(), set()
+    for mm, mp, fst, ro in mi:
+        disks = disks_of_majmin(sys_root, mm)
+        if disks is None:
+            global_bad = True
+            continue
+        real = _majmin_real(sys_root, mm)
+        if real is not None:
+            mounts.setdefault(os.path.basename(real), []).append((mp, fst, ro))
+        if mp in SYSTEM_MOUNTS:
+            boot_disks |= disks
+        if any(_under(mp, r) for r in import_roots):
+            import_disks |= disks
+    for sp in swp:
+        if sp.startswith('/dev/'):
+            name = os.path.basename(os.path.realpath(os.path.join(dev_root, sp[5:])))
+            swap_names.add(name)
+            disk = _parent_disk(sys_root, name)
+            disks = _leaf_disks(sys_root, disk) if disk.startswith(('dm-', 'md')) else {disk}
+        else:
+            disks = disks_of_path(sys_root, sp)
+        if disks is None:
+            global_bad = True
+        else:
+            swap_disks |= disks
+    for sp in store_paths:
+        disks = disks_of_path(sys_root, sp)
+        if not disks:                       # unknown, or on an anonymous filesystem: the store's device is not established
+            global_bad = True
+        else:
+            store_all |= disks
+    if not boot_disks:
+        global_bad = True                                   # '/' is not on a block device we can name: nothing is safe
     devs = []
     for name in names:
         if SKIP.fullmatch(name) or not _NAME.fullmatch(name):
             continue
         base = os.path.join(blk, name)
         real = os.path.realpath(base)
+        bad = global_bad
         try:
-            size = int(_read(os.path.join(base, 'size'), 32) or '0') * 512
+            size = int(_read(os.path.join(base, 'size'), 32) or '') * 512
         except ValueError:
-            size = 0
-        removable = _read(os.path.join(base, 'removable'), 8) == '1'
-        subs = sorted(e for e in os.listdir(base) if e.startswith(name) and os.path.isdir(os.path.join(base, e)))
+            size, bad = 0, True
+        rem = _read(os.path.join(base, 'removable'), 8)
+        removable = rem == '1'
+        bad |= rem not in ('0', '1')
+        seq, devt = _read(os.path.join(base, 'diskseq'), 24), _read(os.path.join(base, 'dev'), 24)
+        seq = seq if seq and re.fullmatch(r'[0-9]{1,20}', seq) else None
+        devt = devt if devt and re.fullmatch(r'[0-9]{1,6}:[0-9]{1,7}', devt) else None
+        try:
+            subs = sorted(e for e in os.listdir(base) if e.startswith(name) and os.path.isdir(os.path.join(base, e)))
+        except OSError:
+            subs, bad = [], True
+        dh = _holders(base)
+        bad |= dh is None
         parts = []
         for pn in subs or [name]:
             whole = pn == name
             pdir = base if whole else os.path.join(base, pn)
             try:
-                psize = size if whole else int(_read(os.path.join(pdir, 'size'), 32) or '0') * 512
+                psize = size if whole else int(_read(os.path.join(pdir, 'size'), 32) or '') * 512
             except ValueError:
-                psize = 0
+                psize, bad = 0, True
             fst, mpts, ro = None, [], False
             for mp, f, r in mounts.get(pn, ()):
                 mpts.append(mp)
@@ -217,14 +308,16 @@ def read_devices(sys_root='/sys', proc_root='/proc', dev_root='/dev', *, store_d
                             fst = sniff_fstype(fh.read(8192))
                 except OSError:
                     fst = None                      # unreadable: unknown, so unsupported, never "empty"
+            ph = _holders(pdir)
+            bad |= ph is None
             parts.append(RawPartition(pn, psize, fst, _label(dev_root, pn), tuple(sorted(mpts)), ro,
-                                      pn in swaps or fst == 'swap', fst == 'LVM2_member', fst == 'linux_raid_member',
-                                      _holders(pdir)))
+                                      pn in swap_names or name in swap_disks or fst == 'swap', fst == 'LVM2_member',
+                                      fst == 'linux_raid_member', ph or ()))
         root = next((m for p in parts for m in p.mountpoints), None)
         listing, marker, arch = read_marker_and_root(root) if root else ((), None, False)
         devs.append(RawDevice(name, _identity(real, sys_root), size, _transport(real, name), removable, tuple(parts),
-                              _holders(base), name in boot_disks, name in store_disks, root_unmapped, root, listing,
-                              marker, arch))
+                              dh or (), name in boot_disks, name in store_all, bad, root, listing, marker, arch,
+                              diskseq=seq, devt=devt, import_active=name in import_disks))
     count: dict = {}
     for d in devs:
         count[d.identity] = count.get(d.identity, 0) + 1

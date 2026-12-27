@@ -10,7 +10,7 @@ from cue.archive import reader as R
 from cue.archive import schema as A
 from cue.archive import writer as W
 from cue.archive.schema import ArchiveError
-from tests.archiverig import Rig, audio_library, blob, make_source, sha
+from tests.archiverig import Rig, audio_library, blob, make_source, pinned_build, sha
 from tests.storerig import Hook, Recorder, die_at, run_child
 
 
@@ -98,10 +98,12 @@ class RoundTripTests(unittest.TestCase):
         gain = {'state': 'applied', 'gain_db': -3.5, 'digest': d, 'policy_revision': 'p1', 'target_lufs': -16.0,
                 'ceiling_dbtp': -1.0, 'lufs': -12.5, 'true_peak_dbtp': -4.0, 'true_peak_bound_dbtp': -3.0,
                 'method': 'ebur128', 'tool': 'ffmpeg'}
-        self.r.export(make_source(lib, data, gains={aid: gain}))
+        info, gains = pinned_build(lib, {aid: gain})
+        self.r.export(make_source(lib, data, gains=gains, build=info))
         m = R.open_archive(self.r.media, 'CUE_test').manifest
         self.assertEqual([l.bus for l in m.library.song('s1').revisions[0].cues[0].layers], ['A', 'B'])
         self.assertEqual(m.gains[aid]['gain_db'], -3.5)
+        self.assertEqual((m.build.build_id, m.build.library_generation), (info.build_id, 7))
         self.assertIn('bus_routing', m.required)
         self.assertEqual(A.unknown_required(m), ('bus_routing', 'composite_scheduling'))   # reported, never silently ignored
 
@@ -231,7 +233,7 @@ class FailureTests(unittest.TestCase):
         calls = [0]
         orig = self.r.target.still_present
 
-        def gone():
+        def gone(fresh=False):
             calls[0] += 1
             return calls[0] < 4
         self.r.target.still_present = gone

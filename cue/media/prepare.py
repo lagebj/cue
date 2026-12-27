@@ -12,6 +12,7 @@ import json
 import os
 import secrets
 import threading
+import time
 from dataclasses import dataclass
 
 from . import model as M
@@ -41,6 +42,8 @@ class PrepareRequest:
     size_bytes: int
     media_uuid: str
     date: str | None
+    diskseq: str | None = None     # the kernel instance the operator confirmed (never a path)
+    devt: str | None = None
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,8 @@ class _Token:
     media_id: str
     identity: str
     name: str                      # kernel name at issue time: used only to detect a replacement at the same name
+    diskseq: str | None            # kernel instance of the confirmed device: a replacement never inherits the token
+    devt: str | None
     size_bytes: int
     revision: str
     session: str
@@ -152,8 +157,8 @@ class MediaManager:
     # -- the two-stage confirmation ------------------------------------------------------------------------------------
     def _issue(self, stage, d, session, epoch) -> str:
         tok = secrets.token_hex(16)
-        self._tokens[tok] = _Token(stage, d.media_id, d.raw.identity, d.raw.name, d.capacity_bytes, d.topology_revision,
-                                   session, epoch, OPERATION)
+        self._tokens[tok] = _Token(stage, d.media_id, d.raw.identity, d.raw.name, d.raw.diskseq, d.raw.devt, d.capacity_bytes,
+                                   d.topology_revision, session, epoch, OPERATION)
         while len(self._tokens) > MAX_TOKENS:
             self._tokens.popitem(last=False)             # bounded: the oldest outstanding confirmation is voided
         return tok
@@ -191,11 +196,13 @@ class MediaManager:
     def _revalidate(self, rec: _Token):
         raw = self.system.find(rec.media_id)
         if raw is None:
-            if any(r.name == rec.name and r.identity != rec.identity for r in self.system.scan()):
+            if any(r.name == rec.name and (r.identity != rec.identity or r.diskseq != rec.diskseq)
+                   for r in self.system.scan()):
                 raise MediaRefused(M.DEVICE_REPLACED, detail='a different device is present at the same position')
             raise MediaRefused(M.DEVICE_GONE, detail='the device is not present')
         d = self._eligible(rec.media_id)
-        if raw.identity != rec.identity or d.capacity_bytes != rec.size_bytes:
+        if (raw.identity != rec.identity or d.capacity_bytes != rec.size_bytes or raw.diskseq != rec.diskseq
+                or raw.devt != rec.devt or rec.diskseq is None):
             raise MediaRefused(M.DEVICE_REPLACED)
         if d.topology_revision != rec.revision:
             raise MediaRefused(M.CONFIRMATION_STALE, detail='the device layout changed after confirmation')
@@ -236,33 +243,40 @@ class MediaManager:
     # -- execution -------------------------------------------------------------------------------------------------------
     def execute(self, token: str, session: str, epoch: int, *, idle: bool = True) -> dict:
         """Run the preparation. A refusal raises `MediaRefused` BEFORE any mutation. Otherwise returns a result with a
-        state and whether a destructive step began; a failure after that point never claims the old content survives."""
+        state and whether a destructive step began; a failure after that point never claims the old content survives.
+        One preparation at a time on the whole appliance (a second one is refused, not queued). The manager lock is NOT held
+        while the privileged helper works, so discovery and status stay responsive."""
         with self._lock:
             if not idle:
                 self._tokens.pop(token, None)
                 raise MediaRefused(M.NOT_IDLE)
             rec = self._take(token, 2, session, epoch)
+            if 'prepare' in self._busy.values():
+                raise MediaRefused(M.BUSY, detail='another preparation is running')
             d = self._revalidate(rec)
             mid = rec.media_id
             if mid in self._busy:
                 raise MediaRefused(M.BUSY)
             if self.preparer is None:
                 raise MediaRefused(M.PRIVILEGE_UNAVAILABLE, detail='no preparation capability is configured')
-            self._busy[mid] = 'prepare'
             try:
-                try:
-                    self._journal_set(mid, 'preparing')
-                except OSError:
-                    raise MediaRefused(JOURNAL_UNAVAILABLE, detail='the attempt could not be recorded') from None
-                self._state[mid] = (M.PREPARING, None)
-                new_uuid = M.new_media_uuid()
-                req = PrepareRequest(mid, rec.identity, rec.size_bytes, new_uuid, plausible_date(self._today()))
-                try:
-                    out = self.preparer.prepare(req)
-                except Exception as e:                     # unknown how far it got: report INTERRUPTED, never success
+                self._journal_set(mid, 'preparing')
+            except OSError:
+                raise MediaRefused(JOURNAL_UNAVAILABLE, detail='the attempt could not be recorded') from None
+            self._busy[mid] = 'prepare'
+            self._state[mid] = (M.PREPARING, None)
+            new_uuid = M.new_media_uuid()
+            req = PrepareRequest(mid, rec.identity, rec.size_bytes, new_uuid, plausible_date(self._today()),
+                                 rec.diskseq, rec.devt)
+        try:
+            try:
+                out = self.preparer.prepare(req)
+            except Exception as e:                     # unknown how far it got: report INTERRUPTED, never success
+                with self._lock:
                     self._state[mid] = (M.INTERRUPTED, M.HELPER_FAILED)
                     self.audit.append(('interrupted', mid, type(e).__name__))
-                    return self._result(M.INTERRUPTED, M.HELPER_FAILED, True)
+                return self._result(M.INTERRUPTED, M.HELPER_FAILED, True)
+            with self._lock:
                 if not out.ok:
                     self._journal_clear(mid)
                     if not out.mutated:
@@ -274,7 +288,8 @@ class MediaManager:
                 self._state[mid] = (M.VERIFYING, None)
                 self._journal_set(mid, 'verifying')
                 return self._verify(mid, new_uuid)
-            finally:
+        finally:
+            with self._lock:
                 self._busy.pop(mid, None)
 
     def _verify(self, mid: str, new_uuid: str) -> dict:
@@ -319,9 +334,12 @@ class MediaManager:
             if self._busy.get(media_id) == owner:
                 del self._busy[media_id]
 
-    def resolve_target(self, media_id: str, owner: str) -> 'BackupTarget':
-        """An explicitly selected writable backup medium, claimed for `owner` until released. Never an import stick,
-        never a protected device, never one that is not prepared or does not already hold valid archives."""
+    def resolve_target(self, media_id: str, owner: str, *, write: bool = False) -> 'BackupTarget':
+        """An explicitly selected backup medium, claimed for `owner` until released and ANCHORED to the confirmed mounted
+        filesystem: its root directory is opened once and verified to be the mount root of exactly this device (F04), and
+        every later archive operation goes through that descriptor, never through a path that could name the appliance's own
+        disk once the stick is gone. `write=True` additionally refuses read-only media. Never an import stick, never a
+        protected device, never one that is not prepared or does not already hold valid archives."""
         with self._lock:
             d = self.descriptor(media_id)
             if d is None:
@@ -334,8 +352,33 @@ class MediaManager:
                 raise MediaRefused(M.NOT_PREPARED)
             if d.raw.mount_root is None:
                 raise MediaRefused(M.NOT_MOUNTED)
-            self.claim(media_id, owner)
-            return BackupTarget(self, d, owner)
+            prim = d.raw.primary()
+            if write and prim is not None and prim.mount_ro:
+                raise MediaRefused(M.READ_ONLY, detail='the medium is mounted read-only')
+            try:
+                fd = os.open(d.raw.mount_root, os.O_RDONLY | os.O_DIRECTORY | getattr(os, 'O_NOFOLLOW', 0)
+                             | getattr(os, 'O_CLOEXEC', 0))
+            except OSError:
+                raise MediaRefused(M.NOT_MOUNTED, detail='the volume root cannot be opened') from None
+            why = self.system.verify_volume(d.raw, fd)
+            if why is not None:
+                os.close(fd)
+                raise MediaRefused(M.NOT_MOUNTED if why == 'NOT_MOUNTED' else M.DEVICE_REPLACED,
+                                   detail='the mounted volume is not the confirmed medium')
+            if write:
+                try:
+                    if os.statvfs(fd).f_flag & os.ST_RDONLY:
+                        os.close(fd)
+                        raise MediaRefused(M.READ_ONLY, detail='the medium is mounted read-only')
+                except OSError:
+                    os.close(fd)
+                    raise MediaRefused(M.NOT_MOUNTED, detail='the volume cannot be examined') from None
+            try:
+                self.claim(media_id, owner)
+            except BaseException:
+                os.close(fd)
+                raise
+            return BackupTarget(self, d, owner, fd)
 
     def safe_removal_status(self, media_id: str) -> dict:
         with self._lock:
@@ -353,32 +396,49 @@ class MediaManager:
 
 
 class BackupTarget:
-    """A claimed backup medium. `root` is for the archive writer only and is never given to a controller."""
+    """A claimed medium, ANCHORED to the confirmed mounted volume by a held directory descriptor (F04). `root` is for the
+    archive reader and writer only and is never given to a controller; it names the held directory (`/proc/self/fd/N`), so a
+    disconnected or replaced volume can never make a write land in a directory of the appliance's own disk. The identity is
+    re-proved (hardware instance, layout, mount root of THIS device) at every boundary the archive code announces."""
+    RECHECK = 0.25                  # seconds a positive identity proof is trusted between forced re-proofs
 
-    def __init__(self, manager: MediaManager, desc, owner: str):
-        self._m, self._d, self._owner = manager, desc, owner
+    def __init__(self, manager: MediaManager, desc, owner: str, fd: int):
+        self._m, self._d, self._owner, self._fd = manager, desc, owner, fd
         self.media_id = desc.media_id
         self.label = desc.label or M.BACKUP_LABEL
         self.capacity_bytes = desc.capacity_bytes
         self.max_file_bytes = desc.max_file_bytes
-        self.root = desc.raw.mount_root
+        self.root = f'/proc/self/fd/{fd}'
+        self._mount_root = desc.raw.mount_root
         self._identity, self._revision = desc.raw.identity, desc.topology_revision
-        self._released = False
+        self._released, self._lost, self._ok_until = False, False, 0.0
 
     @property
     def writable(self) -> bool:
         p = self._d.raw.primary()
-        return bool(p and not p.mount_ro and self.root and os.access(self.root, os.W_OK))
+        try:
+            ro = bool(os.statvfs(self._fd).f_flag & os.ST_RDONLY)
+        except OSError:
+            return False
+        return bool(p and not p.mount_ro and not ro)
 
     def _now(self):
         return self._m.system.find(self.media_id)
 
-    def still_present(self) -> bool:
-        """Identity revalidation at a transaction boundary: the same hardware, capacity, layout and mount."""
-        raw = self._now()
-        if raw is None or raw.identity != self._identity or raw.mount_root != self.root:
+    def still_present(self, fresh: bool = False) -> bool:
+        """The same hardware instance, capacity, layout AND mount: the held descriptor is still the mounted root of this exact
+        device. Once lost it stays lost (a volume that comes back is a new medium needing a new review)."""
+        if self._lost:
             return False
-        return M.topology_revision(raw) == self._revision
+        now = time.monotonic()
+        if not fresh and now < self._ok_until:
+            return True
+        raw = self._now()
+        ok = (raw is not None and raw.identity == self._identity and raw.mount_root == self._mount_root
+              and M.topology_revision(raw) == self._revision and self._m.system.verify_volume(raw, self._fd) is None)
+        self._ok_until = now + self.RECHECK if ok else 0.0
+        self._lost = not ok
+        return ok
 
     def free_bytes(self) -> int | None:
         raw = self._now()
@@ -387,18 +447,30 @@ class BackupTarget:
         if raw.free_bytes is not None:
             return raw.free_bytes
         try:
-            st = os.statvfs(self.root)
+            st = os.statvfs(self._fd)
             return st.f_bavail * st.f_frsize
         except OSError:
             return None
+
+    def sync(self) -> bool:
+        """Flush the whole volume (`syncfs`) and report whether the kernel CONFIRMED it, and only while this is still the
+        confirmed mount. The one honest basis of 'safe to remove'."""
+        return self.still_present(fresh=True) and self._m.system.sync_volume(self._fd) and self.still_present(fresh=True)
 
     def release(self, synced: bool = False) -> None:
         if self._released:
             return
         self._released = True
-        raw = self._now()
-        if synced and raw is not None:
-            self._m._synced[self.media_id] = M.topology_revision(raw)
-        else:
-            self._m._synced.pop(self.media_id, None)
-        self._m.release(self.media_id, self._owner)
+        try:
+            confirmed = bool(synced) and self.sync()
+            raw = self._now()
+            if confirmed and raw is not None:
+                self._m._synced[self.media_id] = M.topology_revision(raw)
+            else:
+                self._m._synced.pop(self.media_id, None)
+        finally:
+            try:
+                os.close(self._fd)
+            except OSError:
+                pass
+            self._m.release(self.media_id, self._owner)

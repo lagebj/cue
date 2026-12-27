@@ -44,8 +44,10 @@ def _write(fd: int, data, fault, label: str) -> None:
         view = view[n:]
 
 
-def fsync_dir(path: str) -> None:
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW)
+def fsync_dir(path: str, follow: bool = False) -> None:
+    """Synchronise a directory. `follow=True` only for a path that IS a held descriptor (`/proc/self/fd/N`, the anchored
+    root of a removable medium): every other path is opened without following a link."""
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | (0 if follow else NOFOLLOW))
     try:
         os.fsync(fd)
     finally:
@@ -232,3 +234,46 @@ def remove_tree(path: str) -> None:
         os.rmdir(path)
     else:
         os.unlink(path)
+
+
+# -- primitives for a REMOVABLE medium (F04) -------------------------------------------------------------------------------
+def _libc():
+    import ctypes
+    import ctypes.util
+    return ctypes.CDLL(ctypes.util.find_library('c') or None, use_errno=True)
+
+
+def rename_noreplace(src: str, dst: str) -> bool:
+    """Rename `src` to `dst` so that it can NEVER replace an existing entry (Linux `renameat2(RENAME_NOREPLACE)`): a
+    competing creation of `dst` makes this fail with FileExistsError instead of overwriting. Returns True when the kernel
+    guaranteed it. On a filesystem or libc that cannot do it, falls back to a plain `rename`, which POSIX still refuses
+    for a non-empty directory target (a valid archive is never replaced) and returns False so the caller can say so."""
+    import ctypes
+    AT_FDCWD, RENAME_NOREPLACE = -100, 1
+    try:
+        fn = _libc().renameat2
+    except (AttributeError, OSError):
+        fn = None
+    if fn is not None:
+        fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        if fn(AT_FDCWD, os.fsencode(src), AT_FDCWD, os.fsencode(dst), RENAME_NOREPLACE) == 0:
+            return True
+        err = ctypes.get_errno()
+        if err == errno.EEXIST:
+            raise FileExistsError(err, os.strerror(err), dst)
+        if err not in (errno.EINVAL, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP):
+            raise OSError(err, os.strerror(err), src)
+    if kind(dst) is not None:
+        raise FileExistsError(errno.EEXIST, 'exists', dst)
+    os.rename(src, dst)
+    return False
+
+
+def sync_filesystem(fd: int) -> bool:
+    """Flush EVERYTHING written to the filesystem `fd` lives on (`syncfs(2)`). True only when the kernel reported success;
+    False when it failed or cannot be asked: the caller must then not claim the medium is safe to remove."""
+    try:
+        fn = _libc().syncfs
+        return fn(fd) == 0
+    except (AttributeError, OSError):
+        return False

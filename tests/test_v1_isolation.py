@@ -48,7 +48,7 @@ class IsolationTests(unittest.TestCase):
 
     def test_the_domain_package_uses_only_the_standard_library_and_the_pure_state_enum(self):
         allowed_cue = {'cue', 'cue.state'}
-        stdlib = {'dataclasses', 'enum', 're'}
+        stdlib = {'dataclasses', 'enum', 're', 'json', 'hashlib'}
         for p in modules(DOMAIN):
             for n in imports(p):
                 top = n.split('.')[0]

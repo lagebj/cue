@@ -18,6 +18,7 @@ from types import MappingProxyType
 from typing import Callable
 
 from .. import normalization as N
+from ..domain import capabilities as CAP
 from ..domain.model import (Asset, ContentDigest, DomainError, Library, Termination, bad_id, id_violations,
                             label_violations, validate_build)
 from ..domain.profiles import selected_build_readiness
@@ -147,10 +148,15 @@ def derive_roots(cat: S.Catalog, sel: S.Selection | None, intents=()) -> dict:
     return {d: tuple(sorted(v)) for d, v in refs.items()}
 
 
-def playback_support(build) -> tuple:
+def playback_support(build, required=()) -> tuple:
     """What the EXISTING playback engine can play of a published build: only legacy cues (one finite layer, bus A).
-    Anything else is reported, never flattened or approximated; composite scheduling is V5 (ADR 0019)."""
+    Anything else is reported, never flattened or approximated; composite scheduling is V5 (ADR 0019). A required
+    capability this release cannot provide (stated by the build, for example one restored from a newer release's archive)
+    is never ignored: the build is not playable and the reason names it (F03)."""
     reasons = []
+    if CAP.unsupported(required) and any(c not in ('composite_scheduling', 'bus_routing', 'sustained_layers')
+                                         for c in CAP.unsupported(required)):
+        reasons.append('CAPABILITY_UNSUPPORTED')
     for e in build.entries:
         for c in e.revision.cues:
             if c.termination is not Termination.LEGACY and 'COMPOSITE_SCHEDULING_UNAVAILABLE' not in reasons:
@@ -617,7 +623,7 @@ class Store:
                     pb, _ = self._load_build(rec.build_id)
                     if pb is None:
                         continue
-                    hit = self._support[rec.build_id] = (rec.manifest_sha256, playback_support(pb.build),
+                    hit = self._support[rec.build_id] = (rec.manifest_sha256, playback_support(pb.build, pb.required),
                                                          tuple(e.song_id for e in pb.build.entries))
                 support[rec.build_id], songs_of[rec.build_id] = hit[1], hit[2]
         evseq, rcpts, rest, tombs = self._evidence_view()
@@ -656,7 +662,8 @@ class Store:
                 or any(self.catalog.objects[d].size != n for d, n in pb.objects.items() if d in self.catalog.objects)):
             return None, Problem(E.BUILD_CORRUPT, build_id, 'the published build disagrees with the catalog record')
         return S.PublishedBuild(pb.build_id, pb.setlist_id, pb.build, pb.gains, pb.policy, pb.objects,
-                                pb.library_generation, rec.manifest_sha256, rec.manifest_bytes), None
+                                pb.library_generation, rec.manifest_sha256, rec.manifest_bytes, pb.snapshot, pb.required,
+                                pb.reserved), None
 
     def published_build(self, build_id: str) -> S.PublishedBuild:
         with self._mutex:
@@ -1248,65 +1255,115 @@ class Store:
             except DomainError as e:
                 raise StoreError(E.INVALID_LIBRARY, 'the setlist cannot be published',
                                  {'violations': [f'{v.code} {v.path}' for v in e.violations][:8]}) from e
-            bad = validate_build(build)
-            if bad:
-                raise StoreError(E.INVALID_LIBRARY, 'the resolved build is invalid',
-                                 {'violations': [f'{v.code} {v.path}' for v in bad][:8]})
-            digests = tuple(sorted({a.digest.value for a in build.assets}))
-            problems = self._closure_problems(build, {d: cat.objects[d].size for d in digests})
-            if problems:
-                raise StoreError(E.INTEGRITY_FAILED, 'the asset closure is incomplete or damaged',
-                                 {'problems': [p.as_dict() for p in problems[:8]]})
-            gains, pol = self._pin_gains(build, policy, decisions)
-            pb = S.PublishedBuild(bid, setlist_id, build, MappingProxyType(gains), pol,
-                                  MappingProxyType({d: cat.objects[d].size for d in digests}), cat.generation + 1)
-            data = S.encode_build(pb, self.store_id, S.snapshot_library(cat.library, build))
-            rec = S.BuildRecord(bid, setlist_id, fsio.sha256_bytes(data), len(data), cat.generation + 1, digests)
-            new_cat = S.Catalog(cat.store_id, cat.generation + 1, cat.library, cat.objects, cat.builds + (rec,),
-                                cat.pins, cat.extensions)
-            cdata = S.encode_catalog(new_cat)
-            self._check_readable(data, S.decode_build, self.store_id, bid)
-            self._check_readable(cdata, S.decode_catalog, self.store_id)
-            old_cat = len(S.encode_catalog(cat))
-            cdelta = max(0, L.alloc(len(cdata)) - L.alloc(old_cat))
-            reqs = [Request('published', L.alloc(len(data)), L.alloc(len(data)) + 2 * L.ALLOC_BLOCK, 'temporary'),
-                    Request('created', cdelta, cdelta + L.alloc(len(cdata)) + 3 * L.ALLOC_BLOCK, 'temporary')]
-            before = (cat.generation, self.selection.seq if self.selection else 0)
-            with Admission(self.shared, reqs) as adm:
-                txn, sdir = self._begin()
-                try:
-                    it = S.Intent(txn, 'publish', before[0], before[1], digests, bid)
-                    self._write_intent(it, sdir, 'intent')
-                    adm.recheck(0, reqs[0].peak_bytes)
-                    fsio.replace_noncommit(self._p(L.BUILDS, bid + '.json'), data, sdir, self.fault, 'build', 0o444)
-                    adm.recheck(1, reqs[1].peak_bytes)
-                    self.fault('catalog.before')
-                    self._commit_point(self._p(L.CATALOG), cdata, sdir, 'catalog')
-                except _Uncertain as u:
-                    raise self._uncertain_outcome(u, txn, 'build publication', adm, before) from u
-                except Exception as e:
-                    b = self._p(L.BUILDS, bid + '.json')
-                    extra = {}
-                    try:                          # never visible (the catalog does not name it); removed BEFORE its intent
-                        if fsio.kind(b) == 'file':
-                            os.unlink(b)
-                    except OSError:
-                        extra = {'published': fsio.physical_bytes(b)}
-                    res = self._failed_residue(txn, sdir, []) if not extra else None
-                    if extra:
-                        self._abort(adm, [extra, {'temporary': fsio.physical_bytes(self._p(L.STAGING, txn))
-                                                  + fsio.physical_bytes(self._p(L.PENDING, txn + '.json'))}])
-                    else:
-                        self._abort(adm, [{}, res])
-                    if isinstance(e, OSError):
-                        raise self._wrap_oserror(e) from e
-                    raise
-                # ---- committed and durable: nothing below can reach a pre-commit handler, and none of it raises
-                self.catalog = new_cat
-                left = self._after_commit(txn, sdir)
-                self._settle(adm, [(L.alloc(len(data)), 0), (cdelta, 0)], left)
-            self._diagnostics()
-            return bid
+            return self._publish(cat, bid, setlist_id, build, lambda: self._pin_gains(build, policy, decisions))
+
+    def restore_build(self, setlist_id: str, entries, gains, policy, *, required, reserved, build_id: str | None = None,
+                      expected_generation: int | None = None) -> str:
+        """Re-create a published build from an ARCHIVE of one (F03): the exact revisions it pinned (`entries`: ordered
+        (song_id, revision_id) of the retained library), its approved pinned gains and policy exactly as exported (validated
+        by the same rules as a fresh publication; nothing is recomputed), and its capability metadata verbatim. Immutable
+        like any build; it does NOT activate, change the selection, start audio or touch another build. A taken identity
+        is refused (the caller chooses a new one)."""
+        with self._mutex, self.shared.writers:
+            self._need_writable()
+            cat = self.catalog
+            self._check_generation(expected_generation)
+            bid = L.need_uuid(build_id) if build_id else L.new_id()
+            if cat.build(bid) is not None or fsio.kind(self._p(L.BUILDS, bid + '.json')) is not None:
+                raise StoreError(E.BUILD_EXISTS, 'a published build is immutable and its identity is taken')
+            from ..domain.model import Build, BuildEntry
+            try:
+                sl = cat.library.setlist(setlist_id)
+                rows = []
+                for sid, rid in entries:
+                    rows.append(BuildEntry(sid, cat.library.song(sid).revision(rid)))
+                by_id = {a.asset_id: a for a in cat.library.assets}
+                need = []
+                for e in rows:
+                    for c in e.revision.cues:
+                        for l in c.layers:
+                            if by_id[l.asset_id] not in need:
+                                need.append(by_id[l.asset_id])
+                build = Build(bid, setlist_id, tuple(rows), tuple(need))
+            except (KeyError, StopIteration) as e:
+                raise StoreError(E.INVALID_LIBRARY, 'the archived build names material this library does not hold') from e
+            if [e.song_id for e in rows] != list(sl.songs):
+                raise StoreError(E.INVALID_LIBRARY, 'the archived build does not follow the setlist order')
+            pol = S.PinnedPolicy(**policy)
+            pinned = {}
+            for aid, g in gains.items():
+                pg = S.PinnedGain(aid, **{k: g[k] for k in S._GAIN_KEYS})
+                if aid not in {a.asset_id for a in need} or S.gain_problems(pg, pol) or pg.digest != by_id[aid].digest.value:
+                    raise StoreError(E.GAIN_NOT_PLAYABLE, 'an archived pinned gain is invalid or belongs to other content')
+                pinned[aid] = pg
+            if set(pinned) != {a.asset_id for a in need}:
+                raise StoreError(E.GAIN_NOT_PLAYABLE, 'the archived pinned gains do not cover the build')
+            return self._publish(cat, bid, setlist_id, build, lambda: (pinned, pol), required=required, reserved=reserved)
+
+    def _publish(self, cat, bid, setlist_id, build, pin, *, required=(), reserved=None) -> str:
+        """Everything after the build is resolved: verify the complete closure, pin, write once, commit the catalog."""
+        bad = validate_build(build)
+        if bad:
+            raise StoreError(E.INVALID_LIBRARY, 'the resolved build is invalid',
+                             {'violations': [f'{v.code} {v.path}' for v in bad][:8]})
+        digests = tuple(sorted({a.digest.value for a in build.assets}))
+        problems = self._closure_problems(build, {d: cat.objects[d].size for d in digests})
+        if problems:
+            raise StoreError(E.INTEGRITY_FAILED, 'the asset closure is incomplete or damaged',
+                             {'problems': [p.as_dict() for p in problems[:8]]})
+        gains, pol = pin()
+        caps = tuple(sorted(set(CAP.required_for_revisions(e.revision for e in build.entries)) | set(required)))
+        snap_lib = S.snapshot_library(cat.library, build)
+        pb = S.PublishedBuild(bid, setlist_id, build, MappingProxyType(gains), pol,
+                              MappingProxyType({d: cat.objects[d].size for d in digests}), cat.generation + 1,
+                              '', 0, snap_lib, caps, MappingProxyType(dict(reserved or {})))
+        data = S.encode_build(pb, self.store_id, snap_lib)
+        rec = S.BuildRecord(bid, setlist_id, fsio.sha256_bytes(data), len(data), cat.generation + 1, digests)
+        new_cat = S.Catalog(cat.store_id, cat.generation + 1, cat.library, cat.objects, cat.builds + (rec,),
+                            cat.pins, cat.extensions)
+        cdata = S.encode_catalog(new_cat)
+        self._check_readable(data, S.decode_build, self.store_id, bid)
+        self._check_readable(cdata, S.decode_catalog, self.store_id)
+        old_cat = len(S.encode_catalog(cat))
+        cdelta = max(0, L.alloc(len(cdata)) - L.alloc(old_cat))
+        reqs = [Request('published', L.alloc(len(data)), L.alloc(len(data)) + 2 * L.ALLOC_BLOCK, 'temporary'),
+                Request('created', cdelta, cdelta + L.alloc(len(cdata)) + 3 * L.ALLOC_BLOCK, 'temporary')]
+        before = (cat.generation, self.selection.seq if self.selection else 0)
+        with Admission(self.shared, reqs) as adm:
+            txn, sdir = self._begin()
+            try:
+                it = S.Intent(txn, 'publish', before[0], before[1], digests, bid)
+                self._write_intent(it, sdir, 'intent')
+                adm.recheck(0, reqs[0].peak_bytes)
+                fsio.replace_noncommit(self._p(L.BUILDS, bid + '.json'), data, sdir, self.fault, 'build', 0o444)
+                adm.recheck(1, reqs[1].peak_bytes)
+                self.fault('catalog.before')
+                self._commit_point(self._p(L.CATALOG), cdata, sdir, 'catalog')
+            except _Uncertain as u:
+                raise self._uncertain_outcome(u, txn, 'build publication', adm, before) from u
+            except Exception as e:
+                b = self._p(L.BUILDS, bid + '.json')
+                extra = {}
+                try:                          # never visible (the catalog does not name it); removed BEFORE its intent
+                    if fsio.kind(b) == 'file':
+                        os.unlink(b)
+                except OSError:
+                    extra = {'published': fsio.physical_bytes(b)}
+                res = self._failed_residue(txn, sdir, []) if not extra else None
+                if extra:
+                    self._abort(adm, [extra, {'temporary': fsio.physical_bytes(self._p(L.STAGING, txn))
+                                              + fsio.physical_bytes(self._p(L.PENDING, txn + '.json'))}])
+                else:
+                    self._abort(adm, [{}, res])
+                if isinstance(e, OSError):
+                    raise self._wrap_oserror(e) from e
+                raise
+            # ---- committed and durable: nothing below can reach a pre-commit handler, and none of it raises
+            self.catalog = new_cat
+            left = self._after_commit(txn, sdir)
+            self._settle(adm, [(L.alloc(len(data)), 0), (cdelta, 0)], left)
+        self._diagnostics()
+        return bid
 
     def _observe_now(self, digest: str, size: int | None) -> str | None:
         """An observation made on behalf of a lower layer (object reuse or replacement): recorded and propagated to every
@@ -1470,7 +1527,7 @@ class Store:
 
     @staticmethod
     def _selection_result(new: S.Selection, pb) -> dict:
-        ok, why = playback_support(pb.build)
+        ok, why = playback_support(pb.build, pb.required)
         return {'active': new.active, 'previous': new.previous, 'playback_supported': ok, 'playback_reasons': list(why),
                 'prepared': True, 'playback_ready': ok, 'audio_started': False}
 
@@ -1546,7 +1603,7 @@ class Store:
                 raise
             self._mark_prepared(pb)
             self._publish_snapshot()
-            ok, why = playback_support(pb.build)
+            ok, why = playback_support(pb.build, pb.required)
             return {'build_id': bid, 'prepared': True, 'playback_supported': ok, 'playback_reasons': list(why)}
 
     def readiness(self, build_id: str) -> tuple:
@@ -1688,7 +1745,7 @@ class Store:
         return Admission(self.shared, [Request('created', n, n + L.alloc(extra) + 4 * L.ALLOC_BLOCK, 'temporary')]), n
 
     def begin_attempt(self, *, profile: str, scope: str, setlist_id: str | None, songs, closure, export_id: str,
-                      media_id: str | None, media_label: str, clock: str) -> dict:
+                      media_id: str | None, media_label: str, clock: str, fingerprints=()) -> dict:
         """Start an export attempt: protect the closure for its duration (a pending intent, a retention root) and persist a
         `started` receipt BEFORE the first byte goes to the medium, so a process that dies leaves evidence of an
         interrupted attempt. Holds no lock afterwards: the long stream does not block other store transactions."""
@@ -1702,7 +1759,8 @@ class Store:
                     raise StoreError(E.ASSET_UNKNOWN, 'the export names content the store does not retain')
             rid = L.new_id()
             doc = EV.Receipt(rid, self._next_seq(), EV.STARTED, profile, scope, setlist_id, tuple(songs), digests,
-                             export_id, media_id, media_label, None, 0, None, clock)
+                             export_id, media_id, media_label, None, 0, None, clock,
+                             None, None, tuple(tuple(f) for f in fingerprints))
             data = EV.encode_receipt(doc, self.store_id)
             self._check_readable(data, lambda d, sid: EV.decode(d, sid, rid), self.store_id)
             txn = L.new_id()
@@ -1733,42 +1791,83 @@ class Store:
 
     def end_attempt(self, attempt: str, *, status: str, archive: dict | None = None, exported_bytes: int = 0,
                     completed: str | None = None, failure: str | None = None, partial: str | None = None) -> dict:
-        """Finish an attempt. A verified outcome requires the external archive facts. The protection of the closure ends
-        here whatever the outcome. Returns {'receipt_id', 'recorded', 'durable'}. When the evidence cannot be written the
-        earlier `started` record stands (it reads as an interrupted attempt), the external archive is untouched, no
-        removal eligibility is inferred, and EVIDENCE_FAILED is raised after protection has ended."""
+        """Finish an attempt. A verified outcome requires the external archive facts. EVERY terminal path settles the
+        attempt (F05): the in-process claim is released and the protecting intent is cleared whether the evidence write
+        succeeds, is refused by storage admission, fails on the filesystem or raises unexpectedly, so no storage pin or
+        'running export' can outlive the call. Returns {'receipt_id', 'recorded', 'durable'}. When the evidence cannot be
+        written the earlier `started` record stands (it reads as an interrupted attempt and can be reconciled against the
+        archive on the medium by `settle_unrecorded`), the external archive is untouched, no removal eligibility is
+        inferred, and the failure is raised AFTER protection has ended."""
         with self._mutex, self.shared.writers:
             self._need_catalog()
             rid = self._active_exports.get(attempt)
             old = self._evidence.get(rid) if rid else None
             if old is None or not isinstance(old, EV.Receipt):
                 raise StoreError(E.ATTEMPT_UNKNOWN, 'there is no running export attempt with this identity')
-            if status not in (EV.VERIFIED, EV.FAILED, EV.CANCELLED, EV.INTERRUPTED) or (status == EV.VERIFIED and not archive):
-                raise StoreError(E.EVIDENCE_FAILED, 'an invalid attempt outcome')
-            from dataclasses import replace
-            doc = replace(old, seq=self._next_seq(), status=status, archive=archive, exported_bytes=int(exported_bytes),
-                          completed=completed, failure=failure, partial=partial)
-            data = EV.encode_receipt(doc, self.store_id)
-            adm, n = self._small_admission(len(data), len(data))
-            durable, err = True, None
-            with adm:
-                try:
+            err, durable, cleared = None, True, False
+            try:
+                if status not in (EV.VERIFIED, EV.FAILED, EV.CANCELLED, EV.INTERRUPTED) or (status == EV.VERIFIED and not archive):
+                    raise StoreError(E.EVIDENCE_FAILED, 'an invalid attempt outcome')
+                from dataclasses import replace
+                doc = replace(old, seq=self._next_seq(), status=status, archive=archive, exported_bytes=int(exported_bytes),
+                              completed=completed, failure=failure, partial=partial)
+                data = EV.encode_receipt(doc, self.store_id)
+                adm, n = self._small_admission(len(data), len(data))
+                with adm:                              # may itself refuse: the finally below still settles the attempt
                     self._check_readable(data, lambda d, sid: EV.decode(d, sid, rid), self.store_id)
                     durable = self._put_evidence(doc, data)
-                except Exception as e:
-                    err = e
-                self._active_exports.pop(attempt, None)
-                try:
-                    self._clear_intent(attempt)
-                except Exception as e:
-                    self._note_cleanup_failure('pending', e)
-                if err is None:
                     self._compact_evidence()
-                self._settle(adm, [(n, 0)])
+                    self._release_attempt(attempt)
+                    cleared = True
+                    self._settle(adm, [(n, 0)])
+            except Exception as e:
+                err = e
+            finally:
+                if not cleared:
+                    self._release_attempt(attempt)
             self._diagnostics()
             if err is not None:
                 raise (self._wrap_oserror(err) if isinstance(err, OSError) else err)
             return {'receipt_id': rid, 'recorded': True, 'durable': durable}
+
+    def _release_attempt(self, attempt: str) -> None:
+        """Forget the in-process claim and clear the protecting intent. TOTAL: a failure leaves residue that the next
+        recovery reports (CLEANUP_FAILED), never a claim that outlives the attempt."""
+        self._active_exports.pop(attempt, None)
+        try:
+            self._clear_intent(attempt)
+        except Exception as e:
+            self._note_cleanup_failure('pending', e)
+
+    def settle_unrecorded(self, receipt_id: str, *, archive: dict, exported_bytes: int, completed: str | None) -> dict:
+        """Bounded reconciliation (F05): record as VERIFIED an earlier attempt whose archive was independently re-verified
+        on the medium but whose own receipt could not be written. Only an attempt that currently reads as interrupted
+        (a `started` or `interrupted` receipt with no running export and no archive) can be settled; nothing else is
+        rewritten. The caller has already proved from the archive's own bytes that it matches the receipt."""
+        with self._mutex, self.shared.writers:
+            self._need_writable()
+            old = self._evidence.get(receipt_id)
+            if not isinstance(old, EV.Receipt) or old.archive is not None or old.verified \
+                    or receipt_id in set(self._active_exports.values()) or old.status not in (EV.STARTED, EV.INTERRUPTED):
+                raise StoreError(E.ATTEMPT_UNKNOWN, 'there is no unrecorded attempt with this identity')
+            from dataclasses import replace
+            doc = replace(old, seq=self._next_seq(), status=EV.VERIFIED, archive=archive, exported_bytes=int(exported_bytes),
+                          completed=completed, failure=None, partial=None)
+            data = EV.encode_receipt(doc, self.store_id)
+            self._check_readable(data, lambda d, sid: EV.decode(d, sid, receipt_id), self.store_id)
+            adm, n = self._small_admission(len(data), len(data))
+            with adm:
+                try:
+                    durable = self._put_evidence(doc, data)
+                except Exception as e:
+                    self._abort(adm, [{}])
+                    if isinstance(e, OSError):
+                        raise self._wrap_oserror(e) from e
+                    raise
+                self._compact_evidence()
+                self._settle(adm, [(n, 0)])
+            self._diagnostics()
+            return {'receipt_id': receipt_id, 'recorded': True, 'durable': durable}
 
     def record_restore(self, *, export_id: str, profile: str, manifest_sha256: str, songs, as_copy: bool,
                        completed: str | None, clock: str) -> dict:

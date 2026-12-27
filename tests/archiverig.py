@@ -41,7 +41,7 @@ class FakeTarget:
     def free_bytes(self):
         return self._free
 
-    def still_present(self):
+    def still_present(self, fresh=False):
         return self.present
 
 
@@ -78,8 +78,26 @@ def audio_library(n_songs=2, shared=False, bus_b=False, composite=False, draft=F
     return Library(tuple(assets), tuple(songs), (sl,)), data
 
 
+def pinned_build(lib, overrides=None, build_id='5a1d0c3e-6b7a-4f2e-9a11-0c2d3e4f5a6b'):
+    """(BuildInfo, gains) for a published build of the library's setlist, with valid pinned gains (policy 'p1'); `overrides`
+    maps asset id -> a full gain record to use instead of unity."""
+    sl = lib.setlists[0]
+    entries = tuple((sid, lib.song(sid).revisions[-1].revision_id) for sid in sl.songs)
+    gains = {}
+    for sid, rid in entries:
+        for c in lib.song(sid).revision(rid).cues:
+            for l in c.layers:
+                d = next(a.digest.value for a in lib.assets if a.asset_id == l.asset_id)
+                gains[l.asset_id] = {'state': 'unity', 'gain_db': 0.0, 'digest': d, 'policy_revision': 'p1',
+                                     'target_lufs': -16.0, 'ceiling_dbtp': -1.0, 'lufs': -16.0, 'true_peak_dbtp': -6.0,
+                                     'true_peak_bound_dbtp': -5.0, 'method': 'ebur128', 'tool': 'ffmpeg'}
+    gains.update(overrides or {})
+    policy = {'enabled': True, 'revision': 'p1', 'target_lufs': -16.0, 'true_peak_ceiling_dbtp': -1.0}
+    return A.BuildInfo(build_id, sl.setlist_id, 7, policy, entries), gains
+
+
 def make_source(lib=None, data=None, profile='performance', scope='setlist', song_ids=None, gains=None, creative=None,
-                reserved=None, required=None):
+                reserved=None, required=None, build=None):
     """An `ExportSource` over in-memory bytes, selecting the exact revisions the profile carries."""
     if lib is None:
         lib, data = audio_library()
@@ -102,7 +120,7 @@ def make_source(lib=None, data=None, profile='performance', scope='setlist', son
     sizes = {d: len(data[d]) for d in closure}
     return W.ExportSource(profile, scope, 'show' if scope == 'setlist' else None, sub, tuple(out_songs), sizes,
                           lambda d: io.BytesIO(data[d]), gains or {}, creative or {}, reserved or {},
-                          tuple(required) if required else A.required_capabilities(sub))
+                          tuple(required) if required else A.required_capabilities(sub), '1', build)
 
 
 class Rig:

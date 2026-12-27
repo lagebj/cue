@@ -130,9 +130,25 @@ def chunk_path(archive_dir: str, digest: str, index: int) -> str:
     return os.path.join(archive_dir, *A.chunk_relpath(digest, index))
 
 
-def _open_chunk(path: str):
+def open_beneath(base: str, parts, flags: int = os.O_RDONLY) -> int:
+    """Open `base/parts...` so that NO component beneath `base` can be a symbolic link or leave it: every directory
+    on the way is opened with O_NOFOLLOW|O_DIRECTORY, one descriptor at a time relative to its parent, and the final file
+    with O_NOFOLLOW. A link substituted for any component is refused (UNSAFE_ENTRY); a missing entry is CHUNK_MISSING."""
+    dflags = os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW | getattr(os, 'O_CLOEXEC', 0)
+    cur = os.open(base, dflags & ~NOFOLLOW)      # `base` is the trusted, already-held archive directory (/proc/self/fd/N)
     try:
-        fd = os.open(path, os.O_RDONLY | NOFOLLOW)
+        for name in parts[:-1]:
+            nxt = os.open(name, dflags, dir_fd=cur)
+            os.close(cur)
+            cur = nxt
+        return os.open(parts[-1], flags | NOFOLLOW | getattr(os, 'O_CLOEXEC', 0), dir_fd=cur)
+    finally:
+        os.close(cur)
+
+
+def _open_chunk(archive_dir: str, digest: str, index: int):
+    try:
+        fd = open_beneath(archive_dir, A.chunk_relpath(digest, index))
     except FileNotFoundError:
         raise bad(A.CHUNK_MISSING, 'a chunk is missing') from None
     except OSError as e:
@@ -143,9 +159,9 @@ def _open_chunk(path: str):
     return fd
 
 
-def hash_chunk(path: str, size: int, whole=None, cancel=None, progress=None) -> str:
+def hash_chunk(archive_dir: str, digest: str, index: int, size: int, whole=None, cancel=None, progress=None) -> str:
     """SHA-256 of one chunk read in bounded blocks; `whole` (a hashlib object) is updated with the same bytes."""
-    fd = _open_chunk(path)
+    fd = _open_chunk(archive_dir, digest, index)
     try:
         if os.fstat(fd).st_size != size:
             raise bad(A.CHUNK_CORRUPT, 'a chunk has the wrong size')
@@ -190,7 +206,7 @@ def verify_assets(archive_dir: str, m: A.Manifest, *, guard=None, cancel=None, p
         for idx, size, sha in m.assets[d]['chunks']:
             if guard:
                 guard()
-            if hash_chunk(chunk_path(archive_dir, d, idx), size, whole, cancel, progress) != sha:
+            if hash_chunk(archive_dir, d, idx, size, whole, cancel, progress) != sha:
                 raise bad(A.CHUNK_CORRUPT, 'a chunk does not match its recorded digest')
         if whole.hexdigest() != d:
             raise bad(A.ASSET_CORRUPT, 'an asset does not match its content identity')
@@ -204,6 +220,18 @@ class ArchiveView:
     manifest_sha256: str
     manifest_bytes: int
     format: int
+    fd: int = -1                    # the archive DIRECTORY held open: later reads are bound to this exact directory
+
+    def close(self) -> None:
+        if self.fd >= 0:
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
+            object.__setattr__(self, 'fd', -1)
+
+    def __del__(self):
+        self.close()
 
     def asset_source(self, digest: str, guard=None, cancel=None):
         return AssetStream(self.path, digest, self.manifest.assets[digest], guard, cancel)
@@ -224,17 +252,28 @@ def open_archive(root: str, name: str, *, full: bool = True, guard=None, cancel=
         raise bad(A.UNSAFE_ENTRY if k in ('symlink', 'other') else A.NOT_AN_ARCHIVE, 'the archive is not a plain directory')
     if kind_of(os.path.join(path, A.COMPLETE)) is None:
         raise bad(A.INCOMPLETE, 'the archive has no completion marker')
-    marker = read_marker(path)
-    m, h, n = read_manifest(path, marker)
-    if full:
-        verify_assets(path, m, guard=guard, cancel=cancel, progress=progress)
-    else:
-        found = scan(path)
-        want = {(d, c[0]): c[1] for d, a in m.assets.items() for c in a['chunks']}
-        if found != want:
-            raise bad(A.CHUNK_MISSING if set(want) - set(found) else A.UNEXPECTED_ENTRY,
-                      'the chunk files do not match the manifest')
-    return ArchiveView(name, path, m, h, n, marker['format'])
+    # Hold THIS directory: from here on every read goes through the descriptor, so replacing the name with another
+    # directory or a link (a different archive, a symlink farm) cannot redirect what was validated.
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW | getattr(os, 'O_CLOEXEC', 0))
+    except OSError as e:
+        raise bad(A.UNSAFE_ENTRY, f'the archive directory cannot be opened safely: {e.strerror}') from e
+    held = f'/proc/self/fd/{fd}'
+    try:
+        marker = read_marker(held)
+        m, h, n = read_manifest(held, marker)
+        if full:
+            verify_assets(held, m, guard=guard, cancel=cancel, progress=progress)
+        else:
+            found = scan(held)
+            want = {(d, c[0]): c[1] for d, a in m.assets.items() for c in a['chunks']}
+            if found != want:
+                raise bad(A.CHUNK_MISSING if set(want) - set(found) else A.UNEXPECTED_ENTRY,
+                          'the chunk files do not match the manifest')
+    except BaseException:
+        os.close(fd)
+        raise
+    return ArchiveView(name, held, m, h, n, marker['format'], fd)
 
 
 class AssetStream:
@@ -254,7 +293,7 @@ class AssetStream:
         if self._cancel and self._cancel():
             raise ArchiveError(A.CANCELLED, 'cancelled')
         idx, size, _ = self._chunks[self._k]
-        self._fd = _open_chunk(chunk_path(self._dir, self._digest, idx))
+        self._fd = _open_chunk(self._dir, self._digest, idx)
         if os.fstat(self._fd).st_size != size:
             raise bad(A.CHUNK_CORRUPT, 'a chunk has the wrong size')
         self._left, self._h = size, hashlib.sha256()

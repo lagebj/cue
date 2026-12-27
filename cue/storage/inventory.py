@@ -49,6 +49,9 @@ class SongEntry:
     pinned: bool = False
     in_use: bool = False                # playing, or named by an outstanding transaction
     archived: bool = False              # content removed locally; the entry is a record
+    playback_fp: str = ''               # structural identity of what a performance export reconstructs (F02); '' = unknown
+    editable_fp: str = ''               # structural identity of what a full-project export reconstructs
+    has_editable: bool = False          # a draft or earlier revisions exist beyond the latest published revision
 
 
 @dataclass(frozen=True)
@@ -82,6 +85,7 @@ class Receipt:
     target: str = ''                    # label of the backup medium (never a path)
     exported_bytes: int = 0
     media_safe_to_remove: bool | None = None
+    fps: Mapping | None = None          # song_id -> (playback_fp, editable_fp | None): the structure the archive carries
 
     @property
     def verified(self) -> bool:
@@ -156,32 +160,57 @@ def protections(inv: Inventory, song: SongEntry) -> tuple:
 
 
 def coverage(inv: Inventory, song: SongEntry) -> dict:
-    """What verified backup evidence exists for the song's CURRENT revision. Only a verified receipt that names
-    this exact revision counts; failed, interrupted, unverified and older-revision receipts never do, so a
-    modified song never inherits earlier evidence. Coverage is judged on the digests actually exported."""
-    covered, receipt_id, older = set(), None, False
+    """What verified backup evidence can RECONSTRUCT of the song as it is now (F02).
+
+    Coverage is semantic, not byte-matching. A verified receipt counts only for the exact revision, and only for the exact
+    structure (labels, cues, layer selections, buses, extents; earlier revisions and the draft for a full profile) it
+    fingerprinted. A performance archive reconstructs the latest published revision and nothing else, so it never covers
+    editable material however much audio is shared. Evidence is judged ONE RECEIPT AT A TIME: partial receipts are never
+    combined into an apparently complete backup.
+
+    A song entry without fingerprints (an adapter that cannot supply them) is judged only by the digests its receipts
+    exported, as before V4.3; the durable store always supplies them."""
+    structural = bool(song.playback_fp)
+    play_digests = {d for d, role in song.assets.items() if role == PLAYBACK}
+    needs_editable = song.has_editable or any(role == EDITABLE for role in song.assets.values())
+    changed = False
+    best = None                                          # (rank, receipt_id, covered digests, playback_ok, editable_ok)
     for r in inv.receipts:
-        if song.song_id not in r.songs:
-            continue
-        if not r.verified:
+        if song.song_id not in r.songs or not r.verified:
             continue
         if r.songs[song.song_id] != song.revision:
-            older = True
+            changed = True
             continue
         got = set(r.closure) & set(song.assets)
-        if got and (receipt_id is None or len(got) > len(covered)):
-            receipt_id = r.receipt_id
-        covered |= got
-    missing = {d: role for d, role in song.assets.items() if d not in covered}
-    unbacked = tuple(sorted(set(missing.values())))
-    if covered and not missing:
-        state = BACKED_UP
-    elif covered:
-        state = PARTLY_BACKED_UP            # for example a performance backup of a song that also has editing material
-    else:
-        state = CHANGED if older else NOT_BACKED_UP
-    return {'state': state, 'receipt': receipt_id, 'unbacked_roles': unbacked,
+        if structural:
+            fp = (r.fps or {}).get(song.song_id)
+            if fp is None:
+                continue                                 # evidence that binds no structure proves nothing about it
+            if fp[0] != song.playback_fp:
+                changed = True                           # same revision, different structure or metadata
+                continue
+            play_ok = play_digests <= set(r.closure)
+            edit_ok = (r.profile == 'full' and fp[1] is not None and fp[1] == song.editable_fp
+                       and set(song.assets) <= set(r.closure))
+        else:
+            play_ok = play_digests <= got
+            edit_ok = set(song.assets) <= got
+        rank = (play_ok and (edit_ok or not needs_editable), len(got))
+        if best is None or rank > best[0]:
+            best = (rank, r.receipt_id, got, play_ok, edit_ok)
+    if best is None:
+        return {'state': CHANGED if changed else NOT_BACKED_UP, 'receipt': None,
+                'unbacked_roles': _unbacked(False, False, needs_editable), 'covers_editing': not needs_editable,
+                'covered': frozenset()}
+    _, rid, covered, play_ok, edit_ok = best
+    unbacked = _unbacked(play_ok, edit_ok, needs_editable)
+    state = BACKED_UP if not unbacked else PARTLY_BACKED_UP if covered else CHANGED if changed else NOT_BACKED_UP
+    return {'state': state, 'receipt': rid, 'unbacked_roles': unbacked,
             'covers_editing': EDITABLE not in unbacked, 'covered': frozenset(covered)}
+
+
+def _unbacked(play_ok: bool, edit_ok: bool, needs_editable: bool) -> tuple:
+    return tuple(r for r, missing in ((EDITABLE, needs_editable and not edit_ok), (PLAYBACK, not play_ok)) if missing)
 
 
 def song_states(inv: Inventory, song: SongEntry) -> tuple:

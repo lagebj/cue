@@ -8,7 +8,7 @@ Archive creation, verification and restoration (ADR 0037) do **not** depend on t
 
 | Part | Module | Privilege | Role |
 |---|---|---|---|
-| Facts | `facts.py` | none, read-only | `/sys`, `/proc/mounts`, `/proc/swaps`, a read-only look at superblocks and at a mounted root; no write, no command |
+| Facts | `facts.py` | none, read-only | `/sys`, `/proc/self/mountinfo` (major:minor, resolved through partition parents and device-mapper/md slaves), `/proc/swaps`, kernel instance numbers (`diskseq`, `dev`), a read-only look at superblocks and at a mounted root; no write, no command. Anything unreadable flags the device unreadable (never safe) |
 | Observation | `system.py` | none | `LinuxMediaSystem` (real, read-only; public API `scan`, `find` only) and `FakeMediaSystem` (tests) |
 | Classification | `model.py` | none | `classify(RawDevice) -> MediaDescriptor`, roles, refusal codes, marker, topology revision |
 | Management | `prepare.py` | none | `MediaManager`: two-stage confirmation, state machine, busy registry, `resolve_target`, `safe_removal_status` |
@@ -32,7 +32,7 @@ Role and eligibility are separate facts. The marker, a label, USB transport or t
 
 ## Eligibility and protection (fail closed)
 
-A device may be prepared only if it is a USB device with an established, unique hardware identity (`usb:<vid>:<pid>:<serial>`; no serial or a serial shared by two devices means no identity) and **none** of: `BOOT_DEVICE`, `INTERNAL_DISK`/`NOT_USB`, `STORE_DEVICE` (the disk, or its LVM/RAID backing disks, holding the durable store), `SYSTEM_MOUNT` (a partition mounted outside `/media`, `/run/media`, `/mnt`, `/run/cue-media`), `SWAP_ACTIVE`, `LVM_MEMBER`, `RAID_MEMBER`, `DEPENDENT_DEVICE` (device-mapper or md holders), `IDENTITY_AMBIGUOUS`, `TOPOLOGY_UNREADABLE` (including: `/` cannot be mapped to a disk), `NO_CAPACITY`, `IMPORT_SOURCE` (active setlist import), `IN_TRANSACTION` (claimed by a backup, restore or another transaction). The whole physical disk and its child partitions and holders are examined. The helper repeats the protections from its own reading of the kernel.
+A device may be prepared only if it is a USB device with an established, unique hardware identity (`usb:<vid>:<pid>:<serial>`; no serial or a serial shared by two devices means no identity) and **none** of: `BOOT_DEVICE`, `INTERNAL_DISK`/`NOT_USB`, `STORE_DEVICE` (the disk, or its LVM/RAID backing disks, holding the durable store), `SYSTEM_MOUNT` (a partition mounted outside `/media`, `/run/media`, `/mnt`, `/run/cue-media`), `SWAP_ACTIVE`, `LVM_MEMBER`, `RAID_MEMBER`, `DEPENDENT_DEVICE` (device-mapper or md holders), `IDENTITY_AMBIGUOUS`, `TOPOLOGY_UNREADABLE` (including: `/` cannot be mapped to a disk), `NO_CAPACITY`, `IMPORT_SOURCE` (active setlist import), `IN_TRANSACTION` (claimed by a backup, restore or another transaction). The whole physical disk and its child partitions and holders are examined. The helper repeats the protections from its own reading of the kernel, plus protection of the disks that hold the paths named in its **root-owned configuration** (`/etc/cue/media-helper.json`: `store_paths`, `import_roots`; never part of a request) and of any disk with a mount under an import root. `INSTANCE_UNKNOWN` (no kernel disk sequence or device number) is a protection too.
 
 ## Marker
 
@@ -76,7 +76,11 @@ An attempt journal (`<dir>/<media_id>.json`, content `{"state": ...}` only) is w
 
 ## Privilege mechanism and threat model
 
-Specified in ADR 0042. In short: Cue Core is never root; a one-shot root helper is started per request by a `0600` Unix socket owned by the Cue user (systemd socket activation, `Accept=yes`); the request has five fixed fields and no path or command; the helper re-derives eligibility from `/sys` and `/proc`, uses only allow-listed argument vectors without a shell, refuses before mutation without privilege or utilities, and logs one bounded line per step. Units to install by the operator (not installed by software, not part of any test):
+Specified in ADR 0042. In short: Cue Core is never root; a one-shot root helper is started per request by a `0600` Unix socket owned by the Cue user (systemd socket activation, `Accept=yes`); the request has seven fixed fields (operation, hardware identity, capacity, generated media UUID, date, **kernel disk sequence, device number**) and no path or command; the helper re-derives eligibility from `/sys` and `/proc`, binds the destructive work to the confirmed device *instance* (below), uses only allow-listed argument vectors without a shell, refuses before mutation without privilege, utilities or configuration, and logs one bounded line per step.
+
+**Device-instance binding.** `/dev/sdb` is not an identity. The confirmation, the plan and the helper request carry the kernel's disk sequence number (`/sys/block/<n>/diskseq`, never reused during a boot) and the device number. The helper requires exactly one device matching identity, capacity, `diskseq` and `devt` together; a missing `diskseq`, an unreadable or duplicated identity (identical or missing serial) or any unreadable topology is a refusal, never a fallback. It opens the whole disk once through `/dev/disk/by-diskseq/<seq>`, verifies the **open descriptor** (`fstat` device number and the `BLKGETDISKSEQ` ioctl) and keeps it. Before **every** phase (admission, each unmount, wipe, partition, settle, layout, mkfs, mount, marker, fsck, sync, final) a fence re-reads the topology and requires the same instance, still eligible and unprotected, with the retained descriptor still alive; a failed fence ends the operation and nothing destructive runs afterwards (only the unmount of the helper's own private mountpoint). The wipe (head and tail of the disk) is written **through the retained descriptor**, so a pulled or replaced device cannot be written. `sfdisk`, `mkfs.exfat`, `mount`, `fsck.exfat` and `umount` receive only `/dev/disk/by-diskseq/<seq>[-part<N>]` names (an allow-listed shape; a bare `/dev/sdX` is rejected by the guard) and each partition node is opened and checked against the disk sequence first. Remaining verify-to-exec window: see ADR 0042 residual risks.
+
+Units to install by the operator (not installed by software, not part of any test):
 
 ```ini
 # /etc/systemd/system/cue-media-helper.socket
@@ -104,11 +108,15 @@ MemoryMax=128M
 TimeoutStartSec=900
 ```
 
-Required utilities: `umount`, `mount`, `wipefs`, `sfdisk`, `udevadm`, `mkfs.exfat`, `fsck.exfat` (exfatprogs), `sync`. Mounting prepared media for backup reuses the appliance's existing USB mounting; this subsystem does not mount backup media for Core.
+Root-owned configuration (also operator-installed; `root:root`, not group/world writable, otherwise the helper refuses everything): `/etc/cue/media-helper.json` = `{"store_paths": ["<durable store>", "<cache>"], "import_roots": ["<setlist import mount root>"]}` with at least one store path.
+
+Required utilities: `umount`, `mount`, `sfdisk`, `udevadm`, `mkfs.exfat`, `fsck.exfat` (exfatprogs), `sync`. Mounting prepared media for backup reuses the appliance's existing USB mounting; this subsystem does not mount backup media for Core.
 
 ## Backup targets, busy registry, safe removal
 
 `MediaManager.resolve_target(media_id, owner)` returns a `BackupTarget` (`root` for the archive writer only, `media_id`, `label`, `capacity_bytes`, `max_file_bytes` (4 GiB − 1 for FAT32, 2 GiB − 1 for FAT16, otherwise none), `writable`, `free_bytes()` measured from the medium, `still_present()` revalidating hardware identity, mount and layout, `release(synced=…)`) and claims the medium: it then cannot be prepared, imported from or claimed by another transaction. A setlist stick, a protected device, unprepared media without archives, unmounted media and a missing device are refused with stable codes. `safe_removal_status` reports `in_use`, `absent`, `safe_to_remove` (not mounted, or released with `synced=True` and unchanged layout) or `unknown` (mounted and not proven synchronised): it never claims safety it cannot establish.
+
+**Anchoring and uses (PR 30, F04).** `resolve_target(media_id, owner, write=False)` opens the confirmed volume's root once (`O_DIRECTORY|O_NOFOLLOW`), proves it is the mount root of exactly this device (`MediaSystem.verify_volume`: the descriptor's device differs from its parent's and equals the partition's kernel device number from sysfs; an unknown answer is a refusal) and returns a `BackupTarget` whose `root` is `/proc/self/fd/N`. A disconnected or replaced volume therefore cannot redirect a write to the appliance's own disk. `still_present(fresh=True)` re-proves identity, layout and mount; once lost it stays lost. `write=True` refuses read-only media (`MEDIA_READ_ONLY`). `public_view()['uses']` distinguishes `read`, `restore`, `backup`, `prepare` and `release`; a read-only medium is a restore source, never a backup destination. `BackupTarget.sync()` is `syncfs` on the held volume and `release(synced=True)` records "safe to remove" only when the kernel confirmed it.
 
 ## Operator runbook
 
@@ -135,7 +143,9 @@ All rows **NOT RUN**. Never use media holding anything of value; the procedure e
 | Q7 | Backup export with USB removal and with media replacement; clean-instance restore | NOT RUN |
 | Q8 | Actual SSD and removable-media capacity, `free_bytes()` against `df`, FAT32 1 GiB chunking | NOT RUN |
 | Q9 | Safe-removal behaviour and real durability after `sync` | NOT RUN |
-| Q10 | Helper unreachable, not root, missing `mkfs.exfat`: refusals before mutation | NOT RUN |
+| Q10 | Helper unreachable, not root, missing `mkfs.exfat`, missing or loose-permission configuration: refusals before mutation | NOT RUN |
+| Q11 | `/dev/disk/by-diskseq/<seq>` and `<seq>-part1` exist on the appliance's kernel/udev, the `BLKGETDISKSEQ` handle check and `diskseq` in sysfs behave as designed; pull and replace a stick between each phase (designated expendable sticks) and observe no write on the replacement | NOT RUN |
+| Q12 | `/proc/self/mountinfo` resolution of `/`, `/boot/efi`, swap and the store on the real OptiPlex layout (read-only probe) | NOT RUN |
 
 ## Traceability
 

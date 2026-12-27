@@ -111,3 +111,12 @@ Feature: Removable backup media discovery and preparation
     Given designated expendable USB media
     When it is unplugged during preparation and again during an export
     Then the failure is reported honestly and a later full preparation recovers the device
+
+  # PR 30 remediation (F01). Simulated devices and a mock privileged executor only; ADR 0042 stays Proposed.
+
+  @status:proposed @requires-hardware @spec:A42 @spec:§11.4.8 @decision:0042
+  Scenario: Destructive steps are bound to a kernel device instance and fenced at every phase
+    Given a confirmed stick identified by disk sequence, device number, identity and size
+    When it is pulled, replaced or re-enumerated between any two phases of preparation
+    Then no later destructive step reaches the replacement, a failed unmount, sync or verification never reports success, and the system, store, import, swap and holder devices are refused independently of the controller
+    And unknown or unreadable topology is a refusal

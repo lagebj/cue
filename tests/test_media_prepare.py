@@ -344,7 +344,8 @@ class TargetAndSafeRemovalTests(Base):
 
     def test_target_resolution_and_claim(self):
         tgt = self.mgr.resolve_target(self.tid, 'export')
-        self.assertEqual((tgt.root, tgt.media_id, tgt.label), (self.root, self.tid, 'CUE_BACKUP'))
+        self.assertEqual((tgt.media_id, tgt.label), (self.tid, 'CUE_BACKUP'))
+        self.assertRegex(tgt.root, r'^/proc/self/fd/\d+$')          # anchored to the held volume root, never a path
         self.assertTrue(tgt.writable and tgt.still_present())
         self.assertIsInstance(tgt.free_bytes(), int)
         self.refused(M.BUSY, self.mgr.resolve_target, self.tid, 'restore')
@@ -358,9 +359,10 @@ class TargetAndSafeRemovalTests(Base):
                        lambda: self.sys.remove('sdc'),
                        lambda: self.sys.mutate('sdc', partitions=(R.part('sdc1', 'exfat', mounts=('/media/z',)),))):
             tgt = self.mgr.resolve_target(self.tid, 'export')
-            self.assertTrue(tgt.still_present())
+            self.assertTrue(tgt.still_present(fresh=True))
             change()
-            self.assertFalse(tgt.still_present())
+            self.assertFalse(tgt.still_present(fresh=True))
+            self.assertFalse(tgt.still_present())                  # once lost, always lost: a return is a new medium
             tgt.release()
             self.sys.add(self.raw)
 

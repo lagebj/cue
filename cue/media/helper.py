@@ -5,8 +5,11 @@ is started only by a local, owner-restricted Unix socket (systemd socket activat
 docs/MEDIA-PREPARATION.md), reads ONE bounded JSON request from stdin and writes ONE JSON response to stdout. It:
 
 * supports exactly one operation, `prepare_backup_media`; every other key, operation or value is rejected;
-* accepts a stable hardware identity and capacity, NEVER a path, a command, a filesystem or a label: the device node,
-  the partition layout, the filesystem and the label are fixed by this code;
+* accepts a stable hardware identity, capacity and the confirmed device INSTANCE (kernel disk sequence and device
+  number), NEVER a path, a command, a filesystem or a label: the device nodes (by-diskseq names), the partition layout,
+  the filesystem and the label are fixed by this code;
+* opens the disk once, verifies the open descriptor, and fences (re-checks instance, eligibility and protection) before
+  EVERY phase: after a failed fence nothing destructive runs;
 * re-derives the device facts itself from /sys and /proc and re-decides eligibility with the shared pure rules; it does
   not trust anything the caller observed (the caller only names an identity it must independently find exactly once);
 * builds only fixed argv lists (never a shell), and a guard rejects any argv that is not one of the fixed shapes, before
@@ -16,11 +19,14 @@ docs/MEDIA-PREPARATION.md), reads ONE bounded JSON request from stdin and writes
 
 Nothing in the tests runs a real command: the `Runner` is injected and mocked."""
 import contextlib
+import fcntl
 import json
 import os
 import re
 import shutil
 import socket
+import stat
+import struct
 import subprocess
 import sys
 import hashlib
@@ -34,12 +40,20 @@ MAX_REQUEST_BYTES = 2048
 MAX_RESPONSE_BYTES = 4096
 MOUNTPOINT = '/run/cue-media/prepare'
 SOCKET_PATH = '/run/cue-media-helper.sock'
+CONFIG_PATH = '/etc/cue/media-helper.json'
 BASIC_DATA_GUID = 'EBD0A0A2-B9E5-4433-87C0-68B6B72699C7'     # Microsoft basic data: exFAT on GPT
-REQUIRED_UTILITIES = ('umount', 'wipefs', 'sfdisk', 'udevadm', 'mkfs.exfat', 'mount', 'fsck.exfat', 'sync')
+REQUIRED_UTILITIES = ('umount', 'sfdisk', 'udevadm', 'mkfs.exfat', 'mount', 'fsck.exfat', 'sync')
 _IDENTITY = re.compile(r'usb:[0-9a-f]{4}:[0-9a-f]{4}:[A-Za-z0-9._:\- ]{1,100}')
-_DEV = re.compile(r'/dev/[a-z][a-z0-9]{0,30}')
+_SEQ = re.compile(r'[0-9]{1,20}')
+_DEVT = re.compile(r'[0-9]{1,6}:[0-9]{1,7}')
+_NAME = re.compile(r'[a-z][a-z0-9]{0,30}')
+_NODE = re.compile(r'/dev/disk/by-diskseq/[0-9]{1,20}(-part[1-9][0-9]{0,2})?')
 _SCRIPT = f'label: gpt\n,,{BASIC_DATA_GUID}\n'.encode('ascii')
 STEP_TIMEOUT = 600
+WIPE_BYTES = 4 << 20                  # head and tail of the whole disk are zeroed through the retained handle
+BLKGETDISKSEQ, BLKRRPART = 0x80081280, 0x125F
+# Argv that destroy or create content. After a failed instance fence none of them (nor a marker write) may run.
+DESTRUCTIVE = frozenset(('sfdisk', 'mkfs.exfat', 'mount'))
 
 
 @dataclass(frozen=True)
@@ -54,9 +68,59 @@ class Result:
                 'secure_erase': False}
 
 
+@dataclass(frozen=True)
+class HelperConfig:
+    """ROOT-OWNED helper configuration: where the appliance keeps durable storage and where setlist media is mounted. It
+    never comes from a request. Anything on the disks that hold these paths is protected."""
+    store_paths: tuple
+    import_roots: tuple
+
+
+class ConfigError(Exception):
+    pass
+
+
+def load_config(path: str = CONFIG_PATH, *, trust_owner: bool = True) -> HelperConfig:
+    """Strict. Fails closed (ConfigError) when the file is absent, not owned by root, writable by anyone else, not exactly
+    {store_paths: [abs...], import_roots: [abs...]} or names no store path."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | os.O_CLOEXEC)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_size > 8192:
+                raise ConfigError('configuration is not a small regular file')
+            if trust_owner and (st.st_uid != 0 or st.st_mode & 0o022):
+                raise ConfigError('configuration is not root-owned and private')
+            raw = os.read(fd, 8193)
+        finally:
+            os.close(fd)
+        doc = json.loads(raw.decode('utf-8'))
+    except (OSError, ValueError) as e:
+        raise ConfigError('configuration unavailable: ' + type(e).__name__) from None
+    if not isinstance(doc, dict) or set(doc) != {'store_paths', 'import_roots'}:
+        raise ConfigError('configuration has unexpected fields')
+    for k in doc:
+        v = doc[k]
+        if not isinstance(v, list) or len(v) > 16 or not all(isinstance(x, str) and x.startswith('/') and '\0' not in x
+                                                              and '..' not in x.split('/') for x in v):
+            raise ConfigError(k + ' must be a short list of absolute paths')
+    if not doc['store_paths']:
+        raise ConfigError('at least one store path is required')
+    return HelperConfig(tuple(doc['store_paths']), tuple(doc['import_roots']))
+
+
 # -- fixed argv shapes ----------------------------------------------------------------------------------------------
+# Every device argument is `/dev/disk/by-diskseq/<kernel disk sequence>[-part<N>]`: a name of the INSTANCE, which a
+# replacement device can never answer to, never a reusable /dev/sdX name.
+def disk_node(seq: str) -> str:
+    return f'/dev/disk/by-diskseq/{seq}'
+
+
+def part_node(seq: str, n: int) -> str:
+    return f'/dev/disk/by-diskseq/{seq}-part{n}'
+
+
 def _argv_umount(node): return ('umount', '--', node)
-def _argv_wipefs(node): return ('wipefs', '--all', '--', node)
 def _argv_sfdisk(node): return ('sfdisk', '--quiet', '--wipe', 'always', '--wipe-partitions', 'always', '--', node)
 def _argv_settle(): return ('udevadm', 'settle', '--timeout=15')
 def _argv_mkfs(node): return ('mkfs.exfat', '-L', M.BACKUP_LABEL, node)
@@ -67,20 +131,19 @@ def _argv_sync(): return ('sync',)
 
 
 def argv_allowed(argv) -> bool:
-    """The allow-list. An argv is accepted only if it is exactly one of the fixed shapes with a plain device node."""
+    """The allow-list. An argv is accepted only if it is exactly one of the fixed shapes with one instance-bound node."""
     if not isinstance(argv, tuple) or not argv or not all(isinstance(a, str) and '\0' not in a for a in argv):
         return False
-    for node in [a for a in argv if a.startswith('/dev/')]:
-        if not _DEV.fullmatch(node):
-            return False
     nodes = [a for a in argv if a.startswith('/dev/')]
-    if len(nodes) > 1:
+    if len(nodes) > 1 or any(not _NODE.fullmatch(n) for n in nodes):
         return False
     if argv in (_argv_settle(), _argv_umount_mp(), _argv_sync()):
         return True
     if len(nodes) == 1:
         n = nodes[0]
-        return argv in (_argv_umount(n), _argv_wipefs(n), _argv_sfdisk(n), _argv_mkfs(n), _argv_mount(n), _argv_fsck(n))
+        whole = '-part' not in n
+        shapes = (_argv_sfdisk(n),) if whole else (_argv_umount(n), _argv_mkfs(n), _argv_mount(n), _argv_fsck(n))
+        return argv in shapes
     return False
 
 
@@ -114,11 +177,130 @@ class GuardedRunner(Runner):
         return self.inner.run(argv, input, timeout)
 
 
+# -- the retained device handle ---------------------------------------------------------------------------------------
+class DeviceChanged(Exception):
+    """The device named by the request is not (or is no longer) the confirmed instance."""
+
+    def __init__(self, code):
+        self.code = code
+        super().__init__(code)
+
+
+class Handle:
+    def alive(self) -> bool:
+        """True while THIS kernel device instance (not merely a node with the same name or number) is still present."""
+        raise NotImplementedError
+
+    def exclusive_free(self) -> bool:
+        raise NotImplementedError
+
+    def wipe(self) -> None:
+        raise NotImplementedError
+
+    def check_node(self, node: str) -> bool:
+        """True when `node` (a by-diskseq path) opens the SAME instance (block device, expected disk sequence)."""
+        raise NotImplementedError
+
+    def close(self) -> None:
+        pass
+
+
+class DeviceOps:
+    def open(self, seq: str, devt: str) -> Handle:
+        raise NotImplementedError
+
+
+class RealHandle(Handle):
+    def __init__(self, fd: int, seq: str, devt: str, size: int):
+        self.fd, self.seq, self.devt, self.size = fd, seq, devt, size
+
+    @staticmethod
+    def _identify(fd: int):
+        st = os.fstat(fd)
+        if not stat.S_ISBLK(st.st_mode):
+            return None
+        buf = bytearray(8)
+        fcntl.ioctl(fd, BLKGETDISKSEQ, buf)
+        return f'{os.major(st.st_rdev)}:{os.minor(st.st_rdev)}', str(struct.unpack('=Q', bytes(buf))[0])
+
+    def alive(self) -> bool:
+        try:
+            return self._identify(self.fd) == (self.devt, self.seq) and os.lseek(self.fd, 0, os.SEEK_END) == self.size
+        except OSError:
+            return False
+
+    def exclusive_free(self) -> bool:
+        try:
+            fd = os.open(disk_node(self.seq), os.O_RDWR | os.O_EXCL | os.O_CLOEXEC)
+        except OSError:
+            return False                      # EBUSY: mounted, held by a holder or claimed by someone else
+        try:
+            return self._identify(fd) == (self.devt, self.seq)
+        except OSError:
+            return False
+        finally:
+            os.close(fd)
+
+    def wipe(self) -> None:
+        """Destroy the old partition table, filesystem signatures and backup GPT through the retained handle: if the device
+        was removed (or replaced) the handle is dead and the write fails, it cannot reach another device."""
+        zeros = bytes(1 << 20)
+        end = os.lseek(self.fd, 0, os.SEEK_END)
+        for off in (*range(0, min(WIPE_BYTES, end), 1 << 20), *range(max(end - WIPE_BYTES, WIPE_BYTES), end, 1 << 20)):
+            os.pwrite(self.fd, zeros[:min(1 << 20, end - off)], off)
+        os.fsync(self.fd)
+        fcntl.ioctl(self.fd, BLKRRPART)
+
+    def check_node(self, node: str) -> bool:
+        if not _NODE.fullmatch(node):
+            return False
+        try:
+            fd = os.open(node, os.O_RDONLY | os.O_CLOEXEC)
+        except OSError:
+            return False
+        try:
+            ident = self._identify(fd)
+            return ident is not None and ident[1] == self.seq
+        except OSError:
+            return False
+        finally:
+            os.close(fd)
+
+    def close(self) -> None:
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
+
+
+class RealOps(DeviceOps):
+    def open(self, seq, devt):
+        try:
+            fd = os.open(disk_node(seq), os.O_RDWR | os.O_CLOEXEC)
+        except FileNotFoundError:
+            raise DeviceChanged(M.DEVICE_GONE) from None
+        except OSError:
+            raise DeviceChanged(M.TOPOLOGY_UNREADABLE) from None
+        try:
+            ident = RealHandle._identify(fd)
+            if ident != (devt, seq):
+                raise DeviceChanged(M.DEVICE_REPLACED)
+            return RealHandle(fd, seq, devt, os.lseek(fd, 0, os.SEEK_END))
+        except OSError:
+            os.close(fd)
+            raise DeviceChanged(M.TOPOLOGY_UNREADABLE) from None
+        except DeviceChanged:
+            os.close(fd)
+            raise
+
+
 class RealFs:
     """The few filesystem actions of the helper besides commands: the private mountpoint, the marker, the lock."""
 
     def ensure_mountpoint(self):
         os.makedirs(MOUNTPOINT, mode=0o700, exist_ok=True)
+        if os.path.ismount(MOUNTPOINT):
+            raise OSError('the private mountpoint is already in use')
 
     def write_marker(self, data: bytes) -> bool:
         path = os.path.join(MOUNTPOINT, M.MARKER_NAME)
@@ -156,11 +338,14 @@ def parse_request(data: bytes) -> dict:
         doc = json.loads(bytes(data).decode('ascii'))
     except (ValueError, UnicodeDecodeError, RecursionError):
         raise ValueError('request is not JSON') from None
-    keys = {'op', 'identity', 'size_bytes', 'media_uuid', 'date'}
+    keys = {'op', 'identity', 'size_bytes', 'media_uuid', 'date', 'diskseq', 'devt'}
     if not isinstance(doc, dict) or set(doc) != keys or doc['op'] != OPERATION:
         raise ValueError('request has unsupported fields or operation')
     if not isinstance(doc['identity'], str) or not _IDENTITY.fullmatch(doc['identity']):
         raise ValueError('identity is not a stable USB hardware identity')
+    if not isinstance(doc['diskseq'], str) or not _SEQ.fullmatch(doc['diskseq']) \
+            or not isinstance(doc['devt'], str) or not _DEVT.fullmatch(doc['devt']):
+        raise ValueError('the device instance is not identified')
     if type(doc['size_bytes']) is not int or not 1 <= doc['size_bytes'] < 1 << 50:
         raise ValueError('size is invalid')
     try:
@@ -175,78 +360,166 @@ def _audit_line(event: str, identity: str | None, **kw) -> str:
     return json.dumps({'event': event, 'media': who, **{k: str(v)[:40] for k, v in kw.items()}}, sort_keys=True)[:200]
 
 
-def prepare_backup_media(request: dict, *, runner: Runner, probe=None, which=shutil.which, geteuid=os.geteuid,
-                         fs=None, audit=None) -> Result:
-    """Prepare ONE device named by hardware identity. All safety decisions are re-made here."""
-    fs = fs or RealFs()
+class _Fence(Exception):
+    def __init__(self, code, detail=''):
+        self.code, self.detail = code, detail
+        super().__init__(code)
+
+
+def prepare_backup_media(request: dict, *, runner: Runner, probe=None, config: HelperConfig | None = None,
+                         ops: DeviceOps | None = None, which=shutil.which, geteuid=os.geteuid, fs=None,
+                         audit=None) -> Result:
+    """Prepare ONE device instance named by hardware identity + kernel disk sequence + device number + capacity.
+
+    Every safety decision is re-made here from the kernel's own view. The device is opened ONCE (the retained handle) and
+    verified through that open descriptor; before EVERY phase an explicit fence re-reads the topology and requires the very
+    same instance, still eligible, still unprotected. A failed fence ends the operation: no later destructive step runs.
+    A tool that cannot be bound to the instance is refused, never run against a bare /dev/sdX name."""
+    fs, ops = fs or RealFs(), ops or RealOps()
     audit = audit or (lambda line: print(line, file=sys.stderr))
-    probe = probe or (lambda: facts.read_devices())
+    ident, seq, devt, size = request['identity'], request['diskseq'], request['devt'], request['size_bytes']
     guarded = GuardedRunner(runner)
-    ident = request['identity']
     audit(_audit_line('request', ident, op=request['op']))
     if geteuid() != 0:
         return _refuse(audit, ident, M.PRIVILEGE_UNAVAILABLE, 'the helper is not running with privilege')
     missing = [u for u in REQUIRED_UTILITIES if which(u) is None]
     if missing:
         return _refuse(audit, ident, M.UTILITY_MISSING, 'a required utility is missing: ' + missing[0])
-    found = [d for d in probe() if d.identity == ident]
-    if len(found) != 1 or found[0].size_bytes != request['size_bytes']:
-        return _refuse(audit, ident, M.MEDIA_UNKNOWN if not found else M.IDENTITY_AMBIGUOUS,
-                       'the device was not found exactly once with the stated capacity')
-    # an independent decision: the same pure rules, re-run on facts the helper itself read
-    desc = M.classify(found[0])
-    bad = [r for r in desc.refusal_reasons if r in M.PROTECTIONS]
-    if bad or not _DEV.fullmatch('/dev/' + found[0].name):
-        return _refuse(audit, ident, bad[0] if bad else M.TOPOLOGY_UNREADABLE, 'the device is protected')
-    disk = '/dev/' + found[0].name
-    steps = 0
+    if probe is None:
+        if config is None:
+            return _refuse(audit, ident, M.HELPER_CONFIG, 'the root-owned helper configuration is unavailable')
+        probe = lambda: facts.read_devices(store_paths=config.store_paths, import_roots=config.import_roots)
+    state = {'destructive': False, 'steps': 0}
+
+    def fence(phase, *, unmounted=False):
+        """Same instance, same facts, still eligible; otherwise the operation ends here."""
+        try:
+            devs = tuple(probe())
+        except Exception:
+            raise _Fence(M.TOPOLOGY_UNREADABLE, 'the topology could not be read') from None
+        same = [d for d in devs if d.identity == ident]
+        if not same:
+            raise _Fence(M.DEVICE_GONE if phase != 'admit' else M.MEDIA_UNKNOWN, 'the device was not found')
+        if len(same) != 1 or sum(1 for d in devs if d.diskseq == seq) > 1:
+            raise _Fence(M.IDENTITY_AMBIGUOUS, 'the identity is not unique')
+        d = same[0]
+        if d.diskseq != seq or d.devt != devt or d.size_bytes != size:
+            raise _Fence(M.DEVICE_REPLACED, 'a different device instance answers to this identity')
+        if not _NAME.fullmatch(d.name):
+            raise _Fence(M.TOPOLOGY_UNREADABLE, 'unexpected device name')
+        bad = [r for r in M.classify(d).refusal_reasons if r in M.PROTECTIONS or r == M.IMPORT_SOURCE]
+        if bad:
+            raise _Fence(bad[0], 'the device is protected')
+        if unmounted and any(p.mountpoints for p in d.partitions):
+            raise _Fence(M.FORMAT_FAILED, 'a filesystem on the device is still mounted')
+        if handle is not None and not handle.alive():
+            raise _Fence(M.DEVICE_GONE, 'the retained device handle is dead')
+        audit(_audit_line('fence', ident, phase=phase))
+        return d
 
     def step(label, argv, data=None):
-        nonlocal steps
-        steps += 1
-        rc, out = guarded.run(argv, data)
+        state['steps'] += 1
+        if argv[0] in DESTRUCTIVE:
+            state['destructive'] = True
+        rc, _out = guarded.run(argv, data)
         audit(_audit_line('step', ident, step=label, rc=rc))
         return rc == 0
 
-    def present():
-        return sum(1 for d in probe() if d.identity == ident) == 1
+    def node_of(d, label):
+        """The instance-bound node of the single new partition; refused unless it opens THIS instance."""
+        if len(d.partitions) != 1 or not d.partitions[0].name.startswith(d.name):
+            raise _Fence(M.FORMAT_FAILED, 'the new layout could not be established')
+        tail = d.partitions[0].name[len(d.name):]
+        if not tail.isdigit() or tail == '0':
+            raise _Fence(M.FORMAT_FAILED, 'unexpected partition name')
+        node = part_node(seq, int(tail))
+        if not handle.check_node(node):
+            raise _Fence(M.DEVICE_REPLACED, 'the partition node is not bound to this instance')
+        return node
 
+    handle = None
     try:
         with fs.lock():
-            for p in found[0].partitions:
-                if p.mountpoints and not step('unmount', _argv_umount('/dev/' + p.name)):
-                    return _refuse(audit, ident, M.FORMAT_FAILED, 'a mounted filesystem could not be unmounted')
-            if not step('wipe', _argv_wipefs(disk)) or not present():
-                return _failed(audit, ident, 'wipe failed or the device vanished')
-            if not step('partition', _argv_sfdisk(disk), _SCRIPT) or not step('settle', _argv_settle()):
+            try:
+                d = fence('admit')                              # exactly one device matches ALL of the confirmed facts
+                handle = ops.open(seq, devt)                    # retained; verified through the open descriptor
+            except DeviceChanged as e:
+                return _refuse(audit, ident, e.code, 'the device is not the confirmed instance')
+            d = fence('admitted')
+            for p in d.partitions:
+                if p.mountpoints:
+                    n = p.name[len(d.name):]
+                    if not p.name.startswith(d.name) or not n.isdigit() or n == '0':
+                        return _refuse(audit, ident, M.TOPOLOGY_UNREADABLE, 'unexpected partition name')
+                    fence('unmount')
+                    if not handle.check_node(part_node(seq, int(n))):
+                        return _refuse(audit, ident, M.DEVICE_REPLACED, 'the partition is not bound to this instance')
+                    if not step('unmount', _argv_umount(part_node(seq, int(n)))):
+                        return _refuse(audit, ident, M.FORMAT_FAILED, 'a mounted filesystem could not be unmounted')
+            fence('unmounted', unmounted=True)
+            if not handle.exclusive_free():
+                return _refuse(audit, ident, M.BUSY, 'the device is in use by something else')
+            fence('wipe')
+            state['destructive'] = True
+            handle.wipe()
+            audit(_audit_line('step', ident, step='wipe', rc=0))
+            fence('partition')
+            if not step('partition', _argv_sfdisk(disk_node(seq)), _SCRIPT):
                 return _failed(audit, ident, 'partitioning failed')
-            again = [d for d in probe() if d.identity == ident]
-            if len(again) != 1 or len(again[0].partitions) != 1:
-                return _failed(audit, ident, 'the new layout could not be established', gone=not again)
-            part = '/dev/' + again[0].partitions[0].name
-            if not _DEV.fullmatch(part):
-                return _failed(audit, ident, 'unexpected partition name')
+            fence('settle')
+            if not step('settle', _argv_settle()):
+                return _failed(audit, ident, 'partitioning failed')
+            again = fence('layout')
+            part = node_of(again, 'layout')
+            fence('mkfs')
             if not step('mkfs', _argv_mkfs(part)):
                 return _failed(audit, ident, 'filesystem creation failed')
-            fs.ensure_mountpoint()
+            fence('mount')
+            node_of(again, 'mount')
+            try:
+                fs.ensure_mountpoint()
+            except OSError:
+                return _failed(audit, ident, 'the private mountpoint is not usable')
             if not step('mount', _argv_mount(part)):
                 return _failed(audit, ident, 'the new filesystem could not be mounted')
             try:
-                ok = fs.write_marker(M.encode_marker(request['media_uuid'], request['date']))
-            finally:
-                step('unmount_new', _argv_umount_mp())
+                try:
+                    m = fence('marker')
+                    if not any(MOUNTPOINT in p.mountpoints for p in m.partitions):
+                        raise _Fence(M.FORMAT_FAILED, 'the new filesystem is not the one mounted')
+                    ok = fs.write_marker(M.encode_marker(request['media_uuid'], request['date']))
+                finally:
+                    unmounted = step('unmount_new', _argv_umount_mp())     # cleanup of OUR private mountpoint only
+            except _Fence as f:
+                return _failed(audit, ident, f.detail, code=f.code, gone=f.code == M.DEVICE_GONE)
+            if not unmounted:
+                return _failed(audit, ident, 'the new filesystem could not be unmounted')
             if not ok:
                 return _failed(audit, ident, 'the marker could not be verified')
+            fence('fsck')
+            node_of(again, 'fsck')
             if not step('fsck', _argv_fsck(part)):
                 return _failed(audit, ident, 'filesystem verification failed', code=M.VERIFY_FAILED)
-            step('sync', _argv_sync())
+            fence('sync')
+            if not step('sync', _argv_sync()):
+                return _failed(audit, ident, 'synchronisation failed', code=M.FORMAT_FAILED)
+            fence('final', unmounted=True)
+    except _Fence as f:
+        if not state['destructive']:
+            return _refuse(audit, ident, f.code, f.detail)
+        return _failed(audit, ident, f.detail, code=f.code, gone=f.code == M.DEVICE_GONE)
     except ArgvRejected:
         return _failed(audit, ident, 'an internal command was rejected by the allow-list', code=M.REQUEST_INVALID)
     except BlockingIOError:
         return _refuse(audit, ident, M.BUSY, 'another preparation is running')
     except (OSError, subprocess.TimeoutExpired) as e:
+        if not state['destructive']:
+            return _refuse(audit, ident, M.FORMAT_FAILED, 'an operation failed: ' + type(e).__name__)
         return _failed(audit, ident, 'an operation failed: ' + type(e).__name__)
-    audit(_audit_line('done', ident, steps=steps))
+    finally:
+        if handle is not None:
+            handle.close()
+    audit(_audit_line('done', ident, steps=state['steps']))
     return Result(True, None, True, 'prepared; this was formatting, not secure erasure')
 
 
@@ -271,6 +544,13 @@ def main(stdin=None, stdout=None, **deps) -> int:
         stdout.write(json.dumps(Result(False, M.REQUEST_INVALID, False, str(e)).wire()).encode('ascii'))
         return 0
     deps.setdefault('runner', SubprocessRunner())
+    if deps.get('probe') is None and deps.get('config') is None:
+        try:
+            deps['config'] = load_config()
+        except ConfigError:
+            stdout.write(json.dumps(Result(False, M.HELPER_CONFIG, False, 'the helper configuration is unavailable').wire())
+                         .encode('ascii'))
+            return 0
     res = prepare_backup_media(req, **deps)
     stdout.write(json.dumps(res.wire()).encode('ascii'))
     return 0
@@ -300,7 +580,10 @@ class PrivilegedPreparer:
     def prepare(self, req):
         from .prepare import PrepareOutcome
         body = json.dumps({'op': OPERATION, 'identity': req.identity, 'size_bytes': req.size_bytes,
-                           'media_uuid': req.media_uuid, 'date': req.date}, sort_keys=True).encode('ascii')
+                           'media_uuid': req.media_uuid, 'date': req.date, 'diskseq': req.diskseq,
+                           'devt': req.devt}, sort_keys=True).encode('ascii')
+        if not req.diskseq or not req.devt:
+            return PrepareOutcome(False, M.INSTANCE_UNKNOWN, False, 'the device instance is not identified')
         try:
             s = self._connect()
         except (OSError, ConnectionError):
@@ -345,6 +628,8 @@ class MockPreparer:
         raw = next((d for d in self.system.scan() if d.identity == req.identity), None)
         if raw is None:
             return PrepareOutcome(False, M.DEVICE_GONE, False)
+        if raw.diskseq != req.diskseq or raw.devt != req.devt or raw.size_bytes != req.size_bytes:
+            return PrepareOutcome(False, M.DEVICE_REPLACED, False)           # never formats a different instance
         if self.mode == 'refuse':
             return PrepareOutcome(False, self.code or M.PRIVILEGE_UNAVAILABLE, False)
         wipe = dict(partitions=(), marker_bytes=None, root_names=(), has_archives=False, mount_root=None)

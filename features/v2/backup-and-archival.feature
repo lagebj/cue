@@ -291,3 +291,43 @@ Feature: Setlist export, archival and restoration
     Given a backup fixture carrying reserved timing capability data this release does not understand
     When it is verified and restored
     Then the data is preserved byte for byte, reported as unsupported, never silently discarded and never interpreted, and persistence format 1 is unchanged
+
+  # PR 30 remediation (F02 to F07). Tests run over REAL temporary store and archive files and SIMULATED media; nothing here is hardware.
+
+  @status:implemented @requires-hardware @spec:A41 @spec:§11.4 @adr:0031 @adr:0036 @test:tests.test_backup_semantic_coverage.SemanticCoverageTests.test_a_performance_backup_never_covers_an_editable_draft_that_shares_its_audio @test:tests.test_backup_semantic_coverage.SemanticCoverageTests.test_unrelated_partial_receipts_are_never_combined_into_a_complete_backup
+  Scenario: A performance-only backup never establishes coverage of editable material
+    Given a song with an unpublished editable draft and a verified Performance backup of its published revision
+    When backup status and the reclamation review are read
+    Then the draft is reported unbacked and editing is a capability that would end
+    And only a Full backup that matches the draft's structure covers it, and partial receipts are never combined
+
+  @status:implemented @requires-hardware @spec:A40 @spec:§11.4.2 @adr:0031 @adr:0036 @adr:0037 @test:tests.test_backup_published_build.PublishedBuildFidelityTests.test_a_complete_cycle_preserves_the_approved_performance_across_restore_restart_and_a_second_export @test:tests.test_backup_published_build.PublishedBuildFidelityTests.test_an_unknown_required_capability_restricts_readiness_and_is_never_dropped
+  Scenario: A performance backup is the immutable published build and survives restore, restart and a later backup
+    Given a published build with pinned gains, policy, order and reserved capability metadata
+    When it is backed up, restored into a clean library, the store restarted and the result backed up again
+    Then the approved semantics are identical, the restored build is never activated, and an unknown required capability keeps readiness restricted
+
+  @status:implemented @requires-hardware @spec:A42 @spec:§11.4 @adr:0031 @adr:0037 @test:tests.test_backup_media_binding.MediumBindingTests.test_unmount_during_the_stream_never_continues_into_the_underlying_directory @test:tests.test_backup_media_binding.MediumBindingTests.test_replacing_the_archive_between_plan_and_execution_voids_the_plan_even_if_valid @test:tests.test_backup_media_binding.MediumBindingTests.test_a_read_only_medium_is_a_restore_source_and_never_a_backup_destination
+  Scenario: Archive operations stay bound to the confirmed mounted volume and the confirmed archive
+    Given a backup medium that is unmounted, replaced or remounted during an export, or an archive replaced between review and restore
+    When the operation continues
+    Then nothing is written to the appliance's own storage, finalisation never overwrites, a changed archive voids the plan, and a read-only medium is a restore source but never a destination
+
+  @status:implemented @requires-hardware @spec:A46 @spec:§11.4 @adr:0031 @adr:0036 @test:tests.test_backup_receipt_settlement.ReceiptSettlementTests.test_admission_refusal_of_the_final_receipt_leaks_no_claim_no_pin_and_no_active_attempt @test:tests.test_backup_receipt_settlement.ReceiptSettlementTests.test_reconciliation_records_the_verified_archive_and_only_then_is_it_coverage
+  Scenario: A verified archive whose receipt could not be recorded settles every claim and authorises nothing
+    Given an export that verified but whose receipt admission was refused or failed
+    When the transaction ends
+    Then the in-process claim, the protection and the attempt are released on every path and the outcome is reported as unrecorded
+    And only an explicit, bounded reconciliation that re-verifies the archive may record it
+
+  @status:implemented @spec:A105 @adr:0023 @adr:0031 @test:tests.test_backup_controller_responsiveness.ResponsivenessTests.test_a_stalled_filesystem_during_a_running_backup_leaves_the_controller_responsive_and_stop_available @test:tests.test_backup_controller_responsiveness.ResponsivenessTests.test_a_stalled_synchronisation_during_release_never_holds_the_lock
+  Scenario: Blocked storage or media work never holds the controller arbitration lock
+    Given a stalled device scan, a stalled filesystem or a stalled synchronisation
+    When status, the authoritative snapshot, physical STOP and a second controller are used meanwhile
+    Then each answers promptly and the confirmation semantics are unchanged
+
+  @status:implemented @spec:A105 @adr:0023 @adr:0031 @test:tests.test_backup_controller.HonestCapabilityTests.test_removal_without_a_durable_archive_is_unavailable_and_never_offered
+  Scenario: Operations that can only reject are reported unavailable, never offered
+    Given the controller capability listing
+    When removal without a durable archive is inspected
+    Then it is listed as unavailable with its reason and no placeholder success is ever returned

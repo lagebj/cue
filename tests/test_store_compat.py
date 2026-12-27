@@ -14,7 +14,7 @@ from tests.test_v1_isolation import imports, modules
 
 PKG = os.path.dirname(cue.__file__)
 STORE = os.path.join(PKG, 'store')
-STDLIB = {'dataclasses', 'errno', 'fcntl', 'hashlib', 'itertools', 'json', 'os', 're', 'stat', 'threading', 'time',
+STDLIB = {'ctypes', 'dataclasses', 'errno', 'fcntl', 'hashlib', 'itertools', 'json', 'os', 're', 'stat', 'threading', 'time',
           'types', 'typing', 'uuid'}
 FORBIDDEN = ('socket', 'urllib', 'http', 'subprocess', 'asyncio', 'ssl', 'requests')
 

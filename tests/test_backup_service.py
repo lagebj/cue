@@ -227,7 +227,9 @@ class FailureEvidenceTests(unittest.TestCase):
         h2.arm('evidence.begin', errno.EIO, nth=2)                 # begin_attempt succeeds, the final receipt write fails
         _, tx = self.l.backup()
         r = tx['result']
-        self.assertEqual((r['outcome'], r['evidence']), ('verified', 'failed'))
+        self.assertEqual((r['outcome'], r['evidence'], r['ok'], r['code']), ('verified_unrecorded', 'failed', False,
+                                                                              S.EVIDENCE_NOT_RECORDED))
+        self.assertTrue(r['archive_complete'] and r['recoverable'] and not r['safe_to_remove_media'])
         self.assertEqual(len([n for n in self.l.archives() if not n.endswith('.partial')]), 1)
         self.assertEqual(self.statuses(), ['interrupted'])         # the started record stands: never read as verified
         self.assertNoEligibilityFromFailure()
@@ -288,7 +290,7 @@ class RestoreTests(unittest.TestCase):
         r = tx['result']
         self.assertEqual((r['activated'], r['armed'], r['starts_audio'], r['regenerated']), (False, False, False, False))
         snap = l.r.store.snapshot()
-        self.assertEqual((snap.active, snap.previous, snap.builds), (None, None, ()))
+        self.assertEqual((snap.active, snap.previous, len(snap.builds)), (None, None, 1))     # the archived build exists, inactive
         self.assertEqual(r['playback_ready'], 'not_activated')
 
     def test_a_song_selection_restores_only_those_songs_and_no_setlist(self):

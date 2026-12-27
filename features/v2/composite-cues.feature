@@ -104,3 +104,29 @@ Feature: Composite cues, layers, silence and termination
     Given a composite cue built from immutable test fixtures
     When it is played on the simulated engine
     Then no prepared show is persisted or selected and the USB-only profile is unaffected
+
+  # ---- Timing-sensitive layers in composite cues (ADR 0038, 0041, Proposed). Planned, none implemented ----------
+
+  @status:planned @spec:A111 @spec:A108 @adr:0041 @adr:0019
+  Scenario: Free-running and adaptive layers play together on one sample timeline
+    Given a composite cue with free-running layers and a pulse-following layer on one shared musical clock
+    When the cue plays against a simulated timing trace that speeds up
+    Then free-running layers keep their authored sample-frame timing exactly and only the adaptive layer follows the clock within its bound
+
+  @status:planned @spec:A108 @adr:0041 @adr:0019
+  Scenario: Coupled timing-sensitive layers stay aligned to each other
+    Given two beat-synchronised layers authored as coupled
+    When the clock adapts
+    Then their relative offset is preserved and they move together
+
+  @status:planned @spec:A108 @adr:0019 @adr:0038
+  Scenario: Time-relative and musically relative scheduling coexist deterministically
+    Given a cue with a layer at a fixed offset in time and a layer at a beat-relative anchor
+    When the same simulated timing trace is replayed twice
+    Then both layers start at the same sample frames in both runs
+
+  @status:planned @spec:A112 @adr:0041 @adr:0018
+  Scenario: STOP and release semantics are preserved while layers adapt
+    Given a playing composite cue with an adaptive layer
+    When STOP is pressed
+    Then pending starts are cancelled, every layer follows its authored release within the bound and the adaptive layer does not extend it

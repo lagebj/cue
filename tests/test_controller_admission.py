@@ -71,6 +71,10 @@ class MatrixRepresentationTests(unittest.TestCase):
         for cells in self.spec:
             if cells[0].startswith(outside):
                 continue
+            if '*(proposed' in cells[0]:
+                # rows of Proposed, unimplemented ADRs (0038 to 0041) are specification only; the representation
+                # requirement starts when an implementing milestone owns the row and removes the marker
+                continue
             self.assertTrue(any(cells[0].lower().startswith(r.spec.lower()) for r in ROWS.values() if r.spec),
                             f'matrix row not represented: {cells[0][:50]}')
         for r in ROWS.values():

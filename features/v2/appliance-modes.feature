@@ -106,3 +106,42 @@ Feature: Appliance modes and preservation of the USB-only workflow
     When activation is requested while a cue plays, then while idle, and the appliance restarts
     Then it is refused while playing, commits active and previous atomically while idle without starting audio, and a restart restores the selection without starting any playback
     # No runtime module opens the store: the deployed appliance is the unchanged USB-only product
+
+  # ---- REHEARSAL mode (owner direction 2026-12-27; ADR 0039, Proposed). All planned, none implemented ------------
+
+  @status:planned @spec:A107 @adr:0039 @adr:0016
+  Scenario: REHEARSAL is entered and left only explicitly while idle and never starts anything
+    Given the appliance is idle in PERFORMANCE
+    When the operator enters REHEARSAL and then returns to PERFORMANCE
+    Then the control epoch advances at each change, pending mode-specific commands are cleared and fresh button edges are required
+    And no playback, recording, generation or estimation-driven audio starts, and a change while any audio is active is refused
+
+  @status:planned @spec:A107 @adr:0039
+  Scenario: A cold boot is silent and always PERFORMANCE and display loss never changes the mode
+    Given the appliance was in REHEARSAL when power was lost or the display was disconnected
+    When it boots or the display link drops
+    Then it starts in PERFORMANCE, silent, and the display loss starts nothing and changes no mode
+
+  @status:planned @spec:A107 @adr:0039
+  Scenario: REHEARSAL plays approved material on the same engine and needs no pedal combination
+    Given an approved arrangement selected for rehearsal
+    When the operator uses GO, STOP, PREVIOUS, NEXT and RESET
+    Then they behave exactly as in PERFORMANCE and no chord, long press or tap gesture is required
+
+  @status:planned @spec:A107 @adr:0039 @adr:0025
+  Scenario: REHEARSAL is not a creative-generation mode
+    Given the appliance is in REHEARSAL
+    When capture, generation, AI interpretation, layer or gain editing, publication, settings or export is requested
+    Then each is refused with a stable reason and nothing is changed
+
+  @status:planned @spec:A107 @adr:0039
+  Scenario: The mode and operation admission matrix is complete and has one authority
+    Given the operation admission matrix of the specification and the mode summary by operation class
+    When every operation is requested in every mode
+    Then exactly the listed operations are admitted, the rest are refused with a stable reason, and the summary never contradicts the matrix
+
+  @status:planned @requires-hardware @spec:A107 @adr:0039
+  Scenario: Existing USB-only playback is unchanged by every timing and rehearsal capability
+    Given the USB-only profile with raw root files, no rhythmic reference input and the new modes present but unused
+    When a setlist is imported and played
+    Then ordering, one-GO-one-cue, STOP re-arm, natural completion arming the next cue, idle activation and offline operation are exactly as before

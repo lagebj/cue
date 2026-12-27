@@ -4,6 +4,8 @@ Status: Accepted (owner, 2026-12-20). Not implemented; V2 development was author
 
 Implementation (V1 milestone, 2026-12-26): logical foundations only, see [DOMAIN-MODEL](../DOMAIN-MODEL.md); this does not change the status above and the deployed appliance behaviour is unchanged.
 
+Proposed refinement: [ADR 0039](0039-rehearsal-mode.md) (Proposed, 2026-12-27) would add a REHEARSAL mode to the mode set below. The decision text is unchanged and stays in force; this line is a pointer only.
+
 Proposal reference: P-state (spec §3, §4). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md).
 
 ## Decision scope

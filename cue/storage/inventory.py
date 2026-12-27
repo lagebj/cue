@@ -97,6 +97,7 @@ class Inventory:
     drafts: tuple = ()
     receipts: tuple = ()
     measured_used: Mapping[str, int] = field(default_factory=dict)   # category -> measured bytes outside the assets
+    retained: Mapping[str, tuple] = field(default_factory=dict)      # digest -> reasons some NON-entity root keeps it
 
     def song(self, song_id):
         return next((s for s in self.songs if s.song_id == song_id), None)
@@ -108,7 +109,9 @@ class Inventory:
         return next((r for r in self.receipts if r.receipt_id == receipt_id), None)
 
     def holders(self) -> dict[str, list]:
-        """digest -> every entity that references it (songs and drafts; archived records hold nothing)."""
+        """digest -> every holder: songs and drafts (archived records hold nothing) AND the non-entity retention roots
+        (`retained`: pins, outstanding transactions, retained published builds, selections, reserved extension roots).
+        A non-entity holder is never eligible, so content it keeps is never reclaimable."""
         out: dict[str, list] = {}
         for s in self.songs:
             if not s.archived:
@@ -117,6 +120,9 @@ class Inventory:
         for dr in self.drafts:
             for d in dr.assets:
                 out.setdefault(d, []).append(('draft', dr.draft_id))
+        for d, reasons in self.retained.items():
+            for why in reasons:
+                out.setdefault(d, []).append(('root', why))
         return out
 
 

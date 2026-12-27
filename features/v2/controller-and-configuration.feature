@@ -232,3 +232,12 @@ Feature: Dedicated controller lifecycle and validated configuration
     Given a controller snapshot and the deployed status contract
     When storage is inspected
     Then the snapshot gains no member, the deployed runtime does not import the storage policy on its playback path and the configuration gains no setting
+
+  # ---- V4.2 ----
+
+  @status:implemented @spec:A104 @spec:A106 @adr:0023 @adr:0020 @test:tests.test_store_controller.ControllerTests.test_inspect_library_reports_the_persisted_library_selection_and_integrity @test:tests.test_store_controller.ControllerTests.test_nothing_is_overstated_and_nothing_sensitive_is_exposed @test:tests.test_store_controller.ControllerTests.test_one_domain_revision_serves_the_library_and_the_storage_provider @test:tests.test_store_controller.ControllerTests.test_reclamation_stays_unavailable_and_no_simulated_executor_becomes_deletion @test:tests.test_store_controller.ControllerTests.test_inspection_in_performance_never_blocks_and_changes_nothing
+  Scenario: The persisted library is inspected through the protocol without overstating capability
+    Given a durable library with a published and selected build
+    When a controller inspects the library and the storage in any mode
+    Then it reads an immutable snapshot with one domain revision, songs, setlists, builds, selection, integrity and storage state without paths or digests
+    And publish, activate, rollback, export, restore, archive and remove are reported unavailable and nothing is changed

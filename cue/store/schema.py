@@ -1,0 +1,374 @@
+"""Format 1 of the durable store: strictly validated JSON documents and their immutable in-memory forms (V4.2).
+
+The musical content reuses the existing logical manifest (`cue.domain.manifest`, schema_version 1) unchanged, so there
+is one domain schema and one validator (`Library.validate`, `validate_build`); this module adds only what persistence
+needs: object sizes and categories, published-build records, pins, retention extensions, the selection and the
+transaction intent. Every document carries an integer `format`; every unknown key is refused. A newer format is
+UNSUPPORTED (preserved, never rewritten); no older format has ever existed in production, so there is no migration."""
+from dataclasses import dataclass, field
+from types import MappingProxyType
+
+from .. import normalization as N
+from ..domain import manifest as M
+from ..domain.model import (Asset, Build, ContentDigest, Library, Setlist, Song, bad_id)
+from . import errors as E
+from . import fsio
+from .layout import FORMAT, RESERVED_KINDS, is_category, is_sha, is_uuid
+
+MIGRATIONS: dict = {}       # {from_format: callable} - empty: no durable V2 format other than 1 has ever existed
+GAIN_STATES = ('disabled', 'applied', 'unity', 'bypassed')   # the playable states of cue.normalization
+
+
+def _corrupt(msg, **detail):
+    return E.StoreError(E.STORE_CORRUPT, msg, detail)
+
+
+def _exact(doc, keys, what, optional=()):
+    if not isinstance(doc, dict):
+        raise _corrupt(f'{what} is not an object')
+    extra = set(doc) - set(keys) - set(optional)
+    missing = set(keys) - set(doc)
+    if extra or missing:
+        raise _corrupt(f'{what} has unexpected or missing fields', unexpected=sorted(map(str, extra))[:4],
+                       missing=sorted(missing)[:4])
+
+
+def check_format(doc, what: str) -> None:
+    f = doc.get('format') if isinstance(doc, dict) else None
+    if type(f) is not int:
+        raise _corrupt(f'{what} has no format version')
+    if f > FORMAT:
+        raise E.StoreError(E.UNSUPPORTED_FORMAT, f'{what} is format {f}; this release understands format {FORMAT}. '
+                           'Update Cue; the data is preserved unchanged', {'found': f, 'supported': FORMAT})
+    if f < FORMAT and f not in MIGRATIONS:
+        raise E.StoreError(E.UNSUPPORTED_FORMAT, f'{what} has format {f} and no migration exists', {'found': f})
+
+
+# -- catalog -------------------------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class ObjectInfo:
+    size: int
+    category: str
+
+
+@dataclass(frozen=True)
+class BuildRecord:
+    build_id: str
+    setlist_id: str
+    manifest_sha256: str
+    manifest_bytes: int
+    library_generation: int
+    digests: tuple
+
+
+@dataclass(frozen=True)
+class Catalog:
+    store_id: str
+    generation: int
+    library: Library
+    objects: object                    # Mapping[digest, ObjectInfo]
+    builds: tuple = ()
+    pins: tuple = ()
+    extensions: object = field(default_factory=lambda: MappingProxyType({}))   # kind -> id -> tuple of digests
+
+    def build(self, build_id: str) -> BuildRecord | None:
+        return next((b for b in self.builds if b.build_id == build_id), None)
+
+
+def library_digests(lib: Library) -> set:
+    return {a.digest.value for a in lib.assets}
+
+
+def extension_digests(ext) -> set:
+    return {d for ids in ext.values() for ds in ids.values() for d in ds}
+
+
+def root_digests(cat: Catalog) -> set:
+    out = library_digests(cat.library) | set(cat.pins) | extension_digests(cat.extensions)
+    for b in cat.builds:
+        out |= set(b.digests)
+    return out
+
+
+def empty_catalog(store_id: str) -> Catalog:
+    return Catalog(store_id, 0, Library(), MappingProxyType({}), (), (), MappingProxyType({}))
+
+
+def encode_catalog(cat: Catalog) -> bytes:
+    return fsio.dumps({
+        'format': FORMAT, 'kind': 'catalog', 'store_id': cat.store_id, 'generation': cat.generation,
+        'library': M.dump_manifest(cat.library),
+        'objects': {d: {'size': o.size, 'category': o.category} for d, o in sorted(cat.objects.items())},
+        'builds': [{'build_id': b.build_id, 'setlist_id': b.setlist_id, 'manifest_sha256': b.manifest_sha256,
+                    'manifest_bytes': b.manifest_bytes, 'library_generation': b.library_generation,
+                    'digests': list(b.digests)} for b in cat.builds],
+        'pins': list(cat.pins),
+        'extensions': {k: {i: {'assets': list(ds)} for i, ds in sorted(v.items())}
+                       for k, v in sorted(cat.extensions.items())}})
+
+
+def _natural(v) -> bool:
+    return type(v) is int and v >= 0
+
+
+def decode_catalog(doc: dict, store_id: str) -> Catalog:
+    """Validate and freeze. Raises StoreError: UNSUPPORTED_FORMAT for a newer format, STORE_CORRUPT otherwise."""
+    check_format(doc, 'the catalog')
+    _exact(doc, ('format', 'kind', 'store_id', 'generation', 'library', 'objects', 'builds', 'pins', 'extensions'),
+           'the catalog')
+    if doc['kind'] != 'catalog' or doc['store_id'] != store_id or not _natural(doc['generation']):
+        raise _corrupt('the catalog identity or generation is invalid')
+    try:
+        loaded = M.load_manifest(doc['library'])
+    except M.ManifestError as e:
+        raise E.StoreError(E.STORE_CORRUPT, 'the retained library is invalid',
+                           {'violations': [f'{v.code} {v.path}' for v in e.violations][:8]}) from e
+    if loaded.builds:
+        raise _corrupt('the retained library must not embed builds')
+    objects = {}
+    if not isinstance(doc['objects'], dict):
+        raise _corrupt('objects is not an object')
+    for d, o in doc['objects'].items():
+        _exact(o, ('size', 'category'), 'an object record')
+        if not is_sha(d) or not _natural(o['size']) or not is_category(o['category']):
+            raise _corrupt('an object record is invalid')
+        objects[d] = ObjectInfo(o['size'], o['category'])
+    builds, seen = [], set()
+    if not isinstance(doc['builds'], list):
+        raise _corrupt('builds is not a list')
+    for b in doc['builds']:
+        _exact(b, ('build_id', 'setlist_id', 'manifest_sha256', 'manifest_bytes', 'library_generation', 'digests'),
+               'a build record')
+        ds = b['digests']
+        if (not is_uuid(b['build_id']) or b['build_id'] in seen or bad_id(b['setlist_id'])
+                or not is_sha(b['manifest_sha256']) or not _natural(b['manifest_bytes'])
+                or not _natural(b['library_generation']) or b['library_generation'] > doc['generation']
+                or not isinstance(ds, list) or not all(is_sha(x) for x in ds) or ds != sorted(set(ds))):
+            raise _corrupt('a build record is invalid')
+        seen.add(b['build_id'])
+        builds.append(BuildRecord(b['build_id'], b['setlist_id'], b['manifest_sha256'], b['manifest_bytes'],
+                                  b['library_generation'], tuple(ds)))
+    pins = doc['pins']
+    if not isinstance(pins, list) or not all(is_sha(x) for x in pins) or pins != sorted(set(pins)):
+        raise _corrupt('pins must be a sorted list of distinct digests')
+    ext = {}
+    if not isinstance(doc['extensions'], dict):
+        raise _corrupt('extensions is not an object')
+    for kind, ids in doc['extensions'].items():
+        if kind not in RESERVED_KINDS or not isinstance(ids, dict):
+            raise E.StoreError(E.UNSUPPORTED_FORMAT, 'a retention root of an unknown kind is present; its references '
+                               'cannot be understood, so the store refuses to collect', {'kind': str(kind)[:32]})
+        sub = {}
+        for i, e in ids.items():
+            _exact(e, ('assets',), 'an extension record')
+            a = e['assets']
+            if bad_id(i) or not isinstance(a, list) or not all(is_sha(x) for x in a) or a != sorted(set(a)):
+                raise _corrupt('an extension record is invalid')
+            sub[i] = tuple(a)
+        ext[kind] = MappingProxyType(sub)
+    cat = Catalog(store_id, doc['generation'], loaded.library, MappingProxyType(objects), tuple(builds), tuple(pins),
+                  MappingProxyType(ext))
+    if set(objects) != root_digests(cat):
+        raise _corrupt('the object records do not match the retained roots (a root names an object with no record, '
+                       'or a record has no root)', extra=sorted(set(objects) - root_digests(cat))[:3],
+                       missing=sorted(root_digests(cat) - set(objects))[:3])
+    return cat
+
+
+# -- selection ---------------------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Selection:
+    store_id: str
+    seq: int = 0
+    active: str | None = None
+    previous: str | None = None
+
+
+def encode_selection(s: Selection) -> bytes:
+    return fsio.dumps({'format': FORMAT, 'kind': 'selection', 'store_id': s.store_id, 'seq': s.seq,
+                       'active': s.active, 'previous': s.previous})
+
+
+def decode_selection(doc: dict, store_id: str) -> Selection:
+    check_format(doc, 'the selection')
+    _exact(doc, ('format', 'kind', 'store_id', 'seq', 'active', 'previous'), 'the selection')
+    a, p = doc['active'], doc['previous']
+    if (doc['kind'] != 'selection' or doc['store_id'] != store_id or not _natural(doc['seq'])
+            or not all(x is None or is_uuid(x) for x in (a, p)) or (a is not None and a == p) or (a is None and p)):
+        raise E.StoreError(E.STORE_CORRUPT, 'the selection record is invalid')
+    return Selection(store_id, doc['seq'], a, p)
+
+
+# -- transaction intent -------------------------------------------------------------------------------------------
+INTENT_KINDS = ('commit', 'publish', 'activate', 'rollback')
+
+
+@dataclass(frozen=True)
+class Intent:
+    txn: str
+    kind: str
+    base_generation: int
+    base_seq: int
+    digests: tuple = ()          # objects this transaction needs or created: protected until it is resolved
+    build_id: str | None = None
+
+
+def encode_intent(i: Intent, store_id: str) -> bytes:
+    return fsio.dumps({'format': FORMAT, 'kind': 'intent', 'store_id': store_id, 'txn': i.txn, 'op': i.kind,
+                       'base_generation': i.base_generation, 'base_seq': i.base_seq, 'digests': list(i.digests),
+                       'build_id': i.build_id})
+
+
+def decode_intent(doc: dict, store_id: str) -> Intent:
+    check_format(doc, 'a transaction intent')
+    _exact(doc, ('format', 'kind', 'store_id', 'txn', 'op', 'base_generation', 'base_seq', 'digests', 'build_id'),
+           'a transaction intent')
+    ds = doc['digests']
+    if (doc['kind'] != 'intent' or doc['store_id'] != store_id or not is_uuid(doc['txn']) or doc['op'] not in INTENT_KINDS
+            or not _natural(doc['base_generation']) or not _natural(doc['base_seq'])
+            or not isinstance(ds, list) or not all(is_sha(x) for x in ds)
+            or not (doc['build_id'] is None or is_uuid(doc['build_id']))):
+        raise _corrupt('a transaction intent is invalid')
+    return Intent(doc['txn'], doc['op'], doc['base_generation'], doc['base_seq'], tuple(sorted(set(ds))),
+                  doc['build_id'])
+
+
+# -- published builds ----------------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class PinnedGain:
+    """The approved playback gain of one asset in one published build, with the provenance that produced it. This is
+    the build's own fact: it is read back, never recomputed (ADR 0020, ADR 0022)."""
+    asset_id: str
+    digest: str
+    state: str
+    gain_db: float
+    policy_revision: str
+    target_lufs: float | None = None
+    ceiling_dbtp: float | None = None
+    lufs: float | None = None
+    true_peak_dbtp: float | None = None
+    true_peak_bound_dbtp: float | None = None
+    method: str | None = None
+    tool: str | None = None
+
+
+@dataclass(frozen=True)
+class PinnedPolicy:
+    enabled: bool
+    revision: str
+    target_lufs: float | None = None
+    true_peak_ceiling_dbtp: float | None = None
+
+
+@dataclass(frozen=True)
+class PublishedBuild:
+    build_id: str
+    setlist_id: str
+    build: Build
+    gains: object                      # Mapping[asset_id, PinnedGain]
+    policy: PinnedPolicy
+    objects: object                    # Mapping[digest, size]
+    library_generation: int
+    manifest_sha256: str = ''
+    manifest_bytes: int = 0
+
+    def gain_for(self, asset_id: str) -> PinnedGain:
+        return self.gains[asset_id]
+
+
+_GAIN_KEYS = ('state', 'gain_db', 'digest', 'policy_revision', 'target_lufs', 'ceiling_dbtp', 'lufs', 'true_peak_dbtp',
+              'true_peak_bound_dbtp', 'method', 'tool')
+
+
+def gain_problems(g: PinnedGain, policy: PinnedPolicy) -> list:
+    out = []
+    num = N.is_number
+    if g.state not in GAIN_STATES:
+        return ['state']
+    if not num(g.gain_db) or g.gain_db > 0 or g.gain_db < N.MAX_GAIN_DB:
+        out.append('gain')
+    if (g.state == 'applied') != (num(g.gain_db) and g.gain_db < 0):
+        out.append('gain/state')
+    if g.state in ('disabled', 'unity', 'bypassed') and num(g.gain_db) and g.gain_db != 0:
+        out.append('gain/state')
+    if not is_sha(g.digest) or not isinstance(g.policy_revision, str) or not g.policy_revision:
+        out.append('identity')
+    measured = (g.lufs, g.true_peak_dbtp, g.true_peak_bound_dbtp, g.target_lufs, g.ceiling_dbtp)
+    if g.state in ('applied', 'unity'):
+        if not all(num(x) for x in measured) or not all(isinstance(x, str) and x for x in (g.method, g.tool)):
+            out.append('provenance')
+    elif any(x is not None for x in measured + (g.method, g.tool)):
+        out.append('provenance')
+    if policy.enabled is not (g.state != 'disabled'):
+        out.append('policy')
+    elif policy.enabled and g.policy_revision != policy.revision:
+        out.append('policy_revision')
+    return out
+
+
+def encode_build(pb: PublishedBuild, store_id: str, library: Library) -> bytes:
+    """`library` is the snapshot (only the pinned revisions, the closure assets, the setlist) the build was resolved
+    from; the domain manifest dumper proves the build is reconstructible from it."""
+    return fsio.dumps({
+        'format': FORMAT, 'kind': 'build', 'store_id': store_id, 'build_id': pb.build_id, 'setlist_id': pb.setlist_id,
+        'library_generation': pb.library_generation,
+        'manifest': M.dump_manifest(library, (pb.build,)),
+        'objects': {d: n for d, n in sorted(pb.objects.items())},
+        'policy': {'enabled': pb.policy.enabled, 'revision': pb.policy.revision, 'target_lufs': pb.policy.target_lufs,
+                   'true_peak_ceiling_dbtp': pb.policy.true_peak_ceiling_dbtp},
+        'gains': {a: {k: getattr(g, k) for k in _GAIN_KEYS} for a, g in sorted(pb.gains.items())}})
+
+
+def decode_build(doc: dict, store_id: str, build_id: str) -> PublishedBuild:
+    check_format(doc, 'a published build')
+    _exact(doc, ('format', 'kind', 'store_id', 'build_id', 'setlist_id', 'library_generation', 'manifest', 'objects',
+                 'policy', 'gains'), 'a published build')
+    if (doc['kind'] != 'build' or doc['store_id'] != store_id or doc['build_id'] != build_id
+            or not _natural(doc['library_generation'])):
+        raise _corrupt('the published build identity is invalid')
+    try:
+        loaded = M.load_manifest(doc['manifest'])
+    except M.ManifestError as e:
+        raise E.StoreError(E.STORE_CORRUPT, 'the published build manifest is invalid',
+                           {'violations': [f'{v.code} {v.path}' for v in e.violations][:8]}) from e
+    if len(loaded.builds) != 1 or loaded.builds[0].build_id != build_id or loaded.builds[0].setlist_id != doc['setlist_id']:
+        raise _corrupt('the manifest does not hold exactly this build')
+    build = loaded.builds[0]
+    p = doc['policy']
+    _exact(p, ('enabled', 'revision', 'target_lufs', 'true_peak_ceiling_dbtp'), 'the pinned policy')
+    policy = PinnedPolicy(p['enabled'], p['revision'], p['target_lufs'], p['true_peak_ceiling_dbtp'])
+    if (type(policy.enabled) is not bool or not isinstance(policy.revision, str) or not policy.revision
+            or (not policy.enabled and (policy.revision != 'off' or policy.target_lufs is not None
+                                        or policy.true_peak_ceiling_dbtp is not None))
+            or (policy.enabled and not (N.is_number(policy.target_lufs) and N.is_number(policy.true_peak_ceiling_dbtp)))):
+        raise _corrupt('the pinned policy is invalid')
+    needed = {a.asset_id: a for a in build.assets}
+    gains = {}
+    if not isinstance(doc['gains'], dict) or set(doc['gains']) != set(needed):
+        raise _corrupt('the pinned gains do not cover exactly the build closure')
+    for aid, g in doc['gains'].items():
+        _exact(g, _GAIN_KEYS, 'a pinned gain')
+        pg = PinnedGain(aid, **{k: g[k] for k in _GAIN_KEYS})
+        bad = gain_problems(pg, policy)
+        if bad or pg.digest != needed[aid].digest.value:
+            raise _corrupt('a pinned gain is invalid or belongs to other content', fields=bad[:3])
+        gains[aid] = pg
+    objs = doc['objects']
+    want = {a.digest.value for a in build.assets}
+    if (not isinstance(objs, dict) or set(objs) != want or not all(_natural(n) for n in objs.values())):
+        raise _corrupt('the object list does not match the build closure')
+    return PublishedBuild(build_id, doc['setlist_id'], build, MappingProxyType(gains), policy,
+                          MappingProxyType(dict(objs)), doc['library_generation'])
+
+
+def snapshot_library(library: Library, build: Build) -> Library:
+    """The self-contained library a published build is written with: the pinned revisions only, exactly the closure
+    assets, and the setlist as it was (a later rename or edit can never alter it)."""
+    songs, seen = [], set()
+    for e in build.entries:
+        if e.song_id not in seen:
+            seen.add(e.song_id)
+            s = library.song(e.song_id)
+            songs.append(Song(s.song_id, s.label, (e.revision,), None))
+    sl = library.setlist(build.setlist_id)
+    return Library(tuple(build.assets), tuple(songs), (Setlist(sl.setlist_id, sl.label, tuple(sl.songs)),))

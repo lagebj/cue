@@ -348,3 +348,6 @@ Feature: Song-level creative sessions and multi-cue authoring
     Given retained captures, takes and drafts that have not been used for a long time and a storage shortage
     When the appliance cleans up automatically
     Then only explicitly disposable candidates and abandoned working material are removed, retained material stays, new work is refused if space is insufficient and the operator is told how to reclaim space
+    # V4.2: the durable store protects reserved retention roots (capture, take, arrangement, layer_stem) and never collects
+    # what any root names (tests.test_store_library.DurableLibraryTests.test_reserved_future_retention_roots_are_protected_without_any_behaviour).
+    # The creative entities themselves arrive with V7; this scenario stays planned.

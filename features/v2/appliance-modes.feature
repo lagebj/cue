@@ -97,3 +97,12 @@ Feature: Appliance modes and preservation of the USB-only workflow
     When an import arrives in each profile, with and without playback, and a selected build is incomplete
     Then USB-only activates silently when idle or defers while playing, prepared show only stages and applies only by explicit idle action, and a selected build is READY only when its layers' complete asset closure is present, valid and playable, and otherwise NOT READY with no substitution
     # Logical contract only: no profile selector, persistent selection or prepared-show activation exists in the appliance.
+
+  # ---- V4.2 ----
+
+  @status:implemented @spec:A20 @spec:A24 @adr:0016 @adr:0020 @test:tests.test_store_publication.SelectionTests.test_activation_is_explicit_idle_only_and_silent @test:tests.test_store_publication.SelectionTests.test_an_activation_that_stops_being_idle_before_the_commit_point_is_refused @test:tests.test_store_publication.SelectionTests.test_a_recovered_selection_never_starts_playback @test:tests.test_store_publication.SelectionTests.test_activating_the_same_build_twice_is_a_visible_no_op
+  Scenario: Persistent selection is explicit, idle-only and silent, and a recovered selection never starts playback
+    Given a published build and a durable selection record
+    When activation is requested while a cue plays, then while idle, and the appliance restarts
+    Then it is refused while playing, commits active and previous atomically while idle without starting audio, and a restart restores the selection without starting any playback
+    # No runtime module opens the store: the deployed appliance is the unchanged USB-only product

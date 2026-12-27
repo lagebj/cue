@@ -35,7 +35,9 @@ class StorageIsolationTests(unittest.TestCase):
                 continue
             if any(n == 'cue.storage' or n.startswith('cue.storage.') for n in imports(p)):
                 users.add(os.path.relpath(p, PKG))
-        self.assertEqual(users, {'cache.py', os.path.join('controller', 'storage_capability.py')})
+        # V4.2 adds the durable store (not imported by any runtime module: tests/test_store_compat.py)
+        self.assertEqual({u for u in users if not u.startswith('store' + os.sep)},
+                         {'cache.py', os.path.join('controller', 'storage_capability.py')})
 
     def test_the_cache_uses_only_the_pure_limit_rule(self):
         used = {n for n in imports(os.path.join(PKG, 'cache.py')) if n.startswith('cue.storage')}

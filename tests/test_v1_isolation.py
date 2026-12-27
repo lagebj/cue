@@ -40,7 +40,9 @@ class IsolationTests(unittest.TestCase):
                 continue
             if any(n == 'cue.domain' or n.startswith('cue.domain.') for n in imports(p)):
                 offenders.append(os.path.relpath(p, PKG))
-        self.assertEqual(offenders, [])
+        # V4.2: the durable store persists the domain model; it is itself imported by no runtime module (see
+        # tests/test_store_compat.py), so ordinary playback still has no path to the domain package.
+        self.assertEqual([o for o in offenders if not o.startswith('store' + os.sep)], [])
 
     def test_the_domain_package_uses_only_the_standard_library_and_the_pure_state_enum(self):
         allowed_cue = {'cue', 'cue.state'}

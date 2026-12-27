@@ -186,8 +186,18 @@ Feature: Independent stereo buses, routing safety and loudness
     When the arrangement is prepared for publication
     Then the combined worst-case peak is computed and exceeding the budget blocks publication
 
-  @status:planned @spec:A13 @adr:0022 @adr:0020
+  @status:implemented @spec:A13 @adr:0022 @adr:0020 @test:tests.test_store_publication.PinnedGainTests.test_a_later_policy_cannot_change_an_existing_build_and_a_new_publication_may_differ @test:tests.test_store_publication.PinnedGainTests.test_the_playback_plan_reads_the_pinned_gain_without_analysis_or_configuration @test:tests.test_store_publication.PinnedGainTests.test_the_exact_gain_and_its_provenance_are_pinned_and_survive_restart
   Scenario: Normalisation policy changes never alter a playing or published cue
     Given a published build pinned to a policy revision
-    When the policy changes
-    Then the active build keeps its pinned gains until a new build is published and activated while idle
+    When the policy changes and the appliance restarts
+    Then the build keeps its pinned gains without reanalysis until a new build is published and activated while idle
+    # The playback plan reads the pinned gain; applying it to a physical output is gated by V5 and audio qualification
+
+  # ---- V4.2 ----
+
+  @status:implemented @spec:A20 @adr:0017 @adr:0020 @test:tests.test_store_publication.SelectionTests.test_unsupported_playback_capability_is_reported_and_refused_never_approximated
+  Scenario: A selected build with cue forms the playback engine cannot play is reported and refused, never approximated
+    Given a published build with an operator-ended multi-layer cue and the existing single-layer playback engine
+    When the build is activated and its playback plan is requested
+    Then the selection is durably valid, playback support is reported unavailable because composite scheduling does not exist, and the plan is refused instead of flattened
+    # Composite scheduling is the proposed ADR 0019 (V5); nothing here decides it

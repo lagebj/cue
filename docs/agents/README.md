@@ -10,6 +10,7 @@ Read only what is relevant to the current task.
 - V2 domain model, mode mechanism, legacy adapter and simulated prepared-cue contract (V1 milestone): [DOMAIN-MODEL](../DOMAIN-MODEL.md)
 - V3 loudness analysis and opt-in attenuation-only normalisation (ADR 0022; technology ADR 0035, Accepted as a software architecture decision): [LOUDNESS](../LOUDNESS.md), [I11 evidence](../INVESTIGATIONS-I11.md)
 - V4 storage policy, operator-facing storage contracts and post-backup review (ADR 0020, 0031 Accepted; archive ADR 0037 and persistence ADR 0036 Accepted): [STORAGE](../STORAGE.md), [I15 evidence](../INVESTIGATIONS-I15.md), [I17 evidence](../INVESTIGATIONS-I17.md)
+- V4.2 durable store (`cue/store/`, format 1, publication, activation, recovery, shared admission): [STORAGE](../STORAGE.md) "Durable store", [ADR 0036](../adr/0036-durable-asset-and-metadata-persistence.md) implementation record
 - V2 controller protocol and configuration contract (simulation only, ADR 0023): [CONTROLLER-PROTOCOL](../CONTROLLER-PROTOCOL.md), [CONFIGURATION-CONTRACT](../CONFIGURATION-CONTRACT.md)
 - V2 decisions (Proposed V2 ADRs), investigations and hardware gates: [V2-DECISIONS](../V2-DECISIONS.md), [INVESTIGATIONS](../INVESTIGATIONS.md), [V2-QUALIFICATION](../V2-QUALIFICATION.md)
 - V2 development authorisation (owner decision 2026-12-25), its history, readiness record, V1 protection guardrails and the remaining physical qualification: [ROADMAP](../ROADMAP.md); V1 release, backup and rollback strategy: [RELEASE-AND-RECOVERY](../RELEASE-AND-RECOVERY.md)

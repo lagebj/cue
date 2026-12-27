@@ -235,3 +235,5 @@ Feature: Persistent cue review and independent audition
     Given retained cues, candidates and approved layers reviewed over many weeks
     When storage pressure rises
     Then none of them is removed automatically and removing one is an explicit, reviewed, revision-checked operator action
+    # V4.2: the durable store has no age-based or recency heuristic (tests.test_store_retention.RetentionTests
+    # .test_retained_content_is_never_removed_by_age_inactivity_or_absence_from_a_setlist). Review itself arrives with V7.

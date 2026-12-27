@@ -201,3 +201,23 @@ Feature: Independent stereo buses, routing safety and loudness
     When the build is activated and its playback plan is requested
     Then the selection is durably valid, playback support is reported unavailable because composite scheduling does not exist, and the plan is refused instead of flattened
     # Composite scheduling is the proposed ADR 0019 (V5); nothing here decides it
+
+  # ---- Headroom, simultaneous buses and the reference input (ADR 0038, 0041, Accepted). Planned ---------------
+
+  @status:planned @requires-hardware @spec:A109 @spec:A111 @adr:0019 @adr:0038
+  Scenario: Bus A and Bus B play simultaneously and independently with an adaptive layer on Bus B
+    Given a qualified four-output profile, an imported cue on Bus A and an adaptive layer on Bus B
+    When both play
+    Then Bus A is unaffected by adaptation, Bus B's adaptive layer follows the clock and a rhythmic reference input does not alter either bus
+
+  @status:planned @spec:A116 @adr:0041 @adr:0022
+  Scenario: Combined output headroom is validated including authored gain, normalisation and adaptation extremes
+    Given layers with authored gains, pinned normalisation gains, a worst-case loop overlap, release tails and adaptive layers at their qualified extremes
+    When the arrangement is validated
+    Then per-channel and combined bus peaks are checked, a violation is a finding before approval and no gain is changed automatically
+
+  @status:planned @spec:A116 @adr:0041 @adr:0022
+  Scenario: Layer gain is not permission for unrestricted amplification
+    Given a layer gain request that would amplify beyond the attenuation-only guarantee
+    When it is submitted
+    Then it is refused as out of bounds because layer gain is attenuation-only (owner decision O6) and no amplification policy exists

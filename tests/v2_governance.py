@@ -76,7 +76,7 @@ def check_adrs(root):
             for b in by:
                 if b in recs and num not in recs[b]['supersedes']:
                     problems.append(f'ADR {num} says it is superseded by ADR {b}, which has no "Supersedes: ADR {num}"')
-    return problems
+    return problems + check_adr_graph(root)
 
 
 def investigations(root):
@@ -199,6 +199,7 @@ def check_roadmap(root):
                 problems.append(f'roadmap: {mid} depends on itself (cycle)')
         except KeyError as e:
             problems.append(f'roadmap: unknown milestone {e}')
+    problems += check_subwaves(root)
     return problems
 
 
@@ -300,3 +301,154 @@ def check_scenarios(root, scenarios=None, require_all_acceptance_rows=True):
 
 def check_all(root):
     return check_adrs(root) + check_register(root) + check_roadmap(root) + check_scenarios(root)
+
+
+# ---- Adaptive timing refinement: dependency graph, pending-row exemption, sub-wave graph ---------------------------
+# These are lifecycle-aware: they hold in every legal state of an ADR (Proposed, Accepted, Rejected, ...) and say nothing
+# about which state the repository is in.
+
+LIVE_STATUSES = ('proposed', 'accepted')
+PENDING = re.compile(r'\*\((proposed|accepted, not implemented), ADR (\d{4})')
+
+
+def adr_cycle(graph):
+    """Return one dependency cycle (list of numbers, first == last) of {node: [deps]} or None."""
+    state, stack = {}, []
+
+    def visit(n):
+        state[n] = 1
+        stack.append(n)
+        for d in graph.get(n, ()):
+            if state.get(d) == 1:
+                return stack[stack.index(d):] + [d]
+            if d not in state:
+                cyc = visit(d)
+                if cyc:
+                    return cyc
+        state[n] = 2
+        stack.pop()
+        return None
+
+    for n in sorted(graph):
+        if n not in state:
+            cyc = visit(n)
+            if cyc:
+                return cyc
+    return None
+
+
+def check_adr_graph(root):
+    """The normative acceptance dependency graph (the `Depends on:` lines) must be acyclic and name only live ADRs."""
+    recs, _ = adrs(root)
+    problems = []
+    graph = {n: [d for d in r['depends'] if d in recs and d != n] for n, r in recs.items()}
+    cyc = adr_cycle(graph)
+    if cyc:
+        problems.append('ADR dependency cycle: ' + ' -> '.join(cyc))
+    for n, r in recs.items():
+        if r['status'] in LIVE_STATUSES:
+            for d in r['depends']:
+                if d in recs and recs[d]['status'] not in LIVE_STATUSES:
+                    problems.append(f'ADR {n} ({r["status"]}) depends on ADR {d}, which is {recs[d]["status"]}')
+    return problems
+
+
+SUBWAVE = re.compile(r'(?m)^\| (V\d+T\w*)\b(.*)$')
+
+
+def subwaves(root):
+    """{id: row dict} of the adaptive timing sub-wave table of the roadmap (not milestones; ids do not match V\\d+)."""
+    return {r['sub-wave'].split(' ')[0]: r for r in table(os.path.join(root, 'docs', 'ROADMAP.md'), 'Sub-wave')}
+
+
+def implementing_waves(root, adr):
+    """Milestones or sub-waves that name the ADR: the defined implementation point of a pending operation row."""
+    waves = [m for m, r in milestones(root).items() if adr in ids(r.get('contract adrs', ''), r'\b\d{4}\b')]
+    waves += [w for w, r in subwaves(root).items() if f'ADR {adr}' in ' '.join(r.values())]
+    return sorted(set(waves))
+
+
+def matrix_exemption(root, cell, represented):
+    """(exempt, problem) for one operation-matrix cell whose behaviour is not in the code yet.
+
+    A row may be pending only with the exact marker `*(proposed, ADR NNNN` or `*(accepted, not implemented, ADR NNNN`, naming
+    an existing ADR whose current status says the same thing, with a defined implementing milestone or sub-wave, and never once
+    the row is represented in the code. Arbitrary wording exempts nothing.
+    """
+    if not re.search(r'\*\((?:proposed|accepted)', cell):
+        return False, None
+    m = PENDING.search(cell)
+    if not m:
+        return False, f'malformed pending marker: {cell[:50]}'
+    kind, num = m.group(1), m.group(2)
+    recs, _ = adrs(root)
+    if num not in recs:
+        return False, f'pending marker names missing ADR {num}'
+    want = 'proposed' if kind == 'proposed' else 'accepted'
+    if recs[num]['status'] != want:
+        return False, f'marker says {kind!r} but ADR {num} is {recs[num]["status"]}: update the marker with the decision'
+    if not implementing_waves(root, num):
+        return False, f'ADR {num} has no implementing milestone or sub-wave in the roadmap'
+    if represented:
+        return False, f'row is implemented in the code: remove the pending marker ({cell[:50]})'
+    return True, None
+
+
+def check_subwaves(root):
+    """Sub-wave graph: known ids, acyclic, no dependency on a parent wave's final completion, software-only needs nothing, and
+    every appliance experiment is preceded by the minimum safeguards."""
+    sw = subwaves(root)
+    problems = []
+    dep = {}
+    for w, r in sw.items():
+        cell = next((v for k, v in r.items() if k.startswith('depends on')), '')
+        parent = re.match(r'(V\d+)T', w).group(1)
+        rest = re.sub(r'deliverable of ' + parent + r'\b', '', cell)
+        if re.search(r'\b' + parent + r'\b(?![.\w])', rest):
+            problems.append(f'{w} depends on a bare {parent}: name the deliverable it needs, not the parent wave')
+        dep[w] = [d for d in re.findall(r'\bV\d+T\w*\b', cell)]
+        for d in dep[w]:
+            if d not in sw:
+                problems.append(f'{w} depends on unknown sub-wave {d}')
+        for d in re.findall(r'\bV(\d+)\b(?![.\w])', rest):
+            if f'V{d}' not in milestones(root):
+                problems.append(f'{w} depends on unknown milestone V{d}')
+        cls = r.get('experiment class', '').lower()
+        if cls.startswith('software-only') and (dep[w] or re.search(r'\bV\d+\b', cell)):
+            problems.append(f'{w} is a software-only experiment and must not wait for a milestone or a sub-wave')
+    cyc = adr_cycle({w: [d for d in ds if d in sw] for w, ds in dep.items()})
+    if cyc:
+        problems.append('sub-wave cycle: ' + ' -> '.join(cyc))
+
+    def reach(w, seen=None):
+        seen = set() if seen is None else seen
+        for d in dep.get(w, ()):
+            if d in sw and d not in seen:
+                seen.add(d)
+                reach(d, seen)
+        return seen
+
+    for w, r in sw.items():
+        cls = r.get('experiment class', '').lower()
+        if (cls.startswith('appliance') or cls.startswith('real band')) and w not in ('V6T0', 'V6T1') and 'V6T0' in sw:
+            if 'V6T0' not in reach(w):
+                problems.append(f'{w} is an appliance experiment that is not preceded by the minimum safeguards V6T0')
+    return problems
+
+
+# ---- V4.3 independence: detect wording that makes V4.3 wait for a timing decision ------------------------------------
+_WAIT = re.compile(r'(?i)(?:\bbefore|\buntil|\bprior to)\s+(?:the\s+)?V4\.3\s+(?:completes?|is\s+complete|ends?|finishes|begins?|starts?)'
+                   r'|V4\.3\s+(?:must|needs? to|has to|should|will)\s+(?:finish|wait|complete)[^.]{0,80}(?:schema|format|timing)'
+                   r'|(?:schema|format)[^.]{0,80}(?:must|needs? to|has to)\s+(?:be\s+)?(?:decided|finished|taken|reviewed)[^.]{0,40}before\s+V4\.3')
+
+
+def v43_independence_problems(texts):
+    """{name: text} -> problems. A sentence that makes V4.3 start or complete only after a timing schema or format decision is a defect.
+
+    The decision belongs to V4T and to any real feature that persists timing data, never to V4.3 (owner decision O5).
+    """
+    problems = []
+    for name, body in texts.items():
+        for m in _WAIT.finditer(re.sub(r'\s+', ' ', body)):
+            problems.append(f'{name}: V4.3 must not wait for a timing schema or format decision: ...{m.group(0)[:80]}...')
+    return problems

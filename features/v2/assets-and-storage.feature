@@ -402,3 +402,29 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     Given content repeated within one transaction, and a directory or link standing where a retained object belongs
     When the transaction fails after publishing, or publication meets the unexpected entry
     Then retained growth is counted once and the category ceiling still holds, new unreferenced content is cleaned up, the entry is refused untouched, and every dependent build loses preparation
+
+  # ---- Timing knowledge in the shared storage policy (ADR 0040, 0036, Accepted). Planned ---------------
+
+  @status:planned @spec:A115 @adr:0041 @adr:0036
+  Scenario: Published gains are pinned and immutable
+    Given a published performance revision with pinned effective layer gains
+    When an authored gain is later changed in a draft
+    Then the published revision keeps its pinned gains and a new revision is needed to carry the change
+
+  @status:planned @spec:A118 @adr:0040 @adr:0020
+  Scenario: Timing observations and working timing data are bounded and refused rather than grown silently
+    Given timing evidence at its configured bound
+    When more evidence is committed
+    Then it is condensed or refused with a reason and storage grows no further
+
+  @status:planned @spec:A118 @adr:0040 @adr:0036
+  Scenario: Housekeeping and storage pressure never remove approved timing profiles referenced by retained performances
+    Given approved profile revisions referenced by retained and published revisions and unreferenced candidates
+    When storage pressure triggers cleanup
+    Then only explicitly disposable working data is considered and referenced approved profiles are preserved
+
+  @status:planned @spec:A118 @adr:0040 @adr:0020
+  Scenario: Timing retention is understandable per song and per profile and the storage thresholds are unchanged
+    Given the logical storage view
+    When timing knowledge is listed
+    Then it is shown per song and per profile in musical terms, the 85 % and 95 % health thresholds and the reserve are unchanged and nothing approved is deleted automatically

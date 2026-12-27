@@ -211,6 +211,10 @@ Format 1 is unchanged. No new accepted decision. Two findings of the fourth inde
 
 **Invariant check.** *Reservations:* each is acquired by `Admission.__enter__`, `add` or `expand` and owned by that operation; its terminal path is `finish` (commit) or `fail` (abort or an unaccounted exception in `__exit__`); a raising settlement is retried conservatively; an uncertain commit accounts the whole footprint (`fail(None)`). *Integrity:* every verification of retained content is `_observe`, `_observe_now` or the explicit `verify()` pass; each is applied to dependent builds before its caller decides, so no discovering operation can fail with the finding unrecorded.
 
+## Timing knowledge (logical; prerequisite of V4.3; nothing implemented)
+
+Accepted ADR 0040 (contract only; no schema, no V4.3 dependency) and spec §11.6 define what timing knowledge must survive publication, backup, restoration and housekeeping: bounded observations, candidate profiles, approved immutable profile revisions, per-layer timing behaviour and fallback, authored layer gain and the performance's dependency on an approved profile revision. Approved revisions referenced by retained or published revisions would be retention roots (derived references, conservative collection as above); the Full backup preserves evidence and candidates, the Performance backup preserves effective gains, the needed approved revisions and the declared reference capability requirement. **Format 1 is not changed**; persisting real timing data needs an explicit schema and archive compatibility decision first (spec §11.6). V4.3 tests the contract with representative fixtures or reserved capability contracts.
+
 ## Sequencing
 
 | Increment | Content | Status |

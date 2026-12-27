@@ -1,6 +1,6 @@
 # V2 decision register
 
-Index of decisions for the V2 direction ([specification](specs/creative-performance-appliance.md), [reconciliation](specs/reconciliation.md)). **The individual ADR files are the authoritative decision records.** This register is an index that reflects each ADR's current status and is checked for consistency against the ADR files by `tests/test_v2_features.py`; if they ever differ, the ADR file governs. Accepted ADRs 0001–0015 govern the current appliance. ADRs numbered after 0015 start **Proposed** and are not authoritative until the owner accepts them. Accepted on 2026-12-20, before V2 development was authorised: 0016, 0017, 0018. The authorisation of 2026-12-25 accepted none; any later acceptance is an owner decision recorded in the ADR's Status line and mirrored in the table below (0034 on 2026-12-25, 0023 on 2026-12-26).
+Index of decisions for the V2 direction ([specification](specs/creative-performance-appliance.md), [reconciliation](specs/reconciliation.md)). **The individual ADR files are the authoritative decision records.** This register is an index that reflects each ADR's current status and is checked for consistency against the ADR files by `tests/test_v2_features.py`; if they ever differ, the ADR file governs. Accepted ADRs 0001–0015 govern the current appliance. ADRs numbered after 0015 start **Proposed** and are not authoritative until the owner accepts them. Accepted on 2026-12-20, before V2 development was authorised: 0016, 0017, 0018. The authorisation of 2026-12-25 accepted none; any later acceptance is an owner decision recorded in the ADR's Status line and mirrored in the table below (0034 on 2026-12-25, 0023 on 2026-12-26). ADR 0038 to 0041 (2026-12-27, adaptive timing, rehearsal and layer gain) start Proposed.
 
 ## Decision layers
 
@@ -42,6 +42,10 @@ A contract may be accepted and implemented before the hardware exists. That does
 | P15, P18 | Sampled instrument library and advanced synthesis: engine-independent capability catalogue and synthesis profile registry, free-only factory assets, managed synthesis assets, explicit offline provisioning, protection and removal | [0033](adr/0033-sampled-instrument-library-catalogue-and-provisioning.md) | Proposed | owner decision; I25 (contract part) and I20 (contract part), both software; contract and fixture work waits for no candidate | real-engine integration: candidate investigations I18, I23, I20 (per candidate) and I25 (candidate part), and temporary operator-run OptiPlex evaluation I19, I24, as evidence for the technology ADRs that select the sampler, synthesiser engine, format and provisioning transport; production provisioning only after selection; OptiPlex provisioning and audition (A61, A81) | AGENTS.md audio-external rule (C09) |
 | P13 | Basic stereo placement, balance, width | [0021](adr/0021-basic-stereo-placement-and-rendering.md) | Proposed | owner decision; I08 | listening on the PA (A35, A38) | AGENTS.md audio-external rule |
 | P13 | Advanced spatial processing | [0028](adr/0028-advanced-spatial-processing.md) | Proposed | owner decision; I09, I10, I11 | listening in the room (A38) | none |
+| P21 | REHEARSAL as a fourth operating mode on the existing mode mechanism; not a creative-generation mode; learning only there (owner direction 2026-12-27) | [0039](adr/0039-rehearsal-mode.md) | Accepted (owner, 2026-12-27) | owner decision (given) | none; real-pedal edge behaviour across the new transition (A25 extends) and the band in rehearsal (A122) NOT RUN | ADR 0016 (amends the mode set and one sentence, proposed; 0016 stays Accepted) |
+| P22 | A deliberate, limited exception to the performance boundary: bounded rhythmic reference observation, one shared musical clock, bounded adaptation of approved timing-sensitive layers, authored fallback, volatile state | [0038](adr/0038-bounded-rhythmic-reference-and-shared-musical-clock.md) | Accepted (owner, 2026-12-27) | owner decision (given) | estimator, tracker and stretcher technology after I28, I29, I31, I32, I33, I37; reference routing, resources and musical quality on the rig and OptiPlex (I34, I35, I36; A122 to A124) NOT RUN | spec §1.2 item 4, §6.4, SP-11 and the deferred scope; ADR 0024 input rule (proposed amendment; 0024 stays Proposed); ADR 0025 (refined by a new workload class) |
+| P23 | Musical material, learned timing profiles and live timing state kept separate; progressive learning in REHEARSAL; operator approval; immutable approved revisions pinned by new performance revisions; retention and backup meaning (logical; no schema) | [0040](adr/0040-learned-timing-profiles-and-approval.md) | Accepted (owner, 2026-12-27) | owner decision (given) | learning method after I30; schema and format evolution is a separate later decision; clean-instance restore on an appliance without the reference input (A46 extends) NOT RUN | none (extends ADR 0017, 0020, 0031, 0036, 0037; amends none; persistence format 1 unchanged) |
+| P24 | Per-layer timing behaviour (FREE_RUNNING, PULSE_FOLLOWING, BEAT_SYNCHRONISED), authored degradation, adaptive playback of immutable approved stems as an approved operation, and per-layer authored gain distinct from normalisation | [0041](adr/0041-layer-timing-behaviour-and-authored-layer-gain.md) | Accepted (owner, 2026-12-27) | owner decision (given) | time stretching and stem representation after I32, I33; listening under varying tempo (I34) and headroom on the rig (A124) NOT RUN | none (clarifies ADR 0018, 0022; amends none) |
 
 ## Owner decisions of 2026-12-25 (final remediation of PR 23)
 
@@ -105,6 +109,49 @@ Acceptance of ADR 0037 is not V4.3 implementation, physical qualification or pro
 
 It does **not** accept an exact persistence schema, production implementation, completion of V4.2, SSD or power-loss qualification, or deployment.
 
+## Owner direction of 2026-12-27 (specification refinement: adaptive musical timing, rehearsal learning and layer gain)
+
+An owner **product direction** of 2026-12-27, recorded as requirements, and the owner decisions O1 to O8 of the same date. The four ADRs it produced (0038 to 0041) were **Accepted by the owner on 2026-12-27** after the PR 29 review and remediation (contracts only; nothing implemented, qualified or authorised for stage use). Acceptance starts neither V4.3 nor V5 by itself and selects no mechanism or number.
+
+| Class | Items | Where |
+|---|---|---|
+| **Settled owner-directed product requirements** | No click track and no manual BPM in ordinary operation; Cue follows the band; tempo and pulse estimated from suitable audio input as early as practical; approved tempo-sensitive material adapts as the band plays; repeated rehearsals improve timing knowledge; learning never silently rewrites approved material; reliability outranks sophistication; not all layers follow musical timing; per-layer gain adjustable; no complex pedal combinations | spec §7.5.1, D23 to D27 |
+| **Architectural decisions (ADRs, Accepted 2026-12-27)** | The limited performance-boundary exception and the shared musical clock (0038); REHEARSAL mode (0039); timing profile lifecycle, approval authority, immutable pinning and retention (0040); layer timing classes, authored degradation, adaptive playback as an approved operation and per-layer gain (0041) | ADR 0038 to 0041, P21 to P24 |
+| **Mechanism choices awaiting investigation (undecided)** | Beat and tempo estimation, tracking, learning method, stem representation, time stretching, library choice, persisted schema, process and priority mechanism | I28 to I33, I37; see "Choices deliberately not made" |
+| **Hardware-dependent qualification** | Reference routing and feed, latency, worst-case CPU and thermal, adaptive-stem listening, the band without a click | I34 to I36, A122 to A124, [V2-QUALIFICATION](V2-QUALIFICATION.md) |
+| **Numerical limits** | Tempo range, correction rate, phase bound, hold time, recovery, layer count, CPU budget | None proposed; each set by measurement |
+
+**Conflicts with current Accepted or Proposed contracts and how each is handled** (details: [reconciliation](specs/reconciliation.md) C27 to C35):
+
+| Conflict | Handling |
+|---|---|
+| PERFORMANCE no longer *categorically* prohibits rhythmic input (spec §1.2 item 4, §6.4, SP-11, deferred scope; ADR 0024 input rule) | Exception accepted in ADR 0038 (2026-12-27); the prohibitions remain and are amended only by that one exception; `AGENTS.md` carries the amendment |
+| Approved rendered bytes plus deterministic operations versus bounded timing transformation | ADR 0038 and 0041: transformation is an approved playback operation on immutable bytes |
+| Mode contract (ADR 0016 Accepted) has no REHEARSAL and says PERFORMANCE serves practice | ADR 0039 amends in part when Accepted; ADR 0016 keeps its text and gains a pointer |
+| Immutable publication versus progressive timing learning | ADR 0040: separate kinds, candidate versus approved, new performance revision by reference |
+| Performance backup independence versus a declared rhythmic reference requirement | ADR 0040: the requirement is declared and exposed, never substituted silently |
+| Gain adjustment versus attenuation-only normalisation (ADR 0022 Accepted) | ADR 0041: three different gain concepts; 0022 unchanged; attenuation-only (owner decision O6) |
+| Workload isolation (ADR 0025 Proposed) and real-time resource limits | New workload classes in spec §7.5.9 and ADR 0038; ADR 0025 becomes an *implementation prerequisite* of the timing waves (V6T0), not an acceptance dependency of ADR 0038; it stays Proposed and unaccepted |
+| Timing profile approval authority | ADR 0040; owner decision O4 (approval while playback is stopped, never modifying a published revision) |
+| Cue termination and required-layer failure (ADR 0018 Accepted) versus authored fallback | ADR 0041 clarifies: fallback is the contract working; an uncovered essential loss is treated as the existing failure |
+
+**Recorded owner decisions O1 to O8 (approved 2026-12-27, PR 29 review).**
+
+| # | Decision | Recorded in |
+|---|---|---|
+| O1 | **Approved.** PERFORMANCE may perform bounded, lightweight rhythmic reference analysis, musical clock tracking and approved tempo adaptation of existing musical material, as a narrow exception. It does not permit generative AI, composition, instrument rendering or generation, persistent learning, timing profile modification, unbounded analysis or unqualified processing combinations; loss of evidence or capacity degrades gracefully without compromising playback and STOP | ADR 0038, spec §7.5.2 |
+| O2 | **Approved.** REHEARSAL is a distinct mode between CREATIVE and PERFORMANCE; not another creative mode, not an unrestricted PERFORMANCE | ADR 0039, spec §4 |
+| O3 | **Approved, with explicit temporary selection** of approved but unpublished material, validated and isolated from the performance configuration | ADR 0039, spec §8.12.9 |
+| O4 | **Approved.** Review, test and explicitly approve a candidate profile in a CREATIVE or REHEARSAL workflow while playback is stopped; never silently modifies an active or published revision; publishing creates a new immutable revision | ADR 0040, spec §8.12.4 |
+| O5 | **Approved.** The logical persistence, backup, restoration, compatibility and retention contracts are resolved; V4.3 does not wait for the adaptive timing architecture; reserved capability fixtures allowed; a concrete timing persistence format must be decided and reviewed before any timing data is persisted | ADR 0040, spec §11.6, ROADMAP V4T |
+| O6 | **Approved as attenuation-only.** Reduce, restore toward unity, mute or disable; never amplify beyond the original rendered level; no hidden makeup gain; layer, cue, normalisation, bus and interface or FOH gain stay distinct | ADR 0041, spec §7.6 |
+| O7 | **Approved.** Adaptive timing is supported in PERFORMANCE only after accepted decisions, completed timing waves, qualified real hardware, measured workload combinations, STOP protected under load, integrated band rehearsal qualification and the owner's explicit approval; automated tests alone never suffice | ROADMAP gate, spec §14 |
+| O8 | **Approved.** No invented tempo and no unreliable estimate presented as established; use an approved prior, an authored provisional GO anchor or another approved fallback, otherwise withhold or degrade as authored; free-running layers and USB setlist playback unaffected | ADR 0038, spec §7.5.5, §7.5.10 |
+
+**ADR 0038 to 0041 Accepted (owner, 2026-12-27, PR 29 final review).** Order: 0039, 0038, 0040, 0041 (0041 after 0038; the normative graph is acyclic, spec §15.4). Acceptance records approved architectural contracts. It does **not** mean that any capability is implemented, qualified, deployed or authorised for stage use, and it selects no technology, numerical limit, persistence schema or hardware configuration. It accepts no unrelated ADR: ADR 0019, ADR 0024 and ADR 0025 stay **Proposed** (0024 carries an explicit consistency note only).
+
+**Remaining decisions, none made by this acceptance:** the persisted timing format (needed by V4T only, never by V4.3); the technology ADRs for the estimator, tracker, stretcher and stem representation (after I28 to I33); acceptance of ADR 0019 and ADR 0025 (implementation prerequisites); the supported reference channel, feed and interface (I36); every numerical bound (by measurement); and the O7 declaration that adaptive timing is supported, which needs real qualification.
+
 ## Items not carried by an ADR
 
 | Item | Why | Where |
@@ -115,7 +162,7 @@ It does **not** accept an exact persistence schema, production implementation, c
 
 ## Choices deliberately not made
 
-Audio engine or framework · synthesis engine · synthesiser engine (Surge XT, Yoshimi and Cardinal are only candidates to qualify) · sampler or sampled-instrument renderer and instrument format (SFZ and sfizz are only preferred candidates to investigate) · instrument provisioning transport · final instrument library list · effect/plugin hosting · panning law and stereo algorithms · ML runtime and model · smartphone OS or ROM · USB accessory transport implementation · database or metadata store · archive container and serialization. Each follows an investigation and, where applicable, qualification, and then its own ADR.
+Audio engine or framework · rhythmic onset, tempo and beat estimator · beat or phase tracker · time-stretching or pitch-preserving adaptation method and library · timing profile persisted schema and format evolution · synthesis engine · synthesiser engine (Surge XT, Yoshimi and Cardinal are only candidates to qualify) · sampler or sampled-instrument renderer and instrument format (SFZ and sfizz are only preferred candidates to investigate) · instrument provisioning transport · final instrument library list · effect/plugin hosting · panning law and stereo algorithms · ML runtime and model · smartphone OS or ROM · USB accessory transport implementation · database or metadata store · archive container and serialization. Each follows an investigation and, where applicable, qualification, and then its own ADR.
 
 ## Handling
 

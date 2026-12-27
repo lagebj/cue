@@ -245,3 +245,49 @@ Feature: Setlist export, archival and restoration
     When the post-backup summary is produced and compared with the batch removal plan
     Then protected, jointly reclaimable and needs-other-entities bytes are set based and never summed per song, they agree with the plan for the same eligible selection, a single song frees only its individual bytes and a bounded list reports totals over every song
 
+
+  # ---- Timing profiles in backup and restore (ADR 0040, 0031, 0037). Planned, none implemented ----------------
+
+  @status:planned @spec:A117 @adr:0040 @adr:0031
+  Scenario: A full project backup preserves editable and approved material, timing evidence, profiles, behaviour and gains
+    Given a project with retained timing evidence, candidate and approved profiles, layer timing behaviour, provenance and authored gains
+    When a full project backup is exported and restored into a clean instance
+    Then all of them are present and the approved revisions are byte-identical
+
+  @status:planned @spec:A117 @adr:0040 @adr:0031
+  Scenario: A performance backup restores playback without learning recordings or creative engines
+    Given a performance backup of a timing-dependent performance
+    When it is restored into a clean instance with no creative engine and no learning recordings
+    Then the assets, arrangement, effective gains, approved profile revisions, timing and fallback contracts and capability requirements are present and nothing is regenerated
+
+  @status:planned @requires-hardware @spec:A117 @adr:0040 @adr:0031
+  Scenario: A restored timing-dependent performance exposes missing capabilities and never substitutes silently
+    Given a restored performance that declares a qualified rhythmic reference and an appliance that lacks it
+    When the performance is selected
+    Then the missing capability is shown, the cue is refused or follows its authored fallback and no different behaviour is substituted
+
+  @status:planned @spec:A117 @adr:0040 @adr:0037
+  Scenario: Backup freshness and verification include the timing revisions a revision depends on
+    Given a revision that depends on an approved timing profile revision that a backup lacks
+    When freshness is evaluated
+    Then the backup is not reported as complete for that revision
+
+  @status:planned @spec:A117 @adr:0040 @adr:0036
+  Scenario: Persistence format 1 is not silently mutated by timing data
+    Given the format 1 store and a fixture carrying a reserved future timing capability
+    When it is read by the current release
+    Then format 1 is unchanged, an unknown capability is refused with an update message and nothing is rewritten or deleted
+
+  # ---- PR 29 remediation: V4.3 independence (owner decision O5; ADR 0040, Accepted) --------------------------
+
+  @status:planned @spec:A117 @adr:0031 @adr:0037
+  Scenario: Export, verification, restore and reclamation need no timing capability
+    Given an appliance with no musical clock, no tempo estimator, no rhythmic reference input and no adaptive playback, and no timing ADR accepted
+    When a setlist is exported, verified, restored as a copy and an obsolete song is archived
+    Then every step works and nothing in the storage contract waits for any timing decision
+
+  @status:planned @spec:A117 @adr:0040
+  Scenario: Reserved or unknown timing capability data is preserved, reported and never interpreted
+    Given a backup fixture carrying reserved timing capability data this release does not understand
+    When it is verified and restored
+    Then the data is preserved byte for byte, reported as unsupported, never silently discarded and never interpreted, and persistence format 1 is unchanged

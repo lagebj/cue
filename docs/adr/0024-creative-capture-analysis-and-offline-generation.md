@@ -6,6 +6,8 @@ Proposal reference: P06 (spec §8). Specification: [creative-performance-applian
 
 Depends on: ADR 0016
 
+Consistency note (2026-12-27; this ADR is **not** accepted and its authority is not expanded): ADR 0038 (Accepted) admits one exception to "audio input and analysis are creative-only": bounded observation of the explicit rhythmic reference input in PERFORMANCE and REHEARSAL. Capture, retention of recordings and every other analysis stay creative-only as written here, and nothing in this ADR is a dependency of ADR 0038 or ADR 0041.
+
 ## Decision scope
 
 Contract: capture, offline analysis, manual recipe creation and deterministic offline generation, all in CREATIVE and independent of any AI model. The optional AI interpreter is ADR 0027. Synthesis engine and analysis library are not chosen.

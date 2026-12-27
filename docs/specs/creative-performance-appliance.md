@@ -3,7 +3,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 0.5 — repository draft, consolidated and review-remediated (owner review pending); adds setlist export, archival and restoration (§11.4) and, as owner-directed refinements of 2026-12-25, sampled instruments and the factory library (§8.5), non-destructive layer editing (§8.6) and musical context (§8.7), then advanced synthesis and the atmospheric sound palette (§8.8), then creative sessions and persistent review (§8.10, §8.11) |
+| Version | 0.5 — repository draft, consolidated and review-remediated (owner review pending); adds setlist export, archival and restoration (§11.4) and, as owner-directed refinements of 2026-12-25, sampled instruments and the factory library (§8.5), non-destructive layer editing (§8.6) and musical context (§8.7), then advanced synthesis and the atmospheric sound palette (§8.8), then creative sessions and persistent review (§8.10, §8.11); v0.6 (2026-12-27, specification refinement, owner direction) adds adaptive musical timing, rehearsal learning, the REHEARSAL mode and per-layer gain as contracts (§4.2, §7.5, §7.6, §8.12, §11.6; ADR 0038 to 0041 Accepted by the owner on 2026-12-27; nothing implemented) |
 | Date | 20 December 2026 |
 | Project | [lagebj/cue](https://github.com/lagebj/cue) |
 | Target | Dell OptiPlex 9020 USFF, Debian 13, 16 GB RAM, 128 GB SSD |
@@ -37,8 +37,8 @@ This document is a product and architectural contract, not a commitment to one l
 
 1. Power on and reach a silent, usable state without internet, LAN, Wi-Fi, Bluetooth, monitor, keyboard or login.
 2. Existing root-only USB setlist playback remains a first-class workflow; it does not require creative features, a smartphone or AI.
-3. Rehearsal and concerts use the **same performance engine, cue manifests and operator commands**.
-4. All concert material is prepared, auditioned, approved and published before performance. In Performance Mode there is no audio generation, input-driven synthesis, AI interpretation, transcription or creative rendering.
+3. Rehearsal and concerts use the **same performance engine, cue manifests and operator commands**. (The REHEARSAL mode of §4.2 (ADR 0039, Accepted) keeps this: it is a different mode of the same engine, not a different engine.)
+4. All concert material is prepared, auditioned, approved and published before performance. In Performance Mode there is no audio generation, input-driven synthesis, AI interpretation, transcription or creative rendering. *Refinement accepted by ADR 0038 (Accepted, owner, 2026-12-27; the sentence above stands as the rule and is amended only by this one limited exception, which AGENTS.md also records):* a deliberate, limited exception admits bounded rhythmic reference observation and adaptation of explicitly approved timing-sensitive layers (§7.5.2); generation, synthesis, AI, transcription, persistent learning and creative rendering stay prohibited.
 5. A single GO operates one logical cue, irrespective of the number of files, layers, loops or buses behind it.
 6. STOP must end every active layer of that cue; it must not be dependent on the display or AI.
 7. No automatic playback at boot, import, mode change, reconnection, recovery, navigation or natural completion.
@@ -47,9 +47,10 @@ This document is a product and architectural contract, not a commitment to one l
 10. The smartphone is a dedicated wired human interface, not the authority over audio or persistent state.
 11. Hardware is replaceable. Audio interface and controller capability are verified per device; no silent fallback to an unintended output.
 12. Experimental capabilities must not compromise the original playback appliance.
-13. Stereo is a creative dimension prepared in rehearsal (§7.4): all spatial behaviour is rendered into approved stereo assets before publication, and performance reproduces it without AI, random modulation, live analysis, generation or a phone. Imported finished material on Bus A keeps its original stereo image.
+13. Stereo is a creative dimension prepared in rehearsal (§7.4): all spatial behaviour is rendered into approved stereo assets before publication, and performance reproduces it without AI, random modulation, live analysis, generation or a phone (live analysis here means anything beyond the bounded rhythmic reference observation that §7.5.2 proposes and ADR 0038 would, if accepted, admit). Imported finished material on Bus A keeps its original stereo image.
 14. Original imported audio files are never modified; storage is automatic, bounded and recoverable; YAML remains the appliance configuration format.
 15. Cue is never the only place where the band's creative and performance material exists. From MANAGEMENT, using only the dedicated display, the operator can save a published setlist or selected songs to a separate writable USB device, verify the result, reclaim local space deliberately and restore the material later, without a network, keyboard, console or manual filesystem work (§11.4). Export, restore and archival never play audio, never run during PERFORMANCE and never weaken the protection of published builds.
+16. *(Owner direction, 2026-12-27; ADR 0038 to 0041 Accepted as contracts; mechanisms undecided and limits set by measurement.)* **Cue follows the band without becoming something the band has to follow.** The band plays organically, without a click track; Cue estimates pulse and tempo from a suitable rhythmic reference and adapts only approved, timing-sensitive layers, within qualified bounds, and degrades to approved behaviour when evidence is lost. Free-running material remains fully usable without any reference. Reliability of playback and STOP outranks the quality of adaptation (§7.5).
 
 ## 2. Current baseline and outstanding qualification
 
@@ -125,7 +126,8 @@ Principles:
 
 | Mode/state | Intended use | Allowed | Prohibited |
 |---|---|---|---|
-| PERFORMANCE | Concert and rehearsal playback | GO, STOP, navigation, status, safe shutdown; read-only inspection | Capture, generate, audition draft, change settings, publish/delete, AI |
+| PERFORMANCE | Concert and practice playback of published, selected performance material (the V1 behaviour). *Refinement accepted by ADR 0039: rehearsal playback with the band that collects timing evidence moves to REHEARSAL* | GO, STOP, navigation, status, safe shutdown; read-only inspection; *accepted, not implemented (ADR 0038): bounded rhythmic reference observation and adaptation of approved timing-sensitive layers using the approved timing profile* | Capture, generate, audition draft, change settings, publish/delete, AI; *also not admitted: persistent learning, profile approval or change, any arrangement or gain change* |
+| REHEARSAL *(accepted, not implemented, ADR 0039)* | Playing approved or explicitly selected rehearsal material with the band through the same playback and timing engine as PERFORMANCE; observing timing; collecting bounded timing evidence; trialling candidate timing profiles; repeating songs and passages. **Not a creative-generation mode** | GO, STOP, navigation, status; rhythmic reference observation and adaptation; accumulating bounded volatile evidence and, while idle, committing it; selecting a candidate profile for a trial; read-only inspection | Capture, generation, AI, layer or gain editing, publish or activate, settings, storage management, export, restore, any change of an approved profile except the explicit idle approval of §8.12.4 |
 | CREATIVE | Rehearsal preparation | Capture, creative sessions (planned or exploratory), analysis, intent, render/live experimentation where qualified, audition and persistent review of retained material, edit and approve drafts | Automatic performance playback, uncontrolled live source monitoring, modifying published versions |
 | MANAGEMENT | Idle maintenance | Settings, diagnostics, storage, import, **export, restore and archival (§11.4)**, profile/select/publish management | Sound generation or performance GO unless explicit return to PERFORMANCE |
 | BOOT / SHUTDOWN / RECOVERY | System lifecycle | Recover and validate transactions; initialize silently; stop/release resources | Trigger playback, restore a running session, resume recording |
@@ -140,7 +142,29 @@ Principles:
 - Disconnecting the phone does not pause or stop a performance, change mode, or trigger anything. Creative capture has duration and storage bounds and can still be stopped by pedal; do not leave indefinite unattended generation. On disconnection, prohibit new phone-dependent operations until a valid session returns; provide a documented local cancel/recovery path. Reboot returns to silent PERFORMANCE.
 - A keyboard can emulate HID commands for qualification, but the final appliance must not depend on a keyboard.
 - Export, restore, archival and every destructive storage operation are admitted only in MANAGEMENT while the appliance is idle (no cue STARTING, PLAYING or STOPPING, no pending transaction that conflicts). They are refused, with a stable reason code, in PERFORMANCE and while a cue is active; they never start audio, never arm or advance a cue and are never a side effect of a mode change. An export or restore in progress blocks the transition to PERFORMANCE until it is finished or safely cancelled; if it cannot be quiesced, entering PERFORMANCE fails rather than arming uncertain playback. Cancellation and USB removal leave the previous state intact (§11.4.4).
+- *Accepted, not implemented (ADR 0039):* REHEARSAL follows the same lifecycle: a cold boot never enters it (PERFORMANCE is the boot mode), entering and leaving it is explicit and idle-only, it increments the control epoch and requires fresh button edges, it never starts playback, recording, generation or estimation-driven audio, and it needs no pedal combination. Entering REHEARSAL or PERFORMANCE requires creative jobs cancelled and joined; entering CREATIVE or MANAGEMENT requires all audio ended. Display disconnection never starts playback and never changes mode. Existing V1 operation is PERFORMANCE and is unchanged.
 - Management or creative activities cannot consume resources while PERFORMANCE is active, except existing bounded USB/cache operations and bounded health/status functions. New import behavior must obey the established noninterference contract. Bounded import validation/loudness metadata calculation while silent is not creative generation; defer added heavyweight analysis when playback is active.
+
+### 4.2 Mode summary by operation class (ADR 0039, Accepted)
+
+A summary, not a second matrix: **the operation admission matrix of §10.4 is the single authority**, and where this table and §10.4 differ, §10.4 governs. Y = admitted (idle or active as §10.4 states), no entry = refused with a stable reason.
+
+| Operation class | PERFORMANCE | REHEARSAL | CREATIVE | MANAGEMENT |
+|---|---|---|---|---|
+| GO, STOP and navigation of approved cues | Y | Y | | |
+| Read-only inspection; import (bounded, silent) | Y | Y | Y | Y |
+| Rhythmic reference observation and bounded adaptation of approved timing-sensitive layers (volatile) | Y | Y | | |
+| Input signal-presence and level check (read-only, no audio output) | | Y | Y | Y |
+| Accumulating timing evidence; committing it while idle; producing a candidate profile | | Y | | |
+| Trial a candidate timing profile (volatile selection for a run) | | Y | | |
+| Approve a candidate or return to an earlier approved profile revision (owner decision O4; playback stopped) | | Y (idle) | Y (idle) | |
+| Start, stop, cancel a rehearsal observation run; select a candidate for evaluation; select or release a temporary rehearsal arrangement (owner decision O3) | | Y (idle for selection) | | |
+| Reset learned timing | | | | Y (idle, confirmed) |
+| Edit layers, per-layer gain, timing behaviour and fallback of a draft; audition-only gain, mute and solo | | | Y | |
+| Capture, generate, interpret intent (AI) | | | Y | |
+| Publish, activate, setlists, storage, export, restore, settings, diagnostics | | | | Y |
+
+Rehearsal playback is therefore not a creative capability: nothing is generated, edited or published from REHEARSAL, and PERFORMANCE can neither learn nor change a profile.
 
 ## 5. Domain model and identity
 
@@ -162,7 +186,10 @@ Principles:
 | Capture | One finalised, bounded GO–STOP recording (an immutable source asset with channel and timing metadata) | Failed or interrupted recordings are not captures; temporary until explicitly retained or protected |
 | Take | A capture filed as one alternative of a cue slot or provisional passage (§8.10.2); generated results are *candidates*, not takes | Never replaced or deleted silently; one capture may serve several slots as source |
 | Arrangement revision | Editable cue/layer relationship and behavior | Cannot mutate published revision |
-| Published performance build | Immutable resolved manifest plus required audio | All required files present, protected, offline-playable |
+| Published performance build | Immutable resolved manifest plus required audio | All required files present, protected, offline-playable; *accepted, not implemented (ADR 0040): pins effective layer gains and the approved timing profile revisions it uses* |
+| Timing profile *(accepted, not implemented, ADR 0040)* | Versioned, learned evidence and interpretation of how the band plays a song or passage (§8.12) | Separate from musical material and from live timing state; approved revisions are immutable and retained; a candidate is never approved by observation alone |
+| Timing behaviour *(accepted, not implemented, ADR 0041)* | Per-layer class FREE_RUNNING, PULSE_FOLLOWING or BEAT_SYNCHRONISED with an approved degradation strategy (§7.5.7) | Part of the approved arrangement; never an intrinsic property of an instrument; never changed silently |
+| Live timing state *(accepted, not implemented, ADR 0038)* | Volatile tempo, phase, confidence and timing state of the current run (§7.5.3) | Never persisted by PERFORMANCE; discarded at the end of the run, a mode change or a song change |
 | Device profile | Observed device identity, physical-channel mapping, supported rates/capabilities | Explicitly qualified; stable identity, not volatile ALSA card number |
 | Export profile | Selection of what a setlist export preserves: **Full project backup** or **Performance backup** (§11.4.2) | Defined by the appliance; never inferred from the target media |
 | Backup archive | Versioned, portable, self-describing container written to a separate backup device (§11.4.3) | Integrity-checked; never an automatic import source; never confused with a root-only setlist stick |
@@ -265,15 +292,15 @@ Baseline authored layer types:
 
 Layer parameters: start offset, source bounds, playback type, loop region/count/duration, pre-rendered or deterministically applied crossfade, relative gain, destination bus, required flag, stop behavior, bounded release duration. Initial implementation can support all layers as required; optional layers are a future explicit feature, never a reason to silently omit sound.
 
-- No loop that requires live riff, tempo or note recognition in PERFORMANCE.
-- A note or rhythmic phrase is not automatically aligned to a band that changes tempo. During authoring, identify tempo-sensitive material; choose short operator-triggered phrases, free-running/non-rhythmic loops, or explicitly agreed click-synchronized arrangements if ever supported. No hidden auto-warp.
+- No loop that requires live riff, tempo or note recognition in PERFORMANCE. *(Refinement accepted by ADR 0038: this stands for riff and note recognition; the bounded rhythmic reference observation of §7.5 is the only exception.)*
+- A note or rhythmic phrase is not automatically aligned to a band that changes tempo. During authoring, identify tempo-sensitive material; choose short operator-triggered phrases, free-running/non-rhythmic loops, or explicitly agreed click-synchronized arrangements if ever supported. No hidden auto-warp. *(Accepted, not implemented, ADR 0041: timing-sensitive material may instead be an approved FREE_RUNNING, PULSE_FOLLOWING or BEAT_SYNCHRONISED layer with an authored degradation strategy, §7.5.7; adaptation is never hidden: it is part of the approved arrangement and visible in authoring and status.)*
 - An indefinite required layer keeps the cue active until STOP, even when all finite layers have finished.
 - A finite cue completes only when required scheduled starts and layers have ended, including in-engine tails. If an essential layer fails, abort whole cue, show fault and re-arm safely.
 - STOP before a delayed layer begins cancels that start permanently for this instance.
 - Loop points should be auditioned and discontinuities tested; use prepared crossfades or suitable edits to avoid audible clicks. The same asset can be used with different approved behavior.
 - For normal release, fade or play prepared outro with a strict max duration (proposed default maximum 10 s, configurable within qualified bounds); no indefinite tail. On engine error/device loss, stop/release resources as quickly as possible.
-- Delay offsets and loop timing use one audio sample clock / frame timeline, not independent timers in the phone or unsynchronized player launches. Render all necessary alignment/resampling before publication where possible.
-- Perform should consume approved bytes plus deterministic playback operations only (mix, delay, loop, gain, fades). No synth/plugin/ML dependency in the performance hot path.
+- Delay offsets and loop timing use one audio sample clock / frame timeline, not independent timers in the phone or unsynchronized player launches. Render all necessary alignment/resampling before publication where possible. *(Accepted, not implemented, ADR 0038: musically relative scheduling is expressed against the shared musical clock of §7.5.3, which is an interpretation layered on this sample timeline; it never replaces it.)*
+- Perform should consume approved bytes plus deterministic playback operations only (mix, delay, loop, gain, fades). No synth/plugin/ML dependency in the performance hot path. *(Accepted, not implemented, ADR 0038 and 0041: plus, for layers that explicitly request it, an approved bounded timing transformation, §7.5.8.)*
 
 ### 6.5 Illustrative cue
 
@@ -343,7 +370,7 @@ Initial support: one isolated mono clean guitar or bass DI input, selected by th
 |---|---|---|
 | Clean guitar DI | Stable pitches, note onsets, chords where confidence allows | Piano suggestions, harmony, constrained melodic material |
 | Bass DI | Root notes, rhythmic contour | Low harmonic support |
-| Kick/drum submix | Onsets, pulse, density | Sparse event placement, dynamics |
+| Kick/drum submix | Onsets, pulse, density | Sparse event placement, dynamics. *Accepted, not implemented (ADR 0038): a separately routed mono drum reference is also the rhythmic reference input of §7.5.4, observed in REHEARSAL and PERFORMANCE under the bounded exception; this is not capture* |
 | Band submix | Relative energy/envelope | Density or level suggestions; not reliable isolated pitch transcription |
 | Imported sample | Harmonic/rhythmic/texture analysis where supported | Complementary generated stem |
 | Previously captured passage | Same analysis without repeated performance | Multiple interpretations from one take |
@@ -424,6 +451,231 @@ Illustrative arrangements (descriptive intent, not a schema): (A) a centred low 
 | SP-41 | The local AI interpreter (§9) translates spatial intent into these supported, validated parameters and never writes outside them. |
 
 These are proposed user-facing concepts, not a prescribed schema.
+
+### 7.5 Adaptive musical timing (owner direction of 2026-12-27; Accepted in ADR 0038, 0039, 0040, 0041)
+
+*Specification and architecture only. Nothing here is implemented, selected, installed or qualified. Mechanisms, numerical limits and hardware facts are separated from the owner-directed requirements in §7.5.1. Every statement of capability below is subject to its ADR being Accepted and to qualification.*
+
+#### 7.5.1 What is settled and what is not
+
+| Class | Content | Where recorded |
+|---|---|---|
+| **Owner-directed functional requirements (settled direction; do not need a mechanism to be understood)** | BRØNN does not perform against a click track. Cue follows the band. No click track and no manual BPM entry in ordinary operation. Cue estimates tempo and pulse from suitable audio input and adapts approved tempo-sensitive material as the band plays. It estimates as early as practical and benefits from repeated rehearsals. Learning never silently rewrites approved creative material. Performance reliability outranks sophistication of adaptation. Not all layers follow musical timing. Per-layer gain is adjustable. The operator needs no complex pedal combinations | D23 to D27 (§15.1) |
+| **Owner decisions O1 to O8 (approved 2026-12-27, PR 29 review)** | Bounded rhythmic analysis in PERFORMANCE as a narrow exception (O1); REHEARSAL as a distinct mode (O2); temporary selection of approved but unpublished material (O3); profile approval while playback is stopped (O4); logical timing persistence contracts without gating V4.3 (O5); attenuation-only layer gain (O6); the adaptive qualification gate (O7); no invented tempo at openings (O8). Recorded in §15.3, V2-DECISIONS and the ADRs | §15.3, [V2-DECISIONS](../V2-DECISIONS.md) |
+| **Accepted architectural decisions (ADRs 0038 to 0041, Accepted by the owner on 2026-12-27; contracts only: nothing implemented, qualified or authorised for stage use)** | The limited boundary exception, the shared musical clock, the REHEARSAL mode, the timing profile lifecycle and approval authority, the three timing behaviour classes, authored degradation, gain concepts, backup and retention meaning. Dependency structure and the corrected acceptance order: §15.4 | ADR 0038 to 0041, P21 to P24 (§15.2) |
+| **Mechanism choices awaiting investigation (undecided)** | Beat and tempo estimation, tracking, learning method, time stretching, stem or segment representation, persisted schema | I28 to I33, I37 |
+| **Hardware-dependent qualification (operator-run)** | Reference routing and feed composition, latency, worst-case CPU, thermal and xrun behaviour, musical quality, the band without a click | I34 to I36, A122 to A124 |
+| **Numerical limits** | Tempo range, correction rates, phase bounds, time on last-known-good evidence, recovery time, layer counts, CPU budgets | **No value is proposed.** Each is a qualified bound set by measurement (§7.5.9) |
+
+#### 7.5.2 The performance boundary, reconciled (proposed)
+
+The existing prohibitions have legitimate reliability reasons and are neither deleted nor ignored. The refinement separates what stays prohibited from one bounded capability admitted as a **deliberate, limited exception**. ADR 0038 is Accepted (owner, 2026-12-27) on the basis of decision O1: the prohibitions of §1.2, §6.4 and SP-11 remain as written and are amended only by this one exception, and `AGENTS.md` carries the matching amendment. Acceptance is a contract, not an implementation, a qualification or stage authorisation. The exception **does not permit**: generative AI, musical composition, instrument rendering or generation, persistent learning, any timing profile modification, unbounded analysis or unqualified processing combinations. Loss of timing evidence or processing capacity degrades gracefully and never compromises the established playback and STOP guarantees.
+
+| Still prohibited in PERFORMANCE | Bounded capability admitted by ADR 0038 (PERFORMANCE and REHEARSAL) |
+|---|---|
+| Live generative composition | Lightweight rhythmic reference observation |
+| AI inference | Estimation of pulse, tempo and beat phase |
+| Live harmonic interpretation for creating new music | Bounded adaptation of explicitly approved timing-sensitive layers |
+| Instrument synthesis or creative rendering | Deterministic fallback when timing evidence becomes unavailable |
+| Autonomous cue triggering | Volatile tracking state scoped to the current performance |
+| Automatic song navigation or unapproved section transitions | |
+| Persistent learning (it belongs to REHEARSAL, §8.12) | |
+| Mutation of published content | |
+| Unbounded background analysis | |
+
+PERFORMANCE therefore plays approved rendered bytes plus deterministic playback instructions plus, **only for layers whose approved timing behaviour requests it**, an approved timing transformation driven by the bounded musical clock. A cue with no timing-sensitive layer is exactly what it is today. ADR 0024's rule that audio input and analysis are creative-only is amended only for the rhythmic reference (ADR 0038); capture, retention of recordings and every other analysis stay creative-only.
+
+**Reproducibility has two meanings and they are different.** *Identical approved assets*: the bytes are byte-identical across restore, backup and activation, and unchanged. *Identical live output under different band tempos*: not expected. The live output is a deterministic function of the approved bytes, the approved timing profile revision, the authored parameters, the software version and the timing evidence trace, so a recorded or simulated trace reproduces it, but two performances at different tempos legitimately sound different.
+
+#### 7.5.3 The shared musical clock (a contract, not a technology)
+
+Nine things are distinguished and never conflated; **no single BPM value and no single confidence indicator** stands for them, and **a learned tempo profile never establishes the current beat phase of the band**:
+
+| # | Concept | Nature |
+|---|---|---|
+| 1 | Audio sample clock | Deterministic; the foundation of all engine scheduling (ADR 0019); the capture and the playback streams each have one (§7.5.11) |
+| 2 | Monotonic elapsed time | Never steps backwards; used for freshness, timeouts and bounded durations, never to place a musical event |
+| 3 | Estimated tempo | Evidence-based, uncertain, may change gradually; may come from a reliable live estimate or an **eligible timing prior** (§7.5.5a); a prior is never a measurement |
+| 4 | Observed pulse | The periodic events actually heard on the reference, before interpretation as tempo or phase |
+| 5 | Estimated beat phase | Evidence-based; harder than tempo; may be unavailable while tempo is available; **a prior never supplies it** |
+| 6 | Authored musical anchor | An explicit, approved point of a cue or section (§8.12.3) against which musical position is defined |
+| 7 | Provisional GO-derived anchor | An anchor created by the operator's GO where authored (§7.5.10); an operator-provided reference, not proof that the band is in phase |
+| 8 | Timing confidence | Reported **separately for tempo and for phase**, and for the anchor kind; drives the timing state (§7.5.6) |
+| 9 | Evidence freshness | The age of the latest usable observation; stale evidence is not tracking evidence (§7.5.12) |
+
+Musical position relative to an anchor is derived from 5, 6 or 7 and is never inferred from tempo alone.
+
+The musical clock is an **additional, bounded interpretation** and never replaces sample-frame scheduling. **All timing-sensitive layers of one cue follow the same musical clock; no independent estimator exists per instrument.** The clock supports: tempo estimation; pulse and beat-phase estimation; confidence reporting; gradual tempo change; small phase corrections; acquisition, tracking, loss and recovery; half-time and double-time ambiguity; slow tempos; sparse rhythmic input; fills and irregular patterns; pauses and silence; variable signal quality.
+
+The clock must **not** assume constant tempo; four-four time; that every drum transient is a beat; that the loudest instrument is the clock; that a detected event establishes the correct subdivision; or that musical position can be inferred reliably from tempo alone. Steady tempo estimation and precise beat alignment are different claims; the operator is never shown false precision (§10.2 shows guidance, not decimals).
+
+#### 7.5.4 The rhythmic reference input
+
+An **explicit rhythmic reference input**: the normal starting point is a separately routed mono drum reference from the rehearsal rig or FOH. Candidate sources: kick; kick and snare submix; a selected drum submix; another sufficiently reliable rhythmic reference. A complete multitrack drum feed is not required. The contract:
+
+- Operator-selected input; replaceable USB audio interface; independent Bus A and Bus B stereo outputs preserved.
+- **Excludes Cue's own audio return** (feedback and self-triggering are prevented by routing, verified by a test the operator authorises, not assumed) and is never passed through to any output (no direct monitoring, no accidental pass-through).
+- Signal presence is distinct from reliable musical timing. The input reports **present, absent, clipping, insufficient level and insufficient confidence**, and loss.
+- **Rehearsal rig:** the existing RME Digiface USB, TotalMix and recording architecture is preserved; prefer a separately routed analogue send to Cue; no change to the main recording clock, no ADAT connection or clock change to obtain this input; no network.
+- **Performance:** the FOH requirement is one suitable drum-reference line-level feed into Cue.
+- Physical channel, level, feed composition and latency are qualification items (I36, A123), not assumptions. §7.2's capture inputs for creative work are unchanged and remain CREATIVE-only.
+
+#### 7.5.5 Opening cues and early estimation
+
+Cue may have to start before the drummer has established a measurable pulse. This is a **fundamental limitation**: no software can reliably infer the current tempo before there is sufficient musical evidence, and Cue cannot align a first note retrospectively. Three situations:
+
+| Situation | Behaviour (proposed) |
+|---|---|
+| **A. The band is already playing** | Acquire rhythmic evidence before GO where possible; use a sufficiently confident current estimate; begin the cue according to its authored timing and anchor contract |
+| **B. The cue starts with the band** | Use an **eligible timing prior** (§7.5.5a: an approved profile; in REHEARSAL only, also an explicitly selected eligible candidate) as the initial tempo estimate; start without a lengthy acquisition period; refine as evidence arrives; apply bounded, smooth correction |
+| **C. The cue starts before the band** | Use an explicitly approved opening timing strategy; free-running atmospheric material may start immediately; learned timing information may be used where appropriate; tempo-sensitive events wait, or use an authored, musically tolerant opening |
+
+If a timing-sensitive opening has no **eligible tempo source** (neither a reliable live estimate nor an eligible timing prior), or a layer needing phase has neither measured phase nor an authored provisional anchor strategy, that layer or cue is **refused as not ready, or follows an authored fallback** (owner decision O8). Cue never silently invents a BPM, never presents an unreliable estimate as established timing, and has no hard-coded starting tempo.
+
+**Opening by layer class** (a refinement of §7.5.7; one cue may mix classes, and each layer is decided on its own):
+
+| Layer class | What it needs to begin | When it lacks it |
+|---|---|---|
+| `FREE_RUNNING` (dark drones, evolving textures, ambient noise, slowly developing atmospheric effects) | Nothing from the musical clock | Begins; is never needlessly stretched or resynchronised, by any estimate |
+| `PULSE_FOLLOWING` (pulsating synthesiser textures, repeating atmospheric elements, rhythmically tolerant motifs) | An **eligible tempo source**: a reliable live tempo estimate **or** an eligible timing prior (§7.5.5a), where its authored opening and fallback contract permits it | Authored fallback or not ready; once begun it adapts gradually as reliable observations arrive |
+| `BEAT_SYNCHRONISED` (rhythmically precise piano notes, trumpet phrases, rhythmically articulated strings) | **Both** (1) an eligible tempo source (as for `PULSE_FOLLOWING`) **and** (2) sufficiently reliable **measured beat phase**, or an explicitly authored and approved **provisional anchor strategy** (§7.5.10). Neither alone suffices: a tempo estimate or prior without phase is insufficient, and a GO-derived anchor without a tempo source is insufficient | Refused as not ready, or follows its authored fallback according to its importance; never started on tempo alone, nor on a GO anchor alone |
+
+#### 7.5.5a Timing sources and their eligibility
+
+| Timing source | REHEARSAL | PERFORMANCE |
+|---|---|---|
+| Reliable current live estimate | Allowed | Allowed |
+| Explicitly selected and eligible **candidate prior** | Allowed | **Forbidden** |
+| Eligible **approved** timing prior | Allowed | Allowed when **pinned to the selected published revision** |
+| Invented or default tempo | Forbidden | Forbidden |
+
+A timing prior (approved, or in REHEARSAL a candidate) is **eligible** only when all of these hold: it belongs to the selected song or passage; (for a candidate) the operator explicitly selected it for evaluation; its revision and provenance are known; it satisfies the applicable confidence, freshness and safety requirements; and the arrangement permits the corresponding opening strategy. A candidate is subject to **the same qualified timing and processing safety constraints as an approved profile**; selecting it never lowers one, and a candidate that would not be ready as an approved prior is not eligible. Every prior provides **tempo only, never beat phase**; all phase and provisional-anchor constraints of §7.5.10 apply unchanged.
+
+Candidate use is explicitly initiated, restricted to REHEARSAL, temporary, scoped to the selected evaluation run, identified to the operator as **candidate timing**, and isolated from the active and published performance revisions. Ending the evaluation, leaving REHEARSAL or a restart clears the selection. Approval and publication are separate explicit operations, and an approved profile enters PERFORMANCE only through the immutable publication and activation workflow (§8.12.5).
+
+#### 7.5.6 Timing states and safe degradation (proposed domain states, not protocol values)
+
+| State | Meaning | Allowed behaviour of timing-sensitive layers |
+|---|---|---|
+| Not required | The cue has no timing-sensitive layer | Unchanged playback |
+| Acquiring | Evidence is being collected, no usable estimate yet | Only what the opening strategy authorises |
+| Using timing prior | The tempo estimate comes from an eligible timing prior (an approved profile; in REHEARSAL also a selected candidate, shown as candidate) | Bounded, as authored; supplies no phase |
+| Tracking | Live evidence is sufficient | Bounded adaptation |
+| Low confidence | Evidence degraded | Bounded hold of the last estimate for a qualified time, then fallback |
+| Reference lost | No usable reference | Authored fallback strategy begins |
+| Fallback active | The approved degradation strategy is running | Only the authored behaviour |
+| Recovering | Evidence returned | Gradual return, only if the authored contract allows it |
+| Not ready | A timing prerequisite is not met before GO | GO refused; nothing starts |
+
+- Tempo and phase are never snapped when the estimator changes its opinion. Corrections are smooth and bounded; the bounds for permitted tempo variation, rate of tempo correction, phase correction, time on last-known-good evidence, recovery and processing cost are **qualified, not invented** (§7.5.9).
+- Every timing-sensitive arrangement carries an **approved degradation strategy** per timing-sensitive layer (ADR 0041). **Never silently:** continue indefinitely at an incorrect fixed tempo; mute an essential required layer; substitute an unapproved arrangement; change a layer's timing class; trigger another cue; advance the song position.
+- **Reconciliation with ADR 0018 and required-layer failure.** An authorised fallback is the contract working, not a failure, and cue termination, completion and advancement follow ADR 0018 unchanged. If an essential requirement cannot be met and no authored strategy covers it, the cue stops safely with its authored bounded release; this is treated like the existing required-layer failure: it is never a completion, it re-arms the same cue and advances nothing.
+- **Recovery never starts audio.** A recovery of confidence never triggers an omitted cue, never starts a cue, and returns to adaptation gradually and only where the authored contract allows it.
+
+#### 7.5.7 Per-layer timing behaviour
+
+Three proposed logical classes (names are provisional; the operator sees plain words):
+
+| Class | Meaning | Suitable for | Readiness |
+|---|---|---|---|
+| `FREE_RUNNING` | Independent of the musical clock; uses the deterministic sample timeline | Textures, drones, sound effects, ambient layers | Needs no reference input |
+| `PULSE_FOLLOWING` | Responds to estimated pulse or tempo; bounded adaptation; exact beat phase not required for every event | Evolving atmospheres, sustained elements, loosely rhythmic sound | Needs a tempo estimate or an approved prior |
+| `BEAT_SYNCHRONISED` | Requires tempo and beat-phase evidence; event placement follows the shared clock | Explicitly rhythm-sensitive phrases and motifs | Stronger readiness and fallback requirements |
+
+Timing behaviour is **not an intrinsic property of an instrument type**: a piano may be free-running (isolated atmospheric sounds), pulse-following, or beat-synchronised (a rhythmic motif); a synthesiser or drone with rhythmic modulation may need musical timing. Cue **recommends** a class from the layer's musical role; the operator can inspect and **override** it on the management device before approval; explicit operator intent outranks automatic inference. Timing behaviour belongs to the approved arrangement and cannot change silently, in particular not in PERFORMANCE. Existing arrangements and every raw USB cue are `FREE_RUNNING`.
+
+#### 7.5.8 Approved material and adaptive playback
+
+The architecture keeps **pre-rendered approved audio** as the initial implementation direction. Investigated, not selected: prepared independent layer stems; source-relative timing metadata; beat-relative anchors; bounded pitch-preserving time stretching; timing-sensitive playback segments; pre-rendered alternatives where appropriate; a mixed approach in which only selected stems are adaptive (I32, I33, I34). No stretching algorithm or library is chosen; no live synthesiser, sampler or generative engine enters PERFORMANCE; a deterministic event-based rendering alternative may be evaluated separately and is not implicitly approved.
+
+- **The original approved stem bytes remain immutable.** Timing transformation is an explicitly approved *playback operation*, never regeneration or modification of the asset, and never creates a new asset in PERFORMANCE.
+- Adaptive playback must preserve pitch, stereo relationships and authored gain; keep stable loop boundaries; keep acceptable attacks and articulation; avoid audible jumps; preserve STOP and release semantics; and stay within bounded latency and processing demand.
+- Source-relative timing metadata and beat-relative anchors are derived annotations of an unchanged stem (a "reprocessing of an existing stem" class of §8.6.3 at most), never a new musical performance.
+
+#### 7.5.9 Workload classes and the resource contract
+
+| Workload class | Priority | Notes |
+|---|---|---|
+| 1. Real-time audio playback (including STOP) | Highest, never degraded for another class | Deadlines, xruns, dropouts |
+| 2. Lightweight rhythmic observation | Suspendable, degradable | Never competes with class 1 |
+| 3. Musical clock estimation | Suspendable, degradable | One shared clock |
+| 4. Approved layer timing transformation | Bounded per adaptive layer | Combined with free-running layers |
+| 5. Controller and health functions | Bounded | Display and pedal USB traffic |
+| 6. Rehearsal observation accumulation | REHEARSAL only; volatile; idle-time commit | Never during an active write window |
+| 7. Offline analysis | Never while playback is active | Creative or maintenance |
+| 8. Creative generation | CREATIVE only | ADR 0025 isolation |
+| 9. Persistent storage operations | Under shared admission | ADR 0020, ADR 0036 |
+
+Playback and STOP responsiveness take precedence over learning, estimation and adaptation quality. Timing observation must be suspendable or degradable without compromising essential playback; **a resource shortfall never downgrades into an unapproved musical fallback** (it triggers the authored fallback, or refuses readiness). Readiness limits name the *supported combinations* of cues, layers, hardware and transformations; unlisted combinations are not ready. The measurable contract investigates (I35, A124): CPU including single-core saturation; worst-case processing time; audio buffer deadlines; xruns; thermal behaviour over prolonged operation; RAM and swap; input and output latency; estimator cost; cost per adaptive layer; combined adaptive and free-running layers; simultaneous Bus A and Bus B; display and controller USB traffic. No GPU, no AI and no network in the real-time timing path. The existing V2 quality targets (§13.1) are preserved; any change is a documented, owner-approved proposal.
+
+**Resource protection comes before adaptive playback, not after it.** Two stages, in this order (ROADMAP V6T0 and V6T5):
+
+1. *Minimum safeguards before any experimental adaptive playback on the OptiPlex.* Timing observation and adaptive transformation are suspendable and degradable independently of playback; STOP and USB setlist playback are shown to survive a stopped, hung or crashed timing worker (simulated first, then once on the OptiPlex, operator-run); an unsupported combination is refused as not ready; and the experiment is explicitly enabled, never default.
+2. *Complete qualification before adaptive Performance operation is enabled* (A119, A124, owner decision O7): workload isolation, stress, thermal soak and the supported-combination measurement, covering **simultaneously** USB setlist playback, generated atmospheric playback, adaptive instrument layers, rhythmic input analysis, ZenPad communication, HID control and STOP handling. Failure or overload of the timing subsystem never compromises ordinary playback or the operator's ability to stop.
+
+**Stage readiness has four independent levels**, and failing a higher level never invalidates a lower one: (1) the existing V1 stage readiness (USB setlist playback; unchanged by this work); (2) V2 operation with free-running generated cues (needs no timing capability); (3) V2 operation with adaptive timing (needs the owner-approved supported configuration, owner decision O7); (4) a qualified combination of adaptive processing, layers and audio interface (listed, never assumed). A failure to qualify adaptive timing does not unnecessarily invalidate an otherwise supported appliance configuration.
+
+#### 7.5.10 Tempo, phase and musical anchors
+
+**Tempo is not phase.** *Tempo* describes the speed of the musical clock; *phase* describes the position within it. An eligible timing prior (approved or, in REHEARSAL, a selected candidate) or a reliable tempo estimate says how fast the band plays; it does not say where the beat is, and a candidate prior is no different from an approved prior in this. A **GO-derived provisional anchor** establishes an operator-declared provisional musical position; it does **not** establish tempo and does not prove that the band is in phase. Only measured beat phase or an authored anchor places events, and a `BEAT_SYNCHRONISED` layer needs an eligible tempo source **and** (measured phase **or** an authored provisional anchor strategy): never tempo alone, never a GO anchor alone.
+
+**GO-derived provisional anchors.** A GO-derived anchor declares a provisional *position*, never a tempo: a `BEAT_SYNCHRONISED` layer that uses one still needs an eligible tempo source (§7.5.5).
+
+- *When permitted.* Only where the cue explicitly authors it, for named layers, in the approved arrangement, together with the approved fallback of §7.5.12. Never a default, never inferred, never created in PERFORMANCE from an unauthored cue. Cue never triggers a cue; the operator's GO is the only trigger.
+- *How represented.* As an anchor of kind **provisional**, with the evidence kind "operator-declared" distinct from "measured", its own freshness, and no tempo or phase confidence of its own. The display shows "provisional", never "tracking" (§10.2). The operator's GO is a reference the operator provides, not proof that the band is in phase.
+- *How measured evidence replaces it.* When observed beat phase becomes sufficiently reliable the layer corrects toward the measured phase by **bounded, smooth correction** under the qualified correction bounds (§7.5.9); the anchor then becomes measured. The provisional anchor never becomes "measured" by waiting.
+- *If reliable observations do not arrive.* After a qualified time the provisional anchor expires and the layer follows its authored fallback; it is never held indefinitely and never kept at a fixed tempo.
+- *If measured phase substantially disagrees with the provisional anchor.* Within the correctable range the layer converges smoothly; beyond the qualified disagreement bound it does **not** chase: it follows the authored fallback of that layer. Other layers of the cue are decided on their own.
+- *Never:* an abrupt phase jump; uncontrolled catch-up playback; retroactive triggering of events whose musical time has already passed. Missed events are omitted as authored, not played late. A late acquisition of phase lets a layer enter only at its next authored entry point that is still in the future, and never starts another cue.
+
+#### 7.5.11 Input and output clock relationship
+
+- **Timestamping.** Every rhythmic observation is timestamped on the capture stream's sample counter, never on wall-clock arrival time, and mapped to the playback sample timeline through the declared clock relationship below.
+- **Clock relationship.** Capture and playback must have a **known** relationship. Preferred: a qualified full-duplex audio interface whose input and outputs run from one hardware clock. Two unsynchronised devices (capture on one, playback on another) have drift and an unknown, changing offset; that configuration is a distinct, separately qualified case, and where drift is not measured and bounded it is **not** qualified for phase.
+- **Latency.** Capture latency, processing latency and output latency are measured per qualified configuration (I36, I35), reported, and compensated by measured values, never assumed; variable latency is a finding.
+- **Interface suitability.** The replaceable USB audio interface profile records whether its full-duplex clock relationship and latencies are qualified; a different interface is a different qualification, and no cue behaviour changes with it otherwise.
+- **If a reliable phase relationship cannot be established,** Cue **does not claim that beat-synchronised operation is supported** on that configuration: `BEAT_SYNCHRONISED` layers are refused (not ready) or follow their authored fallback. **Tempo-only adaptation (`PULSE_FOLLOWING`) may remain available when independently qualified.** A configuration with no timing-sensitive layers is unaffected.
+
+#### 7.5.12 Failure behaviour (deterministic, per layer)
+
+The resulting behaviour is decided **per layer** from its class (§7.5.7), its authored fallback (ADR 0041) and its importance (essential or optional, as required layers of ADR 0018). No single global fallback is applied to the whole arrangement, and a failure of one layer's timing never changes another layer's class or stops a layer that does not depend on it.
+
+| Situation | Timing state (§7.5.6) | Free-running layer | Pulse-following layer | Beat-synchronised layer |
+|---|---|---|---|---|
+| Missing rhythmic input at song start | Not ready, or acquiring | Plays | Starts only on an eligible timing prior, else authored fallback or not ready | Not ready or authored provisional anchor strategy, else authored fallback |
+| Reliable tempo, unreliable beat phase | Tracking tempo, phase unreliable | Plays | Adapts to tempo | Not satisfied: refused or authored fallback; never started on tempo alone |
+| Late acquisition of beat phase | Recovering | Plays | Continues | Enters only at the next authored future entry point; no retroactive events |
+| Stale observations | Low confidence, then reference lost | Plays | Bounded hold of the last estimate for a qualified time, then authored fallback | Authored fallback sooner; stale evidence is never tracking evidence |
+| Significant disagreement with the learned profile | Low confidence | Plays | Live evidence leads within bounds, otherwise authored fallback; the profile is never rewritten | Same; never snaps |
+| Temporary rhythmic ambiguity (half-time, double-time, fill, pause) | Low confidence | Plays | Holds within the qualified bound; never doubles or halves silently | Holds within the qualified bound, then authored fallback |
+| Input overload or clipping | Reference unreliable | Plays | Authored fallback | Authored fallback |
+| Resource exhaustion | Observation degraded or suspended first | Plays; STOP and playback precedence unchanged | Authored fallback, never an unapproved musical fallback | Authored fallback |
+| Loss, then reacquisition of confidence | Reference lost, then recovering | Plays | Gradual return only if the authored contract allows | Returns only at an authored future entry point; never starts audio or an omitted cue |
+
+An *essential* layer whose requirement cannot be met and has no authored strategy stops the cue safely with the authored release, treated as the required-layer failure of ADR 0018 (§7.5.6).
+
+### 7.6 Per-layer gain and combined headroom (ADR 0041, Accepted)
+
+#### 7.6.1 Three different gains
+
+| Concept | Nature | Stored? |
+|---|---|---|
+| 1. Attenuation-only loudness normalisation (§7.3, ADR 0022) | Opt-in, never amplifies, one gain per asset | Recorded per asset, pinned in a published build |
+| 2. **Authored layer balance** | A creative, per-layer dB value of the arrangement | Yes, part of the arrangement revision; pinned (effective value) into the published performance |
+| 3. **Temporary audition monitoring level** | Audition-only gain, mute and solo | Never stored |
+
+They are never merged or reinterpreted, and they are separate from cue-level gain, output bus gain and external audio interface and FOH gain. **Owner decision O6: layer gain is attenuation-only.** The operator may reduce a layer, raise a previously attenuated layer back toward unity (its original rendered level), and mute or disable a layer through the applicable arrangement workflow; the operator may **not** amplify a layer beyond its original rendered level through this control. No hidden makeup gain and no automatic amplification exist anywhere in the path.
+
+#### 7.6.2 Authored layer gain
+
+- A logical per-layer parameter in dB, bounded above by unity (no amplification) and below by a qualified value, adjustable independently for each enabled layer (examples: reduce the trumpet, bring the piano slightly forward, keep strings behind the guitars, reduce a drone without changing the balance of the others).
+- Supported by intuitive management-device controls (§10.4); temporary audition-only gain, mute and solo are separate from persistent arrangement edits and are shown as such.
+- A gain change alone needs a mix rebuild (§8.6.3 class 1) and **never regenerates unchanged stems**; layer identity is stable and editing is non-destructive.
+- Approval pins the effective gains into the immutable performance revision. **No operator-facing gain modification of an already active published arrangement in PERFORMANCE**, and no uncontrolled live automatic gain adjustment.
+
+#### 7.6.3 Combined headroom and peak validation
+
+Validation covers the combined bus: authored gains, pinned normalisation gains, worst-case loop overlap, release tails (SP-30), and **the peak changes that timing adaptation can cause** (an adapted layer may peak differently from its original). Violations are findings reported before approval, never automatic gain changes. The adaptation extremes used for validation are the qualified bounds of §7.5.9, so headroom qualification (A124) includes the adaptive extremes.
 
 ## 8. Creative workflow
 
@@ -560,7 +812,7 @@ Several layers may use the same instrument with different roles, settings, timin
 
 #### 8.6.2 Operations (CREATIVE only)
 
-Within the existing safe-state and mode admission rules the operator can: add an instrument layer; enable or disable a layer; remove a layer from a draft; re-enable a previously disabled layer; duplicate a layer where permitted; replace the instrument of a layer; adjust gain, effects and stereo placement; inspect and audition one layer or the combined arrangement; lock and unlock a layer's performance; regenerate a selected layer; request an alternative interpretation of a layer; compare retained candidate arrangements; and revert to a retained earlier draft or candidate.
+Within the existing safe-state and mode admission rules the operator can: add an instrument layer; enable or disable a layer; remove a layer from a draft; re-enable a previously disabled layer; duplicate a layer where permitted; replace the instrument of a layer; adjust gain (§7.6), effects and stereo placement; inspect and override the recommended timing behaviour and approved degradation strategy of a layer (§7.5.7); inspect and audition one layer or the combined arrangement; lock and unlock a layer's performance; regenerate a selected layer; request an alternative interpretation of a layer; compare retained candidate arrangements; and revert to a retained earlier draft or candidate.
 
 Disabling is non-destructive: it does not delete the recipe, the rendered stem or associated material. Removing a layer reference and permanently deleting its underlying asset are separate operations, and the second follows §11.2. Approved and published arrangements are immutable; editing one creates a draft and leaves the published revision untouched.
 
@@ -569,7 +821,7 @@ Disabling is non-destructive: it does not delete the recipe, the rendered stem o
 Selective regeneration is a core requirement. Example: given a candidate with synth, cello and trumpet, the operator can disable the trumpet and generate a new piano layer **without regenerating** the synth or cello.
 
 - **Unchanged layers reuse the original rendered audio bytes.** Producing similar audio by rerunning the same recipe is not reuse.
-- Changes fall into four classes, which the system distinguishes: (1) changes needing only a **mix rebuild**; (2) changes needing **reprocessing of an existing stem**; (3) changes needing a **new musical performance**; (4) changes that **invalidate dependent processing**. Adding, removing or changing a layer may legitimately require rebuilding shared effects or the safety validation of the composite mix; this never silently regenerates unrelated musical performances.
+- Changes fall into four classes, which the system distinguishes: (1) changes needing only a **mix rebuild**; (2) changes needing **reprocessing of an existing stem**; (3) changes needing a **new musical performance**; (4) changes that **invalidate dependent processing**. A **gain-only or timing-behaviour-only change is a mix rebuild**: it needs no new musical performance and reuses the unchanged stems byte for byte (A115). Adding, removing or changing a layer may legitimately require rebuilding shared effects or the safety validation of the composite mix; this never silently regenerates unrelated musical performances.
 - Layer-level generation provenance, parameters and **randomness boundaries** are stable so editing one layer cannot alter another.
 - A cancelled or failed render leaves the previous usable draft intact.
 - Performance need not use an independently rendered stereo stem per layer if another prepared representation satisfies the approved playback contract (ADR 0019). The mechanism is deliberately deferred.
@@ -584,7 +836,7 @@ Independently retained stems fit the existing creative and durable budgets (§11
 
 #### 8.6.6 Performance boundary
 
-Layer selection, editing, regeneration and instrument substitution are **not admitted in PERFORMANCE**: a concert consumes the explicitly activated, approved, immutable arrangement. No pedal combination is added for instrument editing.
+Layer selection, editing, regeneration and instrument substitution are **not admitted in PERFORMANCE**: a concert consumes the explicitly activated, approved, immutable arrangement. No pedal combination is added for instrument editing. The same holds for layer gain, timing behaviour, fallback strategy and timing profiles: none is editable in PERFORMANCE, and REHEARSAL edits none of them (§4.2).
 
 ### 8.7 Musical context and harmonic interpretation
 
@@ -946,6 +1198,107 @@ Foundational V5 and V7 are developed **independently**. V5 establishes the deter
 
 An explicit **integration checkpoint IC1** (ROADMAP, "Integration checkpoints") depends on the relevant V5 scheduling contract and on V7 creative arrangement availability. Once both exist, authored creative cue preview is integrated **using the same scheduling semantics intended for PERFORMANCE**: the operator previews a draft arrangement with its authored layer offsets, finite and indefinite playback, loops, releases, stop behaviour, spatial placement and, where the hardware supports it, composite routing. There is no separate competing implementation of performance scheduling for preview. Preview needs no publication, and never modifies the selected performance build, the armed cue, the setlist position or published assets. IC1 completes before integrated V12 qualification and before the complete authored cue review workflow may be called supported; it is not deferred to V12. Software simulation, physical output integration (V6) and hardware qualification (V12) stay distinct.
 
+### 8.12 Rehearsal learning, timing profiles and musical landmarks (owner direction of 2026-12-27; ADR 0039 and ADR 0040, Accepted)
+
+*A logical contract. No persisted field, file or schema is prescribed, and persistence format 1 is not changed (§11.6).*
+
+#### 8.12.1 Three separate kinds of information
+
+| Kind | Content | Mutability |
+|---|---|---|
+| **Musical material** | Approved generated audio, arrangements, stems, gain settings and authored playback behaviour (§8.6, §7.6) | Immutable once approved |
+| **Learned timing profile** | Versioned evidence and interpretation of how the band typically plays a song or passage | Candidates are working data; approved revisions are immutable |
+| **Current live timing state** | Volatile observation and estimation for the current rehearsal or performance (§7.5.3) | Volatile; never persisted by PERFORMANCE |
+
+A timing profile may retain (logical concepts, not fields): song identity; cue or passage identity where relevant; opening pulse and tempo estimate; typical tempo ranges; tempo variation between rehearsals; relevant subdivision interpretations; timing transition observations; confidence; the number and quality of observations; provenance and revision information; known uncertainty and unsupported situations.
+
+#### 8.12.2 Learning rules
+
+- Learn progressively from repeated rehearsal observations, in REHEARSAL only. One anomalous rehearsal never overwrites established knowledge; unreliable input is rejected or down-weighted; uncertain or contradictory observations are treated conservatively.
+- Song-level and passage-level timing are separate. No song is required to have a fixed tempo, and a single tempo is never assumed to hold through a song.
+- Previous approved profiles are retained. Retained observations are bounded. The band is never recorded continuously solely for timing learning; compact timing evidence is retained instead of raw audio by default.
+- Evidence accumulates in bounded volatile memory during a run and is committed only while idle, through shared storage admission (§11.5.5); an interrupted run loses its uncommitted evidence and never leaves partial profile data.
+- Repeated rehearsals are expected to produce useful **candidate** profiles with minimal operator intervention. A candidate is never an approved profile.
+
+#### 8.12.3 Songs, cues, passages, landmarks and silence
+
+Songs contain several independent generated cues separated by arbitrary periods in which Cue plays nothing; musical timing cannot depend on one audio file running through the song. Defined contexts:
+
+| Context | Meaning |
+|---|---|
+| Song-level timing context | The band's typical timing for the song; owns the opening prior of cues that start with the band |
+| Cue-level timing context | Timing applicable to one cue; anchors its timing-sensitive layers |
+| Passage or section landmark | An **explicit, authored** point (for example "second verse") to which musical position is anchored; no autonomous section recognition is required |
+
+- **GO and anchors.** The relationship between GO and an authored anchor is part of the cue contract (opening situations of §7.5.5): the operator triggers the intended cue; Cue never triggers one.
+- **Timing between active cues.** Bounded estimation while Cue is silent is permitted only when a timing-sensitive song is explicitly armed and the mode permits it; it uses the same bounded, volatile, suspendable observation (§7.5.9), never an always-on recording system, never autonomous song recognition or automatic cue triggering.
+- **Carrying knowledge between cues** is allowed within one armed song while the evidence stays valid under the qualified time bound; it is invalidated when another song is selected, when the reference is lost for longer than the bound, on RESET, and on navigation to an earlier cue or section (a repeat starts from the approved prior and fresh evidence). Stale timing context never starts or shapes a cue of another song.
+- **Repetition and navigation in REHEARSAL.** PREVIOUS, NEXT and RESET keep their meaning; repeating a song or a passage starts a new observation and never alters the profile except through the evidence rules above.
+
+#### 8.12.4 Operator control: sufficiency, trial, approval, rollback, reset
+
+The operator can: see whether a song has enough timing evidence; trial a candidate profile during rehearsal (volatile selection for a run); review and approve a candidate; return to an earlier approved revision; reset learned timing through an explicit, appropriate maintenance action (MANAGEMENT, confirmed); and continue to use free-running cues with no timing profile. **Rehearsal observation never alters an approved profile or the timing configuration of an approved performance.** Approval and rollback are explicit commands against a fresh revision (§10.3), admitted in REHEARSAL or CREATIVE **while playback is stopped** (owner decision O4); reset is MANAGEMENT only. Approving a profile never silently modifies an active or previously published performance revision, is not publication and is not activation: a performance that uses the new profile is a **new immutable revision** created through the established publishing workflow (§8.12.5).
+
+#### 8.12.5 From an approved profile to a performance
+
+An approved profile revision is immutable. A performance build pins the profile revision it uses by identity and digest (as it pins effective gains). **A newly approved profile does not require regeneration of otherwise unchanged creative audio:** publication creates a new immutable performance revision that references the new profile revision and the unchanged assets by identity; because assets are content-addressed the bytes are stored once and nothing is copied (ADR 0036). Activation remains the separate idle selection of §5.2, and a published revision keeps its profile reference for life.
+
+#### 8.12.6 The reference-only rehearsal workflow (first rehearsal and every rehearsal)
+
+A song may have **no learned profile, no eligible timing prior, no reliable beat phase and timing-sensitive generated material**. Learning must not depend on that material playing: the workflow works even when every generated layer is silent.
+
+1. The operator selects the song or prepared arrangement in REHEARSAL (explicitly; §8.12.9 for an unpublished arrangement).
+2. The operator **explicitly starts an observation run**. Nothing starts a run implicitly: not entering REHEARSAL, not selecting a song, not audio being present at the interface.
+3. The band plays naturally, without a click.
+4. Cue observes the configured rhythmic reference (§7.5.4) with bounded, volatile observation.
+5. Cue collects bounded timing observations (§8.12.7).
+6. Cue may play eligible **free-running** or otherwise safely playable cues in the same run through the normal GO and STOP; a timing-sensitive layer that cannot safely begin is withheld per §7.5.12 and does not stop the run.
+7. The operator **stops the run**.
+8. Cue evaluates the observations and produces or updates a **candidate** timing profile (or reports that evidence is insufficient).
+9. The operator may evaluate that candidate in a later rehearsal run (§8.12.8).
+10. The operator may explicitly approve a satisfactory profile (§8.12.4).
+
+*Operator simplicity.* The workflow uses the established control principles: GO and STOP keep their meaning; run start, stop, cancel and complete are semantic commands on the management device or an already admitted button meaning, validated by Cue Core (§10.4); there is **no** new pedal combination, **no** mandatory real-time tablet interaction while playing, **no** manual tempo entry, tap tempo or BPM field, and **no** automatic recording because audio is present. A run ends in exactly one outcome: **completed** (stopped and evaluated), **cancelled** (explicitly discarded) or **aborted** (interrupted by a fault, a mode change or a restart). The display shows the run state plainly (§10.2).
+
+#### 8.12.7 Observation lifecycle
+
+| Question | Contract |
+|---|---|
+| When does observation begin? | Only after the explicit start of a run, with a selected song or arrangement and a reference input that is present; never at mode entry, never from signal presence alone |
+| When does it end? | At the operator's stop (completed), cancel, or an abort |
+| What is retained? | **Compact timing observations** (pulse, tempo and phase observations with confidence, freshness and attribution), bounded per run, per song and in total by limits to be set by measurement; **never raw rehearsal audio** as an implicit consequence of timing analysis (a raw capture exists only if the operator explicitly retains one in CREATIVE, §7.2) |
+| Insufficient or unreliable observations | Rejected or down-weighted and marked as such; a run with too little reliable evidence yields no candidate and a plain "not enough evidence" result, never an invented one; contradictory evidence is treated conservatively |
+| Cancelled run | Everything it gathered is discarded; no candidate, no change to any existing candidate or approved profile |
+| Aborted run | Uncommitted evidence is lost; nothing partial is committed; the previous state is intact |
+| Repeated runs | Each completed run contributes through the conservative learning rules of §8.12.2 to the **candidate** of the same song; one anomalous run never overwrites established knowledge; the contribution is committed only while idle through shared storage admission (§11.5.5) |
+| Attribution | Each observation is attributed to the selected song, cue and, where authored, the explicit passage or landmark (§8.12.3) by the armed position and the operator's GO and navigation, never by autonomous section recognition; observations that cannot be attributed are discarded |
+| Bounded resources | Observation is volatile, suspendable and degradable (§7.5.9); storage consumption is bounded and counted in the shared admission; excess is condensed or refused, never grown silently |
+
+#### 8.12.8 Candidate evaluation: four different timing objects
+
+| Object | Nature | May enter PERFORMANCE? |
+|---|---|---|
+| **Transient timing estimate** of the current run | Volatile, discarded at the end of the run | No (PERFORMANCE has its own volatile estimate, §7.5.3) |
+| **Unapproved candidate** profile | Working data; may be **explicitly selected for evaluation in REHEARSAL** for a run | **Never**, and never silently promoted |
+| **Approved profile** revision | Immutable; produced only by the operator's explicit approval (§8.12.4) | Only through a performance revision |
+| **Approved profile pinned to a published performance revision** | Immutable reference by identity and digest (§8.12.5) | Yes, as part of that published revision |
+
+Selecting a candidate for evaluation **does not bypass** the minimum timing confidence requirements or the adaptive playback safety constraints: a candidate that would not be ready as an approved profile is not ready as a candidate, and a candidate never lowers a bound. The display always says which of the four a run is using.
+
+**A selected, eligible candidate may act as a temporary timing prior in REHEARSAL** (§7.5.5a), so that the opening of a timing-sensitive cue can be evaluated before approval: it supplies a tempo estimate only, never beat phase, for the selected evaluation run only. Ending the evaluation, leaving REHEARSAL or a restart clears the selection. It is forbidden in PERFORMANCE, where only the approved profile pinned to the published revision may serve as a prior.
+
+#### 8.12.9 Temporary rehearsal selection of approved but unpublished material (owner decision O3)
+
+An operator may temporarily select an **approved but unpublished** arrangement revision for rehearsal without publishing or activating it. **An unapproved draft is never rehearsal material.** Lifecycle:
+
+- **Explicit selection and deselection:** a semantic command in REHEARSAL, idle, against a fresh revision (§10.3); release is equally explicit. Nothing selects it implicitly.
+- **Validation:** asset integrity checks (digests of every asset), compatibility and preparation checks (outputs, layers, declared timing and reference requirements), refusal with a plain reason when any fails; a failed selection leaves the previous configuration untouched.
+- **Retention protection:** a selected revision and its assets are retention roots while selected (ADR 0020, ADR 0036) and housekeeping never removes them.
+- **Revision identity:** the selection names the arrangement revision and digest; the display shows it as **temporary rehearsal selection**, distinct from the published performance and its revision.
+- **Isolation:** the active and previous published performance revisions, the selected setlist position and the armed cue are unchanged and never modified by the selection.
+- **Safe transition back:** release, leaving REHEARSAL or a restart returns to the previously selected performance configuration exactly; the selection never survives a restart and never becomes active in PERFORMANCE.
+- **Stale selections and commands:** the mode transition increments the control epoch (ADR 0016); commands issued before it are refused as stale, and a selection whose revision became unavailable is released with a plain reason.
+
 ## 9. Local AI intent interpreter
 
 ### 9.1 Role
@@ -1043,10 +1396,12 @@ Storage for one week and occasional month unpowered: test shutdown/standby behav
 
 | Screen | User needs and constraints |
 |---|---|
-| Performance | Large current/armed cue title, song context, READY/PLAYING/STOPPING/STANDBY/COMPLETE/error, last played, progress/elapsed when valid, explicit looping state, next cue, sample/atmosphere readiness, controller link, connection freshness |
+| Performance | Large current/armed cue title, song context, READY/PLAYING/STOPPING/STANDBY/COMPLETE/error, last played, progress/elapsed when valid, explicit looping state, next cue, sample/atmosphere readiness, controller link, connection freshness. *Accepted, not implemented (ADR 0038): the current mode, ready or not ready with the timing reason, and where relevant timing guidance: **Following band**, **Acquiring timing**, **Reference unavailable**, **Approved fallback active**, storage health. No raw BPM histories, signal metrics or beat-phase graphs are required during performance; detailed diagnostics stay in MANAGEMENT* |
 | Idle navigation | Select next/previous/reset or jump to song/cue when permitted; never initiates playback |
 | Creative | Choose song/cue/source, input meters, capture/analysis/render state, AI conversation, recipe/layers, audition/stop, edit, approve |
-| Arrangement | Assign imported/creative assets, inspect and adjust per-layer stereo position, width, movement, spatial effects and wet/dry (SP-40), offsets, loops/release/gain, buses, cue completion and stop policy; intuitive preview of one GO |
+| Arrangement | Assign imported/creative assets, inspect and adjust per-layer stereo position, width, movement, spatial effects and wet/dry (SP-40), offsets, loops/release/gain, buses, cue completion and stop policy; intuitive preview of one GO. *Accepted, not implemented (ADR 0041):* enabled instruments and layers; **layer gain in dB with bounded, intuitive controls**; the recommended and the explicitly selected musical timing behaviour of each layer; a timing and fallback preview; audition-only gain, mute and solo shown as temporary |
+| Rehearsal *(accepted, not implemented, ADR 0039)* | Current song; whether a timing profile exists and whether the evidence is **enough**; whether this rehearsal is contributing reliable observations; a candidate profile available for review; approved versus working profile. the run state (idle, running, stopped and evaluating, cancelled, aborted); whether a **temporary rehearsal selection** is active and its revision; which of the four timing objects the run uses (transient estimate, unapproved candidate, approved profile, pinned profile; §8.12.8); a **provisional** anchor shown as provisional, never as tracking. Musical guidance in plain words, not raw BPM histories or beat-phase graphs |
+| Timing profile review *(accepted, not implemented, ADR 0040)* | Song or passage identity; confidence and stability; candidate versus approved profile and the meaningful differences; **approve, trial or return to a previous profile**; reset learned timing (confirmed, MANAGEMENT) |
 | Storage indicator (every screen and mode) | A compact, persistent, read-only indicator of storage level (NORMAL below 85 % used, LOW from 85 %, CRITICAL from 95 % or when the protected reserve is reached), percentage used, real free space and whether new storage-consuming work can be admitted; UNKNOWN when the information is unavailable or stale; never a modal dialog, never an interruption of audio, never an obstruction of GO, STOP or navigation, never a deletion or archival (§11.5.2) |
 | Assets/Storage | Usage by category, protected space, reclaimable bytes (what removal would actually free, §11.4.6), source/candidate identity, references and revisions, audition from CREATIVE, explicit deletion; **Backup and archive** screen (§11.4.7): save setlist to USB, restore, export or archive selected songs, backup freshness |
 | Settings | Configured device profile/routing, gain/LUFS, storage limits, creative bounds, controller, diagnostics; stage/validate/apply/revert only while idle with appropriate mode |
@@ -1097,10 +1452,22 @@ The management device (ZenPad; ADR 0023 and 0026 are Proposed) exposes **musical
 | Permanently delete a retained stem or asset | MANAGEMENT, idle, explicit confirmation (§11.2) | `MODE_NOT_ADMITTED`, `NOT_IDLE`, `ASSET_REFERENCED`, `CONFIRMATION_REQUIRED` |
 | Archive or remove reviewed material from local storage (the reclamation of §11.5.3) | MANAGEMENT, idle, of an exact reviewed selection, revalidated and confirmed against a fresh revision; unbacked created or approved material needs a second, distinct confirmation issued by the appliance (§11.5.4) | `MODE_NOT_ADMITTED`, `NOT_IDLE`, `ASSET_REFERENCED`, `REVIEW_STALE`, `SELECTION_INVALID`, `BACKUP_ACKNOWLEDGEMENT_REQUIRED`, `REVISION_CONFLICT`, `CONFIRMATION_REQUIRED` |
 | Read-only inspection of catalogue, registry, layers, context, sessions, passages, the song and cue library and storage | Bounded and non-mutating, admitted wherever read-only inspection is already admitted (§4, PERFORMANCE included); uses no creative worker | none; inspection **authorises no mutation** |
-| Playback of approved cues (GO, STOP, navigation) | PERFORMANCE (existing contract) | existing refusals |
+| Playback of approved cues (GO, STOP, navigation) | PERFORMANCE (existing contract); *accepted, not implemented (ADR 0039): also REHEARSAL, for approved or explicitly selected rehearsal material, on the same engine* | existing refusals |
+| Enter or leave REHEARSAL *(accepted, not implemented, ADR 0039)* | Idle only, explicit, like every mode change (§4.1); creative jobs cancelled and joined when entering | `MODE_NOT_ADMITTED`, `NOT_IDLE`, `QUIESCENCE_FAILED` |
+| Select the rhythmic reference input and check its signal presence and level *(accepted, not implemented, ADR 0038)* | REHEARSAL, MANAGEMENT (selection, idle); presence and level inspection also CREATIVE; starts no audio; never passes the input to an output | `MODE_NOT_ADMITTED`, `NOT_IDLE`, `INPUT_UNAVAILABLE`, `REFERENCE_ROUTE_UNSAFE` |
+| Observe timing and adapt approved timing-sensitive layers *(accepted, not implemented, ADR 0038; not a command)* | PERFORMANCE and REHEARSAL, bounded and volatile; GO of a timing-dependent cue is refused when its timing prerequisites are not met | `TIMING_NOT_READY`, `TIMING_REFERENCE_UNAVAILABLE`, `TIMING_PRIOR_MISSING`, `TIMING_CAPABILITY_UNQUALIFIED` |
+| Commit accumulated timing evidence, produce or select a candidate timing profile for a trial *(accepted, not implemented, ADR 0040)* | REHEARSAL, idle; shared storage admission; never during PLAYING | `MODE_NOT_ADMITTED`, `NOT_IDLE`, `STORAGE_ADMISSION_REFUSED`, `EVIDENCE_INSUFFICIENT` |
+| Approve a candidate timing profile or return to an earlier approved profile revision *(accepted, not implemented, ADR 0040; placement is owner decision O4)* | REHEARSAL or CREATIVE, idle (playback stopped), against a fresh revision; approval is neither publication nor activation and never modifies a published performance revision | `MODE_NOT_ADMITTED`, `NOT_IDLE`, `REVISION_CONFLICT`, `CONFIRMATION_REQUIRED` |
+| Start, stop or cancel a rehearsal observation run *(accepted, not implemented, ADR 0039)* | REHEARSAL; start needs a selected song and a present reference input; a run is never started implicitly and never by signal presence; cancel discards its evidence | `MODE_NOT_ADMITTED`, `NOT_IDLE`, `INPUT_UNAVAILABLE`, `RUN_ACTIVE` |
+| Select a candidate timing profile for evaluation in a rehearsal run *(accepted, not implemented, ADR 0040)* | REHEARSAL, idle; volatile; never admitted in PERFORMANCE; does not bypass minimum timing confidence | `MODE_NOT_ADMITTED`, `NOT_IDLE`, `EVIDENCE_INSUFFICIENT` |
+| Select or release a temporary rehearsal arrangement *(accepted, not implemented, ADR 0039)* | REHEARSAL, idle, against a fresh revision; an approved unpublished revision only, never a draft; validated, isolated, volatile | `MODE_NOT_ADMITTED`, `NOT_IDLE`, `REVISION_CONFLICT`, `ARRANGEMENT_NOT_APPROVED`, `ASSET_INTEGRITY_FAILED`, `SELECTION_INVALID` |
+| Reset learned timing for a song or passage *(accepted, not implemented, ADR 0040)* | MANAGEMENT, idle, explicit confirmation showing what approved revisions stay referenced | `MODE_NOT_ADMITTED`, `NOT_IDLE`, `ASSET_REFERENCED`, `CONFIRMATION_REQUIRED` |
+| Set or override the timing behaviour and approved degradation strategy of a draft layer; adjust authored layer gain *(accepted, not implemented, ADR 0041; gain is already a creative layer adjustment above)* | CREATIVE; refused in PERFORMANCE and REHEARSAL, and refused on a published or active arrangement (it becomes a draft) | `MODE_NOT_ADMITTED`, `LAYER_LOCKED`, `REVISION_CONFLICT`, `GAIN_OUT_OF_BOUNDS`, `FALLBACK_REQUIRED` |
 
 Every mutating operation MUST be: explicitly allow-listed; validated by the appliance against its type, range, identities and capabilities; subject to the mode, state and revision checks of ADR 0016 and ADR 0023; refused with a stable reason code where inadmissible; and independent of the controller transport. The ZenPad is a semantic controller and management interface, not an authority: terminal, keyboard and ZenPad reach the same appliance-side validation, and no controller or UI path may bypass it. Hiding or disabling a control on the device is a convenience and never the enforcement.
 
+- **Rehearsal and timing (accepted, not implemented, ADR 0038, 0039, 0040):** the management device presents musical status, not signal-processing internals: whether Cue is following the band, acquiring timing, has lost its reference or runs an approved fallback; whether a song has enough evidence; and the review, trial, approve and return-to-previous workflow. It never requires manual BPM entry or tap tempo, and adds no pedal gesture. All of it is semantic, validated and authoritative on Cue Core; **no controller wire operation is introduced by this specification.** The operation names above are illustrative reason codes and class names, fixed later by the ADR 0023 registry when an implementing milestone owns them.
+- **Layer gain and timing behaviour (accepted, not implemented, ADR 0041):** per-layer gain with bounded dB controls, audition-only gain, mute and solo labelled as temporary, and the recommended versus selected timing behaviour with a fallback preview, in the arrangement editor. Hiding a control on the device is never the enforcement.
 - **Instrument arrangement:** list instruments by family and musical character; show availability and qualification status; show the draft's layers; enable and disable layers with simple checkbox-style controls; lock and unlock layer performances; add or replace an instrument; adjust per-layer prominence; audition single layers; request selective regeneration; compare and restore retained candidates.
 - **Musical context:** inspect detected source notes and their uncertainty; inspect or override a suggested tonal centre; select a harmonic strategy; optionally choose a root and a scale or custom pitch collection; express intended harmonic tension; inspect the song-level context and cue-specific overrides; enter creative intent in ordinary language where AI is available.
 - **Synthesis:** choose a synthesis profile by category and musical character, show its availability and qualification status, and adjust only its bounded musical controls (for example darkness, movement, density, tension, width), never the engine's parameter space.
@@ -1191,7 +1558,7 @@ An export is a **portable representation of an authored performance**, not a rec
 - original imported audio assets (never modified; the digest of each is preserved) and approved generated and rendered audio assets;
 - the independent Bus A (sample) and Bus B (atmosphere) stereo buses and the logical output capabilities the cue requires;
 - layer offsets and synchronisation, loop regions and crossfades, intro/sustain/outro behaviour, cue completion and STOP behaviour;
-- effective gains and normalisation decisions (ADR 0022 pinned gains), and authored stereo placement and movement (§7.4) as the approved rendered assets plus their parameters;
+- effective gains and normalisation decisions (ADR 0022 pinned gains), and authored stereo placement and movement (§7.4) as the approved rendered assets plus their parameters; *accepted, not implemented (ADR 0040, 0041): effective authored layer gains, per-layer timing behaviour and approved fallback, the approved timing profile revisions the performance uses and its rhythmic reference capability requirement (§11.6)*;
 - relevant creative recipes and provenance (Full profile), required audio formats and an archive format version, and integrity checksums.
 
 Indefinite layers (sustains, loops) are preserved as the **finite approved asset plus deterministic playback instructions**, never rendered into an arbitrarily long recording. Exported performance material must be playable on a compatible, qualified appliance without the original stick, the original appliance, an AI model, a synthesis or rendering engine, an internet connection or the original instrument input. Playback on another appliance remains subject to compatible and qualified audio hardware; the device-capability requirements are exported so a mismatch is refused rather than approximated (§7.1). External effects downstream of Cue's physical outputs are outside the export boundary unless a separately approved future capability captures them.
@@ -1307,6 +1674,29 @@ Immutable build manifests; a verified asset dependency closure; protection of th
 
 **Retention is not publication or activation.** Four things are distinct: the retained library (committed songs, setlists, captures and takes, editable arrangements and layer stems, pins), published immutable revisions (independent of whether they are selected), the active selection and the previous selection; pending transactions protect what an admitted operation needs. Publishing never activates; activating never discards retained library material; an inactive published revision stays visible, reusable, exportable and protected. References are derived from the complete set of retention roots, and absence from the active and previous pointers authorises nothing; a reference the system cannot understand is never read as no reference (ADR 0036, Proposed).
 
+### 11.6 Timing knowledge: retention, backup and restoration (logical contract of ADR 0040; V4.3 exercises it on reserved fixtures only, real timing storage is V4T)
+
+*Logical requirements only. No file, field, serialisation or format migration is prescribed, persistence format 1 is not changed and nothing here is implemented.*
+
+**What must be retained and where it sits.** Per song and per profile, in the operator's terms: learned timing observations (bounded); candidate timing profiles; approved timing profile revisions; profile provenance and confidence information; song and passage associations; per-layer timing behaviour; approved fallback behaviour; authored per-layer gain; and the **performance dependencies on approved profile revisions**. Approved profile revisions referenced by a retained or published performance revision, by the active or previous build or by a pending transaction are retention roots under ADR 0036 (derived references, conservative collection).
+
+**Full project backup** (ADR 0031) preserves the editable and approved musical material, the relevant retained timing evidence, candidate and approved timing profiles, timing behaviour, provenance and layer gain settings.
+
+**Performance backup** preserves: all approved playable assets; approved arrangements; **actual effective layer gains**; the approved timing profile revisions needed for playback; the timing behaviour and fallback contracts; the **required rhythmic reference capabilities**; and the output routing and device capability requirements. It does not require original learning recordings or any creative engine.
+
+**Restoration and capability honesty.** A performance that needs a qualified rhythmic reference is distinguished from one that can stay free-running or use an approved fallback. A restored performance whose declared hardware requirement (reference input, output routing, supported combination) is missing **exposes the missing capability** and is refused or follows its authored fallback; it never silently substitutes different behaviour (ADR 0031's rule for device capability, extended). Restore never activates or plays anything.
+
+**Storage management.**
+- Observations and working timing data are bounded, with limits set by measurement; excess is condensed or refused, never grown silently; no continuous recording for timing.
+- Approved timing profiles referenced by retained performances are preserved. Housekeeping never silently removes musical timing knowledge, and automatic deletion of approved musical material or approved profiles does not exist (§11.5.1). Operator-managed retention is understandable per song and per profile (§11.5.3 vocabulary).
+- Transactional publication and recovery apply (§11.3, ADR 0036): a performance revision referencing a new profile revision is published like any other; an interrupted commit leaves the previous state.
+- Backup freshness and integrity verification (§11.4.5, ADR 0037 read-back) include the timing revisions a revision depends on: a backup that lacks a needed profile revision is not a complete backup of that revision.
+- The 85 % LOW and 95 % CRITICAL health thresholds, the authoritative reserve and the admission rules of §11.5.2 are unchanged.
+
+**V4.3 does not need a timing persistence schema (owner decision O5).** V4.3 may start and complete without any concrete timing persistence format and without any adaptive timing capability. It verifies the storage, backup, restore and archive contract with representative fixtures or explicitly reserved future capability contracts and handles unknown or unsupported capability data explicitly (preserved, reported, never silently discarded or interpreted); all existing storage and backup integrity requirements are unchanged.
+
+**Before any actual timing profile data is persisted (sub-wave V4T, not V4.3).** Persistence format 1 must not be silently mutated. Introducing timing data is an explicit implementation and compatibility decision (format identification, how older releases refuse or preserve it per ADR 0036, the archive manifest version and the "every release restores every earlier version" rule of ADR 0037) that needs its own review and the owner's approval, and **no actual timing profile data may be persisted before that format is decided and reviewed**. This change selects no schema.
+
 ## 12. Configuration, security and diagnostics
 
 - Retain YAML as human-readable appliance configuration. Introduce schema/version migration, typed ranges and validation with backward-compatible defaults. UI presents understandable settings rather than raw YAML editor.
@@ -1339,13 +1729,14 @@ Functional tests in a devcontainer demonstrate correctness under simulated condi
 | Creative latency | Offline analysis/render duration and real-time factor measured by task; suggested initial goal a 30-second isolated passage rendered in ≤ passage duration for basic engine, model intent response ≤ 15 s for typical short prompt; benchmark rather than promise |
 | Real-time creative | Test and document round-trip latency and pitch tracking quality; aim for usable playing response chosen by band (initial exploratory goal ≤ 30 ms for simple DSP, excluding musically deliberate delays); if not achieved, disable that live feature and retain capture-first |
 | Resource headroom | Record peak and sustained CPU, available RAM, swap, disk and temp bytes on target; initial goal no swap pressure or real-time underruns during performance, memory/disk budgets enforced for workers |
+| Adaptive timing *(accepted, not implemented, ADR 0038; no value is proposed)* | Every bound is **measured, not assumed**: permitted tempo variation, tempo-correction rate, phase correction, time on last-known-good evidence, recovery, reference latency, estimator and per-adaptive-layer cost, single-core saturation, worst-case processing time against buffer deadlines, xruns, thermal behaviour over prolonged operation, RAM and swap, combined adaptive and free-running layers on Bus A and Bus B with display and controller USB traffic. STOP responsiveness and the GO and STOP targets above are preserved with adaptation active; a target that cannot be met disables the adaptive feature (the authored fallback or refusal applies), never playback |
 | Power/cabling | Management device (ZenPad) display continuously usable and maintaining charge over representative 2–3 h rehearsal on qualified 2 m and 10 m cable solutions; storage/depletion and reconnection tested |
 
 Targets are proposed and need measurement before being elevated to contractual hardware support. Software must fail closed even when a timing target cannot be met. A separate measurement rig can be used in qualification; it is not a production dependency.
 
 ### 13.2 Acceptance matrix
 
-A104 to A106 add the V4 storage indicator, operator-facing storage management and post-backup review (§11.5). A23 is the baseline backup and restore check; A39–A55 refine it for export, archival and restoration (§11.4). A56–A73 cover the instrument library, non-destructive layer editing and musical context (§8.5 to §8.7, §10.4), A74–A81 advanced synthesis (§8.8) and A82–A85 the consolidation remediation (context precedence and change, the operation admission matrix, the candidate-to-available lifecycle and profile versioning). A86–A103 cover creative sessions, persistent review and the owner decisions OD-01 to OD-04 (§8.10, §8.11); the multi-cue rehearsal with the band is qualified under A30. All rows below are **NOT RUN for this specification**. Existing M1–M5 acceptance remains mandatory; this matrix supplements it. Evidence must include test IDs/logs, observed audio/loopback where appropriate, configuration and build hashes, actual outcomes, and blockers. Each development milestone provides automated positive/negative/fault-injection tests plus matching docs; no indefinite "will test later" stage-ready claim.
+A107 to A127 (2026-12-27; A125 to A127 added by the PR 29 remediation) add the REHEARSAL mode, the shared musical clock and rhythmic reference input, opening cues, per-layer timing behaviour, safe degradation, rehearsal learning and timing profiles, timing contexts, per-layer gain and headroom, timing knowledge in backup and storage, workload protection and the three hardware qualifications (§4.2, §7.5, §7.6, §8.12, §11.6); A104 to A106 add the V4 storage indicator, operator-facing storage management and post-backup review (§11.5). A23 is the baseline backup and restore check; A39–A55 refine it for export, archival and restoration (§11.4). A56–A73 cover the instrument library, non-destructive layer editing and musical context (§8.5 to §8.7, §10.4), A74–A81 advanced synthesis (§8.8) and A82–A85 the consolidation remediation (context precedence and change, the operation admission matrix, the candidate-to-available lifecycle and profile versioning). A86–A103 cover creative sessions, persistent review and the owner decisions OD-01 to OD-04 (§8.10, §8.11); the multi-cue rehearsal with the band is qualified under A30. All rows below are **NOT RUN for this specification**. Existing M1–M5 acceptance remains mandatory; this matrix supplements it. Evidence must include test IDs/logs, observed audio/loopback where appropriate, configuration and build hashes, actual outcomes, and blockers. Each development milestone provides automated positive/negative/fault-injection tests plus matching docs; no indefinite "will test later" stage-ready claim.
 
 | ID | Scenario / expected result | Evidence |
 |---|---|---|
@@ -1455,13 +1846,34 @@ A104 to A106 add the V4 storage indicator, operator-facing storage management an
 | A104 | The storage indicator reports NORMAL, LOW and CRITICAL at exactly 85 % and 95 % of the **measured** capacity, reports CRITICAL and write-restricted as soon as the protected reserve is reached (before 95 %), distinguishes physical free space, pending reservations, the reserve and the space available for new work, shows UNKNOWN for missing, failed or stale information, is available read-only in every mode, and never interrupts audio or obstructs GO, STOP or navigation | Deterministic simulated measurements and state tests; the display itself is physical (V11) |
 | A105 | Storage is presented as musical entities with the protection and backup states of §11.5.3; protected material cannot be selected for removal; reclaimable figures count physical bytes once (shared assets, batch selection); removals are MANAGEMENT-only, idle-only, revalidated against a fresh review and refused when stale; automatic housekeeping removes only disposable technical artifacts | Automated over simulated inventory and a simulated executor (destructive capability itself is V4.3) |
 | A106 | A verified backup offers an optional, dismissable review for removal; a failed, incomplete or unverified backup creates no eligibility; Performance and Full backup coverage differ and are never conflated; a modified revision inherits no evidence; confirmation is bound to the exact revision, scope and consequences; removal without a verified backup keeps the doubled confirmation; no confirmation overrides a protection | Automated over simulated receipts (export itself is V4.3); removable-media evidence is A42, A46 |
+| A107 | REHEARSAL is a distinct mode: entered and left only explicitly while idle, never at cold boot, increments the control epoch, needs fresh edges, never starts playback, recording, generation or estimation-driven audio, adds no pedal combination, survives display disconnection unchanged; the mode and operation admission matrix (§10.4, summarised in §4.2) admits exactly the listed operations per mode and refuses the rest with stable reasons; V1 USB-only operation is unchanged | Mode and admission tests with simulated commands (extends A25, A83); real-pedal edge behaviour A25 |
+| A108 | One shared musical clock distinguishes the sample clock, elapsed time, tempo, beat phase, anchored musical position and confidence; every timing-sensitive layer of a cue follows it; it never replaces sample-frame scheduling; tempo and phase are never snapped; half-time and double-time ambiguity, sparse input, fills, pauses and slow tempo are represented, not assumed away; no false precision is reported The musical clock keeps tempo, observed pulse, beat phase, authored anchor, provisional GO anchor, separate tempo and phase confidence and evidence freshness distinct; a learned tempo never establishes beat phase (§7.5.3, §7.5.10). | Deterministic simulated timing traces against a reference clock implementation; no estimator technology implied |
+| A109 | The rhythmic reference input is explicit and selected by the operator, excludes Cue's own return, is never passed through to an output, distinguishes presence from reliable timing and reports absence, clipping, insufficient level and insufficient confidence; Bus A and Bus B stay independent; a replaceable interface changes no cue behaviour | Simulated input and interface profiles; physical routing is A123 |
+| A110 | Opening situations A (band already playing), B (start with the band from an approved prior) and C (start before the band under an approved opening strategy) behave as §7.5.5; a timing-sensitive opening with no eligible tempo source is refused or follows its authored fallback; no BPM is ever invented or hard-coded. Opening by layer class (§7.5.5): a free-running layer starts without evidence; a pulse-following layer starts on an eligible tempo source; a beat-synchronised layer needs an eligible tempo source **and** measured phase or an authored provisional anchor strategy, and is refused on tempo alone or on a GO anchor alone. | Simulated traces; opening fixtures |
+| A111 | Each layer has a timing behaviour (FREE_RUNNING, PULSE_FOLLOWING, BEAT_SYNCHRONISED) recommended from its musical role and overridable by the operator before approval; explicit intent outranks inference; the class is not a property of an instrument; it never changes in PERFORMANCE; existing arrangements and raw USB cues are free-running | Fixture arrangements; editing tests (CREATIVE) |
+| A112 | Loss of timing evidence activates only the approved degradation strategy; nothing is silently held at a wrong tempo, muted, substituted, retimed, triggered or advanced; an unrecoverable essential loss stops the cue safely and is treated like required-layer failure (ADR 0018: no completion, re-arm, no advance); recovery never starts audio or an omitted cue and returns to adaptation only gradually and as authored Failure behaviour is decided per layer from class, fallback and importance by the table of §7.5.12 (missing input, tempo without phase, late phase, stale evidence, disagreement with the profile, ambiguity, overload or clipping, resource exhaustion, loss and reacquisition); no global fallback. | Simulated loss, clipping, false-onset and recovery traces; state-machine tests |
+| A113 | Learning happens only in REHEARSAL, from bounded volatile evidence committed while idle; repeated rehearsals refine **candidate** profiles; an anomalous or unreliable run cannot replace established knowledge; nothing alters an approved profile except an explicit approval; approval, trial and return to an earlier revision work; PERFORMANCE persists nothing about timing; reset is an explicit MANAGEMENT action An unapproved candidate may be selected for evaluation in REHEARSAL, never enters PERFORMANCE and never bypasses minimum confidence (§8.12.8); approval is while playback is stopped and never modifies a published revision (owner decision O4). A selected, eligible candidate may serve as a temporary timing prior in REHEARSAL only (§7.5.5a): same song or passage, explicit selection, known provenance, same confidence, freshness and safety requirements, tempo only and never beat phase, cleared when the evaluation ends or REHEARSAL is left; it is never usable in PERFORMANCE before approval, publication and activation. | Fixture observation sets; profile lifecycle tests over the store (V4 contract part); real learning is later |
+| A114 | Song-level, cue-level and passage-level timing contexts are separate; silent intervals between cues are valid; bounded estimation while silent happens only for an explicitly armed timing-sensitive song and never triggers anything; repeating, RESET or navigation and selecting another song invalidate stale timing context | Simulated sessions; navigation and invalidation tests |
+| A115 | Per-layer gain is a bounded dB parameter of each enabled layer with stable identity; audition-only gain, mute and solo are distinct from stored edits and never persist; a gain-only or timing-behaviour-only change reuses every unchanged stem byte for byte; published gains are pinned and immutable; no gain change to an active published arrangement in PERFORMANCE Gain is attenuation-only (owner decision O6): reduction, restoration toward unity and mute are admitted, a value above unity is refused, and no hidden makeup gain exists. | Layer-editing fixtures with digest assertions |
+| A116 | Combined bus headroom and peaks are validated, including authored gains, normalisation, worst-case loop overlap, release tails and the extremes timing adaptation can reach; violations are findings, not automatic gain changes; no amplification beyond attenuation-only guarantees without an approved, bounded policy No amplification beyond unity exists to validate (owner decision O6). | Per-channel and combined peak validation on fixtures including simulated adaptation extremes (extends A14, SP-30) |
+| A117 | Full project backup preserves editable and approved material, retained timing evidence, candidate and approved profiles, timing behaviour, provenance and gains; Performance backup preserves assets, arrangements, effective gains, the approved profile revisions needed, timing and fallback contracts and the declared reference and output capability requirements, with no need for learning recordings or creative engines; a restore on an appliance lacking a required capability exposes it and refuses or follows the authored fallback and never substitutes silently | Round trip on fixtures and simulated media (extends A39 to A55, A68); clean-instance restore A46 |
+| A118 | Timing observations and working data are bounded; approved profile revisions referenced by retained or published revisions are protected; housekeeping and storage pressure never silently remove musical timing knowledge; retention is understandable per song and per profile; the 85 % and 95 % thresholds and the reserve are unchanged; backup freshness includes the timing revisions a revision depends on | Simulated inventory and storage stress (extends A21 to A23, A105) |
+| A119 | Workload classes are separate; STOP and playback take precedence over observation, estimation and adaptation; observation is suspendable and degradable; overload never compromises STOP or existing playback and never causes an unapproved musical fallback; unsupported combinations are not ready Stage readiness has four independent levels (§7.5.9): V1, free-running V2, adaptive V2 and a qualified combination; failing a higher level never invalidates a lower one; minimum safeguards precede experimental adaptive playback. | Simulated overload and fake workers; resource measurement is A124 |
+| A120 | No creative, AI, synthesis or generation worker can enter the performance timing path; PERFORMANCE has no persistent learning, no inference and no unapproved arrangement change; disabling every creative component leaves the approved show and its timing behaviour identical | Fault-injection with fake workers (extends A28) |
+| A121 | Rehearsal, timing profile, gain and timing behaviour workflows are semantic, validated and authoritative on Cue Core; no mandatory manual BPM, tap tempo or new pedal gesture exists; GO and STOP stay sufficient for linear operation; the display shows musical guidance, not raw internals | Admission and protocol tests on the simulated controller; ZenPad is V11 |
+| A122 | **Hardware and musical:** the band plays rehearsals and then performances without a click track; Cue follows within the qualified bounds, degrades as authored, and the band judges the result; adaptive timing is not called supported in PERFORMANCE before this and the sub-waves of ROADMAP are complete | Dated operator-run record on the rig and PA with the exact configuration (NOT RUN) |
+| A123 | **Hardware:** the rhythmic reference routing on the rehearsal rig (separate analogue send, no change to the main recording clock, Cue's return excluded, no feedback, no pass-through) and the one-feed FOH requirement are verified with actual levels, channel and latency The qualified capture and playback clock relationship (full-duplex interface, drift, capture, processing and output latency) is measured; where phase cannot be established beat-synchronised operation is not claimed (§7.5.11). | Operator-run, sound-engineer-verified record (NOT RUN) |
+| A125 | A **reference-only rehearsal run** (§8.12.6, §8.12.7) is explicitly started, stopped or cancelled, never started by mode entry, song selection or signal presence; works with no learned profile, no prior and every generated layer silent; may play eligible free-running cues; retains only compact bounded observations attributed to the selected song and passage and never raw audio; a cancelled or aborted run leaves nothing; repeated runs refine one candidate; insufficient evidence yields no invented profile; no manual tempo, tap tempo or new pedal gesture | Simulated timing traces and fake adapters; real band is A122 |
+| A126 | A **temporary rehearsal selection** (§8.12.9, owner decision O3) of an approved but unpublished arrangement revision is explicit, validated (integrity, compatibility), isolated from the active and previous published performance revisions, retention-protected while selected, shown as temporary with its revision identity, released explicitly or by mode change or restart, never active in PERFORMANCE, and stale commands after a mode transition are refused; an unapproved draft is never rehearsal material | Fixture revisions and the existing store and mode tests |
+| A127 | **Tempo, phase and anchors** (§7.5.10, §7.5.11): a learned tempo never establishes beat phase; a GO-derived provisional anchor exists only where authored, is shown as provisional, is replaced by measured phase through bounded smooth correction, expires to the authored fallback, never causes a phase jump, catch-up playback or retroactive events, and substantial disagreement follows the authored fallback; the capture and playback clock relationship, latencies and drift are declared per qualified configuration and beat-synchronised operation is not claimed where phase cannot be established A GO-derived anchor never establishes tempo and a beat-synchronised layer needs an eligible tempo source and measured phase or an authored provisional anchor strategy. | Simulated input, anchors and clock-offset traces; real clocks are A123 |
+| A124 | **Hardware:** worst-case CPU, single-core saturation, deadlines, xruns, thermal, RAM, latency and headroom with adaptive and free-running layers on Bus A and Bus B, display and controller traffic, over a prolonged soak, define the supported combinations | OptiPlex measurement record; temporary, operator-run (NOT RUN) |
 
 ### 13.3 Creative acceptance is more than software tests
 
 A technically correct transcription or render can still be musically wrong. Evaluate with the band in context:
 - Does the arrangement complement the song rather than duplicate a guitar or create a competing lead?
 - Does it leave meaningful space, including silence?
-- Are piano pings/lead motifs rhythmically and harmonically acceptable at actual rehearsal tempo?
+- Are piano pings/lead motifs rhythmically and harmonically acceptable at actual rehearsal tempo, **and at the tempo the band actually plays on the night, without a click, including when it drifts** (I34, A122)? Does the adapted sound keep its pitch, attack and articulation, and does it stay out of the band's way when evidence is poor?
 - Does the texture remain useful if the riff is repeated longer (for unmetered/loop-safe assets)?
 - Is stereo placement and movement musically supportive from different positions in the room and in mono, without drawing attention away from the band?
 - Are levels appropriate on separated FOH buses with external FX? Are tails and loop seams natural?
@@ -1490,9 +1902,11 @@ Musical approval is an operator/band decision, not an AI score or a model confid
 
 Dependencies: Wave 1 decisions precede schema changes. Wave 4 needs proven backend path; Wave 5 should be designed early and implemented before retaining creative assets, and its export, archival and restoration capability is part of that milestone, not a later addition: the appliance must not begin accumulating substantial durable creative material (waves 6–8) before the operator can preserve and reclaim it; Waves 6–8 depend on initial storage guard; phone UI can advance against fake/local protocol without hardware but cannot be qualified until the real management device (ZenPad) and cable. Creative and AI work is not a prerequisite for composite playback. Do not order a major backend rewrite before the actual interface spike.
 
+**Placement of the adaptive-timing, rehearsal and layer-gain refinements (2026-12-27), reconciled with ROADMAP.** In summary (the authoritative table and acceptance-row ownership are in [ROADMAP](../ROADMAP.md)): **V1 and V2** already own the mode mechanism and the admission matrix, extended by the REHEARSAL mode (A107) as a simulation; **V4.3** stays independently deliverable (owner decision O5): it may add reserved timing capability fixtures and the explicit handling of unknown capability data (§11.6, A117 first part) and needs no clock, estimator, live capture, adaptive playback or unrelated Proposed ADR, while real timing profile storage is the sub-wave V4T after a reviewed persistence format decision; **V5** (with its timing extension V5T) refines the composite scheduler with a shared musical clock abstraction, musically relative scheduling, deterministic simulated timing input, adaptive and non-adaptive layers, coupled layer timing and authored fallback, developable with simulated timing evidence and requiring neither physical audio input nor creative generation (A108 to A112, A114, A116, A119); **V6** keeps its scope (physical multichannel playback) and the *timing sub-waves V6T0 to V6T5* (minimum resource safeguards, physical reference capture, offline then live estimation, fixture then real tracking, offline then simulated then experimental adaptive playback, complete workload qualification) are separated into software-only experiments, fixture-based integration, appliance experiments and real band qualification, each depending on a named deliverable and not on a parent wave's completion; **V7** lets creative arrangements carry timing-sensitive layer intent, recommendations, source observations, editable and approved timing behaviour and per-layer gain (A111, A115), preserving the independent development of V5 and V7 and the purpose of IC1; **V11** extends the ZenPad workflows (A121); **V12** extends integrated qualification to bands performing without a click (A122 to A124). Adaptive timing may be called *supported in PERFORMANCE* only after the owner-approved gate of ROADMAP (O7: applicable ADRs Accepted, V6T0 to V6T5 complete, real hardware and workload combinations qualified, STOP protected under load, the band qualification V12T and the owner's approval of the supported configuration); a configuration without timing-sensitive layers is unaffected and can be qualified without them.
+
 **Placement of the instrument, layer, musical-context and synthesis refinements (2026-12-25), reconciled with ROADMAP.** The authoritative row-by-row ownership (acceptance rows A56 to A99) is the table in [ROADMAP](../ROADMAP.md); in summary: V1 keeps layer and asset identity compatible with stable musical-layer identity (data model only). V2 owns the operation admission matrix (§10.4) as a protocol contract. V4 owns storage, retention and protection for instruments, synthesis assets and independently retained stems, and the backup and restore contract for layer structures (A68). V7 introduces the foundational creative workflow: capture and analysis, manual musical context with explicit-over-inferred precedence, basic generation, independent layer identity and rendering, and foundational selective regeneration. V8 establishes the curated instrument and synthesis palette: sampled instruments, the one qualified synthesis engine with static synthesis profiles (intrinsic modulation and timbral evolution only), the unified catalogue and layer model, practical layer refinement, static stereo positioning and the provisioning and asset-lifecycle contracts; V8 does not depend on programmable evolution. V9 adds programmable parameter automation, bounded movement and modulation over time, advanced stereo processing, loop-seam and release continuity and extended expression and harmonic strategies. V10 adds optional AI interpretation: natural-language intent, validated synthesis profile selection, musical-context interpretation and selective AI-assisted layer refinement. V11 exposes the established creative and management contracts on the ZenPad (§10.4). V12 validates the musical and operational outcome with the band on the rehearsal rig, including an actual multi-cue rehearsal session, the approval and publication of its result and the deterministic playback of the resulting cues. Creative sessions and review are placed as follows (ownership per row in ROADMAP): V1 keeps song, cue and asset identity compatible with stable session, cue-slot, capture and take identities (no capture or rendering); V2 owns the semantic session, capture and audition command contracts against simulated controllers; V4 owns retention, admission, recovery and backup contracts for session material and reviewable assets; V5 owns simulated preview of authored cue behaviour; V7 owns planned and exploratory sessions, multiple takes, explicit capture progression, immediate and deferred policies, bounded jobs, persistent review and basic audition of retained material; V8 and V9 extend sessions with qualified instruments, synthesis profiles and spatial audition; V10 adds optional intent interpretation at song, cue and layer level; V11 provides the session preparation, capture and review experience on the ZenPad. The foundational creative workflow (V7, V8) never depends on AI (V10) or advanced stereo processing and programmable evolution (V9). Selection of any engine follows §8.9 and waits for no contract work. The first V2 implementation PR (V1) does not include an instrument library, renderer or creative UI.
 
-Scope intentionally deferred: fully autonomous performance recognition/triggering, real-time AI composition at concerts, live adaptation against input in PERFORMANCE, cross-cue overlapping GO, mandatory click/tempo maps, cloud/network control, arbitrary plugin marketplace, DAW-style editing, native GPU requirement, external effects MIDI automation. Each would need a separate decision and must not be introduced incidentally.
+Scope intentionally deferred: fully autonomous performance recognition/triggering, real-time AI composition at concerts, live adaptation against input in PERFORMANCE *(exception accepted by ADR 0038: only the bounded rhythmic reference adaptation of §7.5; the deferral stands for everything beyond it)*, cross-cue overlapping GO, mandatory click/tempo maps *(the owner direction of 2026-12-27 confirms: no click and no manual BPM are required)*, cloud/network control, arbitrary plugin marketplace, DAW-style editing, native GPU requirement, external effects MIDI automation. Each would need a separate decision and must not be introduced incidentally.
 
 ## 15. Decision register
 
@@ -1522,8 +1936,13 @@ Scope intentionally deferred: fully autonomous performance recognition/triggerin
 | D22 | Explicit stereo audition is available in CREATIVE without changing published routing or performance builds (OD-04, §8.11.8). |
 | D15 | Detected pitch is not harmony: Cue never imposes a scale it cannot justify, and operator intent outranks inference (§8.7). |
 | D11 | Stereo is a creative dimension: layers have independent placement, width, bounded movement and spatial effects, all rendered in rehearsal; imported Bus A material keeps its original image (§7.4). Centred, narrow and static sounds stay valid. |
+| D23 | *(Owner direction 2026-12-27.)* BRØNN does not perform against a click. Cue follows the band: no click track and no manual BPM in ordinary operation; it estimates tempo and pulse from suitable audio input as early as practical, adapts approved tempo-sensitive material as the band plays, and benefits from repeated rehearsals. Performance reliability outranks sophistication of adaptation (§7.5). |
+| D24 | *(Owner direction 2026-12-27.)* Learning never silently rewrites approved creative material; rehearsal observations improve candidate timing profiles that the operator reviews, trials, approves and can roll back; approved profiles and published content are immutable (§8.12). |
+| D25 | *(Owner direction 2026-12-27.)* Not all layers follow musical timing: each layer is free-running, pulse-following or beat-synchronised as its musical role requires, recommended by Cue and overridable by the operator (§7.5.7). |
+| D26 | *(Owner direction 2026-12-27.)* Gain is adjustable independently per layer, distinct from attenuation-only normalisation and from temporary audition levels (§7.6). |
+| D27 | *(Owner direction 2026-12-27.)* The operator never needs complex foot-pedal combinations, manual BPM entry or tap tempo; REHEARSAL is a distinct mode and not a creative-generation mode (§4.2). The contracts that realise D23 to D27 are Accepted (ADR 0038 to 0041, owner, 2026-12-27); their mechanisms are undecided (I28 to I37) and their limits are set by measurement. |
 
-### 15.2 Proposed decisions needing confirmation / qualification
+### 15.2 Proposed decisions needing confirmation / qualification (P21 to P24 Accepted on 2026-12-27)
 
 | ID | Recommendation | Consequence / alternative |
 |---|---|---|
@@ -1546,6 +1965,10 @@ Scope intentionally deferred: fully autonomous performance recognition/triggerin
 | P18 | Advanced synthesis and the atmospheric palette: engine-independent synthesis profile registry, bounded sound evolution with musical restraint, one unified layer model with a reproducibility record, managed synthesis assets (about 1 GiB, no runtime download) (§8.8). | ADR 0033 (extended, Proposed), ADR 0024, ADR 0027. Engine not chosen (I23, I24, I25). Alternative: several partially integrated engines (rejected by the owner: prefer one versatile engine). |
 | P19 | Creative sessions, cue slots, planned and exploratory capture, deferred rendering as the proposed multi-cue default, bounded contextual job control (OD-03) and recovery without automatic resumption (§8.10). Provisional song drafts in CREATIVE (OD-01, §8.10.13). | ADR 0024, 0020, 0023, 0025, 0027 and 0031 (refined, Proposed); ADR 0034 (Accepted, clarifies ADR 0017; C20 resolved). Alternative: one configured job per cue (rejected: it does not fit rehearsal). |
 | P20 | Persistent review and independent audition of retained material as a CREATIVE operation, with authored multichannel and explicit stereo audition routes (OD-04, §8.11.8) and an integration checkpoint for authored preview (OD-02, §8.11.9). | ADR 0024 and 0023 (refined, Proposed); ADR 0019 scheduling reused; IC1 in ROADMAP. |
+| P21 | REHEARSAL as a fourth mode on the existing mode mechanism, not a creative-generation mode; learning only there; PERFORMANCE persists nothing about timing (§4.2). | ADR 0039 (Accepted, owner, 2026-12-27; contract only). Alternatives: a flag inside PERFORMANCE (weak guarantee); rehearsal inside CREATIVE (admits generation and editing). |
+| P22 | A deliberate, limited exception to the performance boundary: bounded rhythmic reference observation, one shared musical clock, bounded adaptation of approved timing-sensitive layers, deterministic authored fallback, volatile state (§7.5). | ADR 0038 (Accepted, owner, 2026-12-27; contract only). Alternative: keep the prohibition total (the fallback; free-running material only). Conflicts with the current §1.2 item 4, §6.4, SP-11. |
+| P23 | Learned timing profiles kept separate from musical material and live state; progressive, conservative learning in REHEARSAL; operator approval; approved revisions immutable and pinned by new immutable performance revisions without copying assets; retention and backup meaning (§8.12, §11.6). | ADR 0040 (Accepted, owner, 2026-12-27; contract only). Alternatives: learn into the approved arrangement (rejected); store raw recordings (rejected by default). Schema is a separate later decision. |
+| P24 | Three per-layer timing behaviour classes with authored degradation, adaptive playback as an approved operation on immutable stems, and per-layer authored gain distinct from normalisation (§7.5.7, §7.5.8, §7.6). | ADR 0041 (Accepted, owner, 2026-12-27; contract only). Alternative: timing class per instrument type (rejected). |
 | P12 | Technical quality targets, job bounds, release max and stop metrics in §§6/8/11/13 are provisional. | Benchmarks on actual OptiPlex, physical devices and band audition decide acceptance thresholds. |
 
 ### 15.3 Open implementation questions
@@ -1561,12 +1984,28 @@ Scope intentionally deferred: fully autonomous performance recognition/triggerin
 - What is the minimum acceptable creative palette for BRØNN's first working demo? Proposed: sparse piano, dark/warm evolving synth, optional combination; clean input from one guitar.
 - Which spatial defaults and bounds (width, movement depth/rate, mono-sum loss) suit the band, and is a mono FOH or mono external FX chain ever in use?
 - Session limits (capture duration, captures per session, session storage, pending jobs, job duration, retained alternatives) and the sequencing of a batch session are proposals until measured (I26, I27).
+- **Owner decisions of 2026-12-27 (PR 29 review), recorded as approved.** Approval records the direction and the requirement; it is **not** acceptance of an ADR, a mechanism or a number, and it authorises no implementation by itself. **O1** bounded rhythmic reference analysis, musical clock tracking and approved tempo adaptation of existing musical material are permitted in PERFORMANCE as a narrow exception (no generative AI, composition, instrument rendering or generation, persistent learning, profile modification, unbounded analysis or unqualified combinations; graceful degradation that never compromises playback and STOP) (ADR 0038). **O2** REHEARSAL is a distinct mode between CREATIVE and PERFORMANCE, neither another creative mode nor an unrestricted PERFORMANCE (ADR 0039). **O3** an approved but unpublished arrangement may be temporarily and explicitly selected for rehearsal, validated and isolated from the performance configuration (§8.12.9, ADR 0039). **O4** the operator may review, test and explicitly approve a candidate profile in an appropriate CREATIVE or REHEARSAL workflow while playback is stopped; approval never modifies a published revision (§8.12.4, ADR 0040). **O5** the logical persistence, backup, restoration, compatibility and retention contracts are resolved (§11.6, ADR 0040); V4.3 does not depend on the adaptive timing architecture; reserved capability fixtures are allowed; a concrete timing persistence format is decided and reviewed before any timing data is persisted. **O6** per-layer gain is attenuation-only (§7.6, ADR 0041). **O7** adaptive timing is supported in PERFORMANCE only after the applicable decisions are Accepted, the timing waves are complete, real hardware is qualified, representative workload combinations are measured, STOP and playback stay protected under load, integrated rehearsal with the band is qualified and the owner approves the supported configuration; automated tests alone never suffice (§14, ROADMAP). **O8** Cue never invents a tempo; an opening uses an approved prior, an explicitly authored provisional GO anchor or another approved fallback, otherwise timing-sensitive playback is withheld or degraded as authored (§7.5.5, §7.5.10).
+- **ADR 0038 to 0041 Accepted (owner, 2026-12-27), in the order 0039, 0038, 0040, 0041.** Acceptance records approved architectural contracts. It does not mean that any capability is implemented, qualified, deployed or authorised for stage use. **Remaining independent decisions, none made here:** ADR 0019 (scheduling), ADR 0024 (creative arrangement) and ADR 0025 (workload isolation) stay Proposed and are implementation prerequisites or consistency notes of the timing waves; the persisted timing format (required by V4T only, never by V4.3); the technology ADRs for the estimator, tracker, stretcher and stem representation (after I28 to I33); the supported reference channel, feed and interface (I36); every numerical bound, by measurement.
+- **Open technical questions of the 2026-12-27 refinement (investigations I28 to I37):** how reliably a mono kick, kick and snare or drum submix yields pulse and tempo, and half-time and double-time handling, at slow tempos and with sparse or irregular playing (I28); how much an approved opening prior from earlier rehearsals can replace live evidence (I29); how many rehearsals make a candidate profile trustworthy and how to weight a bad rehearsal (I30); how much bounded tracking can follow without audible artefacts (I31); which stem representation and time-stretching candidates preserve pitch, stereo and articulation (I32); how adaptive and free-running layers share one scheduler (I33); whether piano, trumpet, strings, synthesisers and rhythmic atmospheres stay musical across the band's tempo range (I34); the worst-case resource cost on the OptiPlex (I35); the actual routing, level and latency of the reference at the rig and FOH (I36); and recovery from reference loss, false onsets and clipping (I37). Timing tolerance of generated melodic elements without a click, formerly an open question, is now these investigations.
 - **Resolved owner questions (provenance):** the former questions *whether ADR 0017 is clarified for provisional song drafts* (C20) and *whether authored preview may precede V12 without a new milestone dependency* were closed by owner decisions OD-01 and OD-02 of 2026-12-25 (§8.10.13, ADR 0034, §8.11.9, ROADMAP IC1). F06 (STOP) and F07 (stereo-only audition) were closed by OD-03 and OD-04.
 - Can one engine (Surge XT's native engine or surgepy first) serve every atmospheric category headlessly, deterministically and within OptiPlex limits, and under which licence can its factory presets, wavetables and rendered audio be provisioned and used (I23, I24)? How much musical restraint can be enforced by profile bounds alone (I25)?
 - Which free instruments actually qualify (loading, articulation, resources, licence, sound), and which sampler renders them acceptably on the OptiPlex (I18 to I20)? Is a felt piano, a harmonium or a flugelhorn available under a free licence?
 - Which mechanism realises stem reuse and prepared playback of layered cues (separate stems or a prepared mix) without weakening the playback contract (I21)?
 - How much harmonic evidence is enough to report a tonal centre from a clean DI of low-tuned, distorted guitar, and how is it displayed on a small screen without implying certainty (I22)?
 - Does the owner want one common STOP termination policy for all authored cues, or explicit policy by cue type as recommended?
+
+### 15.4 ADR dependency classes and the corrected acceptance order (adaptive timing)
+
+Four different kinds of relationship exist between decisions and they are never mixed: **(1) normative acceptance dependencies** (an ADR cannot be Accepted before the ADRs its contract rests on; the `Depends on:` line of each ADR, and nothing else); **(2) implementation dependencies** (what must exist before the behaviour is built, for example a scheduler); **(3) hardware integration prerequisites** (a qualified input or interface); **(4) qualification prerequisites** (measurements and listening). Shared terminology, mutual references and implementation integration are **not** normative acceptance dependencies. The normative graph is **acyclic** (checked by `tests/v2_governance.py`).
+
+| ADR | Normative acceptance dependencies | Status of those | Implementation prerequisites (not acceptance dependencies) |
+|---|---|---|---|
+| 0039 REHEARSAL mode | 0016 | Accepted | V5 simulated rehearsal; ADR 0019 (Proposed) for the scheduler |
+| 0038 Reference and musical clock | 0016, 0018 | Accepted | ADR 0019, ADR 0025 (both still Proposed, not accepted by this change); V6T0 safeguards; I36 |
+| 0041 Layer timing and gain | 0018, 0022, 0038 | All Accepted (0038 first) | ADR 0019, ADR 0024 (Proposed); I32, I33 |
+| 0040 Timing profiles | 0017, 0020, 0031, 0036, 0037 | All Accepted | The persisted timing format decision, required by **V4T** (never by V4.3) before any timing profile data is stored; V6T3b (and V4T for persistence) |
+
+Acceptance order (done, 2026-12-27): 0039, 0038 and 0040 are independent of each other; 0041 follows 0038. **ADR 0040 does not gate V4.3 and V4.3 does not gate on any of the four** (ROADMAP "V4.3 independence"). Previously 0038 and 0041 required each other and 0038 required ADR 0019 and ADR 0025, and 0040 required 0038 and 0039; those edges were removed or reclassified in the PR 29 remediation.
 
 ## 16. Definition of done for the expanded appliance
 

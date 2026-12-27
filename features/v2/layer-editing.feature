@@ -103,3 +103,61 @@ Feature: Non-destructive layer editing, locking and selective regeneration
     Given the ASUS ZenPad P01Z (API 21, x86) connected to the appliance in CREATIVE
     When the operator lists instruments, toggles and locks layers, requests regeneration and inspects storage consequences
     Then musical concepts are shown without sampler, MIDI, manifest or filesystem details and the commands are admitted only in CREATIVE
+
+  # ---- Per-layer timing behaviour and gain (ADR 0041, Accepted). Planned, none implemented ---------------------
+
+  @status:planned @spec:A111 @adr:0041
+  Scenario: Cue recommends a timing behaviour per layer from its musical role and the operator can override it
+    Given a draft with a piano layer playing isolated atmosphere and a piano layer playing a rhythmic motif
+    When the arrangement is inspected and the operator overrides the second layer's recommendation
+    Then the first is recommended FREE_RUNNING and the second a rhythmic class, the override is stored with the operator as its source and explicit intent outranks inference
+
+  @status:planned @spec:A111 @adr:0041
+  Scenario: A timing behaviour class is not a property of an instrument type
+    Given the same instrument used by two layers with different roles
+    When their timing behaviour is set
+    Then each layer keeps its own class and the class is never derived from the instrument alone
+
+  @status:planned @spec:A111 @spec:A112 @adr:0041
+  Scenario: A timing-sensitive layer cannot be approved without an approved degradation strategy
+    Given a draft arrangement with a beat-synchronised layer and no strategy
+    When the operator requests approval
+    Then approval is refused naming the missing strategy and nothing is approved
+
+  @status:planned @spec:A115 @adr:0041
+  Scenario: The operator adjusts the gain of each enabled layer independently in bounded dB steps
+    Given a draft with trumpet, piano and strings layers
+    When the trumpet gain is reduced and the piano gain raised within bounds
+    Then each change affects only its layer, stays within the bound and is shown in dB
+
+  @status:planned @spec:A115 @adr:0041
+  Scenario: Gain and timing behaviour changes alone reuse every unchanged stem
+    Given a draft whose stems are rendered
+    When only layer gains and timing behaviour change
+    Then no stem is regenerated, every stem digest is unchanged and only a mix rebuild is required
+
+  @status:planned @spec:A115 @spec:A111 @adr:0041
+  Scenario: Gain and timing behaviour are not editable in PERFORMANCE or REHEARSAL or on a published arrangement
+    Given an active published arrangement
+    When a gain, timing behaviour or fallback change is requested in PERFORMANCE or REHEARSAL
+    Then it is refused, and editing a published arrangement only ever creates a draft
+
+  # ---- PR 29 remediation: attenuation-only layer gain (owner decision O6; ADR 0041, Accepted) -----------------
+
+  @status:planned @spec:A115 @adr:0041
+  Scenario: A previously attenuated layer can be raised back toward unity but not beyond
+    Given a layer whose authored gain was reduced
+    When the operator raises it toward its original rendered level
+    Then the gain is accepted up to unity and no hidden makeup gain is applied anywhere
+
+  @status:planned @spec:A115 @adr:0041
+  Scenario: A layer gain above its original rendered level is rejected
+    Given a layer at unity gain
+    When a gain above unity is requested
+    Then the request is refused as out of bounds, the stored gain is unchanged and layer, cue, normalisation, bus and interface or FOH gain stay distinct
+
+  @status:planned @spec:A115 @adr:0041
+  Scenario: A layer can be muted or disabled through the arrangement workflow without amplifying the others
+    Given an arrangement with several enabled layers
+    When one layer is muted or disabled
+    Then the other layers keep their authored gains and none is raised to compensate

@@ -237,3 +237,17 @@ Feature: Persistent cue review and independent audition
     Then none of them is removed automatically and removing one is an explicit, reviewed, revision-checked operator action
     # V4.2: the durable store has no age-based or recency heuristic (tests.test_store_retention.RetentionTests
     # .test_retained_content_is_never_removed_by_age_inactivity_or_absence_from_a_setlist). Review itself arrives with V7.
+
+  # ---- Audition-only gain, mute and solo versus stored gain (ADR 0041, Accepted). Planned ----------------------
+
+  @status:planned @spec:A115 @adr:0041
+  Scenario: Audition-only gain, mute and solo are never stored
+    Given a layer auditioned with a temporary gain change, a mute and a solo
+    When the audition ends
+    Then the arrangement's stored layer gains and revision are unchanged and the temporary settings are discarded
+
+  @status:planned @spec:A115 @adr:0041 @adr:0022
+  Scenario: Authored layer balance is distinguished from audition monitoring level and from normalisation
+    Given a layer with an authored gain, a pinned normalisation gain and a temporary audition level
+    When the layer is shown
+    Then the three are presented as different values and only the first two are part of the approved arrangement

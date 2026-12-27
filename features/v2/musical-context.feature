@@ -140,3 +140,29 @@ Feature: Musical context awareness and harmonic strategies
     Given a locked layer, an explicit operator constraint and an AI suggestion that conflicts with both
     When the AI proposes a context change and a regeneration
     Then the proposal is validated through the same commands, the explicit constraint outranks the suggestion and the locked layer is not unlocked, replaced or regenerated
+
+  # ---- Song, cue and passage timing contexts (ADR 0040, Accepted). Planned, none implemented -------------------
+
+  @status:planned @spec:A114 @adr:0040
+  Scenario: Song-level, cue-level and passage-level timing contexts are separate
+    Given a song with an opening prior, two cues and an authored landmark for the second verse
+    When timing context is resolved for each
+    Then the song level, the cue level and the landmark-anchored passage level are distinct and none assumes a single tempo for the whole song
+
+  @status:planned @spec:A114 @adr:0040 @adr:0038
+  Scenario: Silent intervals between cues are valid and a second cue never depends on one audio file for the song
+    Given a song with three independent cues separated by arbitrary silence
+    When the song is played
+    Then each cue starts only on the operator's GO and timing knowledge may carry across the silence only within its validity bound
+
+  @status:planned @spec:A114 @adr:0038 @adr:0039
+  Scenario: Bounded estimation while silent happens only for an explicitly armed timing-sensitive song
+    Given a timing-sensitive song explicitly armed in a mode that permits observation
+    When Cue is silent between cues
+    Then estimation is bounded, volatile and suspendable, no recording is made and no cue is recognised or triggered automatically
+
+  @status:planned @spec:A114 @adr:0040
+  Scenario: Selecting another song invalidates stale timing context
+    Given timing context carried from song one
+    When the operator selects song two
+    Then the context of song one is discarded and never shapes a cue of song two

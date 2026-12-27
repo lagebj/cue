@@ -351,3 +351,17 @@ Feature: Song-level creative sessions and multi-cue authoring
     # V4.2: the durable store protects reserved retention roots (capture, take, arrangement, layer_stem) and never collects
     # what any root names (tests.test_store_library.DurableLibraryTests.test_reserved_future_retention_roots_are_protected_without_any_behaviour).
     # The creative entities themselves arrive with V7; this scenario stays planned.
+
+  # ---- Isolation of the performance timing path (ADR 0038, 0025, Accepted). Planned, none implemented ----------
+
+  @status:planned @spec:A120 @adr:0038 @adr:0025
+  Scenario: Creative, AI and generation workers cannot enter the performance timing path
+    Given a creative job, an AI interpreter and a synthesis worker are present, stalled or crashed
+    When a timing-sensitive cue plays in PERFORMANCE or REHEARSAL
+    Then the clock, the observation and the adaptation use none of them and are unaffected by their failure
+
+  @status:planned @spec:A120 @adr:0038 @adr:0039
+  Scenario: PERFORMANCE has no inference, no persistent learning and no unapproved arrangement change
+    Given every creative component is removed
+    When the approved show is played
+    Then it behaves identically, learns nothing, infers nothing and changes no arrangement, gain or timing behaviour

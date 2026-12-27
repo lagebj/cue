@@ -241,3 +241,29 @@ Feature: Dedicated controller lifecycle and validated configuration
     When a controller inspects the library and the storage in any mode
     Then it reads an immutable snapshot with one domain revision, songs, setlists, builds, selection, integrity and storage state without paths or digests
     And publish, activate, rollback, export, restore, archive and remove are reported unavailable and nothing is changed
+
+  # ---- Semantic management of rehearsal, timing and gain (ADR 0023 Accepted; ADR 0038 to 0041 Accepted). Planned ----
+
+  @status:planned @spec:A121 @adr:0039 @adr:0023
+  Scenario: Rehearsal, timing profile, gain and timing behaviour commands are semantic, validated and authoritative on the core
+    Given a simulated controller
+    When it requests each operation of the matrix for rehearsal, timing profiles, layer gain and timing behaviour
+    Then each is validated, admitted or refused on the appliance with a stable reason and hiding a control on the device is never the enforcement
+
+  @status:planned @spec:A121 @adr:0038 @adr:0039
+  Scenario: No manual BPM, tap tempo or new pedal gesture is ever required
+    Given the operator is performing or rehearsing
+    When a timing-sensitive cue is played
+    Then no BPM entry, tap tempo, chord, long press or additional pedal action is required and GO and STOP are sufficient for linear operation
+
+  @status:planned @spec:A121 @adr:0038 @adr:0023
+  Scenario: The display shows musical timing guidance and never raw internals during performance
+    Given a timing-sensitive cue in the main playback view
+    When the timing state changes
+    Then the view shows following band, acquiring timing, reference unavailable or approved fallback active in plain words and the existing read-only status contract is unchanged
+
+  @status:planned @spec:A121 @adr:0023
+  Scenario: This specification adds no controller wire operation
+    Given the controller protocol registry
+    When the refinement is reviewed
+    Then no new wire operation or reason code is defined by it and the names used are illustrative until an implementing milestone owns them

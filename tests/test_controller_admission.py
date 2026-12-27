@@ -71,6 +71,14 @@ class MatrixRepresentationTests(unittest.TestCase):
         for cells in self.spec:
             if cells[0].startswith(outside):
                 continue
+            represented = any(cells[0].lower().startswith(r.spec.lower()) for r in ROWS.values() if r.spec)
+            # a row of a decided-but-unbuilt capability may be pending only under the lifecycle-aware rule of
+            # v2_governance.matrix_exemption (exact marker, existing ADR in the matching status, a defined implementing
+            # milestone or sub-wave, and never once the row is in the code); arbitrary wording exempts nothing
+            exempt, problem = g.matrix_exemption(ROOT, cells[0], represented)
+            self.assertIsNone(problem, problem)
+            if exempt:
+                continue
             self.assertTrue(any(cells[0].lower().startswith(r.spec.lower()) for r in ROWS.values() if r.spec),
                             f'matrix row not represented: {cells[0][:50]}')
         for r in ROWS.values():

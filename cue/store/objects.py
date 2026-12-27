@@ -98,13 +98,19 @@ class ObjectStore:
                 owned.close()
         return Staged(digest, total, None if hash_only else dest)
 
-    def publish(self, staged: Staged) -> str:
+    def publish(self, staged: Staged, check=None) -> str:
         """Make a verified staged object the object of its digest: 'created', 'reused' (an intact object already
         exists; the staged copy is discarded) or 'repaired' (the existing file was damaged and is replaced by the
-        verified bytes). A link, directory or other entry under the object's name is never touched."""
+        verified bytes). A link, directory or other entry under the object's name is never touched.
+
+        The object store keeps NO integrity state. Its verification of an existing object is an observation that
+        belongs to the authoritative store: `check(digest, size)` (default: this store's own `verify`) is the one call
+        through which it is made, so the owner can record it BEFORE any replacement is attempted."""
         dest = self.path(staged.digest)
         k = fsio.kind(dest)
         if k is None:
+            if check is not None:
+                check(staged.digest, staged.size)       # an absent object is an observation as well (a retained one is gone)
             os.chmod(staged.path, 0o444)
             self.fault('object.publish')
             os.rename(staged.path, dest)
@@ -112,7 +118,7 @@ class ObjectStore:
             return 'created'
         if k != 'file':
             raise E.StoreError(E.UNSAFE_PATH, 'an unexpected entry stands where an object belongs')
-        if self.verify(staged.digest, staged.size) is None:
+        if (check or self.verify)(staged.digest, staged.size) is None:
             os.unlink(staged.path)
             return 'reused'
         os.chmod(staged.path, 0o444)

@@ -817,12 +817,19 @@ class Store:
         for d in ('', L.OBJECTS, L.BUILDS, L.PENDING, L.STAGING):
             fsio.fsync_dir(self._p(d) if d else self.root)
 
-    def _failed_residue(self, txn: str, sdir: str, created: list, committed_digests=()) -> dict | None:
-        """Best-effort cleanup after a failure BEFORE the commit point, then the bytes truly left, by category (None:
-        unknown, the whole admitted footprint stays accounted). Never touches anything a committed root retains, judged
-        against the state read from disk, not a remembered one."""
+    def _failed_residue(self, txn: str, sdir: str, created: list, committed_digests=(), pre=None,
+                        new_category: str = 'created') -> dict | None:
+        """Best-effort cleanup after a failure BEFORE the commit point, then the bytes truly left, by the category that
+        owns them (None: unknown, the whole admitted footprint stays accounted). Never touches anything a committed root
+        retains, judged against the state read from disk, not a remembered one.
+
+        `pre` states what this transaction was about to publish: {digest: (owner category, existed, physical bytes
+        before)}; `existed` is also true for content the committed catalog retains even when its file is missing. Content that EXISTED (a retained object being repaired, or any object that was already there) is never
+        deleted: whatever it grew by stays on disk and is accounted under the category that owns it. Content that did
+        not exist and is not committed is removed; what cannot be removed is accounted as `new_category`. Temporary
+        staging and intent residue is `temporary`. Each physical byte is reported once."""
         try:
-            leftover = {'temporary': 0, 'created': 0}
+            leftover = {'temporary': 0}
             p = self._p(L.PENDING, txn + '.json')
             try:
                 if fsio.kind(p) == 'file':
@@ -836,17 +843,54 @@ class Store:
                 pass
             leftover['temporary'] += fsio.physical_bytes(sdir)
             rooted = set(derive_roots(self.catalog, self.selection)) if self.catalog else set()
+            pre = dict(pre or {})
             for d in created:
-                if d in rooted or d in committed_digests:
+                pre.setdefault(d, (new_category, False, 0))
+            for d, (owner, existed, before) in pre.items():
+                if d in committed_digests:
+                    continue
+                path = self.objects.path(d)
+                if existed:
+                    grew = max(0, fsio.physical_bytes(path) - before)
+                    if grew:
+                        leftover[owner] = leftover.get(owner, 0) + grew
+                    continue
+                if d in rooted:
                     continue
                 try:
                     self.objects.remove(d)
                 except OSError:
                     pass
-                leftover['created'] += fsio.physical_bytes(self.objects.path(d))
+                left = fsio.physical_bytes(path)
+                if left:
+                    leftover[new_category] = leftover.get(new_category, 0) + left
             return {k: v for k, v in leftover.items() if v}
         except OSError:
             return None
+
+    @staticmethod
+    def _split_residue(adm, res, category: str, extra_cats: list):
+        """Distribute one {category: bytes} residue over the reservations that own those categories: temporary staging
+        and the named category belong to the first, each further category to its own. A category nobody reserved is
+        left on the first, where the ledger accounts it as unresolved. None stays None (unknown: everything accounted).
+        Reservations that wrote nothing are settled with an empty residue."""
+        if res is None:
+            return None
+        out = [dict(res)]
+        for c in extra_cats[:len(adm.tokens) - 1]:
+            out.append({c: out[0].pop(c)} if c in out[0] else {})
+        return out
+
+    def _abort(self, adm, residues) -> None:
+        """Settle every reservation of a FAILED operation. TOTAL: it never raises (the operation's own error is what the
+        caller reports). A settlement that is refused, unknown or failing leaves what it could not place accounted and is
+        surfaced as ACCOUNTING_UNRESOLVED until a reading and a scan have reconciled it."""
+        try:
+            ok = adm.fail(residues)
+        except Exception:
+            ok = False
+        if not ok:
+            self._problems.append(Problem(E.ACCOUNTING_UNRESOLVED, 'ledger', 'storage accounting awaits reconciliation'))
 
     def _wrap_oserror(self, e: OSError):
         if fsio.is_nospace(e):
@@ -909,7 +953,7 @@ class Store:
             before = (cat.generation, self.selection.seq if self.selection else 0)
             with Admission(self.shared, reqs) as adm:
                 txn, sdir = self._begin()
-                created: list = []
+                pre: dict = {}                  # what this transaction touched in objects/: {digest: (owner, existed, bytes)}
                 try:
                     base = S.Intent(txn, 'commit', before[0], before[1])
                     self._write_intent(base, sdir, 'intent')
@@ -962,11 +1006,11 @@ class Store:
                             continue
                         dest = self.objects.path(st.digest)
                         old_phys = fsio.physical_bytes(dest) if fsio.kind(dest) == 'file' else 0
-                        res = self.objects.publish(st)
+                        owner = cat.objects[st.digest].category if st.digest in cat.objects else category
+                        pre[st.digest] = (owner, fsio.kind(dest) is not None or st.digest in cat.objects, old_phys)   # BEFORE it can fail midway
+                        res = self.objects.publish(st, check=self._observe_now)
                         new_objects[st.digest] = (st.size, res)
                         if res != 'reused':
-                            created.append(st.digest)
-                            owner = cat.objects[st.digest].category if st.digest in cat.objects else category
                             grown[owner] = grown.get(owner, 0) + max(0, L.alloc(st.size) - old_phys)
                     actual = grown.get(category, 0)
                     if staged:
@@ -986,8 +1030,8 @@ class Store:
                 except _Uncertain as u:
                     raise self._uncertain_outcome(u, txn, 'library commit', adm, before) from u
                 except Exception as e:                  # PRE-commit only: the try-block ends at the commit point
-                    res = self._failed_residue(txn, sdir, created)
-                    adm.fail([res])
+                    self._abort(adm, self._split_residue(
+                        adm, self._failed_residue(txn, sdir, [], pre=pre, new_category=category), category, extra_cats))
                     if isinstance(e, OSError):
                         raise self._wrap_oserror(e) from e
                     raise
@@ -1220,10 +1264,10 @@ class Store:
                         extra = {'published': fsio.physical_bytes(b)}
                     res = self._failed_residue(txn, sdir, []) if not extra else None
                     if extra:
-                        adm.fail([extra, {'temporary': fsio.physical_bytes(self._p(L.STAGING, txn))
-                                          + fsio.physical_bytes(self._p(L.PENDING, txn + '.json'))}])
+                        self._abort(adm, [extra, {'temporary': fsio.physical_bytes(self._p(L.STAGING, txn))
+                                                  + fsio.physical_bytes(self._p(L.PENDING, txn + '.json'))}])
                     else:
-                        adm.fail([{}, res])
+                        self._abort(adm, [{}, res])
                     if isinstance(e, OSError):
                         raise self._wrap_oserror(e) from e
                     raise
@@ -1233,6 +1277,16 @@ class Store:
                 self._settle(adm, [(L.alloc(len(data)), 0), (cdelta, 0)], left)
             self._diagnostics()
             return bid
+
+    def _observe_now(self, digest: str, size: int | None) -> str | None:
+        """An observation made on behalf of a lower layer (object reuse or replacement): recorded and propagated to every
+        dependent build IMMEDIATELY, before the caller can attempt a repair that may fail."""
+        if self.catalog is None or digest not in self.catalog.objects:
+            return self.objects.verify(digest, size)          # content nobody retains: nothing depends on it, nothing to record
+        try:
+            return self._observe(digest, size)
+        finally:
+            self._flush_observations()
 
     def _closure_problems(self, build, sizes: dict) -> list:
         out = []
@@ -1337,7 +1391,7 @@ class Store:
             except _Uncertain as u:
                 raise self._uncertain_outcome(u, txn, kind, adm, before) from u
             except Exception as e:                      # PRE-commit only: the try-block ends at the commit point
-                adm.fail([self._failed_residue(txn, sdir, [])])
+                self._abort(adm, [self._failed_residue(txn, sdir, [])])
                 if isinstance(e, OSError):
                     raise self._wrap_oserror(e) from e
                 raise

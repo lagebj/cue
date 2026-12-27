@@ -97,18 +97,29 @@ class Admission:
                     pass
         return ok
 
-    def fail(self, residues=None) -> None:
-        """The operation failed. `residues`: per reservation, {category: bytes} left on disk, or None when unknown
-        (the whole admitted footprint is then accounted and reconciliation is required)."""
+    def fail(self, residues=None) -> bool:
+        """The operation failed. `residues`: per reservation, {category: bytes} left on disk, or None when unknown (the
+        whole admitted footprint is then accounted and reconciliation is required). EVERY acquired reservation reaches
+        a terminal state whatever their number: a missing entry is unknown (conservative), a malformed or refused
+        report is accounted by the ledger as unresolved, and a settlement that raises falls back to the whole footprint
+        without stopping the others. TOTAL: it never raises (the caller is propagating the operation's own error).
+        Returns True only when every reservation was settled exactly as reported."""
         if self.done:
-            return
+            return True
         self.done = True
+        ok = True
         for k, t in enumerate(self.tokens):
-            r = None if residues is None else residues[k]
-            if r is None:
-                self.shared.ledger.release(t, remaining=None)
-            else:
-                self.shared.ledger.release(t, residue=r)
+            r = residues[k] if residues is not None and k < len(residues) else None
+            try:
+                d = self.shared.ledger.release(t, remaining=None) if r is None else self.shared.ledger.release(t, residue=r)
+                ok = bool(d.ok) and r is not None and ok
+            except Exception:
+                ok = False
+                try:
+                    self.shared.ledger.release(t, remaining=None)
+                except Exception:
+                    pass
+        return ok
 
 
 class SharedStorage:

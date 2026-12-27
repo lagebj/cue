@@ -1,0 +1,142 @@
+# Removable backup media: discovery, preparation and the privilege boundary (V4.3; ADR 0042 Proposed)
+
+Status: **implemented as software and tested with simulated media and a mocked privileged runner only.** ADR [0042](adr/0042-removable-backup-media-preparation-and-privilege-boundary.md) (the privilege mechanism) is **Proposed**; the product requirement is owner-approved (2026-12-27). Nothing here is hardware evidence, nothing is installed on the appliance and no real device was formatted, repartitioned or written during development. Code: `cue/media/`. Tests: `tests/test_media_model.py`, `tests/test_media_prepare.py`, `tests/test_media_helper.py`. Scenarios: `features/v2/media-preparation.feature`.
+
+Archive creation, verification and restoration (ADR 0037) do **not** depend on this capability: they work on any compatible, already formatted medium (FAT32, exFAT, NTFS, ext4) with or without a Cue marker.
+
+## Architecture
+
+| Part | Module | Privilege | Role |
+|---|---|---|---|
+| Facts | `facts.py` | none, read-only | `/sys`, `/proc/mounts`, `/proc/swaps`, a read-only look at superblocks and at a mounted root; no write, no command |
+| Observation | `system.py` | none | `LinuxMediaSystem` (real, read-only; public API `scan`, `find` only) and `FakeMediaSystem` (tests) |
+| Classification | `model.py` | none | `classify(RawDevice) -> MediaDescriptor`, roles, refusal codes, marker, topology revision |
+| Management | `prepare.py` | none | `MediaManager`: two-stage confirmation, state machine, busy registry, `resolve_target`, `safe_removal_status` |
+| Naming | `naming.py` | none | `archive_name` |
+| Helper | `helper.py` | **root, separate process** | `prepare_backup_media` plus `PrivilegedPreparer` (client) and `MockPreparer` (test double) |
+
+Controllers see only `MediaDescriptor.public_view()`: an opaque `media_id`, role, capacity, filesystem family, label, state, eligibility and refusal reasons. Never a path, kernel name, serial, hash or manifest. `media_id` is `m-` plus a hash of the hardware identity and capacity, never of a `/dev` path.
+
+## Roles
+
+| Role | Meaning | Behaviour |
+|---|---|---|
+| `setlist` | audio files in the root, no valid marker | ordinary read-only V1 import only; never a backup target; never prepared while it is the active import source |
+| `prepared_backup` | valid Cue marker on a supported filesystem | available for explicit backup and restore; never triggers import; keeps its archives |
+| `unprepared` | readable supported filesystem, no valid marker (or a malformed one) | offered for explicit preparation when eligible; usable as a target only if it already holds valid archives |
+| `damaged_or_unsupported` | no recognisable filesystem, or a **newer** marker | reported; destructive preparation offered only when the device itself is eligible; never repaired or formatted automatically |
+| `protected` | boot, internal, store, system, swap, LVM, RAID, dependent device | refused, whatever its marker or label says |
+| `unknown` | identity or topology cannot be established | refused |
+
+Role and eligibility are separate facts. The marker, a label, USB transport or the removable flag each grant nothing.
+
+## Eligibility and protection (fail closed)
+
+A device may be prepared only if it is a USB device with an established, unique hardware identity (`usb:<vid>:<pid>:<serial>`; no serial or a serial shared by two devices means no identity) and **none** of: `BOOT_DEVICE`, `INTERNAL_DISK`/`NOT_USB`, `STORE_DEVICE` (the disk, or its LVM/RAID backing disks, holding the durable store), `SYSTEM_MOUNT` (a partition mounted outside `/media`, `/run/media`, `/mnt`, `/run/cue-media`), `SWAP_ACTIVE`, `LVM_MEMBER`, `RAID_MEMBER`, `DEPENDENT_DEVICE` (device-mapper or md holders), `IDENTITY_AMBIGUOUS`, `TOPOLOGY_UNREADABLE` (including: `/` cannot be mapped to a disk), `NO_CAPACITY`, `IMPORT_SOURCE` (active setlist import), `IN_TRANSACTION` (claimed by a backup, restore or another transaction). The whole physical disk and its child partitions and holders are examined. The helper repeats the protections from its own reading of the kernel.
+
+## Marker
+
+`.cue-backup-media` at the volume root, ASCII JSON, at most 1024 bytes, exactly these keys:
+
+```json
+{"format":1,"kind":"cue-backup-media","media":"<uuid4>","prepared":"2026-12-27"}
+```
+
+`media` is the identity of the **preparation** (generated), `prepared` is informational and `null` when the clock is not trustworthy (before 2024 or after 2100 counts as untrustworthy). Duplicate keys, extra keys, other types or an oversize file are *malformed*; `format` greater than 1 is *newer* (reported, preserved, never interpreted). The marker is not the device identity and is not authority: copying it to another stick proves nothing.
+
+## Layout choice
+
+GPT with one Microsoft basic-data partition spanning the device, formatted exFAT, label `CUE_BACKUP`. Rationale: exFAT has no 4 GiB file limit and is read and written by Windows, macOS and Linux; one partition keeps the operator model trivial; GPT covers sticks of any size and is read by all three systems. No choices are exposed (filesystem, scheme, label, allocation unit). A backup chunk is at most 1 GiB (ADR 0037) so existing FAT32 media remains usable.
+
+## States
+
+`available_for_preparation`, `preparing`, `verifying`, `ready_for_backup`, `preparation_refused`, `preparation_failed`, `interrupted`, `device_removed`. No progress percentages are invented. A device is `ready_for_backup` only after the manager re-observes it as exFAT, labelled `CUE_BACKUP`, with a valid marker carrying the generated media identity; a helper that claims success without that evidence is `preparation_failed` (`VERIFICATION_FAILED`).
+
+## Workflow and confirmation
+
+1. `begin(media_id, session, epoch)`: stage 1, the erase warning, a single-use token. Nothing changes.
+2. `confirm(token, session, epoch)`: stage 2, the action **Erase and prepare** against the exact identified device (capacity, filesystem, label), a new single-use token.
+3. `execute(token, session, epoch)`: revalidates identity, topology revision and protection, claims the device, records an attempt journal, calls the helper, verifies, settles.
+
+Both stages require MANAGEMENT and an idle appliance (`idle=` supplied by the caller from the mode and playback state). Tokens are random, single use, bounded (8 outstanding, oldest voided) and bound to hardware identity, topology revision, session, control epoch and the operation. A mismatch voids the token. Removal, replacement (also at the same kernel name), a layout or mount change, an import or transaction claim, or `invalidate(session=…, below_epoch=…, media_id=…)` voids authority. A replacement device never inherits a confirmation.
+
+Nothing formats on insertion, recognition, export failure or restart. Preparing never starts a backup.
+
+## Failure honesty
+
+| Outcome | Result | Former content |
+|---|---|---|
+| Refusal before mutation (protection, stale confirmation, not idle, no privilege, missing utility, helper unreachable, journal unwritable) | `MediaRefused` or `preparation_refused` | preserved |
+| Cancellation before `execute` | token voided | preserved |
+| Failure, removal or lost helper connection after the helper started | `preparation_failed`, `device_removed` or `interrupted` | **not promised** |
+| Verification failure | `preparation_failed` | not promised |
+| Success | `ready_for_backup` | erased (formatting, **not** secure erasure) |
+
+An attempt journal (`<dir>/<media_id>.json`, content `{"state": ...}` only) is written before the helper is called. After a restart a leftover entry makes the device report `interrupted`. It carries nothing that could resume work; only an explicit new two-stage preparation, or `acknowledge()`, changes it.
+
+## Privilege mechanism and threat model
+
+Specified in ADR 0042. In short: Cue Core is never root; a one-shot root helper is started per request by a `0600` Unix socket owned by the Cue user (systemd socket activation, `Accept=yes`); the request has five fixed fields and no path or command; the helper re-derives eligibility from `/sys` and `/proc`, uses only allow-listed argument vectors without a shell, refuses before mutation without privilege or utilities, and logs one bounded line per step. Units to install by the operator (not installed by software, not part of any test):
+
+```ini
+# /etc/systemd/system/cue-media-helper.socket
+[Socket]
+ListenStream=/run/cue-media-helper.sock
+SocketUser=cue
+SocketMode=0600
+Accept=yes
+MaxConnections=2
+[Install]
+WantedBy=sockets.target
+
+# /etc/systemd/system/cue-media-helper@.service
+[Service]
+ExecStart=/usr/bin/python3 -I -m cue.media.helper
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+User=root
+NoNewPrivileges=yes
+PrivateNetwork=yes
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=128M
+TimeoutStartSec=900
+```
+
+Required utilities: `umount`, `mount`, `wipefs`, `sfdisk`, `udevadm`, `mkfs.exfat`, `fsck.exfat` (exfatprogs), `sync`. Mounting prepared media for backup reuses the appliance's existing USB mounting; this subsystem does not mount backup media for Core.
+
+## Backup targets, busy registry, safe removal
+
+`MediaManager.resolve_target(media_id, owner)` returns a `BackupTarget` (`root` for the archive writer only, `media_id`, `label`, `capacity_bytes`, `max_file_bytes` (4 GiB − 1 for FAT32, 2 GiB − 1 for FAT16, otherwise none), `writable`, `free_bytes()` measured from the medium, `still_present()` revalidating hardware identity, mount and layout, `release(synced=…)`) and claims the medium: it then cannot be prepared, imported from or claimed by another transaction. A setlist stick, a protected device, unprepared media without archives, unmounted media and a missing device are refused with stable codes. `safe_removal_status` reports `in_use`, `absent`, `safe_to_remove` (not mounted, or released with `synced=True` and unchanged layout) or `unknown` (mounted and not proven synchronised): it never claims safety it cannot establish.
+
+## Operator runbook
+
+1. Insert a spare USB stick. Nothing happens. Choose **Inspect media**; the stick is listed with its capacity and role.
+2. If it is `unprepared` and eligible choose **Prepare for backup**, read the erase warning (existing contents will be erased; this is not secure erasure) and choose **Erase and prepare** for that stick.
+3. Wait for **Ready for backup**. If it says refused, failed or interrupted, nothing was resumed; start again deliberately or use another stick. A stick whose state is `device removed` must be reinserted and prepared again.
+4. Choose a backup profile and save material (ADR 0031, 0037); the stick is claimed while the transaction runs.
+5. After a verified backup optionally **Review material for removal**; this is separate and nothing is preselected.
+6. Use **Safely remove USB media** and wait for it to say safe before unplugging.
+7. To restore, insert the stick (prepared media, or compatible media that already holds valid archives) and choose **Restore setlist** or **Restore selected songs**.
+
+## Physical qualification checklist (operator-run, designated expendable media only)
+
+All rows **NOT RUN**. Never use media holding anything of value; the procedure erases it.
+
+| # | Check | Status |
+|---|---|---|
+| Q1 | Install the socket and service units; prepare a designated stick; `fsck.exfat`, mount on Windows, macOS and Linux | NOT RUN |
+| Q2 | Sticks with and without a unique serial; two identical sticks inserted together (both must be refused as ambiguous) | NOT RUN |
+| Q3 | Boot disk, internal SSD and the durable-store disk are refused by the real helper (read-only probe first; never attempt the destructive step) | NOT RUN |
+| Q4 | Remove the stick during preparation; reinsert; the state is honest and a new deliberate preparation succeeds | NOT RUN |
+| Q5 | Replace the stick at the same port between confirmation and execution; confirmation is void | NOT RUN |
+| Q6 | Existing FAT32, exFAT, NTFS and ext4 media holding valid archives are recognised and usable without reformatting | NOT RUN |
+| Q7 | Backup export with USB removal and with media replacement; clean-instance restore | NOT RUN |
+| Q8 | Actual SSD and removable-media capacity, `free_bytes()` against `df`, FAT32 1 GiB chunking | NOT RUN |
+| Q9 | Safe-removal behaviour and real durability after `sync` | NOT RUN |
+| Q10 | Helper unreachable, not root, missing `mkfs.exfat`: refusals before mutation | NOT RUN |
+
+## Traceability
+
+Existing acceptance rows are the nearest owners (A39, A42, A46, §11.4). The specification owner should add rows for: media inspection and classification; two-stage preparation and invalidation; protected-device refusal and helper independence; failure honesty and interruption; the privilege boundary (argv allow-list, no shell); generic archive naming under clock uncertainty; physical preparation (hardware, NOT RUN). Until ADR 0042 is Accepted its scenarios stay `@status:proposed`.

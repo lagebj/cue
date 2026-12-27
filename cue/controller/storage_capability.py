@@ -5,6 +5,11 @@ It serves the READ-ONLY storage inspections from a `StorageView` (in-memory, col
 refuses every destructive operation as unavailable unless an `executor` is supplied. No executor exists on the
 deployed appliance: archival, removal, export and restore are not implemented yet (V4.3), so they never report
 success. A test, or a later milestone, supplies an executor behind the same boundary.
+
+V4.3 adds an optional `backup` service (cue.backup.service.BackupService): backup status and plans, backup and restore
+jobs, removable-media preparation and the real archival executor. A job is asynchronous: the controller is answered
+`in_progress` and reads the outcome with `inspect.transaction`. A running job makes the appliance not idle (so the mode
+cannot change under it) and is never a foreground (creative) activity. Nothing here starts audio.
 """
 from typing import Mapping
 
@@ -14,22 +19,87 @@ from .core import CapabilityProvider, Handled
 
 INSPECTIONS = ('inspect.storage', 'inspect.storage_entities', 'inspect.storage_review', 'inspect.backup_review')
 LIBRARY_INSPECTION = 'inspect.library'
+BACKUP_OPS = ('inspect.media', 'inspect.archives', 'inspect.backup_plan', 'inspect.restore_plan', 'inspect.backup_status',
+              'inspect.transaction', 'media.prepare', 'media.release', 'storage.backup', 'storage.restore',
+              'storage.cancel')
+BACKUP_ROWS = ('storage_inspect', 'media', 'backup', 'storage_job')
+
+
+class ArchiveExecutor:
+    """Executes an already revalidated, doubly confirmed archival through the durable store. Removal of disposable drafts has
+    no durable representation (documented): it never reports success."""
+
+    def __init__(self, backup):
+        self.backup = backup
+
+    def execute(self, op: str, entity_ids, review_id: str) -> Handled:
+        if op != R.ARCHIVE:
+            return Handled('rejected', 'SELECTION_INVALID')
+        try:
+            r = self.backup.archive(entity_ids, review_id)
+        except Exception as e:
+            if not getattr(e, 'is_refusal', False):
+                raise
+            return Handled('rejected', _reason(e.code), e.message)
+        return Handled('accepted', None, r['note'], r)
+
+
+def _reason(code: str) -> str:
+    from . import codes
+    return code if code in codes.REASONS else 'CAPABILITY_UNAVAILABLE'
 
 
 class StorageProvider(CapabilityProvider):
-    def __init__(self, view: StorageView, executor=None, library=None):
+    def __init__(self, view: StorageView, executor=None, library=None, backup=None):
         self.view = view
-        self.executor = executor     # None: no destructive storage capability exists
+        self.backup = backup         # None: no backup, restore or media capability exists
+        self.executor = executor or (ArchiveExecutor(backup) if backup is not None else None)
         self.library = library       # None: no durable library; else a callable returning the in-memory library view
 
     def available(self, row: str) -> bool:
+        if row in BACKUP_ROWS:
+            return self.backup is not None
         return row == 'inspect' or (row == 'reclaim' and self.executor is not None)
+
+    def foreground_active(self) -> bool:
+        """A running storage transaction keeps the appliance not idle: no mode change or other idle-only operation may start
+        under it (a transaction is never a creative job, but it IS something that must not be interleaved)."""
+        return self.backup is not None and self.backup.busy()
+
+    def activity(self):
+        return None if self.backup is None else {'storage_transaction': self.backup.busy()}
+
+    def is_quiescent(self) -> bool:
+        return self.backup is None or not self.backup.busy()
+
+    def quiesce(self) -> bool:
+        return self.backup is None or not self.backup.busy()
+
+    def confirmation_context(self, operation: str, payload: Mapping):
+        if operation != 'media.prepare' or self.backup is None or self.backup.media is None:
+            return None
+        d = self.backup.media.descriptor(payload.get('media_id'))
+        return None if d is None else {'media': d.media_id, 'topology': d.topology_revision}
+
+    def preflight(self, operation: str, payload: Mapping):
+        if operation != 'media.prepare' or self.backup is None or self.backup.media is None:
+            return None
+        d = self.backup.media.descriptor(payload.get('media_id'))
+        if d is None:
+            return 'MEDIA_UNAVAILABLE'
+        return None if d.eligible_for_preparation else 'MEDIA_NOT_ELIGIBLE'
+
+    def second_stage_reason(self, operation: str) -> str:
+        return 'DESTRUCTIVE_CONFIRMATION_REQUIRED' if operation == 'media.prepare' else super().second_stage_reason(operation)
 
     def domain_revision(self) -> int | None:
         return self.view.revision()
 
     def prepare(self, operation: str, payload: Mapping):
-        """In-memory assembly, outside the arbitration lock; never touches a disk."""
+        """Assembly outside the arbitration lock. It never changes anything; for the V4.3 operations it is where the medium
+        and the archive are read and the reviewed plan is compared with the present state."""
+        if operation in BACKUP_OPS and self.backup is not None:
+            return self._prepare_backup_op(operation, payload)
         if operation == 'inspect.storage':
             return self.view.summary()
         if operation == 'inspect.storage_entities':
@@ -42,7 +112,67 @@ class StorageProvider(CapabilityProvider):
             return self.library()     # an immutable snapshot of the durable library: no I/O, no lock
         return None
 
+    def _prepare_backup_op(self, op: str, p: Mapping):
+        b = self.backup
+        try:
+            if op == 'inspect.media':
+                return b.media_view()
+            if op == 'inspect.archives':
+                return b.list_archives(p['media_id'])
+            if op == 'inspect.backup_status':
+                return b.backup_status()
+            if op == 'inspect.transaction':
+                return b.status()
+            if op == 'inspect.backup_plan':
+                return b.plan_backup(p['profile'], p['media_id'], entity_ids=_ids(p), setlist_id=p.get('setlist_id'))
+            if op == 'inspect.restore_plan':
+                return b.plan_restore(p['media_id'], p['archive_id'], entity_ids=_ids(p), conflict=p.get('conflict', 'copy'))
+            if op == 'storage.backup':
+                b.check_backup(p['review_id'], p['profile'], p['media_id'], entity_ids=_ids(p), setlist_id=p.get('setlist_id'))
+            elif op == 'storage.restore':
+                b.check_restore(p['review_id'], p['media_id'], p['archive_id'], entity_ids=_ids(p),
+                                conflict=p.get('conflict', 'copy'))
+            elif op == 'media.prepare':
+                return {'token': b.stage_prepare(p['media_id'])}
+            return {}
+        except Exception as e:
+            if not getattr(e, 'is_refusal', False):
+                raise
+            return {'_refused': _reason(e.code), '_message': e.message}
+
+    def _handle_backup_op(self, op: str, p: Mapping, prepared) -> Handled:
+        b = self.backup
+        if prepared is None:
+            return Handled('rejected', 'CAPABILITY_UNAVAILABLE')
+        if '_refused' in prepared:
+            return Handled('rejected', prepared['_refused'], prepared.get('_message', ''))
+        try:
+            if op.startswith('inspect.'):
+                return Handled('accepted', None, 'Read-only storage information.', prepared)
+            if op == 'storage.cancel':
+                if not b.cancel():
+                    return Handled('rejected', 'OPERATION_STATE_INVALID', 'No cancellable storage transaction is running.')
+                return Handled('accepted', None, 'Cancellation requested; the transaction stops at its next safe boundary.')
+            if op == 'media.release':
+                return Handled('accepted', None, 'Removal status.', b.release_media(p['media_id']))
+            if op == 'storage.backup':
+                r = b.launch_backup(p['review_id'], p['profile'], p['media_id'], entity_ids=_ids(p), setlist_id=p.get('setlist_id'))
+            elif op == 'storage.restore':
+                r = b.launch_restore(p['review_id'], p['media_id'], p['archive_id'], entity_ids=_ids(p),
+                                     conflict=p.get('conflict', 'copy'))
+            else:
+                r = b.launch_prepare(prepared['token'])
+        except Exception as e:
+            if not getattr(e, 'is_refusal', False):
+                raise
+            return Handled('rejected', _reason(e.code), e.message)
+        done = r.get('state') not in (None, 'running')
+        return Handled('accepted' if done else 'in_progress', None,
+                       'Started. Read the outcome with inspect.transaction.' if not done else 'Done.', r)
+
     def handle(self, operation: str, payload: Mapping, prepared=None) -> Handled:
+        if operation in BACKUP_OPS and self.backup is not None:
+            return self._handle_backup_op(operation, payload, prepared)
         if operation in INSPECTIONS or (operation == LIBRARY_INSPECTION and self.library is not None):
             if prepared is None:      # a review or receipt the appliance does not hold
                 return Handled('rejected', 'SELECTION_INVALID')
@@ -61,6 +191,8 @@ class StorageProvider(CapabilityProvider):
         return Handled('rejected', 'CAPABILITY_UNAVAILABLE')
 
     def confirmation_stages(self, operation: str, payload: Mapping) -> int:
+        if operation == 'media.prepare':
+            return 2            # select, then a distinct "Erase and prepare" confirmation bound to this exact device
         if operation not in ('storage.archive', 'storage.remove'):
             return 1
         inv = self.view._inventory()
@@ -69,6 +201,14 @@ class StorageProvider(CapabilityProvider):
         return 2 if p is not None and p.requires_acknowledgement else 1
 
     def consequences(self, operation: str, payload: Mapping) -> str:
+        if operation == 'media.prepare':
+            return ('Preparing this device ERASES everything on it and creates a Cue backup volume. This is formatting, '
+                    'not secure erasure. Nothing local is changed and no audio starts.')
+        if operation == 'storage.backup':
+            return 'Copies the reviewed selection to the medium and verifies it. Nothing local is deleted or changed.'
+        if operation == 'storage.restore':
+            return ('Copies the reviewed material into this appliance. Nothing is overwritten, activated or played, and '
+                    'existing material is never changed.')
         inv = self.view._inventory()
         op = R.ARCHIVE if operation == 'storage.archive' else R.REMOVE
         p = None if inv is None else R.plan(inv, op, list(payload.get('entity_ids', ())))
@@ -82,3 +222,8 @@ class StorageProvider(CapabilityProvider):
         if unb:
             text += ' Not covered by a verified backup of this revision: ' + ', '.join(unb[:4]) + '.'
         return text
+
+
+def _ids(p):
+    v = p.get('entity_ids')
+    return list(v) if v else None

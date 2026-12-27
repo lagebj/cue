@@ -9,12 +9,12 @@
 # @adr:NNNN names the governing ADR (any status for planned/hardware/experimental, Accepted for implemented).
 # @spec:<ID> links to docs/specs/creative-performance-appliance.md (acceptance row Axx, requirement SP-/AI-, or section).
 # Planned, proposed, experimental and hardware scenarios are NOT passing tests and must not be described as such.
-# Scenarios tagged implemented cover only the V4.1 evidence and review contracts over simulated inventory; export and restore scenarios are planned and unimplemented; V2 development is authorised (docs/ROADMAP.md, 2026-12-25), which promotes none of them.
+# Scenarios tagged implemented are backed by automated tests over REAL temporary store and archive files, SIMULATED removable media and a SIMULATED controller (V4.1 evidence and review contracts; V4.3 export, restore, archival and the capability integration). Anything physical (@requires-hardware: A42, A46) remains NOT RUN; V2 development is authorised (docs/ROADMAP.md, 2026-12-25), which promotes none of them.
 # ADR 0031 was accepted as a contract on 2026-12-26; the archive architecture is ADR 0037 (Accepted 2026-12-26, unimplemented, V4.3); planned scenarios depend on it, implemented ones do not.
 
 Feature: Setlist export, archival and restoration
 
-  @status:planned @spec:A39 @spec:§11.4 @adr:0031
+  @status:implemented @spec:A39 @spec:§11.4 @adr:0031 @test:tests.test_backup_service.ScenarioTests.test_a_usb_only_setlist_is_exported_without_modifying_the_import_device_and_restores_in_order
   Scenario: Export a USB-only setlist without modifying the original import device
     Given an active setlist imported from a root-only USB stick
     And a separate writable backup device selected and confirmed by the operator
@@ -23,56 +23,56 @@ Feature: Setlist export, archival and restoration
     And the original import stick is byte-for-byte unchanged and was never mounted writable
     And restoring the archive reproduces the same cues in the same order
 
-  @status:planned @spec:A40 @spec:§11.4.2 @adr:0031
+  @status:implemented @spec:A40 @spec:§11.4.2 @adr:0031 @test:tests.test_archive_roundtrip.RoundTripTests.test_composite_structure_bus_routing_and_gains_round_trip
   Scenario: Export a composite setlist of imported and generated stereo audio
     Given a published setlist with imported audio and approved generated stereo assets
     When it is exported
     Then the archive holds the finite approved assets, the cue and layer structure and the deterministic playback instructions
     And an indefinite layer is a finite asset with instructions, not a long rendered recording
 
-  @status:planned @spec:A41 @spec:§11.4.2 @adr:0031
+  @status:implemented @spec:A41 @spec:§11.4.2 @adr:0031 @test:tests.test_archive_roundtrip.RoundTripTests.test_composite_structure_bus_routing_and_gains_round_trip @test:tests.test_archive_roundtrip.RoundTripTests.test_reserved_future_capability_metadata_is_preserved_reported_and_never_interpreted
   Scenario: Buses, loops, timing, gain and stereo placement survive a round trip
     Given a composite cue with independent Bus A and Bus B, offsets, loop regions, crossfades, STOP behaviour, pinned gains and authored placement
     When it is exported and restored
     Then the restored playback instructions and asset digests are identical to the exported revision
     And simulated playback of the restored cue equals simulated playback of the original
 
-  @status:planned @spec:A42 @spec:§11.4.8 @adr:0031 @requires-hardware
+  @status:implemented @spec:A42 @spec:§11.4.8 @adr:0031 @requires-hardware @test:tests.test_backup_service.RestoreTests.test_a_clean_instance_restores_the_whole_setlist_with_its_identities @test:tests.test_backup_service.RestoreTests.test_a_performance_backup_carries_no_editable_draft
   Scenario: A performance backup restores into a clean instance without creative components
     Given a performance backup and a clean compatible Cue instance with no AI, synthesis, rendering, network or original stick
     When it is restored and then activated explicitly while idle
     Then the approved revision plays with the original cue order, buses and stop behaviour
     And no component needed only for creation is required
 
-  @status:planned @spec:A43 @spec:§11.4.8 @adr:0031
+  @status:implemented @spec:A43 @spec:§11.4.8 @adr:0031 @test:tests.test_backup_service.RestoreTests.test_a_full_backup_restores_the_editable_draft_so_creative_editing_can_continue
   Scenario: A full project backup restores and creative editing continues
     Given a full project backup with recipes, retained sources and an editable arrangement
     When it is restored into a clean instance
     Then the operator can author a new revision from the restored arrangement
     And the restored published revision is not altered
 
-  @status:planned @spec:A44 @spec:§11.4.8 @adr:0031
+  @status:implemented @spec:A44 @spec:§11.4.8 @adr:0031 @test:tests.test_backup_service.RestoreTests.test_a_song_selection_restores_only_those_songs_and_no_setlist
   Scenario: A single song is exported and restored into another setlist
     Given a song exported on its own
     When it is restored and added to a different setlist
     Then its identity, cues and playback semantics are preserved
     And no unrelated song is restored or modified
 
-  @status:planned @spec:A45 @spec:§11.4.4 @adr:0031
+  @status:implemented @spec:A45 @spec:§11.4.4 @adr:0031 @test:tests.test_backup_service.BackupTests.test_an_insufficient_medium_is_refused_before_writing @test:tests.test_archive_roundtrip.AdmissionTests.test_insufficient_medium_capacity_is_refused_before_a_byte_is_written
   Scenario: Export is refused when the target capacity is insufficient
     Given a selected backup device whose free space cannot hold the asset closure and overhead
     When the operator confirms an export
     Then it is refused before anything is written
     And the required and available bytes are shown
 
-  @status:planned @spec:A46 @spec:§11.4.4 @adr:0031 @requires-hardware
+  @status:implemented @spec:A46 @spec:§11.4.4 @adr:0031 @requires-hardware @test:tests.test_backup_service.FailureEvidenceTests.test_removal_of_the_medium_is_an_interrupted_attempt @test:tests.test_archive_roundtrip.FailureTests.test_removal_during_the_stream_is_reported_as_removal
   Scenario: USB removal during export leaves local content undamaged
     Given an export in progress
     When the backup device is removed, a write fails or the target fills
     Then the export ends as failed and the partial archive is marked incomplete and never presented as a valid backup
     And local assets, published builds and earlier verified receipts are untouched
 
-  @status:planned @spec:A47 @spec:§11.4.8 @adr:0031
+  @status:implemented @spec:A47 @spec:§11.4.8 @adr:0031 @test:tests.test_backup_service.RestoreTests.test_a_corrupt_archive_is_refused_before_any_mutation @test:tests.test_archive_adversarial.AdversarialTests.test_a_missing_completion_marker_is_an_incomplete_archive @test:tests.test_archive_adversarial.AdversarialTests.test_a_flipped_bit_is_corrupt_with_the_right_size @test:tests.test_archive_adversarial.AdversarialTests.test_a_dependency_missing_from_the_asset_table_is_refused
   Scenario Outline: Corrupt or incomplete archives are rejected
     Given an archive that is <defect>
     When restore is requested
@@ -86,14 +86,14 @@ Feature: Setlist export, archival and restoration
       | missing a required asset dependency      |
       | missing its completion marker            |
 
-  @status:planned @spec:A48 @spec:§11.4.6 @adr:0031
+  @status:implemented @spec:A48 @spec:§11.4.6 @adr:0031 @test:tests.test_backup_controller.ArchivalFlowTests.test_material_pinned_by_the_active_performance_is_refused @test:tests.test_store_evidence.ArchivalTests.test_a_song_in_a_setlist_a_build_a_pin_or_a_transaction_is_refused_by_the_store_itself
   Scenario: Assets referenced by protected revisions cannot be deleted or archived
     Given assets used by the active or previous published revision, a pinned asset and a pending transaction
     And a verified export that covers them
     When deletion or archival is requested
     Then it is refused with the protecting references listed
 
-  @status:planned @spec:A49 @spec:§11.4.6 @adr:0031
+  @status:implemented @spec:A49 @spec:§11.4.6 @adr:0031 @test:tests.test_store_evidence.ArchivalTests.test_archival_commits_metadata_then_reclaims_exactly_the_unreferenced_bytes @test:tests.test_store_evidence.ArchivalTests.test_a_shared_asset_stays_while_another_song_uses_it @test:tests.test_backup_service.ScenarioTests.test_an_archived_song_is_restored_from_its_backup_as_the_same_approved_content
   Scenario: Archiving an obsolete song reclaims only unreferenced bytes
     Given an obsolete song that shares some assets with a song in a protected revision
     And a verified export of the song
@@ -101,7 +101,7 @@ Feature: Setlist export, archival and restoration
     Then only bytes with no remaining protected reference are removed
     And the reclaimable figure shown beforehand equals the bytes actually freed
 
-  @status:planned @spec:A49 @spec:§11.4.6 @adr:0031
+  @status:implemented @spec:A49 @spec:§11.4.6 @adr:0031 @test:tests.test_backup_controller.ArchivalFlowTests.test_unbacked_material_needs_the_second_acknowledgement_and_a_backup_removes_the_need
   Scenario: Archiving a song with created content and no backup needs a doubled confirmation
     Given an unprotected song with created or approved content and no verified export of its current revision
     When archival is requested
@@ -110,13 +110,13 @@ Feature: Setlist export, archival and restoration
     And nothing is removed unless both are given against an unchanged revision
     And Save setlist to USB is offered from the warning
 
-  @status:planned @spec:A48 @spec:A49 @spec:§11.4.6 @adr:0031
+  @status:implemented @spec:A48 @spec:A49 @spec:§11.4.6 @adr:0031 @test:tests.test_backup_controller.ArchivalFlowTests.test_material_pinned_by_the_active_performance_is_refused
   Scenario: The doubled confirmation never overrides protection
     Given a song used by the active or previous published revision and no verified export
     When archival or deletion is confirmed twice
     Then it is refused with the protecting references listed
 
-  @status:planned @spec:A50 @spec:§11.4.5 @adr:0031
+  @status:implemented @spec:A50 @spec:§11.4.5 @adr:0031 @test:tests.test_backup_service.BackupTests.test_a_song_edited_after_its_verified_export_is_reported_modified_and_inherits_no_coverage
   Scenario: An edited song is modified since its last verified export
     Given a song with a verified export receipt
     When the song is edited and republished
@@ -124,7 +124,7 @@ Feature: Setlist export, archival and restoration
     And it does not inherit the older revision's backup evidence
     And the display summarises how many songs changed since the last verified backup
 
-  @status:planned @spec:A51 @spec:§12 @adr:0031
+  @status:implemented @spec:A51 @spec:§12 @adr:0031 @test:tests.test_archive_adversarial.AdversarialTests.test_a_symbolic_link_is_refused_never_followed @test:tests.test_archive_adversarial.AdversarialTests.test_hostile_and_case_folded_chunk_names_are_unexpected @test:tests.test_archive_adversarial.AdversarialTests.test_a_manifest_naming_a_path_never_uses_it @test:tests.test_archive_adversarial.AdversarialTests.test_a_newer_format_is_refused_with_a_stable_code_and_not_read_further
   Scenario Outline: Unsafe or unsupported archives are refused before any write
     Given an archive whose entry is <entry>
     When restore is requested
@@ -138,20 +138,20 @@ Feature: Setlist export, archival and restoration
       | a name collision by case or Unicode form |
       | an unsupported or newer archive version  |
 
-  @status:planned @spec:A52 @spec:§4.1 @adr:0031
+  @status:implemented @spec:A52 @spec:§4.1 @adr:0031 @test:tests.test_backup_controller.AdmissionTests.test_storage_lifecycle_is_management_only_and_a_navigator_cannot_use_it
   Scenario: Export, restore and destructive operations are refused during performance
     Given a cue that is STARTING, PLAYING or STOPPING, or PERFORMANCE mode
     When export, restore, archival or removal is requested
     Then it is refused with a stable reason code
     And no audio starts and the armed cue is unchanged
 
-  @status:planned @spec:A52 @spec:§4.1 @adr:0031
+  @status:implemented @spec:A52 @spec:§4.1 @adr:0031 @test:tests.test_backup_controller.BackupFlowTests.test_a_running_backup_blocks_a_mode_change_and_a_second_transaction_and_can_be_cancelled
   Scenario: An operation in progress blocks entering PERFORMANCE
     Given an export in progress in MANAGEMENT
     When the operator requests PERFORMANCE
     Then the transition waits for a safe finish or cancellation or fails without arming uncertain playback
 
-  @status:planned @spec:A53 @spec:§11.4.8 @adr:0031
+  @status:implemented @spec:A53 @spec:§11.4.8 @adr:0031 @test:tests.test_backup_service.ScenarioTests.test_an_archived_song_is_restored_from_its_backup_as_the_same_approved_content
   Scenario: A previously archived song is restored and plays as approved
     Given a song archived locally after a verified export
     When it is restored from the archive
@@ -159,21 +159,21 @@ Feature: Setlist export, archival and restoration
     And a newer local revision of the same song is never overwritten
     And an identity or revision conflict is resolved by an explicit operator choice
 
-  @status:planned @spec:A54 @spec:§11.4.4 @adr:0031
+  @status:implemented @spec:A54 @spec:§11.4.4 @adr:0031 @test:tests.test_backup_service.RestoreTests.test_insufficient_local_storage_refuses_with_nothing_changed
   Scenario: Export under local SSD pressure keeps the free-space reserve
     Given local free space near the minimum reserve
     When an export is started
     Then it completes without a large local temporary copy and without violating the reserve
     And if it cannot, it is refused before writing
 
-  @status:planned @spec:A55 @spec:§11.4.3 @adr:0031
+  @status:implemented @spec:A55 @spec:§11.4.3 @adr:0031 @test:tests.test_backup_controller.RestoreFlowTests.test_restore_through_the_controller_never_activates_and_keeps_conflicting_material @test:tests.test_backup_service.RestoreTests.test_restore_never_activates_arms_or_plays_and_never_regenerates
   Scenario: A backup device never replaces the active setlist
     Given an active setlist and a backup device carrying an archive
     When the device is inserted, restored from or removed
     Then the active setlist, armed cue and playback state are unchanged and no audio starts
     And the device is never imported as a setlist stick
 
-  @status:planned @spec:A55 @spec:§5.1 @adr:0031
+  @status:implemented @spec:A55 @spec:§5.1 @adr:0031 @test:tests.test_backup_service.ScenarioTests.test_the_import_stick_and_an_unprepared_stick_are_never_backup_targets
   Scenario: A setlist stick is not offered as a backup target
     Given a root-only setlist stick that is the source of the active setlist
     When the operator chooses a backup target

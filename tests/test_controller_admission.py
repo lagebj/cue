@@ -44,7 +44,7 @@ def sample(op, provider=None):
               'placement': 0.0, 'position': 1, 'enabled': True, 'foreground': False, 'name': 'Name',
               'job_ids': ['j1'], 'cue_ids': ['c1'], 'candidate_ids': ['a', 'b'],
               'changes': {'logging.level': 'DEBUG'}, 'disposition': 'archive', 'entity_ids': ['x1'],
-              'acknowledge': False}
+              'acknowledge': False, 'profile': 'performance', 'conflict': 'copy'}
     payload = {k: values.get(k, 'x1') for k in op.required}
     expect = {}
     if 'domain' in op.expects:

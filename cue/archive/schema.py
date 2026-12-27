@@ -1,0 +1,401 @@
+"""The portable directory archive, format 1 (ADR 0037; V4.3): constants, stable error codes and the STRICT manifest
+validator. Everything read from a medium is untrusted: the validator accepts exactly the documented schema, bounds every
+collection, and never lets a value from the archive become a path (file names are generated from a validated digest and a
+computed index).
+
+Layout of a complete archive (a directory named `<name>`; while it is being written it is `<name>.partial`):
+
+    manifest.json                  the structure and the per-asset chunk lists (below)
+    assets/<aa>/<digest>.<NNNNN>   content-addressed chunks of at most 1 GiB; lowercase hex, five-digit index
+    COMPLETE                       written last: {"format", "manifest_sha256", "manifest_bytes"}
+
+Manifest (all keys required; unknown keys are refused; `format` is an integer, a NEWER one is refused with
+UNSUPPORTED_FORMAT, an older one is restored):
+
+    format, kind ('cue-archive'), profile ('performance' | 'full'),
+    export   {id (UUIDv4), created (UTC 'YYYY-MM-DDTHH:MM:SSZ' | null), clock ('reliable' | 'unreliable' | 'unavailable')}
+    writer   {application ('cue'), version (text)}
+    scope    {kind ('setlist' | 'songs'), setlist_id | null}
+    library  the existing logical domain manifest (schema_version 1), self-contained: the exported songs, exactly the
+             assets they need, and for a setlist export the setlist; never builds
+    songs    [{song_id, label, revision_id, revision_index, assets[]}]  the EXACT revision exported and its closure
+    gains    {asset_id: pinned playback gain record}  (a published build's approved gains; may be empty)
+    capabilities {required [names], reserved {name: small JSON}}  what playback needs / reserved future metadata, never
+             interpreted here and never silently dropped
+    creative {name: small JSON}  retained creative material (`full` only; empty for `performance`)
+    assets   {digest: {size, chunks[{index, size, sha256}]}}
+    receipt  {export_id, profile, songs {song_id: revision_index}, closure[]}  the description the appliance's receipt binds
+
+Dates are informational and never identities. The manifest is never rewritten after completion."""
+import re
+from dataclasses import dataclass
+from types import MappingProxyType
+
+from ..domain import manifest as M
+from ..domain.model import Extent, Termination, bad_id
+
+FORMAT = 1
+KIND = 'cue-archive'
+APPLICATION = 'cue'
+MANIFEST, COMPLETE, ASSETS, PARTIAL = 'manifest.json', 'COMPLETE', 'assets', '.partial'
+PROFILES = ('performance', 'full')
+SCOPES = ('setlist', 'songs')
+CLOCKS = ('reliable', 'unreliable', 'unavailable')
+
+CHUNK_MAX = 1 << 30                  # ADR 0037: well below the FAT32 file limit (4 GiB - 1)
+FAT32_MAX_FILE = (1 << 32) - 1
+BLOCK = 1 << 20                      # streaming block: nothing larger is ever buffered
+
+# Bounded parsing: a hostile manifest cannot make the parser allocate without limit.
+MAX_MANIFEST = 16 << 20
+MAX_COMPLETE = 4096
+MAX_SONGS = 1024
+MAX_ASSETS = 8192
+MAX_CHUNKS = 100_000
+MAX_ASSET_BYTES = 1 << 42
+MAX_TOTAL_BYTES = 1 << 43
+MAX_GAINS = MAX_ASSETS
+MAX_JSON_EXTRA = 64 << 10            # capabilities.reserved and creative, each
+
+_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
+_SHA = re.compile(r'[0-9a-f]{64}')
+_UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}')
+_CAP = re.compile(r'[a-z][a-z0-9_]{0,47}')
+_CHUNK = re.compile(r'([0-9a-f]{64})\.([0-9]{5})')
+
+# What this release can PLAY. A required capability outside it is reported, never ignored (spec 11.6, V4.3).
+PLAYBACK_CAPABILITIES = frozenset(('legacy_cue',))
+
+# Stable codes: refusals of archive validation and of export.
+UNSUPPORTED_FORMAT = 'ARCHIVE_UNSUPPORTED_FORMAT'
+NOT_AN_ARCHIVE = 'NOT_AN_ARCHIVE'
+INCOMPLETE = 'ARCHIVE_INCOMPLETE'
+MANIFEST_TOO_LARGE = 'MANIFEST_TOO_LARGE'
+MANIFEST_INVALID = 'MANIFEST_INVALID'
+MANIFEST_MISMATCH = 'MANIFEST_DIGEST_MISMATCH'
+UNSAFE_ENTRY = 'UNSAFE_ENTRY'
+UNEXPECTED_ENTRY = 'UNEXPECTED_ENTRY'
+CHUNK_MISSING = 'CHUNK_MISSING'
+CHUNK_CORRUPT = 'CHUNK_CORRUPT'
+ASSET_CORRUPT = 'ASSET_CORRUPT'
+LIMIT_EXCEEDED = 'ARCHIVE_LIMIT_EXCEEDED'
+DEPENDENCY_MISSING = 'DEPENDENCY_MISSING'
+MEDIA_CHANGED = 'MEDIA_CHANGED'
+NAME_EXISTS = 'NAME_EXISTS'
+BAD_NAME = 'BAD_ARCHIVE_NAME'
+TARGET_INSUFFICIENT = 'TARGET_INSUFFICIENT'
+TARGET_FULL = 'TARGET_FULL'
+TARGET_REMOVED = 'TARGET_REMOVED'
+TARGET_NOT_WRITABLE = 'TARGET_NOT_WRITABLE'
+SOURCE_CORRUPT = 'SOURCE_CORRUPT'
+SOURCE_MISSING = 'SOURCE_MISSING'
+CANCELLED = 'CANCELLED'
+VERIFICATION_FAILED = 'VERIFICATION_FAILED'
+SYNC_FAILED = 'SYNC_FAILED'
+IO_FAILED = 'IO_FAILED'
+
+
+class ArchiveError(Exception):
+    """`code` is stable; `stage` says how far the operation got; `detail` is bounded, never audio, never a raw path.
+    `uncertain` is True only when the archive may be complete but its durability could not be confirmed."""
+
+    def __init__(self, code: str, message: str = '', detail=None, *, stage: str = '', uncertain: bool = False,
+                 partial: str | None = None):
+        self.code, self.message, self.detail = code, message or code, dict(detail or {})
+        self.stage, self.uncertain, self.partial = stage, uncertain, partial
+        super().__init__(f'{code}: {self.message}')
+
+
+def bad(code: str, msg: str, **detail) -> ArchiveError:
+    return ArchiveError(code, msg, detail)
+
+
+def valid_name(name) -> bool:
+    return isinstance(name, str) and bool(_NAME.fullmatch(name)) and not name.endswith(PARTIAL) and '..' not in name
+
+
+def chunk_name(digest: str, index: int) -> str:
+    return f'{digest}.{index:05d}'
+
+
+def chunk_relpath(digest: str, index: int) -> tuple:
+    """Generated, never read from an archive: ('assets', '<aa>', '<digest>.<NNNNN>')."""
+    if not _SHA.fullmatch(digest) or not 0 <= index < MAX_CHUNKS:
+        raise bad(UNSAFE_ENTRY, 'a chunk path cannot be generated from this identity')
+    return (ASSETS, digest[:2], chunk_name(digest, index))
+
+
+@dataclass(frozen=True)
+class SongOut:
+    song_id: str
+    label: str
+    revision_id: str
+    revision_index: int
+    assets: tuple                # digests, sorted: the closure of this song under the profile
+
+
+@dataclass(frozen=True)
+class Manifest:
+    profile: str
+    export_id: str
+    created: str | None
+    clock: str
+    version: str
+    scope: str
+    setlist_id: str | None
+    library: object              # cue.domain.model.Library
+    songs: tuple                 # SongOut
+    gains: object
+    required: tuple
+    reserved: object
+    creative: object
+    assets: object               # digest -> {'size': int, 'chunks': tuple[(index, size, sha256)]}
+    receipt: object
+
+    @property
+    def total_bytes(self) -> int:
+        return sum(a['size'] for a in self.assets.values())
+
+    @property
+    def chunk_count(self) -> int:
+        return sum(len(a['chunks']) for a in self.assets.values())
+
+    @property
+    def closure(self) -> tuple:
+        return tuple(sorted(self.assets))
+
+
+def _nat(v):
+    return type(v) is int and v >= 0
+
+
+def _text(v, n):
+    return isinstance(v, str) and 0 < len(v) <= n and v.isprintable()
+
+
+def _exact(doc, keys, what):
+    if not isinstance(doc, dict) or set(doc) != set(keys):
+        raise bad(MANIFEST_INVALID, f'{what} has unexpected or missing fields')
+
+
+def _small_json(v, budget, depth=0):
+    """Bounded generic JSON: depth <= 4, finite numbers, short strings; returns the size it consumed."""
+    if depth > 4:
+        raise bad(MANIFEST_INVALID, 'a reserved structure is nested too deeply')
+    if v is None or isinstance(v, bool):
+        return 1
+    if isinstance(v, int):
+        return 8
+    if isinstance(v, float):
+        if v != v or v in (float('inf'), float('-inf')):
+            raise bad(MANIFEST_INVALID, 'a reserved structure holds a non-finite number')
+        return 8
+    if isinstance(v, str):
+        if len(v) > 512:
+            raise bad(MANIFEST_INVALID, 'a reserved text is too long')
+        return len(v) + 2
+    n = 2
+    if isinstance(v, list):
+        if len(v) > 256:
+            raise bad(MANIFEST_INVALID, 'a reserved list is too long')
+        for x in v:
+            n += _small_json(x, budget, depth + 1) + 1
+    elif isinstance(v, dict):
+        if len(v) > 64:
+            raise bad(MANIFEST_INVALID, 'a reserved mapping is too large')
+        for k, x in v.items():
+            if not isinstance(k, str) or len(k) > 64:
+                raise bad(MANIFEST_INVALID, 'a reserved key is invalid')
+            n += len(k) + 3 + _small_json(x, budget, depth + 1)
+    else:
+        raise bad(MANIFEST_INVALID, 'a reserved structure holds an unsupported value')
+    if n > budget:
+        raise bad(MANIFEST_INVALID, 'a reserved structure is too large')
+    return n
+
+
+def _date(v):
+    return v is None or (isinstance(v, str) and len(v) == 20 and v[4] == v[7] == '-' and v[10] == 'T' and v[-1] == 'Z'
+                         and v[:4].isdigit() and v[5:7].isdigit() and v[8:10].isdigit())
+
+
+_GAIN_KEYS = frozenset(('state', 'gain_db', 'digest', 'policy_revision', 'target_lufs', 'ceiling_dbtp', 'lufs',
+                        'true_peak_dbtp', 'true_peak_bound_dbtp', 'method', 'tool'))
+
+
+def song_closure(library, song_id: str, profile: str) -> tuple:
+    """The digests a song needs under `profile`: its published revisions (playback), and for `full` its draft too."""
+    by_id = {a.asset_id: a.digest.value for a in library.assets}
+    s = library.song(song_id)
+    cues = [c for r in s.revisions for c in r.cues]
+    if profile == 'full' and s.draft is not None:
+        cues += list(s.draft.cues)
+    return tuple(sorted({by_id[l.asset_id] for c in cues for l in c.layers}))
+
+
+def required_capabilities(library) -> tuple:
+    """What PLAYBACK of the exported revisions needs beyond a legacy cue. Derived from the content, never asserted by
+    the writer alone: a composite or multi-bus or indefinite cue needs the capability that plays it."""
+    need = set()
+    for s in library.songs:
+        for r in s.revisions:
+            for c in r.cues:
+                if c.termination is not Termination.LEGACY:
+                    need.add('composite_scheduling')
+                for l in c.layers:
+                    if l.bus != 'A':
+                        need.add('bus_routing')
+                    if l.extent is Extent.INDEFINITE:
+                        need.add('sustained_layers')
+    return tuple(sorted(need or {'legacy_cue'}))
+
+
+def validate_manifest(doc) -> Manifest:
+    """Strict validation of a parsed manifest. Raises ArchiveError (UNSUPPORTED_FORMAT for a newer format,
+    MANIFEST_INVALID, LIMIT_EXCEEDED or DEPENDENCY_MISSING otherwise). Nothing here touches a filesystem."""
+    if not isinstance(doc, dict):
+        raise bad(MANIFEST_INVALID, 'the manifest is not an object')
+    f = doc.get('format')
+    if type(f) is not int:
+        raise bad(MANIFEST_INVALID, 'the manifest has no format version')
+    if f > FORMAT:
+        raise bad(UNSUPPORTED_FORMAT, f'this archive is format {f}; this release understands format {FORMAT}. '
+                  'Update Cue to restore it; nothing was read further', found=f, supported=FORMAT)
+    if f < 1:
+        raise bad(MANIFEST_INVALID, 'an unsupported format version')
+    _exact(doc, ('format', 'kind', 'profile', 'export', 'writer', 'scope', 'library', 'songs', 'gains', 'capabilities',
+                 'creative', 'assets', 'receipt'), 'the manifest')
+    if doc['kind'] != KIND or doc['profile'] not in PROFILES:
+        raise bad(MANIFEST_INVALID, 'the manifest is not a Cue archive manifest of a known profile')
+    profile = doc['profile']
+    e = doc['export']
+    _exact(e, ('id', 'created', 'clock'), 'the export block')
+    if not (isinstance(e['id'], str) and _UUID.fullmatch(e['id'])) or not _date(e['created']) or e['clock'] not in CLOCKS:
+        raise bad(MANIFEST_INVALID, 'the export block is invalid')
+    w = doc['writer']
+    _exact(w, ('application', 'version'), 'the writer block')
+    if w['application'] != APPLICATION or not _text(w['version'], 32):
+        raise bad(MANIFEST_INVALID, 'the writer block is invalid')
+    sc = doc['scope']
+    _exact(sc, ('kind', 'setlist_id'), 'the scope block')
+    if sc['kind'] not in SCOPES or (sc['kind'] == 'setlist') != (sc['setlist_id'] is not None) \
+            or (sc['setlist_id'] is not None and bad_id(sc['setlist_id'])):
+        raise bad(MANIFEST_INVALID, 'the scope block is invalid')
+    # --- the structure: the existing domain manifest, validated by the existing domain validator -----------------------
+    try:
+        loaded = M.load_manifest(doc['library'])
+    except M.ManifestError as ex:
+        raise bad(MANIFEST_INVALID, 'the embedded library is invalid',
+                  violations=[f'{v.code} {v.path}' for v in ex.violations][:6]) from ex
+    lib = loaded.library
+    if loaded.builds:
+        raise bad(MANIFEST_INVALID, 'an archive library must not embed builds')
+    if len(lib.songs) > MAX_SONGS or len(lib.assets) > MAX_ASSETS:
+        raise bad(LIMIT_EXCEEDED, 'the archive names more songs or assets than a restore accepts')
+    songs_doc = doc['songs']
+    if not isinstance(songs_doc, list) or len(songs_doc) != len(lib.songs) or not songs_doc:
+        raise bad(MANIFEST_INVALID, 'the song list does not match the embedded library')
+    songs, seen = [], set()
+    for i, s in enumerate(songs_doc):
+        _exact(s, ('song_id', 'label', 'revision_id', 'revision_index', 'assets'), f'songs[{i}]')
+        sid = s['song_id']
+        if bad_id(sid) or sid in seen or not _text(s['label'], 200) or bad_id(s['revision_id']) \
+                or not _nat(s['revision_index']) or s['revision_index'] < 1:
+            raise bad(MANIFEST_INVALID, f'songs[{i}] is invalid')
+        seen.add(sid)
+        try:
+            song = lib.song(sid)
+        except KeyError:
+            raise bad(DEPENDENCY_MISSING, f'songs[{i}] names a song the library does not hold') from None
+        # `revision_index` is the exporter's own count of published revisions (what its receipt binds). A full archive
+        # carries them all, so it must agree; a performance archive carries only the exported one.
+        if len(song.revisions) < 1 or song.revisions[-1].revision_id != s['revision_id'] \
+                or (profile == 'full' and s['revision_index'] != len(song.revisions)):
+            raise bad(MANIFEST_INVALID, f'songs[{i}] does not name the latest published revision of the library')
+        if profile == 'performance' and (song.draft is not None or len(song.revisions) != 1):
+            raise bad(MANIFEST_INVALID, 'a performance archive holds exactly the exported revision and no draft')
+        want = song_closure(lib, sid, profile)
+        if s['assets'] != list(want):
+            raise bad(DEPENDENCY_MISSING, f'songs[{i}] does not list exactly its dependency closure')
+        songs.append(SongOut(sid, s['label'], s['revision_id'], s['revision_index'], want))
+    closure = sorted({d for s in songs for d in s.assets})
+    for sl in lib.setlists:
+        if sc['kind'] != 'setlist' or sl.setlist_id != sc['setlist_id']:
+            raise bad(MANIFEST_INVALID, 'the library holds a setlist the scope does not name')
+        if any(x not in seen for x in sl.songs):
+            raise bad(DEPENDENCY_MISSING, 'the setlist names a song the archive does not hold')
+    if sc['kind'] == 'setlist' and len(lib.setlists) != 1:
+        raise bad(MANIFEST_INVALID, 'a setlist archive holds exactly that setlist')
+    # --- gains, capabilities, creative ----------------------------------------------------------------------------------
+    gains = doc['gains']
+    if not isinstance(gains, dict) or len(gains) > MAX_GAINS:
+        raise bad(MANIFEST_INVALID, 'the gains block is invalid')
+    by_digest = {a.asset_id: a.digest.value for a in lib.assets}
+    for aid, g in gains.items():
+        if aid not in by_digest or not isinstance(g, dict) or set(g) != _GAIN_KEYS or g['digest'] != by_digest[aid]:
+            raise bad(MANIFEST_INVALID, 'a pinned gain does not belong to an exported asset')
+        for k, v in g.items():
+            if not (v is None or isinstance(v, (str, int, float)) and not isinstance(v, bool)):
+                raise bad(MANIFEST_INVALID, 'a pinned gain holds an unsupported value')
+            if isinstance(v, str) and len(v) > 128:
+                raise bad(MANIFEST_INVALID, 'a pinned gain text is too long')
+            if isinstance(v, float) and (v != v or v in (float('inf'), float('-inf'))):
+                raise bad(MANIFEST_INVALID, 'a pinned gain is not finite')
+    cap = doc['capabilities']
+    _exact(cap, ('required', 'reserved'), 'the capabilities block')
+    req = cap['required']
+    if not isinstance(req, list) or not 1 <= len(req) <= 32 or req != sorted(set(req)) \
+            or not all(isinstance(c, str) and _CAP.fullmatch(c) for c in req):
+        raise bad(MANIFEST_INVALID, 'the required capabilities are invalid')
+    if not isinstance(cap['reserved'], dict) or not all(isinstance(k, str) and _CAP.fullmatch(k) for k in cap['reserved']):
+        raise bad(MANIFEST_INVALID, 'the reserved capabilities are invalid')
+    _small_json(cap['reserved'], MAX_JSON_EXTRA)
+    cr = doc['creative']
+    if not isinstance(cr, dict) or not all(isinstance(k, str) and _CAP.fullmatch(k) for k in cr):
+        raise bad(MANIFEST_INVALID, 'the creative block is invalid')
+    if profile == 'performance' and cr:
+        raise bad(MANIFEST_INVALID, 'a performance archive holds no creative working data')
+    _small_json(cr, MAX_JSON_EXTRA)
+    # --- assets and chunks ------------------------------------------------------------------------------------------------
+    ad = doc['assets']
+    if not isinstance(ad, dict) or len(ad) > MAX_ASSETS:
+        raise bad(LIMIT_EXCEEDED, 'the archive names more assets than a restore accepts')
+    if sorted(ad) != closure:
+        raise bad(DEPENDENCY_MISSING, 'the asset table does not match the dependency closure of the songs')
+    assets, chunks_total, bytes_total = {}, 0, 0
+    for d, a in ad.items():
+        _exact(a, ('size', 'chunks'), 'an asset record')
+        if not _SHA.fullmatch(d) or not _nat(a['size']) or a['size'] > MAX_ASSET_BYTES or not isinstance(a['chunks'], list):
+            raise bad(MANIFEST_INVALID, 'an asset record is invalid')
+        got, run = [], 0
+        for k, c in enumerate(a['chunks']):
+            _exact(c, ('index', 'size', 'sha256'), 'a chunk record')
+            if c['index'] != k or not _nat(c['size']) or not 1 <= c['size'] <= CHUNK_MAX or not (
+                    isinstance(c['sha256'], str) and _SHA.fullmatch(c['sha256'])):
+                raise bad(MANIFEST_INVALID, 'a chunk record is invalid or its indexes are not contiguous')
+            run += c['size']
+            got.append((c['index'], c['size'], c['sha256']))
+        chunks_total += len(got)
+        if chunks_total > MAX_CHUNKS:
+            raise bad(LIMIT_EXCEEDED, 'the archive holds more chunks than a restore accepts')
+        if run != a['size'] or (a['size'] > 0) != bool(got):
+            raise bad(MANIFEST_INVALID, 'an asset size does not equal the sum of its chunks')
+        bytes_total += a['size']
+        if bytes_total > MAX_TOTAL_BYTES:
+            raise bad(LIMIT_EXCEEDED, 'the archive is larger than a restore accepts')
+        assets[d] = {'size': a['size'], 'chunks': tuple(got)}
+    rc = doc['receipt']
+    _exact(rc, ('export_id', 'profile', 'songs', 'closure'), 'the receipt description')
+    if (rc['export_id'] != e['id'] or rc['profile'] != profile or rc['closure'] != closure
+            or rc['songs'] != {s.song_id: s.revision_index for s in songs}):
+        raise bad(MANIFEST_INVALID, 'the receipt description does not match the archive')
+    return Manifest(profile, e['id'], e['created'], e['clock'], w['version'], sc['kind'], sc['setlist_id'], lib,
+                    tuple(songs), MappingProxyType({k: dict(v) for k, v in gains.items()}), tuple(req),
+                    MappingProxyType(dict(cap['reserved'])), MappingProxyType(dict(cr)), MappingProxyType(assets),
+                    MappingProxyType({'songs': dict(rc['songs']), 'closure': tuple(rc['closure'])}))
+
+
+def unknown_required(m: Manifest) -> tuple:
+    """Required playback capabilities this release cannot provide: reported, never ignored, never a reason to refuse the
+    restore of the material itself."""
+    return tuple(c for c in m.required if c not in PLAYBACK_CAPABILITIES)

@@ -10,6 +10,7 @@ Format 1 layout under the managed root:
     builds/<uuid>.json        immutable published build manifests (written once)
     pending/<uuid>.json       transaction intents (protect their digests, tell recovery what was in flight)
     staging/<uuid>/           transaction staging (disposable)
+    receipts/<uuid>.json      backup receipts, restore records, tombstones (V4.3; bounded history, no retention)
 
 No user-controlled text (titles, filenames, domain ids) ever becomes a path component: object names are digests,
 build and transaction names are store-allocated UUIDv4.
@@ -26,7 +27,8 @@ LOCK = 'lock'
 CATALOG = 'catalog.json'
 SELECTION = 'selection.json'
 OBJECTS, BUILDS, PENDING, STAGING = 'objects', 'builds', 'pending', 'staging'
-DIRS = (OBJECTS, BUILDS, PENDING, STAGING)
+RECEIPTS = 'receipts'             # V4.3: backup receipts, restore records, archival tombstones (history, never a retention root)
+DIRS = (OBJECTS, BUILDS, PENDING, STAGING, RECEIPTS)
 TOP_LEVEL = frozenset((MARKER, LOCK, CATALOG, SELECTION) + DIRS)
 
 MAX_JSON_BYTES = 32 << 20           # a catalog or manifest larger than this is refused unread

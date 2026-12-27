@@ -52,3 +52,7 @@ Round trip of a synthetic structure (cue order, Bus A and Bus B routing, offsets
 ## Explicitly not decided
 
 The file name of the archive, the final manifest schema, the checksum algorithm beyond SHA-256 for this proposal, encryption (none proposed), resumable export, compression (none proposed: audio is already compressed or incompressible), and where receipts are stored (ADR 0036).
+
+### Implementation record (V4.3, software; the accepted container is unchanged)
+
+The container is implemented in `cue/archive/` as accepted: a generated name, `manifest.json`, chunked `assets/<aa>/<digest>.<NNNNN>` and a last-written `COMPLETE` marker; `<name>.partial` while writing; verified by reading back from the medium; a non-overwriting rename and a directory sync. Format number 1. Archive names are generated and at most 64 characters. A newer format is refused with a stable code before the manifest is read further. Hostile input (links, devices, odd names, oversized or malformed documents, missing or surplus chunks) is refused before any write. See [BACKUP-AND-RESTORE](../BACKUP-AND-RESTORE.md).

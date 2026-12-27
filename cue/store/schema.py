@@ -200,7 +200,7 @@ def decode_selection(doc: dict, store_id: str) -> Selection:
 
 
 # -- transaction intent -------------------------------------------------------------------------------------------
-INTENT_KINDS = ('commit', 'publish', 'activate', 'rollback')
+INTENT_KINDS = ('commit', 'publish', 'activate', 'rollback', 'archive', 'export')
 
 
 @dataclass(frozen=True)

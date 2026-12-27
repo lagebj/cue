@@ -74,7 +74,21 @@ _ALL = (
     _r('storage', 'protocol',
        ('REVIEW_STALE', 'The reviewed selection no longer matches the appliance; review it again.'),
        ('SELECTION_INVALID', 'The selection is empty, too long, duplicated or names material the appliance does not hold.'),
-       ('BACKUP_ACKNOWLEDGEMENT_REQUIRED', 'Material is not covered by a verified backup of its current revision; acknowledge this separately.')) +
+       ('BACKUP_ACKNOWLEDGEMENT_REQUIRED', 'Material is not covered by a verified backup of its current revision; acknowledge this separately.'),
+       ('DESTRUCTIVE_CONFIRMATION_REQUIRED', 'Preparing this device erases its contents; confirm "Erase and prepare" for exactly this device.'),
+       ('PLAN_STALE', 'What was reviewed no longer matches the appliance or the medium; review it again. Nothing was changed.'),
+       ('TRANSACTION_ACTIVE', 'Another storage transaction is running.'),
+       ('STORAGE_RECOVERY_REQUIRED', 'Storage needs recovery before this can continue; nothing was changed.'),
+       ('MEDIA_UNAVAILABLE', 'The medium is not present or is not the one that was selected.'),
+       ('MEDIA_NOT_ELIGIBLE', 'This device may not be used for that purpose.'),
+       ('MEDIA_NOT_PREPARED', 'The medium is not prepared for backup; prepare it first.'),
+       ('MEDIA_BUSY', 'The medium is in use by another transaction.'),
+       ('MEDIA_CHANGED', 'The medium changed after it was reviewed; nothing was changed.'),
+       ('TARGET_INSUFFICIENT', 'The medium does not have the space this needs.'),
+       ('ARCHIVE_UNAVAILABLE', 'The archive is not present, or never completed.'),
+       ('ARCHIVE_INVALID', 'The archive failed validation; nothing was restored.'),
+       ('ARCHIVE_UNSUPPORTED_FORMAT', 'This archive was written by a newer release; update Cue to restore it.'),
+       ('PRIVILEGE_UNAVAILABLE', 'Preparing media is not available on this appliance.')) +
     _r('revision', 'matrix',
        ('REVISION_CONFLICT', 'The expected revision is not the current one.'),
        ('REVISION_STALE', 'The revision a queued target was built on is stale.')) +

@@ -736,9 +736,11 @@ Software evidence only: simulated filesystem readings, simulated inventory and r
 |---|---|---|
 | A104 | Storage indicator thresholds, reserve-first criticality, UNKNOWN, read-only inspection in PERFORMANCE | software tests pass (`tests/test_storage_policy.py`, `tests/test_storage_controller.py`); display on the ZenPad **NOT RUN** |
 | A105 | Operator-facing storage contracts, protection, revalidation, destructive-operation admission | software tests pass (`tests/test_storage_review.py`, `tests/test_storage_controller.py`); destructive capability **not implemented** (V4.3); ZenPad screen **NOT RUN** |
-| A106 | Post-backup review contract | software tests pass (`tests/test_storage_review.py`); export and receipts **not implemented** (V4.3); real media **NOT RUN** |
+| A106 | Post-backup review contract | software tests pass (`tests/test_storage_review.py`, `tests/test_backup_controller.py`); export and receipts implemented as software (V4.3); real media **NOT RUN** |
+| A39, A40, A41, A43, A44, A45, A47 to A55 | Export, round trip, restore, capacity, corruption, protection, archival, doubled confirmation, freshness, unsafe archives, admission, targets | software tests pass over real temporary store and archive files, simulated media and a simulated controller (`features/v2/backup-and-archival.feature` `@test` links; `tests/test_backup_service.py`, `tests/test_backup_controller.py`, `tests/test_archive_*.py`, `tests/test_store_evidence.py`); physical behaviour **NOT RUN** |
+| Media preparation (ADR 0042) | Discovery, eligibility, two-stage destructive confirmation, privileged helper boundary | simulation only (`tests/test_media_*.py`); scenarios `proposed` until ADR 0042 is accepted; **NOT RUN** on a real stick |
 | A21, A22 | Power loss and ENOSPC on the OptiPlex SSD | **NOT RUN** (I15 prototype evidence only) |
-| A42, A46 | Real removable media, USB removal during export, clean-instance restore | **NOT RUN** (I17 prototype evidence only) |
+| A42, A46 | Real removable media, USB removal during export, clean-instance restore | **NOT RUN** (I17 prototype evidence and V4.3 simulation only) |
 | V4-1 | ADR 0037 (archive) accepted by the owner | **DONE 2026-12-26 (owner, PR 27 review); implementation is V4.3, media NOT RUN** |
 | V4-2 | ADR 0036 (persistence) accepted by the owner | **DONE 2026-12-26 (owner, PR 27 second review); schema and implementation are V4.2; SSD/power loss NOT RUN** |
 

@@ -24,7 +24,7 @@ Simulated tests (fake adapters, null audio) show correctness, never hardware cap
 | Clean-instance restore of a timing-dependent performance on an appliance without the qualified reference input | V4.3, V6, A117, A46 | Nothing run; software contract only on fixtures | The missing capability is exposed and the authored fallback or refusal applies; recorded in ACCEPTANCE |
 | Band, FOH, external FX on Bus B | V9, V12, A30, A31, A38 | Not available | Musician approval; sound engineer verifies levels and routing |
 | Measurement rig (loopback, meter) | A07, A10, A14, GO/STOP latency targets | Not available | Method recorded with results |
-| Writable USB backup device (FAT32, exFAT and ext4 targets) and a second, clean appliance or clean OptiPlex installation | V4, A42, A46, A55 | Not available; export and restore are specified only | Operator-run removal during export, capacity and file-size limit checks, and restore into a clean instance, recorded in ACCEPTANCE |
+| Writable USB backup device (FAT32, exFAT and ext4 targets) and a second, clean appliance or clean OptiPlex installation | V4, A42, A46, A55 | Not available; export and restore are implemented and tested against SIMULATED media only. **NOT RUN:** real media discovery and hot-plug, removal during export, the 4 GiB FAT32 file limit, real exFAT preparation through the privileged helper, mount handoff to Cue, device identity of real sticks, clean-instance restore, safe-removal behaviour | Operator-run removal during export, capacity and file-size limit checks, and restore into a clean instance, recorded in ACCEPTANCE |
 | Power-loss and long-duration tests | A21, A31, soak | Operator-accepted risk for V1 | Operator-run |
 | V4 storage on the OptiPlex SSD: measured capacity and the 85 % / 95 % thresholds against the real filesystem, ENOSPC and power loss at each publication boundary, the real cost of fsync and directory sync (I15 evidence is from a devcontainer filesystem) | V4.1 to V4.3, A21, A22, A104 | **NOT RUN** (simulated measurements, killed child processes and injected ENOSPC on the devcontainer filesystem only; V4.2 repeats them against the real `cue/store/` code, which is still not evidence about the SSD; PR 28 adds injected EIO, ENOSPC, EROFS and EDQUOT at every file sync, rename, directory sync and cleanup boundary, which tests the software's outcome semantics, not what a power cut leaves in the page cache) (second remediation: compound failures after a confirmed commit, and restart while synchronisation still fails, with the same limitation) (final remediation: multiple outstanding intents and discovered-identity admission, same limitation; A21 and A22 remain NOT RUN) | Operator-run on the appliance, owner-authorised |
 | Storage indicator and storage-management screen on the ZenPad | V11, A104, A105, A106 | **NOT RUN**; the logical contract is simulated | Operator observation on the dedicated tablet |
@@ -50,3 +50,22 @@ A passing simulated test never implies the corresponding hardware row. A contrac
 2. Discovery is not proof of sound: report "discovered", "channel mapping verified" and "output proven" separately (spec §7.1).
 3. Record revision, kernel, device identity, cable, configuration and setlist with each result; keep unverified rows as NOT RUN.
 4. No real audio, deployment or reboot without operator authorisation; test signals on an interface are operator-authorised.
+
+## V4.3 physical checklist (every row NOT RUN)
+
+Nothing in this list has been performed. A simulated test is never a pass. Record date, device, filesystem, procedure and result when run.
+
+| # | Procedure | Result |
+|---|---|---|
+| Q43-1 | Insert and remove each candidate stick; discovery lists it by opaque identity only; nothing is mounted writable, formatted or imported | NOT RUN |
+| Q43-2 | Identity stability across hot-plug, a different port and a reboot; two identical sticks are distinguishable or refused | NOT RUN |
+| Q43-3 | The boot SSD, the setlist stick and a mounted device are never offered for preparation (inserted in every combination) | NOT RUN |
+| Q43-4 | Prepare a spare stick (exFAT, `CUE_BACKUP`, marker) through the installed helper; verify; remove it during preparation and confirm it reads `interrupted` or `failed`, never ready | NOT RUN |
+| Q43-5 | Mount handoff: a prepared stick becomes a backup target through the existing USB handling; the setlist stick is never one | NOT RUN |
+| Q43-6 | Back up a realistic setlist (Performance and Full) to exFAT, ext4 and FAT32 (4 GiB file limit with a larger asset); verify the archive from a second machine | NOT RUN |
+| Q43-7 | Remove the stick during export (A46): local content intact, attempt interrupted, no eligibility, partial archive visibly incomplete | NOT RUN |
+| Q43-8 | Power loss during export and during restore; recovery on restart (A21, A22) | NOT RUN |
+| Q43-9 | Clean-instance restore on a second appliance (A42); restored material is not active; activate and play it deliberately | NOT RUN |
+| Q43-10 | Archive a backed-up song and reclaim; verify the freed bytes against the real filesystem; restore it again | NOT RUN |
+| Q43-11 | Throughput and thermal behaviour of a multi-GiB backup; no interference with a concurrent GO in PERFORMANCE (backup is refused there) | NOT RUN |
+| Q43-12 | The ZenPad storage and backup screens (V11) | NOT RUN |

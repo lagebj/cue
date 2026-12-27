@@ -100,6 +100,22 @@ class CapabilityProvider:
         for the same session, epoch, operation, payload and domain revision."""
         return 1
 
+    def confirmation_context(self, operation: str, payload: Mapping):
+        """QUICK and in-memory: extra facts the confirmation of this exact request must be bound to besides session, epoch,
+        operation, payload and domain revision (for example the identity and layout of a device to be erased). None: none.
+        If it changes between the stages the confirmation is void."""
+        return None
+
+    def preflight(self, operation: str, payload: Mapping):
+        """QUICK: a reason (a stable code) when this exact request can already be seen to be refused for a reason that has
+        nothing to do with confirmation. It is consulted BEFORE any confirmation is offered, so a destructive operation on
+        something that may never be touched (for example the boot device) is never even offered for confirmation."""
+        return None
+
+    def second_stage_reason(self, operation: str) -> str:
+        """The stable reason that announces the second, distinct confirmation stage of this operation."""
+        return 'BACKUP_ACKNOWLEDGEMENT_REQUIRED'
+
     def activity(self) -> Mapping | None:
         return None
 
@@ -499,14 +515,22 @@ class ControllerCore:
             if want is not None and want != domain:
                 return self._answer('REVISION_CONFLICT', 'The data changed since it was read.', req=req), None, None
             if op.confirm:
+                pre = self.provider.preflight(op.id, thaw(req.payload))
+                if pre is not None:
+                    return self._answer(pre, codes.meaning(pre), req=req), None, None
                 stages = self.provider.confirmation_stages(op.id, thaw(req.payload))
-                key = (req.epoch, op.id, domain, json.dumps(thaw(req.payload), sort_keys=True))
+                extra = self.provider.confirmation_context(op.id, thaw(req.payload))
+                key = (req.epoch, op.id, domain, json.dumps(thaw(req.payload), sort_keys=True),
+                       json.dumps(extra, sort_keys=True, default=str))
                 held = self._stage.get(sess.id)
                 if held is not None and held != key:
                     del self._stage[sess.id]          # another selection or revision: the first stage is void
                     held = None
                 stage = 1 if (stages > 1 and held == key) else 0
-                confirm = self._confirm(req, op, sess, domain if stages <= 1 else [domain, stage],
+                bound = domain if stages <= 1 else [domain, stage]
+                if extra is not None:
+                    bound = [bound, extra]
+                confirm = self._confirm(req, op, sess, bound,
                                         result={'_consequences': True, 'stage': stage + 1, 'stages': stages})
                 if confirm is not None:
                     return confirm, 'consequences', None
@@ -515,8 +539,8 @@ class ControllerCore:
                     self._stage[sess.id] = key
                     while len(self._stage) > MAX_STAGES:
                         del self._stage[next(iter(self._stage))]
-                    return self._answer('BACKUP_ACKNOWLEDGEMENT_REQUIRED',
-                                        codes.meaning('BACKUP_ACKNOWLEDGEMENT_REQUIRED'), req=req), None, None
+                    reason = self.provider.second_stage_reason(op.id)
+                    return self._answer(reason, codes.meaning(reason), req=req), None, None
                 self._stage.pop(sess.id, None)        # single use: the second stage is spent as it is consumed
             ticket = None
             if op.spec.idle:

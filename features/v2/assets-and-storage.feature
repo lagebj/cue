@@ -403,7 +403,7 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     When the transaction fails after publishing, or publication meets the unexpected entry
     Then retained growth is counted once and the category ceiling still holds, new unreferenced content is cleaned up, the entry is refused untouched, and every dependent build loses preparation
 
-  # ---- Timing knowledge in the shared storage policy (ADR 0040, 0036, Proposed/Accepted). Planned ---------------
+  # ---- Timing knowledge in the shared storage policy (ADR 0040, 0036, Accepted). Planned ---------------
 
   @status:planned @spec:A115 @adr:0041 @adr:0036
   Scenario: Published gains are pinned and immutable

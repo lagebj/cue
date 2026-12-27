@@ -1,12 +1,12 @@
 # ADR 0041: Define per-layer timing behaviour, authored degradation and per-layer gain as parts of the approved arrangement
 
-Status: Proposed (V2; owner approval required). Nothing implemented.
+Status: Accepted (owner, 2026-12-27, PR 29 final review). Contract only: nothing is implemented, qualified or deployed, and acceptance authorises no stage use. Implementation follows the roadmap order and its prerequisites.
 
 Proposal reference: P24 (spec §7.5.7, §7.5.8, §7.6). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md).
 
 Depends on: ADR 0018, ADR 0022, ADR 0038
 
-Dependency classes (spec §15.4). **Normative acceptance dependencies:** the line above. ADR 0018 and ADR 0022 are Accepted; ADR 0038 is Proposed and does **not** depend on this ADR (the previous mutual dependency was removed: ADR 0038 defines the clock and timing states, this ADR defines the layer classes and authored behaviour that consume them). **Coordinates with, not an acceptance dependency:** ADR 0040 (pinning of approved profiles in a performance revision), ADR 0039. **Implementation prerequisites:** ADR 0019 (scheduler, Proposed) and ADR 0024 (creative arrangement, Proposed); neither is accepted by this change. **Hardware integration prerequisites:** none for the contract. **Qualification prerequisites:** I34, A124.
+Dependency classes (spec §15.4). **Normative acceptance dependencies:** the line above. ADR 0018 and ADR 0022 are Accepted; ADR 0038 (Accepted first) does **not** depend on this ADR (the previous mutual dependency was removed: ADR 0038 defines the clock and timing states, this ADR defines the layer classes and authored behaviour that consume them). **Coordinates with, not an acceptance dependency:** ADR 0040 (pinning of approved profiles in a performance revision), ADR 0039. **Implementation prerequisites:** ADR 0019 (scheduler, Proposed) and ADR 0024 (creative arrangement, Proposed); neither is accepted by this change. **Hardware integration prerequisites:** none for the contract. **Qualification prerequisites:** I34, A124.
 
 Owner decision recorded (2026-12-27, PR 29 review): **O6** per-layer gain is **attenuation-only**: the operator may reduce a layer's gain, raise a previously attenuated layer back toward unity and mute or disable a layer through the arrangement workflow; the operator may **not** amplify a layer beyond its original rendered level through this control; no hidden makeup gain and no automatic amplification; instrument layer gain, cue-level gain, loudness normalisation, output bus gain and external interface or FOH gain stay distinct.
 
@@ -22,7 +22,7 @@ Not all layers follow musical timing. A textured drone and a piano motif need di
 
 ## Proposal
 
-**Timing behaviour (proposed logical names).**
+**Timing behaviour (logical names).**
 - `FREE_RUNNING`: independent of the band's musical clock; uses the deterministic sample timeline; usable without any reference input.
 - `PULSE_FOLLOWING`: responds to estimated pulse or tempo with bounded adaptation; exact beat phase not required for every event.
 - `BEAT_SYNCHRONISED`: requires suitable tempo and beat-phase evidence; event placement follows the shared musical clock; stronger readiness and fallback requirements.
@@ -37,7 +37,7 @@ Timing behaviour is **not an intrinsic property of an instrument type**; it is c
 
 ## Timing behaviour and phase (contract refinements)
 
-- A learned tempo does not establish beat phase (ADR 0038, spec §7.5.10). Opening by class: **FREE_RUNNING** may begin without any reliable musical clock and is never needlessly stretched or resynchronised; **PULSE_FOLLOWING** may begin from an approved tempo prior where its authored behaviour permits and adapts gradually as reliable observations arrive; **BEAT_SYNCHRONISED** needs sufficiently reliable observed beat phase or an explicitly authored and approved provisional anchor strategy (a GO-derived provisional anchor, a bounded start window or another approved opening), and is otherwise refused (not ready) or follows its authored fallback.
+- A learned tempo does not establish beat phase (ADR 0038, spec §7.5.10). Opening by class: **FREE_RUNNING** may begin without any reliable musical clock and is never needlessly stretched or resynchronised; **PULSE_FOLLOWING** needs an eligible tempo source (a reliable live estimate or an eligible timing prior, spec §7.5.5a) and may begin where its authored opening and fallback contract permits, adapting gradually as reliable observations arrive; **BEAT_SYNCHRONISED** needs **both** an eligible tempo source **and** sufficiently reliable measured beat phase or an explicitly authored and approved provisional anchor strategy (a GO-derived provisional anchor, a bounded start window or another approved opening). A tempo source alone is insufficient, and a GO anchor alone (which establishes a provisional position and never a tempo) is insufficient; otherwise the layer is refused (not ready) or follows its authored fallback according to its importance.
 - Each timing-sensitive layer carries an importance (essential or optional, as ADR 0018 required layers) and its approved fallback; the failure table of spec §7.5.12 resolves every timing failure per layer from its class, fallback and importance. No global fallback is applied to the whole arrangement.
 
 ## Acceptance gates
@@ -60,9 +60,9 @@ The arrangement gains two authored attributes per layer and a degradation contra
 
 Fixture tests: classes recommended and overridden, class immutable in PERFORMANCE, every timing-sensitive layer has an approved strategy, gain-only change keeps stem digests, pinned gains immutable, combined headroom validated including simulated adaptation extremes, fallback never silent, recovery never starts audio.
 
-## Acceptance readiness
+## Acceptance record
 
-Normative dependency ADR 0038 is itself unaccepted, so this ADR cannot be accepted before it (the order is fixed and acyclic: 0038, then 0041). O6 covers gain; the class, anchor and fallback refinements were written in the PR 29 remediation and need the owner's confirmation. Stays Proposed.
+Accepted by the owner on 2026-12-27, after ADR 0038 (its normative dependency, with ADR 0018 and ADR 0022), on the basis of decision O6 and the class, readiness, anchor and fallback refinements above. ADR 0019 and ADR 0024 stay Proposed and are implementation prerequisites. Gain is attenuation-only; no amplification exists.
 
 ## Explicitly not decided
 

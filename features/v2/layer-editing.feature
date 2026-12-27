@@ -104,7 +104,7 @@ Feature: Non-destructive layer editing, locking and selective regeneration
     When the operator lists instruments, toggles and locks layers, requests regeneration and inspects storage consequences
     Then musical concepts are shown without sampler, MIDI, manifest or filesystem details and the commands are admitted only in CREATIVE
 
-  # ---- Per-layer timing behaviour and gain (ADR 0041, Proposed). Planned, none implemented ---------------------
+  # ---- Per-layer timing behaviour and gain (ADR 0041, Accepted). Planned, none implemented ---------------------
 
   @status:planned @spec:A111 @adr:0041
   Scenario: Cue recommends a timing behaviour per layer from its musical role and the operator can override it
@@ -142,7 +142,7 @@ Feature: Non-destructive layer editing, locking and selective regeneration
     When a gain, timing behaviour or fallback change is requested in PERFORMANCE or REHEARSAL
     Then it is refused, and editing a published arrangement only ever creates a draft
 
-  # ---- PR 29 remediation: attenuation-only layer gain (owner decision O6; ADR 0041, Proposed) -----------------
+  # ---- PR 29 remediation: attenuation-only layer gain (owner decision O6; ADR 0041, Accepted) -----------------
 
   @status:planned @spec:A115 @adr:0041
   Scenario: A previously attenuated layer can be raised back toward unity but not beyond

@@ -141,7 +141,7 @@ Feature: Musical context awareness and harmonic strategies
     When the AI proposes a context change and a regeneration
     Then the proposal is validated through the same commands, the explicit constraint outranks the suggestion and the locked layer is not unlocked, replaced or regenerated
 
-  # ---- Song, cue and passage timing contexts (ADR 0040, Proposed). Planned, none implemented -------------------
+  # ---- Song, cue and passage timing contexts (ADR 0040, Accepted). Planned, none implemented -------------------
 
   @status:planned @spec:A114 @adr:0040
   Scenario: Song-level, cue-level and passage-level timing contexts are separate

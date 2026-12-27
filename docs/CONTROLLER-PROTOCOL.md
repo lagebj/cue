@@ -110,9 +110,9 @@ Replayed against the real core by `tests/test_controller_interactions.py`: conne
 - `in_progress` and `unavailable` as outcome names, and the numeric bounds above, are implementation choices that can be revised before any wire encoding exists.
 - The permission set (`inspect`, `navigate`, `mode`, `creative`, `management`, `configure`) is granted by a simulated authoriser; the real pairing and authentication belong to ADR 0026.
 
-## Rehearsal, timing profiles, layer gain and timing behaviour (proposed 2026-12-27; no wire operation added)
+## Rehearsal, timing profiles, layer gain and timing behaviour (accepted contract 2026-12-27, not implemented; no wire operation added)
 
-The specification refinement of 2026-12-27 (spec §10.4, ADR 0039 to 0041, Proposed) names semantic operations for REHEARSAL, timing profile review, layer gain and timing behaviour. They are **illustrative**: this document and the implemented registry are unchanged, no operation, reason code or message is added, and an implementing milestone must add each through the existing admission order, guards and registry (ADR 0023). No wire encoding is implied.
+The specification refinement of 2026-12-27 (spec §10.4, ADR 0039 to 0041, Accepted contracts) names semantic operations for REHEARSAL, timing profile review, layer gain and timing behaviour. They are **illustrative**: this document and the implemented registry are unchanged, no operation, reason code or message is added, and an implementing milestone must add each through the existing admission order, guards and registry (ADR 0023). No wire encoding is implied.
 
 ## Deferred (V11, ADR 0026 stays Proposed)
 

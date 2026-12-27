@@ -352,7 +352,7 @@ Feature: Song-level creative sessions and multi-cue authoring
     # what any root names (tests.test_store_library.DurableLibraryTests.test_reserved_future_retention_roots_are_protected_without_any_behaviour).
     # The creative entities themselves arrive with V7; this scenario stays planned.
 
-  # ---- Isolation of the performance timing path (ADR 0038, 0025, Proposed). Planned, none implemented ----------
+  # ---- Isolation of the performance timing path (ADR 0038, 0025, Accepted). Planned, none implemented ----------
 
   @status:planned @spec:A120 @adr:0038 @adr:0025
   Scenario: Creative, AI and generation workers cannot enter the performance timing path

@@ -107,7 +107,7 @@ Feature: Appliance modes and preservation of the USB-only workflow
     Then it is refused while playing, commits active and previous atomically while idle without starting audio, and a restart restores the selection without starting any playback
     # No runtime module opens the store: the deployed appliance is the unchanged USB-only product
 
-  # ---- REHEARSAL mode (owner direction 2026-12-27; ADR 0039, Proposed). All planned, none implemented ------------
+  # ---- REHEARSAL mode (owner direction 2026-12-27; ADR 0039, Accepted). All planned, none implemented ------------
 
   @status:planned @spec:A107 @adr:0039 @adr:0016
   Scenario: REHEARSAL is entered and left only explicitly while idle and never starts anything
@@ -146,7 +146,7 @@ Feature: Appliance modes and preservation of the USB-only workflow
     When a setlist is imported and played
     Then ordering, one-GO-one-cue, STOP re-arm, natural completion arming the next cue, idle activation and offline operation are exactly as before
 
-  # ---- PR 29 remediation: temporary rehearsal selection (owner decision O3; ADR 0039, Proposed) --------------
+  # ---- PR 29 remediation: temporary rehearsal selection (owner decision O3; ADR 0039, Accepted) --------------
 
   @status:planned @spec:A126 @adr:0039
   Scenario: An approved but unpublished arrangement can be selected temporarily for rehearsal

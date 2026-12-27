@@ -202,7 +202,7 @@ Feature: Independent stereo buses, routing safety and loudness
     Then the selection is durably valid, playback support is reported unavailable because composite scheduling does not exist, and the plan is refused instead of flattened
     # Composite scheduling is the proposed ADR 0019 (V5); nothing here decides it
 
-  # ---- Headroom, simultaneous buses and the reference input (ADR 0038, 0041, Proposed). Planned ---------------
+  # ---- Headroom, simultaneous buses and the reference input (ADR 0038, 0041, Accepted). Planned ---------------
 
   @status:planned @requires-hardware @spec:A109 @spec:A111 @adr:0019 @adr:0038
   Scenario: Bus A and Bus B play simultaneously and independently with an adaptive layer on Bus B

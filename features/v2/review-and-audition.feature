@@ -238,7 +238,7 @@ Feature: Persistent cue review and independent audition
     # V4.2: the durable store has no age-based or recency heuristic (tests.test_store_retention.RetentionTests
     # .test_retained_content_is_never_removed_by_age_inactivity_or_absence_from_a_setlist). Review itself arrives with V7.
 
-  # ---- Audition-only gain, mute and solo versus stored gain (ADR 0041, Proposed). Planned ----------------------
+  # ---- Audition-only gain, mute and solo versus stored gain (ADR 0041, Accepted). Planned ----------------------
 
   @status:planned @spec:A115 @adr:0041
   Scenario: Audition-only gain, mute and solo are never stored

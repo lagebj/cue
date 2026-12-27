@@ -434,3 +434,21 @@ def check_subwaves(root):
             if 'V6T0' not in reach(w):
                 problems.append(f'{w} is an appliance experiment that is not preceded by the minimum safeguards V6T0')
     return problems
+
+
+# ---- V4.3 independence: detect wording that makes V4.3 wait for a timing decision ------------------------------------
+_WAIT = re.compile(r'(?i)(?:\bbefore|\buntil|\bprior to)\s+(?:the\s+)?V4\.3\s+(?:completes?|is\s+complete|ends?|finishes|begins?|starts?)'
+                   r'|V4\.3\s+(?:must|needs? to|has to|should|will)\s+(?:finish|wait|complete)[^.]{0,80}(?:schema|format|timing)'
+                   r'|(?:schema|format)[^.]{0,80}(?:must|needs? to|has to)\s+(?:be\s+)?(?:decided|finished|taken|reviewed)[^.]{0,40}before\s+V4\.3')
+
+
+def v43_independence_problems(texts):
+    """{name: text} -> problems. A sentence that makes V4.3 start or complete only after a timing schema or format decision is a defect.
+
+    The decision belongs to V4T and to any real feature that persists timing data, never to V4.3 (owner decision O5).
+    """
+    problems = []
+    for name, body in texts.items():
+        for m in _WAIT.finditer(re.sub(r'\s+', ' ', body)):
+            problems.append(f'{name}: V4.3 must not wait for a timing schema or format decision: ...{m.group(0)[:80]}...')
+    return problems

@@ -242,7 +242,7 @@ Feature: Dedicated controller lifecycle and validated configuration
     Then it reads an immutable snapshot with one domain revision, songs, setlists, builds, selection, integrity and storage state without paths or digests
     And publish, activate, rollback, export, restore, archive and remove are reported unavailable and nothing is changed
 
-  # ---- Semantic management of rehearsal, timing and gain (ADR 0023 Accepted; ADR 0038 to 0041 Proposed). Planned ----
+  # ---- Semantic management of rehearsal, timing and gain (ADR 0023 Accepted; ADR 0038 to 0041 Accepted). Planned ----
 
   @status:planned @spec:A121 @adr:0039 @adr:0023
   Scenario: Rehearsal, timing profile, gain and timing behaviour commands are semantic, validated and authoritative on the core

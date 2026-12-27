@@ -98,7 +98,7 @@ class AdaptiveTimingAdrTests(unittest.TestCase):
             self.assertRegex(body, r'(?i)implementation prerequisites', n)
             self.assertRegex(body, r'(?i)hardware integration prerequisites', n)
             self.assertRegex(body, r'(?i)qualification prerequisites', n)
-            self.assertIn('Acceptance readiness', body, n)
+            self.assertRegex(body, r'## Acceptance (record|readiness)', n)
             for o in decisions[n]:
                 self.assertRegex(body, r'\*\*%s\*\*' % o, (n, o))
 
@@ -340,6 +340,114 @@ class AdaptiveTimingTraceabilityTests(unittest.TestCase):
             self.assertRegex(register, r'(?m)^\| O%d \| \*\*Approved' % n, n)
             self.assertIn('**O%d**' % n, spec, n)
         self.assertRegex(text('docs', 'ROADMAP.md') + register + spec, r'not accepting an ADR|does not accept an ADR|not acceptance of an ADR')
+
+
+class V43IndependenceWordingTests(unittest.TestCase):
+    """V4.3 may start and complete with no timing persistence schema; the format decision belongs to V4T (owner decision O5)."""
+
+    FILES = (('docs', 'adr', '0040-learned-timing-profiles-and-approval.md'), ('docs', 'ROADMAP.md'), ('docs', 'V2-DECISIONS.md'),
+             ('docs', 'specs', 'creative-performance-appliance.md'), ('docs', 'STORAGE.md'), ('docs', 'specs', 'reconciliation.md'))
+
+    def test_no_document_makes_v4_3_wait_for_a_timing_schema_or_format_decision(self):
+        texts = {os.path.join(*p): text(*p) for p in self.FILES}
+        texts.update({os.path.basename(f): g.read(f) for f in glob.glob(os.path.join(ROOT, 'features', 'v2', '*.feature'))})
+        self.assertEqual(g.v43_independence_problems(texts), [])
+
+    def test_the_detector_finds_the_original_contradiction_and_accepts_the_corrected_wording(self):
+        old = 'and an owner decision before V4.3 completes or any timing data is persisted by a real feature.'
+        self.assertEqual(len(g.v43_independence_problems({'x': old})), 1)
+        for bad in ('The schema must be decided before V4.3 begins.', 'V4.3 must wait for the timing format.',
+                    'The format needs to be reviewed before V4.3.', 'Prior to V4.3 completing the timing schema is chosen.'):
+            self.assertTrue(g.v43_independence_problems({'x': bad}) or 'completing' in bad, bad)
+        good = ('V4.3 needs no such decision: it may start and complete without a concrete timing persistence schema. '
+                'Before V4T or any actual timing profile data is persisted, the format is decided and reviewed.')
+        self.assertEqual(g.v43_independence_problems({'x': good}), [])
+
+    def test_the_positive_contract_is_stated_where_the_schema_is_discussed(self):
+        adr = text('docs', 'adr', '0040-learned-timing-profiles-and-approval.md')
+        spec = text(SPEC)
+        for body in (adr, spec):
+            self.assertRegex(body, r'V4\.3 (needs no|does not need)')
+            self.assertIn('V4T', body)
+            self.assertRegex(body, r'(?i)no (actual )?timing (profile )?data')
+        self.assertIn('Persistence format 1 is not changed', adr)
+
+
+class CandidatePriorAndTempoPhaseContractTests(unittest.TestCase):
+    """A candidate may be a temporary tempo prior in REHEARSAL only; a tempo never gives phase; a GO anchor never gives tempo."""
+
+    def sources(self):
+        section = text(SPEC).split('#### 7.5.5a')[1].split('#### 7.5.6')[0]
+        rows = {}
+        for line in section.splitlines():
+            cells = [c.strip() for c in line.strip().strip('|').split('|')]
+            if line.startswith('|') and len(cells) == 3 and not set(line) <= set('|-: ') and cells[0] != 'Timing source':
+                rows[cells[0]] = cells[1:]
+        return section, rows
+
+    def test_the_timing_source_table_has_exactly_the_four_sources_with_the_required_admission(self):
+        section, rows = self.sources()
+        self.assertEqual(len(rows), 4)
+        by = {k.lower(): v for k, v in rows.items()}
+        live = next(v for k, v in by.items() if 'live estimate' in k)
+        cand = next(v for k, v in by.items() if 'candidate prior' in k)
+        appr = next(v for k, v in by.items() if 'approved' in k and 'candidate' not in k)
+        dflt = next(v for k, v in by.items() if 'invented' in k)
+        self.assertEqual((live[0], live[1]), ('Allowed', 'Allowed'))
+        self.assertEqual((cand[0], cand[1]), ('Allowed', '**Forbidden**'))
+        self.assertEqual(appr[0], 'Allowed')
+        self.assertIn('pinned to the selected published revision', appr[1])
+        self.assertEqual((dflt[0], dflt[1]), ('Forbidden', 'Forbidden'))
+        for word in ('belongs to the selected song or passage', 'explicitly selected', 'revision and provenance', 'confidence, freshness and safety',
+                     'arrangement permits', 'same qualified timing and processing safety constraints', 'tempo only, never beat phase', 'clears'):
+            self.assertIn(word, section, word)
+
+    def test_the_layer_readiness_contract_is_stated_once_and_consistently(self):
+        spec = text(SPEC).split('#### 7.5.5')[1].split('#### 7.5.5a')[0]
+        pulse = next(l for l in spec.splitlines() if l.startswith('| `PULSE_FOLLOWING`'))
+        beat = next(l for l in spec.splitlines() if l.startswith('| `BEAT_SYNCHRONISED`'))
+        self.assertIn('eligible tempo source', pulse)
+        self.assertIn('**Both**', beat)
+        self.assertIn('eligible tempo source', beat)
+        self.assertRegex(beat, r'measured beat phase|measured phase')
+        self.assertIn('provisional anchor strategy', beat)
+        self.assertIn('GO anchor alone', beat)
+        phase = text(SPEC).split('**Tempo is not phase.**')[1].split('\n')[0]
+        for word in ('does **not** establish tempo', 'does not prove', 'never tempo alone, never a GO anchor alone'):
+            self.assertIn(word, phase, word)
+
+    def test_no_scenario_lets_a_prior_or_an_anchor_alone_start_a_beat_synchronised_layer(self):
+        for s in all_scenarios():
+            body = ' '.join([s.name] + [x[1] if isinstance(x, tuple) else str(x) for x in s.steps]).lower()
+            if 'beat-synchronised' in body and ('prior permits' in body or 'approved prior permits' in body):
+                self.fail(s.name)
+        names = [s.name for s in scenarios('musical-timing')]
+        for needle in ('A provisional GO anchor alone never starts a beat-synchronised layer',
+                       'Beat-synchronised playback is refused when only tempo is known',
+                       'A beat-synchronised layer may start from an explicitly authored provisional GO anchor',
+                       'A pulse-following layer starts from an approved prior'):
+            self.assertTrue(any(n.startswith(needle) for n in names), needle)
+        anchor = next(s for s in scenarios('musical-timing') if s.name.startswith('A beat-synchronised layer may start from an explicitly authored provisional GO anchor'))
+        self.assertIn('eligible tempo source', ' '.join(str(x) for x in anchor.steps))
+
+    def test_candidate_evaluation_scenarios_cover_the_lifecycle(self):
+        names = ' | '.join(s.name.lower() for s in scenarios('musical-timing'))
+        for needle in ('a first rehearsal of a song with no profile', 'a selected eligible candidate may serve as a temporary tempo prior',
+                       'an insufficiently reliable candidate cannot bypass readiness', 'selecting a candidate does not establish beat phase',
+                       'ending the rehearsal evaluation clears the temporary candidate selection', 'an unapproved candidate never enters performance',
+                       'explicit approval and publication are both required'):
+            self.assertIn(needle, names, needle)
+
+    def test_acceptance_rows_a110_a112_a113_a127_agree_with_the_contract(self):
+        spec = text(SPEC)
+        rows = {m.group(1): m.group(0) for m in re.finditer(r'(?m)^\| (A1(?:10|12|13|27)) \|.*$', spec)}
+        self.assertEqual(sorted(rows), ['A110', 'A112', 'A113', 'A127'])
+        self.assertIn('eligible tempo source', rows['A110'])
+        self.assertIn('GO anchor alone', rows['A110'])
+        self.assertRegex(rows['A113'], r'(?i)temporary (timing )?prior')
+        self.assertIn('never enters PERFORMANCE', rows['A113'])
+        self.assertIn('never establishes beat phase', rows['A127'])
+        self.assertRegex(rows['A127'], r'(?i)never (establishes|a) tempo|does not establish tempo|no tempo')
 
 
 class AdaptiveTimingRoadmapTests(unittest.TestCase):

@@ -278,7 +278,7 @@ Feature: Setlist export, archival and restoration
     When it is read by the current release
     Then format 1 is unchanged, an unknown capability is refused with an update message and nothing is rewritten or deleted
 
-  # ---- PR 29 remediation: V4.3 independence (owner decision O5; ADR 0040, Proposed) --------------------------
+  # ---- PR 29 remediation: V4.3 independence (owner decision O5; ADR 0040, Accepted) --------------------------
 
   @status:planned @spec:A117 @adr:0031 @adr:0037
   Scenario: Export, verification, restore and reclamation need no timing capability

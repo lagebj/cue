@@ -1,6 +1,6 @@
 # ADR 0039: Add a distinct REHEARSAL mode to the appliance mode contract
 
-Status: Proposed (V2; owner approval required). Nothing implemented.
+Status: Accepted (owner, 2026-12-27, PR 29 final review). Contract only: nothing is implemented, qualified or deployed, and acceptance authorises no stage use. Implementation follows the roadmap order and its prerequisites.
 
 Proposal reference: P21 (spec §4, §4.2, §10.4). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md).
 
@@ -10,7 +10,7 @@ Dependency classes (ADR dependency graph, spec §15.4): the line above is the on
 
 Owner decisions recorded (2026-12-27, PR 29 review): **O2** REHEARSAL is a distinct mode between CREATIVE and PERFORMANCE and must not become another creative mode or an unrestricted PERFORMANCE; **O3** an approved but unpublished arrangement may be temporarily selected for rehearsal, explicitly, validated and isolated from the active performance configuration (below); **O4** (placement of profile approval) is recorded in ADR 0040.
 
-Amends (proposed, effective only on acceptance): the mode set of ADR 0016 and the sentence of its owner decision that PERFORMANCE serves practice and live shows. ADR 0016 stays Accepted and unrewritten; it carries a one-line pointer to this ADR. The mode mechanism (epoch, idle-only transitions, quiescence) is reused unchanged.
+Amends (effective on acceptance, 2026-12-27): the mode set of ADR 0016 and the sentence of its owner decision that PERFORMANCE serves practice and live shows. ADR 0016 stays Accepted and unrewritten; it carries a one-line pointer to this ADR. The mode mechanism (epoch, idle-only transitions, quiescence) is reused unchanged.
 
 ## Decision scope
 
@@ -55,9 +55,9 @@ One more mode to display and to race-test. Operators who never use timing keep t
 
 Transition, epoch, held-press and quiescence tests extended with the fourth mode; admission tests per matrix row; cold boot silent in PERFORMANCE.
 
-## Acceptance readiness
+## Acceptance record
 
-All normative dependencies are Accepted (ADR 0016). Owner decisions O2 and O3 cover the substance. The run lifecycle and temporary selection above were written after those decisions in the PR 29 remediation and need the owner's confirmation; this ADR therefore stays Proposed until that review. Accepting it requires: this status line, the register row P21, and the §4, §10.4 notes in the specification becoming normative (no change to ADR 0016's text beyond its existing pointer).
+Accepted by the owner on 2026-12-27 on the basis of decisions O2 and O3 and the run lifecycle and temporary selection above. Normative dependency: ADR 0016 (Accepted). Effects of acceptance: the mode set gains REHEARSAL as a contract (ADR 0016 keeps its text and its pointer line); the §10.4 matrix rows carry the marker "accepted, not implemented" until the implementing sub-wave (V2T) builds them; no runtime mode exists yet and cold boot remains PERFORMANCE.
 
 ## Explicitly not decided
 

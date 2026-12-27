@@ -1,9 +1,9 @@
 # Cue V2 behavioural scenarios: adaptive musical timing, the shared musical clock, rehearsal learning and timing profiles
-# Owner direction of 2026-12-27 (specification refinement): spec §4.2, §7.5, §8.12, §11.6; ADR 0038 to 0041 (all Proposed).
+# Owner direction of 2026-12-27 (specification refinement): spec §4.2, §7.5, §8.12, §11.6; ADR 0038 to 0041 (all Accepted).
 # NOT executed by a BDD framework. Status tags follow docs/specs/README.md (exactly one per scenario):
 #   @status:planned  agreed behaviour awaiting implementation. EVERY runtime scenario in this file is planned and none is implemented; there are no @test tags.
-#                    They are planned against ADRs that are still PROPOSED (the precedent of ADR 0019 and ADR 0025): the owner has not accepted them,
-#                    and implementation starts only from an Accepted contract ADR (AGENTS.md).
+#                    ADR 0038 to 0041 are ACCEPTED (owner, 2026-12-27) as contracts: an accepted contract is not an implementation, a qualification or a stage authorisation.
+#                    A scenario becomes @status:implemented only with a resolving @test of an implementing sub-wave (ROADMAP V2T, V4T, V5T, V6T*, V7T).
 #   @status:hardware physical qualification procedure (docs/V2-QUALIFICATION.md); satisfied only by a dated acceptance record, never by a test
 # @requires-hardware marks a software scenario whose physical behaviour is still unqualified.
 # Software scenarios use a SIMULATED rhythmic reference and deterministic timing traces. They are not evidence of concert readiness.
@@ -81,17 +81,17 @@ Feature: Following the band without a click: musical clock, timing states, rehea
 
   @status:planned @spec:A110 @adr:0038 @adr:0040
   Scenario: A cue that starts with the band begins from an approved learned opening prior
-    Given an approved timing profile with an opening estimate and no reliable live evidence yet
+    Given an approved timing profile pinned to the selected published revision with an opening tempo estimate, and no reliable live evidence yet
     When the operator presses GO as the band starts
-    Then the cue starts without a lengthy acquisition period and the state is "using approved prior"
-    And the estimate is refined smoothly and within bounds as evidence arrives
+    Then the pulse-following layers start without a lengthy acquisition period from that prior and the state is "using timing prior"
+    And the prior supplies a tempo only and no beat phase, and the estimate is refined smoothly and within bounds as evidence arrives
 
   @status:planned @spec:A110 @adr:0038
   Scenario: A cue that starts before the band uses its approved opening strategy
     Given a cue with free-running atmospheric layers and a beat-synchronised layer and an approved opening strategy that waits for evidence
     When the operator presses GO before the band is playing
     Then the free-running layers start immediately
-    And the beat-synchronised layer waits or follows its authored tolerant opening until evidence or the approved prior permits
+    And the beat-synchronised layer waits or follows its authored tolerant opening until an eligible tempo source and measured phase, or an authored provisional anchor strategy, permit it; a tempo prior alone never starts it
 
   @status:planned @spec:A110 @adr:0038
   Scenario: Early tempo acquisition never invents a tempo
@@ -108,7 +108,7 @@ Feature: Following the band without a click: musical clock, timing states, rehea
 
   @status:planned @spec:A110 @adr:0038
   Scenario: Refusal when the required timing prerequisites are absent
-    Given a cue whose opening is timing-sensitive, no reliable live evidence, no approved prior and no authored fallback
+    Given a cue whose opening is timing-sensitive, no reliable live evidence, no eligible timing prior (no eligible tempo source) and no authored fallback
     When the operator presses GO
     Then the cue is refused as not ready with a stable reason and nothing plays
     And the cue stays armed and nothing advances
@@ -136,10 +136,10 @@ Feature: Following the band without a click: musical clock, timing states, rehea
     Then each correction stays within the qualified phase bound and no audible jump is produced
 
   @status:planned @spec:A108 @adr:0038
-  Scenario: Half-time and double-time ambiguity is reported and resolved only by evidence or the approved prior
+  Scenario: Half-time and double-time ambiguity is reported and resolved only by evidence or an eligible timing prior
     Given a simulated reference that supports both a tempo and its half or double
     When the clock evaluates it
-    Then the ambiguity is reported and the estimate follows the approved prior or stays low-confidence
+    Then the ambiguity is reported and the estimate follows the eligible timing prior or stays low-confidence
     And the cue never silently switches to the other reading
 
   @status:planned @spec:A108 @adr:0038
@@ -335,11 +335,11 @@ Feature: Following the band without a click: musical clock, timing states, rehea
     Then the supported combinations are those recorded and every other combination is not ready
 
   # ---- PR 29 remediation: rehearsal workflow, candidate evaluation, anchors and the clock relationship --------
-  # Planned against Proposed ADR 0038, 0039, 0040, 0041. Owner decisions O1 to O8 are approved (2026-12-27); no ADR is accepted by this change.
+  # Planned against Accepted ADR 0038, 0039, 0040, 0041. Owner decisions O1 to O8 are approved (2026-12-27); no ADR is accepted by this change.
 
   @status:planned @spec:A125 @adr:0039 @adr:0040
   Scenario: A first rehearsal of a song with no profile, no prior and no reliable beat phase can still learn
-    Given a song with timing-sensitive generated material, no learned profile, no approved tempo prior and no reliable beat phase
+    Given a song with timing-sensitive generated material, no learned profile, no eligible timing prior and no reliable beat phase
     When the operator selects the song in REHEARSAL and explicitly starts an observation run and the band plays without a click
     Then the configured rhythmic reference is observed with bounded compact observations
     And timing-sensitive layers that cannot safely begin are withheld without ending the run
@@ -390,7 +390,7 @@ Feature: Following the band without a click: musical clock, timing states, rehea
   Scenario: An unapproved candidate never enters PERFORMANCE
     Given an unapproved candidate profile and the active performance revision
     When PERFORMANCE is entered, a cue is armed and GO is pressed
-    Then only the approved profile pinned to the published revision is used and the candidate is not selectable, applied or promoted
+    Then only the approved profile pinned to the published revision may serve as a prior and the candidate is not selectable, usable as a prior, applied or promoted
     And approving the candidate later still creates a new immutable performance revision only through publication
 
   @status:planned @spec:A113 @adr:0040
@@ -408,22 +408,59 @@ Feature: Following the band without a click: musical clock, timing states, rehea
 
   @status:planned @spec:A110 @adr:0038 @adr:0041
   Scenario: A pulse-following layer starts from an approved prior and adapts gradually
-    Given a cue with a pulse-following synthesiser texture and an approved tempo prior for its song
+    Given a cue with a pulse-following synthesiser texture and an eligible approved tempo prior for its song, pinned to the published revision
     When the operator presses GO before any live evidence exists
-    Then the layer starts on the approved prior and adapts gradually as reliable observations arrive, never snapping
+    Then the layer starts on the approved prior as its tempo source and adapts gradually as reliable observations arrive, never snapping
 
   @status:planned @spec:A127 @adr:0038 @adr:0041
   Scenario: Beat-synchronised playback is refused when only tempo is known
-    Given a beat-synchronised layer with no reliable observed beat phase and no authored provisional anchor strategy, but a reliable tempo estimate or an approved prior
+    Given a beat-synchronised layer with no reliable measured beat phase and no authored provisional anchor strategy, but an eligible tempo source (a reliable live estimate or an eligible timing prior)
     When the operator presses GO
-    Then the layer is not started on tempo alone and follows its authored fallback or the cue is refused as not ready
+    Then the layer is not started on tempo alone and follows its authored fallback or is refused according to its importance
 
   @status:planned @spec:A127 @adr:0038 @adr:0041
   Scenario: A beat-synchronised layer may start from an explicitly authored provisional GO anchor
-    Given a beat-synchronised layer whose approved arrangement authors a provisional GO anchor and its fallback
+    Given a beat-synchronised layer whose approved arrangement authors a provisional GO anchor and its fallback, and an eligible tempo source
     When the operator presses GO
-    Then the layer starts from a provisional anchor shown as provisional, not as tracking
+    Then the layer starts from the provisional anchor at the tempo of that source, shown as provisional, not as tracking
     And the anchor is treated as an operator-provided reference, not proof that the band is in phase
+
+  @status:planned @spec:A127 @adr:0038 @adr:0041
+  Scenario: A provisional GO anchor alone never starts a beat-synchronised layer
+    Given a beat-synchronised layer that authors a provisional GO anchor but has no eligible tempo source
+    When the operator presses GO
+    Then the anchor establishes a provisional position and no tempo, so the layer follows its authored fallback or is refused according to its importance, and no tempo is invented
+
+  @status:planned @spec:A113 @spec:A127 @adr:0038 @adr:0040 @adr:0039
+  Scenario: A selected eligible candidate may serve as a temporary tempo prior in a later rehearsal
+    Given a song whose first rehearsal produced an unapproved candidate belonging to that song, with known revision and provenance and sufficient confidence and freshness
+    When the operator explicitly selects it for evaluation in REHEARSAL and a timing-sensitive cue opens
+    Then a pulse-following layer may start from the candidate as a tempo prior, identified to the operator as candidate timing
+    And the same qualified timing and safety constraints apply as for an approved prior and the candidate supplies no beat phase
+
+  @status:planned @spec:A113 @adr:0038 @adr:0040
+  Scenario: An insufficiently reliable candidate cannot bypass readiness
+    Given a selected candidate that is not eligible (low confidence, stale, another song, unknown provenance or a disallowed opening strategy)
+    When a timing-sensitive cue is armed and GO is pressed in REHEARSAL
+    Then the candidate is not used as a prior, the cue is refused or follows its authored fallback, and no bound is lowered
+
+  @status:planned @spec:A113 @spec:A127 @adr:0038 @adr:0040
+  Scenario: Selecting a candidate does not establish beat phase
+    Given a selected eligible candidate and a beat-synchronised layer with no measured phase and no authored provisional anchor strategy
+    When the cue opens in REHEARSAL
+    Then the beat-synchronised layer is not started on the candidate's tempo alone
+
+  @status:planned @spec:A113 @adr:0039 @adr:0040
+  Scenario: Ending the rehearsal evaluation clears the temporary candidate selection
+    Given a candidate selected as a temporary prior for an evaluation run
+    When the evaluation ends, REHEARSAL is left or the appliance restarts
+    Then no candidate selection remains and the next opening uses only eligible approved priors or live evidence
+
+  @status:planned @spec:A113 @adr:0040 @adr:0036
+  Scenario: Explicit approval and publication are both required before a candidate influences PERFORMANCE
+    Given a candidate that performed well as a temporary prior in REHEARSAL
+    When it is not approved, or is approved but not published and activated
+    Then PERFORMANCE does not use it, and only an explicit approval followed by publication of a new immutable revision and its activation lets it serve as the pinned approved prior
 
   @status:planned @spec:A127 @adr:0038
   Scenario: Measured phase replaces a provisional anchor through bounded smooth correction

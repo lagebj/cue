@@ -105,7 +105,7 @@ Feature: Composite cues, layers, silence and termination
     When it is played on the simulated engine
     Then no prepared show is persisted or selected and the USB-only profile is unaffected
 
-  # ---- Timing-sensitive layers in composite cues (ADR 0038, 0041, Proposed). Planned, none implemented ----------
+  # ---- Timing-sensitive layers in composite cues (ADR 0038, 0041, Accepted). Planned, none implemented ----------
 
   @status:planned @spec:A111 @spec:A108 @adr:0041 @adr:0019
   Scenario: Free-running and adaptive layers play together on one sample timeline

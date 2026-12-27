@@ -184,6 +184,68 @@ class ReservationLifecycleTests(AdmissionBase):
         self.assertIsNone(self.s.objects.verify(self.d, SIZE))
         self.assert_reconciles()
 
+    # -- F03e: the FIRST observation of a digest's pre-transaction state survives its repetitions ----------------------
+    def assert_ledger_equals_disk_unreconciled(self):
+        """No intervening collect(): what the ledger believes right after the failure is what is on disk."""
+        self.assertEqual(self.led.usage().get('created', 0), self.s.usage_by_category().get('created', 0))
+        self.assertFalse(self.led.unresolved())
+
+    def assert_ceiling_enforced_afterwards(self):
+        self.limits(created=self.used('created') + 3 * MIB // 2)           # room for less than another 2 MiB
+        with self.assertRaises(StoreError) as cm:
+            self.s.commit_library(sources=[self.r.source(21, 'more.wav', n=SIZE)], category='created')
+        self.assertEqual(cm.exception.code, E.STORAGE_REFUSED)
+
+    def test_duplicate_retained_repair_then_failure_counts_the_growth_once_and_keeps_the_object(self):
+        self.limits(created=3 * MIB)
+        self.failing([self.blind('one.wav'), self.blind('two.wav')], 'catalog.before')
+        self.assertIsNone(self.s.objects.verify(self.d, SIZE))                # retained, repaired, protected
+        self.assert_ledger_equals_disk_unreconciled()
+        self.assertGreaterEqual(self.led.usage()['created'], SIZE)
+        with self.assertRaises(StoreError) as cm:                             # the reviewed bypass: a second 2 MiB under 3 MiB
+            self.s.commit_library(sources=[self.r.source(21, 'more.wav', n=SIZE)], category='created')
+        self.assertEqual(cm.exception.code, E.STORAGE_REFUSED)
+        self.assert_reconciles()
+
+    def test_duplicates_with_declared_and_discovered_identities(self):
+        for srcs in ([self.declared, self.blind()], [self.blind(), self.declared], [self.declared, self.declared]):
+            with self.subTest(order=[s.expected_digest is not None for s in srcs]):
+                if os.path.exists(self.s.objects.path(self.d)):
+                    self.damage(self.d, 'missing')
+                self.limits()
+                self.failing(srcs, 'catalog.before')
+                self.assertIsNone(self.s.objects.verify(self.d, SIZE))
+                self.assert_ledger_equals_disk_unreconciled()
+                self.assert_ceiling_enforced_afterwards()
+                self.assert_reconciles()
+
+    def test_duplicate_novel_content_then_failure_is_cleaned_up_once(self):
+        novel = [self.r.source(13, 'n1.wav', n=64 * 1024), self.r.source(13, 'n2.wav', n=64 * 1024)]
+        self.failing(novel, 'catalog.before', category='created')
+        self.assertFalse(os.path.exists(self.s.objects.path(sha(audio(13, 64 * 1024)))))   # new and unreferenced: removed
+        self.assert_ledger_equals_disk_unreconciled()
+        self.assert_reconciles()
+        self.assert_still_usable()
+
+    def test_duplicate_novel_content_failing_at_its_own_publication(self):
+        novel = [self.r.source(13, 'n1.wav', n=64 * 1024), self.r.source(13, 'n2.wav', n=64 * 1024)]
+        self.failing(novel, 'object.renamed', category='created')             # on disk when the failure surfaced
+        self.assertFalse(os.path.exists(self.s.objects.path(sha(audio(13, 64 * 1024)))))
+        self.assert_ledger_equals_disk_unreconciled()
+        self.assert_reconciles()
+
+    def test_a_successful_transaction_with_duplicate_content_counts_it_once(self):
+        gen = self.s.catalog.generation
+        self.s.commit_library(sources=[self.blind('one.wav'), self.blind('two.wav')], category='published')
+        self.assertEqual(self.s.catalog.generation, gen + 1)
+        self.assertIsNone(self.s.objects.verify(self.d, SIZE))
+        self.assert_settled()
+        self.assert_ledger_equals_disk_unreconciled()
+        before = self.led.usage()['created']
+        self.assert_reconciles()
+        self.assertEqual(self.led.usage()['created'], before)                  # not 2 x 2 MiB, not 0
+
+
     def test_one_failed_settlement_does_not_abandon_the_others_or_mask_the_error(self):
         real = self.shared.ledger.release
         n = []
@@ -365,6 +427,48 @@ class ObjectLayerObservationTests(_final.ObservationTests):
             except StoreError:
                 plan = None
             self.assertEqual(ready, plan is not None)
+
+    # -- F06e: an unexpected entry where a retained object belongs is an observation too ------------------------------
+    def occupy(self, how):
+        path = self.obj(1)
+        os.chmod(path, 0o600)
+        os.unlink(path)
+        if how == 'directory':
+            os.mkdir(path)
+        else:
+            self.target = os.path.join(self.r.tmp, 'elsewhere')
+            with open(self.target, 'wb') as f:
+                f.write(b'not audio')
+            os.symlink(self.target, path)
+        return path
+
+    def test_an_unexpected_entry_in_place_of_a_retained_object_withdraws_preparation(self):
+        for how in ('directory', 'symlink'):
+            with self.subTest(how):
+                self.tearDown_rig()
+                path = self.occupy(how)
+                with self.assertRaises(StoreError) as cm:
+                    self.r.store.commit_library(sources=[self.blind()])
+                self.assertEqual(cm.exception.code, E.UNSAFE_PATH)             # the refusal is preserved
+                if how == 'directory':
+                    self.assertTrue(os.path.isdir(path) and not os.path.islink(path) and os.listdir(path) == [])
+                else:
+                    self.assertTrue(os.path.islink(path) and os.readlink(path) == self.target)
+                    with open(self.target, 'rb') as f:
+                        self.assertEqual(f.read(), b'not audio')             # never followed or replaced
+                self.assert_invalid(self.b1, self.b2)                           # every dependent build, plan and snapshot
+                e = self.refused(self.r.store, 'damaged', self.b1)
+                self.assertIn(E.UNSAFE_LAYOUT, e.detail['reasons'])
+                self.assert_still_ready(self.b3)                               # the unrelated build
+                with mock.patch('os.stat', side_effect=AssertionError), mock.patch('os.lstat', side_effect=AssertionError), \
+                        mock.patch('builtins.open', side_effect=AssertionError), \
+                        mock.patch('os.listdir', side_effect=AssertionError):
+                    self.assert_still_ready_memory()
+
+    def tearDown_rig(self):
+        """Fresh rig per sub-case (setUp's prepared builds), with the hooked store."""
+        self.r.cleanup()
+        self.setUp()
 
     def test_no_second_observation_mechanism_in_the_object_layer(self):
         import inspect

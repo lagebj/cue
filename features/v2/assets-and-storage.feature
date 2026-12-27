@@ -396,3 +396,9 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     Given prepared builds sharing a retained object that is corrupt, truncated, missing or unreadable, and content submitted without a declared digest
     When publication discovers the damage and the replacement fails, or succeeds, or the catalog commit then fails
     Then every dependent build stops being playable by plan and by name, an unrelated build is unaffected, unreadable content is unverified rather than damaged, and only a fresh preparation restores readiness
+
+  @status:implemented @spec:A20 @spec:A21 @adr:0020 @adr:0036 @test:tests.test_store_closure.ReservationLifecycleTests.test_duplicate_retained_repair_then_failure_counts_the_growth_once_and_keeps_the_object @test:tests.test_store_closure.ReservationLifecycleTests.test_duplicates_with_declared_and_discovered_identities @test:tests.test_store_closure.ReservationLifecycleTests.test_duplicate_novel_content_then_failure_is_cleaned_up_once @test:tests.test_store_closure.ReservationLifecycleTests.test_a_successful_transaction_with_duplicate_content_counts_it_once @test:tests.test_store_closure.ObjectLayerObservationTests.test_an_unexpected_entry_in_place_of_a_retained_object_withdraws_preparation
+  Scenario: Duplicate content keeps its original accounting state and an unexpected entry withdraws preparation
+    Given content repeated within one transaction, and a directory or link standing where a retained object belongs
+    When the transaction fails after publishing, or publication meets the unexpected entry
+    Then retained growth is counted once and the category ceiling still holds, new unreferenced content is cleaned up, the entry is refused untouched, and every dependent build loses preparation

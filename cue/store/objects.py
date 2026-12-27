@@ -117,6 +117,8 @@ class ObjectStore:
             self.fault('object.renamed')
             return 'created'
         if k != 'file':
+            if check is not None:
+                check(staged.digest, staged.size)       # observed (UNSAFE_LAYOUT) before the entry is refused, never touched
             raise E.StoreError(E.UNSAFE_PATH, 'an unexpected entry stands where an object belongs')
         if (check or self.verify)(staged.digest, staged.size) is None:
             os.unlink(staged.path)

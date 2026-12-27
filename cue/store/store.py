@@ -1007,7 +1007,8 @@ class Store:
                         dest = self.objects.path(st.digest)
                         old_phys = fsio.physical_bytes(dest) if fsio.kind(dest) == 'file' else 0
                         owner = cat.objects[st.digest].category if st.digest in cat.objects else category
-                        pre[st.digest] = (owner, fsio.kind(dest) is not None or st.digest in cat.objects, old_phys)   # BEFORE it can fail midway
+                        # BEFORE it can fail midway; the FIRST observation stands (a repeated digest is already published)
+                        pre.setdefault(st.digest, (owner, fsio.kind(dest) is not None or st.digest in cat.objects, old_phys))
                         res = self.objects.publish(st, check=self._observe_now)
                         new_objects[st.digest] = (st.size, res)
                         if res != 'reused':

@@ -195,37 +195,75 @@ class MediumBindingTests(unittest.TestCase):
         view.close()
         target.release()
 
-    # -- safe release -----------------------------------------------------------------------------------------------------
-    def test_release_is_safe_only_after_a_confirmed_synchronisation_of_this_exact_medium(self):
+    # -- safe release (R06): in use / mounted / synchronised / released / absent / unknown are never conflated -----------------
+    def release(self):
+        return self.l.service.release_media(self.l.media_id)
+
+    def test_a_synchronised_but_still_mounted_volume_is_never_safe_to_remove(self):
+        self.l.system.unmount_supported = False                                  # Cue Core has no release capability here
         self.l.backup('full', entity_ids=['s1'])
-        r = self.l.service.release_media(self.l.media_id)
-        self.assertEqual((r['safe'], r['synchronised'], r['state']), (True, True, 'safe_to_remove'))
-        self.l.system.mutate('sdb', size_bytes=self.l.system.devices['sdb'].size_bytes)   # same device, same layout
-        self.assertTrue(self.l.service.release_media(self.l.media_id)['safe'])
+        r = self.release()
+        self.assertEqual((r['state'], r['safe'], r['synchronised'], r['release_available']), ('synchronised', False, True, False))
+        self.assertIn('still mounted', r['reason'])
+
+    def test_safe_to_remove_only_after_the_confirmed_filesystem_was_unmounted(self):
+        self.l.backup('full', entity_ids=['s1'])
+        r = self.release()
+        self.assertEqual((r['state'], r['safe'], r['synchronised']), ('safe_to_remove', True, True))
+        self.assertIsNone(self.l.system.devices['sdb'].mount_root)
 
     def test_a_failed_synchronisation_is_never_reported_as_safe_to_remove(self):
         self.l.system.sync_fails = True
         self.l.backup('full', entity_ids=['s1'])
-        r = self.l.service.release_media(self.l.media_id)
-        self.assertEqual((r['safe'], r['synchronised']), (False, False))
-        self.assertEqual(r['state'], 'unknown')
+        r = self.release()
+        self.assertEqual((r['safe'], r['synchronised'], r['state']), (False, False, 'unknown'))
+        self.assertIsNotNone(self.l.system.devices['sdb'].mount_root)             # and nothing was unmounted
 
-    def test_a_medium_that_changed_since_it_was_synchronised_is_not_safe(self):
+    def test_a_failed_unmount_is_unknown_not_released(self):
+        self.l.system.unmount_fails = True
         self.l.backup('full', entity_ids=['s1'])
-        self.assertTrue(self.l.service.release_media(self.l.media_id)['safe'])
-        self.l.system.sync_fails = True
-        self.l.system.mutate('sdb', free_bytes=1)                                # not part of identity: still same instance
-        self.l.system.devices['sdb'] = self.l.system.devices['sdb']
-        r = self.l.service.release_media(self.l.media_id)
-        self.assertFalse(r['synchronised'])
+        r = self.release()
+        self.assertEqual((r['state'], r['safe'], r['synchronised']), ('unknown', False, True))
+        self.assertIn('could not be unmounted', r['reason'])
+
+    def test_another_writer_keeps_the_volume_mounted_and_the_release_refused(self):
+        self.l.system.other_writer = True
+        self.l.backup('full', entity_ids=['s1'])
+        r = self.release()
+        self.assertEqual((r['safe'], r['state']), (False, 'unknown'))
+
+    def test_a_medium_replaced_at_the_same_mount_after_the_sync_is_not_reported_synchronised(self):
+        self.l.system.unmount_supported = False
+        self.l.backup('full', entity_ids=['s1'])
+        self.assertEqual(self.release()['state'], 'synchronised')
+        from tests import mediarig
+        self.l.system.replace_at('sdb', mediarig.prepared('sdb', 'ZZ9', root=self.medium))
+        st = self.l.service.media.safe_removal_status(self.l.service.media.scan()[0].media_id)
+        self.assertEqual((st['state'], st['safe']), ('mounted', False))          # a different medium: no record applies
+
+    def test_a_remount_after_the_sync_invalidates_the_synchronised_record(self):
+        self.l.system.unmount_supported = False
+        self.l.backup('full', entity_ids=['s1'])
+        self.release()
+        self.l.system.mutate('sdb', mount_root=self.medium + '/elsewhere')
+        self.assertEqual(self.l.service.media.safe_removal_status(self.l.media_id)['state'], 'unknown')
+
+    def test_the_release_uses_the_confirmed_identity_not_a_fresh_observation(self):
+        t = self.l.manager.resolve_target(self.l.media_id, 'probe', write=True)
+        revision = t._revision
+        self.l.system.mutate('sdb', free_bytes=5)                                # observation noise
+        t.release(synced=True)
+        rec = self.l.manager._synced[next(iter(self.l.manager._synced))]
+        self.assertEqual(rec['revision'], revision)
 
     def test_the_status_of_a_device_in_use_or_gone_is_stated_not_assumed(self):
         t = self.l.manager.resolve_target(self.l.media_id, 'x')
-        self.assertEqual(self.l.service.release_media(self.l.media_id)['state'], 'in_use')
+        self.assertEqual(self.release()['state'], 'in_use')
         t.release()
         mid = self.l.media_id
         self.l.system.remove('sdb')
-        self.assertEqual(self.l.service.release_media(mid)['state'], 'absent')
+        r = self.l.service.release_media(mid)
+        self.assertEqual((r['state'], r['safe']), ('absent', False))
 
     def test_interrupted_creation_leaves_a_partial_that_is_never_listed_as_complete(self):
         from tests.storerig import die_at

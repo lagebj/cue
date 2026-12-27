@@ -172,6 +172,11 @@ class MediaManager:
             raise MediaRefused(d.refusal_reasons[0] if d.refusal_reasons else M.MEDIA_UNKNOWN, d.refusal_reasons)
         return d
 
+    def preparation_enabled(self) -> bool:
+        """The Cue-side capability gate: a preparer is wired AND it is enabled. Without it a destructive preparation is not
+        even offered for confirmation (the helper's own qualification gate is separate and authoritative)."""
+        return self.preparer is not None and bool(getattr(self.preparer, 'enabled', True))
+
     def begin(self, media_id: str, session: str, epoch: int, *, expected_revision: str | None = None,
               idle: bool = True) -> dict:
         """Stage 1: select preparation. Returns the warning and a single-use token; nothing is changed."""
@@ -257,8 +262,8 @@ class MediaManager:
             mid = rec.media_id
             if mid in self._busy:
                 raise MediaRefused(M.BUSY)
-            if self.preparer is None:
-                raise MediaRefused(M.PRIVILEGE_UNAVAILABLE, detail='no preparation capability is configured')
+            if not self.preparation_enabled():
+                raise MediaRefused(M.PRIVILEGE_UNAVAILABLE, detail='no preparation capability is enabled')
             try:
                 self._journal_set(mid, 'preparing')
             except OSError:
@@ -381,18 +386,54 @@ class MediaManager:
             return BackupTarget(self, d, owner, fd)
 
     def safe_removal_status(self, media_id: str) -> dict:
+        """States, never conflated (R06): `in_use` (a transaction holds it), `mounted` (nothing was done), `synchronised` (the
+        writes were flushed but the volume is STILL MOUNTED and can still be written: not safe), `safe_to_remove` (the
+        confirmed filesystem is no longer mounted), `absent` (not present: nothing is claimed about its last writes) and
+        `unknown` (a synchronisation or release failed, or the medium changed since it was synchronised)."""
         with self._lock:
             d = self.descriptor(media_id)
             if media_id in self._busy:
                 return {'state': 'in_use', 'safe': False, 'reason': 'a transaction is using the device'}
             if d is None:
-                return {'state': 'absent', 'safe': True, 'reason': 'the device is not present'}
+                return {'state': 'absent', 'safe': False, 'reason': 'the device is not present; nothing is claimed about its '
+                        'last writes'}
+            rec = self._synced.get(media_id)
             if d.raw.mount_root is None:
-                return {'state': 'safe_to_remove', 'safe': True, 'reason': 'not mounted'}
-            if self._synced.get(media_id) == d.topology_revision:
-                return {'state': 'safe_to_remove', 'safe': True, 'reason': 'writes were synchronised and nothing changed'}
-            return {'state': 'unknown', 'safe': False,
-                    'reason': 'mounted and not proven synchronised; use the safe-removal action'}
+                if rec is not None and rec.get('failed'):
+                    return {'state': 'unknown', 'safe': False, 'reason': rec['failed']}
+                return {'state': 'safe_to_remove', 'safe': True, 'reason': 'the filesystem is not mounted'}
+            if rec is None:
+                return {'state': 'mounted', 'safe': False, 'reason': 'the volume is mounted; it can still be written'}
+            if rec.get('failed'):
+                return {'state': 'unknown', 'safe': False, 'reason': rec['failed']}
+            if (rec['revision'], rec['mount_root'], rec['identity']) != (d.topology_revision, d.raw.mount_root, d.raw.identity):
+                return {'state': 'unknown', 'safe': False, 'reason': 'the medium changed since it was synchronised'}
+            return {'state': 'synchronised', 'safe': False,
+                    'reason': 'writes were flushed, but the volume is still mounted and could be written; it is not safe to '
+                              'remove until it is unmounted'}
+
+    def can_release(self) -> bool:
+        return bool(self.system.can_unmount())
+
+    def unmount(self, media_id: str) -> dict:
+        """Release the confirmed volume (unmount) after a confirmed synchronisation, and only if it is still exactly the
+        instance, layout and mount that was synchronised. A refusal or failure is recorded and reported as such; the
+        medium is never described as released on the strength of an attempt."""
+        with self._lock:
+            rec = self._synced.get(media_id)
+            d = self.descriptor(media_id)
+            if rec is None or rec.get('failed') or d is None or media_id in self._busy:
+                return self.safe_removal_status(media_id)
+            if (rec['revision'], rec['mount_root'], rec['identity']) != (d.topology_revision, d.raw.mount_root, d.raw.identity):
+                self._synced[media_id] = {'failed': 'the medium changed since it was synchronised'}
+                return self.safe_removal_status(media_id)
+            if not self.system.can_unmount():
+                return {**self.safe_removal_status(media_id), 'release': 'unavailable',
+                        'note': 'This appliance has no release capability; unmount the medium with the system before removal.'}
+            ok = self.system.unmount_volume(d.raw)
+            if not ok:
+                self._synced[media_id] = {'failed': 'the volume could not be unmounted (it may be in use)'}
+            return self.safe_removal_status(media_id)
 
 
 class BackupTarget:
@@ -461,11 +502,13 @@ class BackupTarget:
         if self._released:
             return
         self._released = True
-        try:
+        try:        # the ORIGINAL confirmed instance, layout and mount: never a fresh observation taken now
             confirmed = bool(synced) and self.sync()
-            raw = self._now()
-            if confirmed and raw is not None:
-                self._m._synced[self.media_id] = M.topology_revision(raw)
+            if confirmed:
+                self._m._synced[self.media_id] = {'revision': self._revision, 'mount_root': self._mount_root,
+                                                  'identity': self._identity}
+            elif synced:
+                self._m._synced[self.media_id] = {'failed': 'the medium could not be synchronised'}
             else:
                 self._m._synced.pop(self.media_id, None)
         finally:

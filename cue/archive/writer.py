@@ -238,6 +238,10 @@ def export(source: ExportSource, target, name: str, *, export_id: str, created: 
         fault('archive.parent.syncing')
         fsio.fsync_dir(root, follow=True)
         fault('archive.parent.synced')
+        fault('archive.volume.syncing')
+        sync = getattr(target, 'sync', None)        # R05: the WHOLE confirmed volume, proved before and after, BEFORE any evidence
+        if sync is not None and not sync():
+            raise OSError('the volume could not be synchronised or is no longer the confirmed medium')
     except Exception as e:
         raise ArchiveError(A.SYNC_FAILED, 'the archive is complete under its final name but its durability could not '
                            'be confirmed', stage='renamed', uncertain=True) from e

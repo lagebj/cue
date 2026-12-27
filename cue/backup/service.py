@@ -16,6 +16,7 @@ Authority and safety (what the controller adapter relies on):
 import hashlib
 import json
 import os
+import queue
 import threading
 import time
 from dataclasses import replace
@@ -135,6 +136,8 @@ class BackupService:
         self.store, self.shared, self.media = store, shared, media
         self.idle, self.clock, self.chunk_size, self.fault = idle, clock, chunk_size, fault
         self.synchronous, self.version = synchronous, version
+        self._observe_lock, self._observe_queue = threading.Lock(), queue.Queue()
+        self._observing = self._observers = 0
         self._lock = threading.RLock()
         self._job: Job | None = None
         self._last: Job | None = None
@@ -192,27 +195,49 @@ class BackupService:
     # -- read-only information ---------------------------------------------------------------------------------------------
     UNRESPONSIVE = 'unresponsive'
 
+    OBSERVE_WORKERS = 2
+
     def observe_media(self, media_id, timeout: float):
         """The descriptor of one medium (False when absent), or `UNRESPONSIVE` when the device scan did not answer within
-        `timeout` seconds. The scan runs on a daemon worker that is abandoned, never waited for, so a stalled device can never
-        hold a caller (F06). Never changes anything."""
+        `timeout` seconds OR the bounded observer is already saturated by stalled scans (R07). At most `OBSERVE_WORKERS`
+        daemon workers ever exist, started lazily and reused; a scan that never returns holds one worker and is counted, so
+        repeated requests against a permanently stalled device refuse immediately instead of accumulating threads. Never
+        changes anything."""
         if self.media is None:
             return False
-        box = {}
+        req = {'media': media_id, 'done': threading.Event()}
+        with self._observe_lock:
+            if self._observing >= self.OBSERVE_WORKERS:
+                return self.UNRESPONSIVE                  # explicit saturation behaviour: refuse, never queue, never spawn
+            self._observing += 1
+            if self._observers < self.OBSERVE_WORKERS and self._observing > self._observers:
+                self._observers += 1
+                threading.Thread(target=self._observe_loop, name='cue-media-observe', daemon=True).start()
+            self._observe_queue.put(req)
+        if not req['done'].wait(timeout):
+            return self.UNRESPONSIVE                      # the worker is NOT abandoned to a new one: it stays counted until it returns
+        if 'e' in req:
+            raise req['e']
+        return req['v']
 
-        def run():
+    def _observe_loop(self):
+        while True:
             try:
-                box['v'] = self.media.descriptor(media_id) or False
+                req = self._observe_queue.get(timeout=1.0)
+            except queue.Empty:
+                with self._observe_lock:                  # an idle worker retires; admission holds this lock when queueing
+                    if self._observe_queue.empty():
+                        self._observers -= 1
+                        return
+                continue
+            try:
+                req['v'] = self.media.descriptor(req['media']) or False
             except BaseException as e:
-                box['e'] = e
-        t = threading.Thread(target=run, name='cue-media-observe', daemon=True)
-        t.start()
-        t.join(timeout)
-        if t.is_alive():
-            return self.UNRESPONSIVE
-        if 'e' in box:
-            raise box['e']
-        return box['v']
+                req['e'] = e
+            finally:
+                with self._observe_lock:
+                    self._observing -= 1
+                req['done'].set()
 
     def media_view(self) -> dict:
         if self.media is None:
@@ -221,7 +246,8 @@ class BackupService:
         for v in views:
             if v.get('media_id'):
                 v['safe_removal'] = self.media.safe_removal_status(v['media_id'])
-        return {'available': True, 'media': views[:16], 'truncated': len(views) > 16}
+        return {'available': True, 'media': views[:16], 'truncated': len(views) > 16,
+                'preparation': {'available': self.media.preparation_enabled()}}
 
     def backup_status(self) -> dict:
         from . import status
@@ -387,7 +413,10 @@ class BackupService:
     def plan_backup(self, profile: str, media_id: str, *, entity_ids=None, setlist_id=None, build_id=None) -> dict:
         """Read-only. Everything a confirmation rests on is in the plan id, including the identity of the immutable
         published build the export is derived from (F03)."""
-        snap = self.store.snapshot()
+        return self._plan(self.store.snapshot(), profile, media_id, entity_ids, setlist_id, build_id)
+
+    def _plan(self, snap, profile, media_id, entity_ids, setlist_id, build_id) -> dict:
+        """The plan derived from ONE store snapshot: execution plans from the very snapshot it then exports (R03)."""
         lib, scope, ids = self._selection(snap, profile, entity_ids, setlist_id)
         if build_id is not None and scope != 'setlist':
             raise ServiceError(SELECTION_INVALID, 'a published build is exported through its setlist')
@@ -415,8 +444,8 @@ class BackupService:
         if not fits:
             refusals.append(TARGET_INSUFFICIENT)
         editable = []
-        if profile == 'performance':
-            editable = [s.song_id for s in lib.songs if s.song_id in ids and (s.draft is not None)]
+        if profile == 'performance':       # R03: a draft, ANY earlier retained revision or editable-role content is editable material
+            editable = [s.song_id for s in lib.songs if s.song_id in ids and FP.has_editable_material(lib, s.song_id)]
         body = {'kind': 'backup', 'rev': snap.revision, 'profile': profile, 'scope': scope, 'setlist': setlist_id,
                 'songs': [[s.song_id, s.revision_id, s.revision_index] for s in src.songs],
                 'closure': list(src.closure()), 'media': [d.media_id, d.topology_revision],
@@ -469,12 +498,12 @@ class BackupService:
             raise ServiceError(_media_code(e), 'the medium cannot be used') from e
         synced, attempt = False, None
         try:
-            plan = self.plan_backup(profile, media_id, entity_ids=entity_ids, setlist_id=setlist_id, build_id=build_id)
+            snap = self.store.snapshot()            # ONE authoritative source: planned, built and fenced from this snapshot
+            plan = self._plan(snap, profile, media_id, entity_ids, setlist_id, build_id)
             if plan['plan'] != plan_id:
                 raise ServiceError(PLAN_STALE, 'the selection changed before the export began')
             if not self.idle():
                 raise ServiceError(NOT_IDLE, 'the appliance is not safely idle')
-            snap = self.store.snapshot()
             lib, scope, ids = self._selection(snap, profile, entity_ids, setlist_id)
             pb = self._published(snap, setlist_id, build_id) if scope == 'setlist' else None
             if pb is not None:
@@ -482,12 +511,16 @@ class BackupService:
             src = self.build_source(snap, profile, scope, ids, setlist_id, pb=pb)
             when, clock = self.clock()
             export_id = L.new_id()
+            self.fault('backup.before_attempt')
             try:
                 attempt = self.store.begin_attempt(
                     profile=profile, scope=scope, setlist_id=setlist_id,
                     songs=[(s.song_id, s.revision_index, s.revision_id) for s in src.songs], closure=src.closure(),
                     export_id=export_id, media_id=target.media_id, media_label=target.label, clock=clock,
-                    fingerprints=self._fingerprints(src.library, profile, [s.song_id for s in src.songs]))
+                    fingerprints=self._fingerprints(src.library, profile, [s.song_id for s in src.songs]),
+                    identity=FP.export_identity(src.scope, src.setlist_id, src.build, src.gains, src.required, src.reserved,
+                                                src.library),
+                    expected_generation=snap.generation, expected_selection=snap.selection_seq)
             except StoreError as e:
                 raise ServiceError(*_store_code(e)) from e
             if pb is not None:                  # retention is acquired: the SAME immutable build, by its recorded identity
@@ -513,7 +546,7 @@ class BackupService:
                    'assets': res.assets, 'chunks': res.chunks, 'profile': profile, 'media_id': target.media_id,
                    'songs': [{'id': s.song_id, 'revision': s.revision_index} for s in src.songs],
                    'verification': 'read back from the medium and matched', 'starts_audio': False,
-                   'deleted_anything': False, 'offer': 'review_material_for_removal'}
+                   'deleted_anything': False, 'offer': None}
             try:
                 rec = self.store.end_attempt(attempt['attempt'], status=EV.VERIFIED, exported_bytes=res.exported_bytes,
                                              archive={'name': name, 'format': res.format,
@@ -522,8 +555,10 @@ class BackupService:
                 attempt = None
                 out.update({'receipt': rec['receipt_id'], 'evidence': 'recorded' if rec['durable'] else 'unconfirmed',
                             'safe_to_remove_media': False})
-                if not rec['durable']:
-                    out.update({'outcome': 'verified_unconfirmed', 'ok': False, 'code': EVIDENCE_NOT_RECORDED,
+                if rec['durable']:       # R05: a removal is offered ONLY on authoritative, durable evidence
+                    out['offer'] = 'review_material_for_removal'
+                else:
+                    out.update({'outcome': 'verified_unconfirmed', 'ok': False, 'code': EVIDENCE_NOT_RECORDED, 'offer': None,
                                 'archive_complete': True,
                                 'note': 'The archive on the medium is complete and verified, but the appliance could not '
                                         'confirm its own record of it. It is not counted as a backup until that is '
@@ -593,7 +628,7 @@ class BackupService:
                 listing = {a['export_id']: a for a in R.list_archives(target.root)['archives'] if a['state'] == 'complete'}
             except ArchiveError as e:
                 raise ServiceError(ARCHIVE_UNAVAILABLE, e.message) from e
-            settled, unmatched = [], []
+            settled, unmatched, unconfirmed = [], [], []
             for r in pending:
                 a = listing.get(r.export_id)
                 if a is None:
@@ -604,13 +639,21 @@ class BackupService:
                     unmatched.append({'receipt': r.receipt_id, 'reason': 'archive_differs_from_attempt'})
                     continue
                 try:
-                    self.store.settle_unrecorded(r.receipt_id, archive={
+                    done = self.store.settle_unrecorded(r.receipt_id, archive={
                         'name': view.name, 'format': view.format, 'manifest_sha256': view.manifest_sha256,
                         'manifest_bytes': view.manifest_bytes}, exported_bytes=view.manifest.total_bytes,
                         completed=view.manifest.created)
                 except StoreError as e:
                     raise ServiceError(*_store_code(e)) from e
-                settled.append({'receipt': r.receipt_id, 'archive': view.name})
+                if done.get('durable'):
+                    settled.append({'receipt': r.receipt_id, 'archive': view.name})
+                else:                       # verified external data is not committed local evidence (R05)
+                    unconfirmed.append({'receipt': r.receipt_id, 'archive': view.name})
+            if unconfirmed:
+                return {'ok': False, 'outcome': 'reconciled_unconfirmed', 'code': EVIDENCE_NOT_RECORDED, 'settled': settled,
+                        'unconfirmed': unconfirmed, 'unmatched': unmatched, 'starts_audio': False, 'deleted_anything': False,
+                        'offer': None, 'note': 'The archive was verified, but the appliance could not confirm its own record '
+                        'of it. It is not counted as a backup until that is confirmed; reconcile again once storage allows.'}
             return {'ok': True, 'outcome': 'reconciled' if settled else 'nothing_to_reconcile', 'settled': settled,
                     'unmatched': unmatched, 'starts_audio': False, 'deleted_anything': False}
         finally:
@@ -624,6 +667,10 @@ class BackupService:
             return False
         if not r.fingerprints:
             return False
+        if r.scope != m.scope or r.setlist_id != m.setlist_id:
+            return False
+        if r.identity != FP.export_identity(m.scope, m.setlist_id, m.build, m.gains, m.required, m.reserved, m.library):
+            return False                  # same audio and structure, different approved build semantics: not the original
         want = {i: (p, e) for i, p, e in r.fingerprints}
         for s in m.songs:
             play, full = FP.song_fingerprints(m.library, s.song_id)
@@ -897,8 +944,15 @@ class BackupService:
                     lib = lib.with_setlist(setlist)
                 return lib
             job.cancellable = False                              # the transactional commit is not interrupted
+            spec, omitted = None, None
+            if m.build is not None:
+                if setlist is not None:
+                    spec = self._build_spec(m, snap, setlist, order_map, amap)
+                else:
+                    omitted = 'partial_selection'                # the approved performance is deliberately NOT restored
             try:
-                self.store.commit_library(sources=asrc, edit=edit, expected_generation=snap.generation, category='created')
+                self.store.commit_library(sources=asrc, edit=edit, expected_generation=snap.generation, category='created',
+                                          restored_build=spec)
             except ArchiveError as e:
                 if e.code == A.CANCELLED:
                     return {'ok': True, 'outcome': 'cancelled', 'note': 'Nothing was restored.'}
@@ -906,9 +960,7 @@ class BackupService:
                                    e.message) from e
             except StoreError as e:
                 raise ServiceError(*_store_code(e)) from e
-            built, build_code = None, None
-            if m.build is not None and setlist is not None:
-                built, build_code = self._restore_build(m, snap, setlist, order_map, amap)
+            built = None if spec is None else spec['build_id']
             when, clock = self.clock()
             ev = 'recorded'
             try:
@@ -918,8 +970,13 @@ class BackupService:
             except StoreError:
                 ev = 'failed'
             unsupported = list(A.unknown_required(m))
-            return {'ok': build_code is None, 'outcome': 'restored' if build_code is None else 'restored_without_build',
-                    'build': built, 'build_code': build_code, 'restored': [{'archived': a, 'local': b} for a, b, _ in restored],
+            return {'ok': True, 'outcome': 'restored' if omitted is None else 'restored_without_build',
+                    'build': built, 'build_code': None,
+                    'build_omitted': omitted,
+                    'build_note': None if omitted is None else
+                    'Only part of the archive was restored: the approved performance (its pinned gains, order and capability '
+                    'requirements) was NOT re-created. Restore the whole setlist to recover it.',
+                    'restored': [{'archived': a, 'local': b} for a, b, _ in restored],
                     'copies': [r['song'] for r in todo if r['action'] == 'copy'],
                     'skipped': [r['song'] for r in rows if r['action'] == 'skip'],
                     'setlist': None if setlist is None else setlist.setlist_id,
@@ -938,20 +995,15 @@ class BackupService:
                 s.close()
             target.release()
 
-    def _restore_build(self, m: A.Manifest, snap, setlist, order_map, amap):
-        """Re-create the archived published build with its pinned gains, policy and capability metadata. Not activated. Returns
-        (restored build id | None, failure code | None); a failure is reported honestly, the restored songs stay."""
+    def _build_spec(self, m: A.Manifest, snap, setlist, order_map, amap) -> dict:
+        """The archived published build, expressed in the identities this restoration gives its songs and assets, for the SAME
+        transaction that restores the library (R04): there is no state in which the songs exist and the performance does not."""
         b = m.build
         taken = {x.build_id for x in snap.builds}
-        bid = b.build_id if b.build_id not in taken else None
-        gains = {amap[a]: dict(g) for a, g in m.gains.items()}
-        entries = [(order_map[sid], rid) for sid, rid in b.entries]
-        try:
-            new = self.store.restore_build(setlist.setlist_id, entries, gains, b.policy, required=m.required,
-                                           reserved=dict(m.reserved), build_id=bid)
-        except StoreError as e:
-            return None, e.code
-        return new, None
+        return {'setlist_id': setlist.setlist_id, 'build_id': b.build_id if b.build_id not in taken else L.new_id(),
+                'entries': [(order_map[sid], rid) for sid, rid in b.entries],
+                'gains': {amap[a]: dict(g) for a, g in m.gains.items()}, 'policy': b.policy,
+                'required': m.required, 'reserved': dict(m.reserved)}
 
     @staticmethod
     def _restore_plan_id(snap, manifest_sha, media_id, topo, sel, conflict, rows) -> str:
@@ -964,9 +1016,30 @@ class BackupService:
     # -- explicit archival ----------------------------------------------------------------------------------------------------------
     def archive(self, entity_ids, review_id: str) -> dict:
         """Execute an explicitly authorised, already revalidated archival (the core owns the confirmations). The store
-        re-checks protection independently; physical reclamation follows the committed metadata."""
+        re-checks protection independently; physical reclamation follows the committed metadata. Synchronous: the controller
+        never calls this under its lock; it uses `start_archive`."""
         if self.busy():
             raise ServiceError(TRANSACTION_ACTIVE, 'another storage transaction is running')
+        return self._do_archive(entity_ids, review_id)
+
+    def start_archive(self, entity_ids, review_id: str) -> dict:
+        """R07: admission only. The bounded storage job owns the (possibly slow) metadata commit and physical reclamation; the
+        caller (the controller, under its lock) returns at once and reads the outcome with `inspect.transaction`. The plan
+        and protection are revalidated again at the mutation boundary inside the job, and the store checks independently."""
+        ids = list(entity_ids)
+        return self._start('archive', lambda job: self._run_archive(job, ids, review_id))
+
+    def _run_archive(self, job: Job, ids, review_id: str) -> dict:
+        job.phase = 'archiving'
+        job.cancellable = False
+        try:
+            out = self._do_archive(ids, review_id)
+        except ServiceError as e:
+            return {'ok': False, 'outcome': 'refused', 'code': e.code, 'note': e.message, 'starts_audio': False,
+                    'deleted_anything': False}
+        return {'ok': True, 'outcome': 'archived', **out}
+
+    def _do_archive(self, entity_ids, review_id: str) -> dict:
         snap = self.store.snapshot()
         inv = V.inventory_from_snapshot(snap)
         if inv is None:
@@ -991,14 +1064,24 @@ class BackupService:
     # -- media preparation ---------------------------------------------------------------------------------------------------------------
     CONTROLLER_SESSION = ('controller', 0)
 
-    def stage_prepare(self, media_id: str) -> str:
-        """SLOW: the media manager's own two stages for exactly this device (the controller core has already obtained the two
-        distinct operator confirmations). Nothing is changed; a replaced or ineligible device is refused here."""
+    def stage_prepare(self, media_id: str, *, authorised) -> str:
+        """SLOW: the media manager's own two stages for exactly the device instance the operator confirmed. `authorised` is the
+        server-owned confirmation context (media identity, kernel disk sequence, device number, capacity, topology revision).
+        A fresh discovery only VALIDATES it; a different instance behind the same media id is refused before anything is staged."""
         if self.media is None:
             raise ServiceError(MEDIA_UNAVAILABLE, 'no removable media support is attached')
+        if not isinstance(authorised, dict) or not authorised.get('topology') or authorised.get('diskseq') is None:
+            raise ServiceError(MEDIA_CHANGED, 'no confirmed device instance')
+        d = self.media.descriptor(media_id)
+        if d is None:
+            raise ServiceError(MEDIA_UNAVAILABLE, 'the device is not present')
+        raw = d.raw
+        if (d.media_id != authorised.get('media') or raw.diskseq != authorised.get('diskseq') or raw.devt != authorised.get('devt')
+                or d.capacity_bytes != authorised.get('capacity') or d.topology_revision != authorised.get('topology')):
+            raise ServiceError(MEDIA_CHANGED, 'the device is not the instance that was confirmed')
         sess, epoch = self.CONTROLLER_SESSION
         try:
-            b = self.media.begin(media_id, sess, epoch, idle=bool(self.idle()))
+            b = self.media.begin(media_id, sess, epoch, expected_revision=authorised['topology'], idle=bool(self.idle()))
             return self.media.confirm(b['token'], sess, epoch, idle=bool(self.idle()))['token']
         except MediaRefused as e:
             raise ServiceError(_media_code(e), 'the device cannot be prepared', {'reasons': list(e.reasons)}) from e
@@ -1020,10 +1103,10 @@ class BackupService:
             return res
         return self._start('prepare', run)
 
-    def start_prepare(self, media_id: str) -> dict:
-        return self.launch_prepare(self.stage_prepare(media_id))
-
     def release_media(self, media_id: str) -> dict:
+        """The release lifecycle, one honest step at a time (R06): claim the confirmed medium, synchronise exactly that volume
+        (`syncfs`), close the claim, then, only if the deployment HAS a release capability, ask for the unmount. `safe` is true
+        only when the confirmed filesystem is no longer mounted. Cue Core never gains mount privileges to do this."""
         if self.media is None:
             raise ServiceError(MEDIA_UNAVAILABLE, 'no removable media support is attached')
         if self.busy():
@@ -1037,8 +1120,12 @@ class BackupService:
             try:
                 synced = target.sync()          # syncfs on the confirmed, anchored volume; only the kernel's answer counts
             finally:
-                target.release(synced=synced)
-        return {**self.media.safe_removal_status(media_id), 'media': media_id, 'synchronised': synced}
+                target.release(synced=True)     # records a confirmed sync, or the failure, against the ORIGINAL identity
+            if synced:
+                out = self.media.unmount(media_id)
+                return {**out, 'media': media_id, 'synchronised': True, 'release_available': self.media.can_release()}
+        return {**self.media.safe_removal_status(media_id), 'media': media_id, 'synchronised': synced,
+                'release_available': self.media.can_release()}
 
 
 class _Counting:

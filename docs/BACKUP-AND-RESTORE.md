@@ -57,10 +57,10 @@ incomplete `.partial`, never a valid-looking archive; the original is never modi
 
 Performance profile: the approved immutable revisions and their closure (and, for a setlist, the setlist). Full-project profile:
 additionally every published revision, the editable draft and its material. A Performance backup does **not** cover editable
-material, and the plan says so. Required capabilities are derived from content (`legacy_cue` is playable today; composite
+material (a draft, earlier retained revisions and editable-role assets), and the plan says so. Required capabilities are derived from content (`legacy_cue` is playable today; composite
 scheduling, sustained layers and bus routing are stored and reported but are unplayable until the later playback milestones); a
 newer format is refused with `ARCHIVE_UNSUPPORTED_FORMAT` and an update message; unknown reserved capability metadata is
-preserved in the archive and reported, never interpreted or silently dropped (it is not persisted locally by this release).
+preserved in the archive and reported, never interpreted or silently dropped. Since PR 30 it is also preserved locally: a restored build keeps it, and every later publication of the same songs inherits it ("PR 30 remediation, round 2").
 
 ## Receipts and evidence
 
@@ -142,7 +142,7 @@ beneath the held descriptor without following links, verifies it completely, and
 includes the verified manifest digest) with the one reviewed: a different archive is `PLAN_STALE`. Media views state `uses`
 (`read`, `restore`, `backup`, `prepare`, `release`): a read-only medium is a restore source and never a backup destination
 (`MEDIA_READ_ONLY`). `media.release` performs `syncfs` on the held volume and reports `safe_to_remove` only when the kernel confirmed
-it and nothing changed since; otherwise the state is `unknown`.
+it and nothing changed since; otherwise the state is `unknown`.  *(Superseded by round 2: synchronisation alone is never "safe to remove"; see R06.)*
 
 **Receipt failure settles everything (F05).** Four distinct outcomes: archive failed; archive created but not verified (interrupted);
 archive verified but evidence not recorded (`verified_unrecorded` / `verified_unconfirmed`, code `EVIDENCE_NOT_RECORDED`); fully
@@ -170,6 +170,59 @@ faithfully from their immutable state. (6) Unsupported required capability metad
 ambiguous device identity is a refusal. (8) Incomplete backup evidence never authorises removal. (9) Application-derived generic
 media naming stays mandatory. (10) V4T and V5 stay outside PR 30. (11) Physical qualification of destructive USB preparation is a
 separate controlled activity.
+
+## PR 30 remediation, round 2 (independent review R01 to R08)
+
+Same format 1 and ADRs; ADR 0042 stays **Proposed**. Everything below is verified software behaviour against simulated media unless a
+row says otherwise; no physical device was touched.
+
+**R01 destructive confirmation is carried end to end.** The server builds one immutable confirmation context from its own
+observation (media identity, kernel disk sequence, device number, capacity, topology revision, operation) and binds it into both
+confirmation tokens. The core hands that exact context to `prepare_confirmed`, which passes it to `stage_prepare(authorised=...)`. A
+fresh discovery only *validates* it: a different instance behind the same media identity (a replacement with the same capacity, label
+and media id but another disk sequence) is `MEDIA_CHANGED` at every later handoff (after the final consumed confirmation, before job
+admission, before the manager executes, inside the privileged request). A controller payload can never carry or override the context
+(`INVALID_PAYLOAD`). The former `start_prepare` bypass is removed. `tests/test_backup_prepare_binding.py`.
+
+**R02 the helper's binding, and an enforced gate.** See [MEDIA-PREPARATION](MEDIA-PREPARATION.md) "Kernel binding" for the table of
+what is established by implementation, by platform behaviour or only by qualification. In short: the destructive path is **closed
+by an enforced constant** (`QUALIFICATION = None`) that a configuration file alone cannot open; the partition table is written
+in-process through the retained descriptor (no `sfdisk`); the marker is written through an anchored descriptor with short-write checks.
+
+**R03 a confirmed backup is one immutable selection.** `_run_backup` takes ONE store snapshot, plans from it, builds the source from
+it and gives the store the expected generation and selection sequence at `begin_attempt`; a library change between plan validation and
+attempt admission is `PLAN_STALE`, never a different export. Performance `not_covered` now follows the semantic coverage model
+(earlier retained revisions count as editable material). `tests/test_backup_source_binding.py`.
+
+**R04 restore is atomic and preserves capabilities.** The restored library AND its inactive build are committed in one catalog commit
+(`commit_library(restored_build=...)`); every crash boundary is all-or-nothing after restart. A restore of a partial selection that
+cannot re-create the performance reports `restored_without_build` and says so. Unknown required capabilities and reserved metadata
+are inherited by every later publication of the same songs, so republishing, editing, copying, restart and re-export never discard
+them. No timing semantics are implemented (V4T). `tests/test_backup_restore_atomicity.py` (forked-process crash tests).
+
+**R05 evidence is durable before it authorises anything.** (a) A non-durable receipt returns `offer: null`; the removal offer exists
+only on durable evidence. (b) Reconciliation evaluates the durability `settle_unrecorded` reports; an unconfirmed record is
+`reconciled_unconfirmed` (`ok: false`), never success. (c) A receipt stores an *export identity* (scope, setlist, published build id,
+policy, ordered exact revisions, pinned gains by content digest, required capabilities, reserved metadata); reconciliation requires
+the archive on the medium to match it, so the same audio under different approved semantics is `archive_differs_from_attempt`.
+(d) The whole volume is synchronised and its identity re-proved *before* the receipt is written; a failed sync is `SYNC_FAILED`,
+uncertain, and not a backup. `tests/test_backup_evidence_durability.py`.
+
+**R06 safe removal states.** `in_use`, `mounted`, `synchronised` (flushed but still mounted: **not** safe), `safe_to_remove` (the
+confirmed filesystem is no longer mounted), `absent` (nothing claimed about its last writes), `unknown` (a sync or release failed, or
+the medium changed since). The release record holds the ORIGINAL confirmed instance, layout and mount, never a fresh observation. Cue
+Core has no mount privilege: on the Linux class `can_unmount()` is false, so the status stays `synchronised` and the response says the
+release capability is unavailable. A deployment with a restricted release capability is represented only by a simulation.
+
+**R07 bounded, responsive execution.** `storage.archive` (metadata commit and physical reclamation) is admitted under the lock and run
+by the one bounded storage job; the outcome is read with `inspect.transaction`. Device observation uses at most
+`OBSERVE_WORKERS` (2) daemon workers that retire when idle; a saturated observer refuses at once (`STORAGE_UNRESPONSIVE`). Mutual
+exclusion and idle-only restrictions are unchanged. `tests/test_backup_controller_responsiveness.py`.
+
+**Status vocabulary.** *Verified software behaviour:* R01, R03 to R07 above, and the gate. *Simulated media:* every device, mount and
+helper test. *Unsupported capabilities:* `storage.remove`, unmount from Cue Core, destructive preparation in this release.
+*Disabled destructive functionality:* USB preparation (`QUALIFICATION = None`; the Cue-side preparer is disabled by default).
+*Outstanding hardware qualification:* Q43-13 to Q43-18, NOT RUN.
 
 ## Limits and honest gaps
 

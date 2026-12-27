@@ -331,3 +331,35 @@ Feature: Setlist export, archival and restoration
     Given the controller capability listing
     When removal without a durable archive is inspected
     Then it is listed as unavailable with its reason and no placeholder success is ever returned
+
+  # PR 30 remediation round 2 (R03 to R07). Simulated media only; nothing here is hardware evidence.
+
+  @status:implemented @spec:A40 @adr:0031 @adr:0036 @adr:0037 @test:tests.test_backup_source_binding.SourceBindingTests.test_a_song_backup_refuses_when_the_song_changes_after_validation @test:tests.test_backup_source_binding.SourceBindingTests.test_a_published_performance_backup_refuses_when_a_newer_build_is_published @test:tests.test_backup_source_binding.SourceBindingTests.test_a_full_backup_with_a_build_refuses_when_newer_editable_material_appears @test:tests.test_backup_source_binding.SourceBindingTests.test_the_attempt_admission_itself_is_fenced_in_the_store
+  Scenario: A confirmed backup exports exactly the selection that was confirmed or is refused as stale
+    Given a confirmed backup plan for a song, a full project, a published performance or a full project with a build
+    When the library, the selection or a published build changes between plan validation and attempt admission
+    Then the export is exactly the confirmed selection or the plan is refused as stale, never a different one
+
+  @status:implemented @spec:A40 @adr:0031 @adr:0036 @adr:0037 @test:tests.test_backup_restore_atomicity.AtomicRestoreTests.test_every_crash_boundary_of_the_commit_is_all_or_nothing_after_restart @test:tests.test_backup_restore_atomicity.AtomicRestoreTests.test_a_partial_restore_of_an_ordinary_performance_says_it_did_not_restore_the_performance @test:tests.test_backup_restore_atomicity.CapabilityPreservationTests.test_republishing_the_restored_setlist_keeps_the_unknown_requirement @test:tests.test_backup_restore_atomicity.CapabilityPreservationTests.test_restarting_does_not_clear_it
+  Scenario: A restore commits the library and its build together and never loses a required capability
+    Given an archive whose build requires a capability this release cannot play
+    When it is restored and the process is killed at any point of the commit, or the result is republished, edited, copied, restarted or exported
+    Then the library and the build are either both present or both absent, the requirement is preserved, and a partial restore never claims to be the original performance
+
+  @status:implemented @spec:A46 @adr:0031 @adr:0036 @test:tests.test_backup_evidence_durability.UnconfirmedReceiptTests.test_a_receipt_whose_durability_is_unconfirmed_offers_no_removal_and_authorises_none @test:tests.test_backup_evidence_durability.ReconciliationDurabilityTests.test_reconciliation_that_cannot_confirm_its_own_record_is_not_reported_as_success @test:tests.test_backup_evidence_durability.ReconciliationDurabilityTests.test_an_archive_with_the_same_audio_but_different_reserved_metadata_is_not_the_original @test:tests.test_backup_evidence_durability.ReconciliationDurabilityTests.test_an_archive_naming_a_different_build_identity_is_not_the_original @test:tests.test_backup_evidence_durability.FinalMediaDurabilityTests.test_a_failed_final_filesystem_synchronisation_is_not_a_backup
+  Scenario: Unconfirmed evidence never authorises removal and reconciliation binds the complete approved performance
+    Given a verified archive whose receipt durability is not confirmed, or an interrupted attempt reconciled against an archive
+    When the outcome is reported, or the archive's build identity, gains, policy, capabilities or reserved metadata differ
+    Then no removal is offered, reconciliation does not report success, and the archive is not taken for the original
+
+  @status:implemented @spec:A42 @adr:0031 @adr:0037 @test:tests.test_backup_media_binding.MediumBindingTests.test_a_synchronised_but_still_mounted_volume_is_never_safe_to_remove @test:tests.test_backup_media_binding.MediumBindingTests.test_safe_to_remove_only_after_the_confirmed_filesystem_was_unmounted @test:tests.test_backup_media_binding.MediumBindingTests.test_a_failed_unmount_is_unknown_not_released @test:tests.test_backup_media_binding.MediumBindingTests.test_a_failed_synchronisation_is_never_reported_as_safe_to_remove
+  Scenario: Safe removal is reported only when the confirmed filesystem is no longer mounted
+    Given a backup medium that was synchronised
+    When release is requested and the deployment can, cannot or fails to unmount it
+    Then synchronised, released, absent and unknown are distinct states and only an unmounted confirmed filesystem is safe to remove
+
+  @status:implemented @spec:A105 @adr:0023 @adr:0031 @test:tests.test_backup_controller_responsiveness.ArchivalAndObservationTests.test_a_blocked_metadata_commit_does_not_hold_the_controller_lock @test:tests.test_backup_controller_responsiveness.ArchivalAndObservationTests.test_blocked_physical_reclamation_does_not_hold_the_controller_lock @test:tests.test_backup_controller_responsiveness.ArchivalAndObservationTests.test_a_permanently_stalled_observation_never_accumulates_workers
+  Scenario: Archival and reclamation run as the bounded storage job and stalled observation cannot exhaust resources
+    Given an archival whose metadata commit or physical reclamation blocks, or a device scan that never returns
+    When status, the snapshot, physical STOP and other permitted operations are used and observation is requested repeatedly
+    Then each answers promptly, mutual exclusion holds, and the number of observation workers stays bounded

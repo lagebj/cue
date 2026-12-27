@@ -329,7 +329,7 @@ class LinuxDiscoveryTests(unittest.TestCase):
 
     def test_the_real_system_class_is_read_only(self):
         public = {n for n in dir(S.LinuxMediaSystem) if not n.startswith('_')}
-        self.assertEqual(public, {'scan', 'find', 'verify_volume', 'sync_volume'})
+        self.assertEqual(public, {'scan', 'find', 'verify_volume', 'sync_volume', 'can_unmount', 'unmount_volume'})
         import re
         for mod in (facts, S):
             src = inspect.getsource(mod)

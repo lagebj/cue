@@ -193,11 +193,29 @@ class FakeHandle:
             raise OSError('the retained handle is dead')
         self.w.record(('wipe',))
 
+    def write_partition_table(self, table):
+        from dataclasses import replace
+        if not self.alive():
+            raise OSError('the retained handle is dead')
+        if len(table) != 512 or table[510:] != b'\x55\xaa':
+            raise OSError('not a partition table')
+        self.w.record(('partition', table))
+        i = next((i for i, d in enumerate(self.w.devs) if d.diskseq == self.seq), None)
+        if i is None:
+            raise OSError('the retained handle is dead')
+        d = self.w.devs[i]
+        self.w.devs[i] = replace(d, partitions=(part(d.name + '1', None),))
+
+    def partition_devt(self, n):
+        return f'8:{n}'
+
     def check_node(self, node):
+        if getattr(self.w, 'stale_nodes', False):
+            return False
         return node.startswith('/dev/disk/by-diskseq/') and node.split('/')[-1].split('-')[0] in self.w.seqs()
 
     def close(self):
-        pass
+        self.closed_after = len(self.w.events)
 
 
 class FakeOps:
@@ -213,4 +231,6 @@ class FakeOps:
             raise H.DeviceChanged(M.DEVICE_GONE)
         if d.devt != devt:
             raise H.DeviceChanged(M.DEVICE_REPLACED)
-        return FakeHandle(self.w, seq)
+        self.last = FakeHandle(self.w, seq)
+        self.last.closed_after = None
+        return self.last

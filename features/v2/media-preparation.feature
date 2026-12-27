@@ -120,3 +120,23 @@ Feature: Removable backup media discovery and preparation
     When it is pulled, replaced or re-enumerated between any two phases of preparation
     Then no later destructive step reaches the replacement, a failed unmount, sync or verification never reports success, and the system, store, import, swap and holder devices are refused independently of the controller
     And unknown or unreadable topology is a refusal
+
+  # PR 30 remediation round 2 (R01, R02). ADR 0042 stays Proposed; destructive preparation is disabled in code.
+
+  @status:proposed @requires-hardware @spec:A42 @spec:§11.4.8 @decision:0042
+  Scenario: A replacement after the final confirmation can never be formatted
+    Given a final destructive confirmation consumed for one device instance
+    When a device with the same identity, capacity and media id but another kernel disk sequence appears before staging, job admission, the manager or the privileged request
+    Then the preparation is refused as changed at that handoff and no privileged request or destructive step runs
+
+  @status:proposed @requires-hardware @spec:A42 @spec:§11.4.8 @decision:0042
+  Scenario: The destructive path is closed by an enforced capability gate
+    Given the helper's qualification constant is unset
+    When any preparation is requested, whatever the configuration or request carries
+    Then the helper refuses before probing and the appliance never offers preparation
+
+  @status:hardware @spec:A42 @spec:§11.4.8 @adr:0031
+  Scenario: Kernel binding of mkfs, mount and the marker on real media (NOT RUN)
+    Given designated expendable USB sticks and the helper installed by the operator
+    When a stick is pulled and replaced between a fence and each utility's open
+    Then the real platform behaviour is recorded before the gate may be opened

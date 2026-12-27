@@ -55,7 +55,7 @@ class IsolationTests(unittest.TestCase):
                         self.assertFalse(n == bad or n.startswith(bad + '.'), (os.path.relpath(p, PKG), n))
 
     def test_the_family_uses_only_the_standard_library_and_pure_cue_modules(self):
-        std = {'dataclasses', 'enum', 're', 'json', 'hashlib', 'hmac', 'os', 'sys', 'time', 'threading', 'errno', 'io', 'stat',
+        std = {'dataclasses', 'enum', 're', 'json', 'hashlib', 'hmac', 'os', 'sys', 'time', 'threading', 'queue', 'errno', 'io', 'stat',
                'typing', 'unicodedata', 'secrets', 'uuid', 'socket', 'struct', 'subprocess', 'collections', 'contextlib',
                'datetime', 'math', 'functools', 'itertools', 'tempfile', 'signal', 'shutil', 'select', 'logging', 'base64',
                'fcntl', 'pwd', 'grp', 'resource', 'string', 'types', 'zlib', 'binascii', 'pathlib', 'stat', 'copy',

@@ -40,9 +40,7 @@ class RecordingRunner(H.Runner):
         if i is None:
             return
         d = w.devs[i]
-        if argv[0] == 'sfdisk':
-            w.devs[i] = replace(d, partitions=(R.part('sdb1', None),))
-        elif argv[0] == 'mkfs.exfat':
+        if argv[0] == 'mkfs.exfat':
             w.devs[i] = replace(d, partitions=(R.part('sdb1', 'exfat', M.BACKUP_LABEL),))
         elif argv[0] == 'mount':
             p = d.partitions[0]
@@ -57,8 +55,9 @@ class FakeFs:
 
     def ensure_mountpoint(self): pass
 
-    def write_marker(self, data):
+    def write_marker(self, data, expect_devt=None):
         self.marker = data
+        self.expect_devt = expect_devt
         if self.world is not None:
             self.world.record(('marker',))
         return self.ok
@@ -98,14 +97,14 @@ class HelperBase(unittest.TestCase):
 
     def run_helper(self, req=None, **kw):
         deps = dict(runner=self.runner, probe=self.world.probe, which=lambda n: '/usr/sbin/' + n, geteuid=lambda: 0,
-                    fs=self.fs, audit=self.audit.append, ops=R.FakeOps(self.world))
+                    fs=self.fs, audit=self.audit.append, ops=R.FakeOps(self.world), qualified=True)
         deps.update(kw)
         return H.prepare_backup_media(req or request(), **deps)
 
     def destructive(self, after=0):
         out = []
         for ev in self.world.events[after:]:
-            if ev[0] in ('wipe', 'marker') or (ev[0] == 'argv' and ev[1][0] in H.DESTRUCTIVE):
+            if ev[0] in ('wipe', 'partition', 'marker') or (ev[0] == 'argv' and ev[1][0] in H.DESTRUCTIVE):
                 out.append(ev)
         return out
 
@@ -138,15 +137,15 @@ class RequestTests(unittest.TestCase):
 class AllowListTests(unittest.TestCase):
     def test_the_fixed_shapes_are_allowed(self):
         d, p = H.disk_node('77'), H.part_node('77', 1)
-        for a in (H._argv_umount(p), H._argv_sfdisk(d), H._argv_settle(), H._argv_mkfs(p), H._argv_mount(p),
+        for a in (H._argv_umount(p), H._argv_settle(), H._argv_mkfs(p), H._argv_mount(p),
                   H._argv_umount_mp(), H._argv_fsck(p), H._argv_sync()):
             self.assertTrue(H.argv_allowed(a), a)
 
     def test_everything_else_is_not(self):
         d, p = H.disk_node('77'), H.part_node('77', 1)
         # a reusable /dev/sdX name is never accepted: only the instance-bound by-diskseq nodes are
-        for a in (H._argv_umount('/dev/sdb1'), H._argv_sfdisk('/dev/sdb'), H._argv_mkfs('/dev/sdb1'), H._argv_fsck('/dev/sdb1'),
-                  H._argv_mkfs(d), H._argv_sfdisk(p), ('wipefs', '--all', '--', d),
+        for a in (H._argv_umount('/dev/sdb1'), ('sfdisk', '--quiet', '--', d), ('sfdisk', '--', p), H._argv_mkfs('/dev/sdb1'), H._argv_fsck('/dev/sdb1'),
+                  H._argv_mkfs(d), ('wipefs', '--all', '--', d),
                   H._argv_mkfs('/dev/disk/by-diskseq/../../sda1'), H._argv_mkfs('/dev/disk/by-diskseq/9-part0'),
                   H._argv_mkfs('/dev/disk/by-diskseq/9-part1x'),
                   ('sh', '-c', 'id'), ('mkfs.exfat', '-L', 'EVIL', p), ('wipefs', '--all', '/dev/../etc/passwd'),
@@ -178,12 +177,14 @@ class PrepareTests(HelperBase):
         res = self.run_helper()
         self.assertEqual(res, H.Result(True, None, True, 'prepared; this was formatting, not secure erasure'))
         self.assertEqual([e[0] if e[0] != 'argv' else e[1][0] for e in self.world.events],
-                         ['wipe', 'sfdisk', 'udevadm', 'mkfs.exfat', 'mount', 'marker', 'umount', 'fsck.exfat', 'sync'])
+                         ['wipe', 'partition', 'udevadm', 'mkfs.exfat', 'mount', 'marker', 'umount', 'fsck.exfat', 'sync'])
         argv = {a[0][0]: a[0] for a in self.runner.calls}
         part = H.part_node(SEQ, 1)
         self.assertEqual(argv['mkfs.exfat'], ('mkfs.exfat', '-L', 'CUE_BACKUP', part))
-        self.assertEqual(argv['sfdisk'][-1], H.disk_node(SEQ))
-        self.assertIn(b'gpt', dict((a[0][0], a[1]) for a in self.runner.calls)['sfdisk'])
+        self.assertNotIn('sfdisk', argv)                      # the partition table is written through the retained handle
+        table = next(e[1] for e in self.world.events if e[0] == 'partition')
+        self.assertEqual((len(table), table[510:], table[450]), (512, b'\x55\xaa', 7))
+        self.assertEqual(self.fs.expect_devt, '8:1')           # the marker is proven to land on THIS disk's partition
         for a, _ in self.runner.calls:
             self.assertTrue(H.argv_allowed(a), a)
             self.assertNotIn('/dev/sd', ' '.join(a))                 # no tool ever sees a reusable node name
@@ -214,7 +215,7 @@ class PrepareTests(HelperBase):
 
     def test_missing_configuration_refuses_when_the_helper_would_read_the_real_system(self):
         res = H.prepare_backup_media(request(), runner=self.runner, which=lambda n: '/x', geteuid=lambda: 0, fs=self.fs,
-                                     audit=self.audit.append, ops=R.FakeOps(self.world))
+                                     audit=self.audit.append, ops=R.FakeOps(self.world), qualified=True)
         self.assertEqual((res.code, res.mutated), (M.HELPER_CONFIG, False))
         self.assertEqual(self.world.events, [])
 
@@ -245,7 +246,7 @@ class PrepareTests(HelperBase):
         self.assertEqual(self.world.events, [])
 
     def test_a_failing_step_is_a_failure_that_claims_nothing_preserved(self):
-        for tool, code in (('sfdisk', M.FORMAT_FAILED), ('mkfs.exfat', M.FORMAT_FAILED), ('mount', M.FORMAT_FAILED),
+        for tool, code in (('mkfs.exfat', M.FORMAT_FAILED), ('mount', M.FORMAT_FAILED),
                            ('fsck.exfat', M.VERIFY_FAILED), ('sync', M.FORMAT_FAILED), ('udevadm', M.FORMAT_FAILED)):
             self.setUp()
             self.runner.fail_on = tool
@@ -322,7 +323,7 @@ class MainTests(HelperBase):
     def call(self, data):
         out = io.BytesIO()
         H.main(io.BytesIO(data), out, runner=self.runner, probe=self.world.probe, which=lambda n: '/x',
-               geteuid=lambda: 0, fs=self.fs, audit=self.audit.append, ops=R.FakeOps(self.world))
+               geteuid=lambda: 0, fs=self.fs, audit=self.audit.append, ops=R.FakeOps(self.world), qualified=True)
         return json.loads(out.getvalue())
 
     def test_cli_round_trip(self):

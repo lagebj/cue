@@ -240,7 +240,10 @@ class ArchivalFlowTests(unittest.TestCase):
         r = w.c.send('storage.archive', p, expect=w.rev())
         self.assertEqual(r.result['stages'], 1)                                    # covered by a verified backup of this revision
         done = w.c.send('storage.archive', p, expect=w.rev(), confirmation=r.result['confirmation_token'])
-        self.assertEqual((done.outcome, done.result['physical'], done.result['starts_audio']), ('accepted', 'complete', False))
+        self.assertEqual((done.outcome, done.result['kind']), ('in_progress', 'archive'))       # a bounded storage job (R07)
+        self.assertEqual(w.wait()['state'], 'succeeded')
+        tx = w.c.send('inspect.transaction', {}).result['transaction']['result']
+        self.assertEqual((tx['outcome'], tx['physical'], tx['starts_audio']), ('archived', 'complete', False))
         snap = w.l.r.store.snapshot()
         self.assertNotIn('s1', [s.song_id for s in snap.library.songs])
         self.assertEqual(len(snap.tombstones), 1)

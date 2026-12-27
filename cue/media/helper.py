@@ -41,19 +41,30 @@ MAX_RESPONSE_BYTES = 4096
 MOUNTPOINT = '/run/cue-media/prepare'
 SOCKET_PATH = '/run/cue-media-helper.sock'
 CONFIG_PATH = '/etc/cue/media-helper.json'
-BASIC_DATA_GUID = 'EBD0A0A2-B9E5-4433-87C0-68B6B72699C7'     # Microsoft basic data: exFAT on GPT
-REQUIRED_UTILITIES = ('umount', 'sfdisk', 'udevadm', 'mkfs.exfat', 'mount', 'fsck.exfat', 'sync')
+REQUIRED_UTILITIES = ('umount', 'udevadm', 'mkfs.exfat', 'mount', 'fsck.exfat', 'sync')
 _IDENTITY = re.compile(r'usb:[0-9a-f]{4}:[0-9a-f]{4}:[A-Za-z0-9._:\- ]{1,100}')
 _SEQ = re.compile(r'[0-9]{1,20}')
 _DEVT = re.compile(r'[0-9]{1,6}:[0-9]{1,7}')
 _NAME = re.compile(r'[a-z][a-z0-9]{0,30}')
 _NODE = re.compile(r'/dev/disk/by-diskseq/[0-9]{1,20}(-part[1-9][0-9]{0,2})?')
-_SCRIPT = f'label: gpt\n,,{BASIC_DATA_GUID}\n'.encode('ascii')
 STEP_TIMEOUT = 600
 WIPE_BYTES = 4 << 20                  # head and tail of the whole disk are zeroed through the retained handle
 BLKGETDISKSEQ, BLKRRPART = 0x80081280, 0x125F
 # Argv that destroy or create content. After a failed instance fence none of them (nor a marker write) may run.
-DESTRUCTIVE = frozenset(('sfdisk', 'mkfs.exfat', 'mount'))
+DESTRUCTIVE = frozenset(('mkfs.exfat', 'mount'))
+
+# -- the enforced deployment gate (R02) --------------------------------------------------------------------------------
+# What is established by IMPLEMENTATION: the wipe and the partition table are written through the retained descriptor (the
+# bytes cannot reach another device), and the mount / filesystem steps are fenced and detected. What is only PLATFORM
+# BEHAVIOUR (a by-diskseq name is a udev symlink, and `mkfs.exfat` and `mount` re-open their node by path; the retained
+# descriptor keeps the disk's kernel minor reserved, so a replacement cannot take it over, but that is a kernel property
+# no test here can show) is NOT established. Until the owner has the mechanism independently reviewed and has qualified it
+# on the hardware (docs/MEDIA-PREPARATION.md Q11, Q12 and Q14 to Q18), the destructive path stays closed: it opens only
+# when this reviewed constant names the qualification record AND the root-owned configuration repeats it. A configuration
+# cannot open it alone, a request cannot open it at all, and ADR 0042 is Proposed, so the constant is None.
+MECHANISM_ID = 'retained-descriptor-1'
+QUALIFICATION = None
+MBR_SECTOR, MBR_FIRST_LBA, MBR_MAX_SECTORS = 512, 2048, 0xFFFFFFFF
 
 
 @dataclass(frozen=True)
@@ -74,6 +85,7 @@ class HelperConfig:
     never comes from a request. Anything on the disks that hold these paths is protected."""
     store_paths: tuple
     import_roots: tuple
+    qualification: str | None = None       # repeats the reviewed constant `QUALIFICATION`; never sufficient on its own
 
 
 class ConfigError(Exception):
@@ -97,16 +109,19 @@ def load_config(path: str = CONFIG_PATH, *, trust_owner: bool = True) -> HelperC
         doc = json.loads(raw.decode('utf-8'))
     except (OSError, ValueError) as e:
         raise ConfigError('configuration unavailable: ' + type(e).__name__) from None
-    if not isinstance(doc, dict) or set(doc) != {'store_paths', 'import_roots'}:
+    if not isinstance(doc, dict) or not {'store_paths', 'import_roots'} <= set(doc) <= {'store_paths', 'import_roots', 'qualification'}:
         raise ConfigError('configuration has unexpected fields')
-    for k in doc:
+    q = doc.get('qualification')
+    if q is not None and not (isinstance(q, str) and re.fullmatch(r'[A-Za-z0-9._:\-]{1,64}', q)):
+        raise ConfigError('qualification must be a short token')
+    for k in ('store_paths', 'import_roots'):
         v = doc[k]
         if not isinstance(v, list) or len(v) > 16 or not all(isinstance(x, str) and x.startswith('/') and '\0' not in x
                                                               and '..' not in x.split('/') for x in v):
             raise ConfigError(k + ' must be a short list of absolute paths')
     if not doc['store_paths']:
         raise ConfigError('at least one store path is required')
-    return HelperConfig(tuple(doc['store_paths']), tuple(doc['import_roots']))
+    return HelperConfig(tuple(doc['store_paths']), tuple(doc['import_roots']), q)
 
 
 # -- fixed argv shapes ----------------------------------------------------------------------------------------------
@@ -121,7 +136,6 @@ def part_node(seq: str, n: int) -> str:
 
 
 def _argv_umount(node): return ('umount', '--', node)
-def _argv_sfdisk(node): return ('sfdisk', '--quiet', '--wipe', 'always', '--wipe-partitions', 'always', '--', node)
 def _argv_settle(): return ('udevadm', 'settle', '--timeout=15')
 def _argv_mkfs(node): return ('mkfs.exfat', '-L', M.BACKUP_LABEL, node)
 def _argv_mount(node): return ('mount', '-t', 'exfat', '-o', 'nosuid,nodev,noexec', '--', node, MOUNTPOINT)
@@ -142,7 +156,7 @@ def argv_allowed(argv) -> bool:
     if len(nodes) == 1:
         n = nodes[0]
         whole = '-part' not in n
-        shapes = (_argv_sfdisk(n),) if whole else (_argv_umount(n), _argv_mkfs(n), _argv_mount(n), _argv_fsck(n))
+        shapes = () if whole else (_argv_umount(n), _argv_mkfs(n), _argv_mount(n), _argv_fsck(n))
         return argv in shapes
     return False
 
@@ -177,6 +191,43 @@ class GuardedRunner(Runner):
         return self.inner.run(argv, input, timeout)
 
 
+def write_all(fd: int, data: bytes, write=os.write) -> None:
+    """Every byte or an error: a short write is continued, a write that makes no progress is a failure."""
+    view = memoryview(data)
+    while view:
+        n = write(fd, view)
+        if not n or n < 0:
+            raise OSError('the write made no progress')
+        view = view[n:]
+
+
+def write_marker_at(dfd: int, data: bytes, write=os.write) -> bool:
+    """Create the marker beneath the held directory (never replacing, never following), make it durable, read it back."""
+    fd = os.open(M.MARKER_NAME, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644, dir_fd=dfd)
+    try:
+        write_all(fd, data, write)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.fsync(dfd)
+    rd = os.open(M.MARKER_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dfd)
+    try:
+        return os.read(rd, M.MAX_MARKER_BYTES + 1) == data
+    finally:
+        os.close(rd)
+
+
+def mbr_one_partition(size_bytes: int, disk_signature: bytes) -> bytes:
+    """One MBR partition (type 0x07: exFAT/NTFS) from LBA 2048 to the end. MBR is limited to 2 TiB: a larger device is
+    refused (ValueError), never silently truncated."""
+    total = size_bytes // MBR_SECTOR
+    count = total - MBR_FIRST_LBA
+    if count <= 0 or count > MBR_MAX_SECTORS or len(disk_signature) != 4:
+        raise ValueError('the device cannot take a single MBR partition')
+    entry = (b'\x00\xfe\xff\xff\x07\xfe\xff\xff' + MBR_FIRST_LBA.to_bytes(4, 'little') + count.to_bytes(4, 'little'))
+    return (bytes(440) + disk_signature + b'\x00\x00' + entry + bytes(48) + b'\x55\xaa')
+
+
 # -- the retained device handle ---------------------------------------------------------------------------------------
 class DeviceChanged(Exception):
     """The device named by the request is not (or is no longer) the confirmed instance."""
@@ -195,6 +246,14 @@ class Handle:
         raise NotImplementedError
 
     def wipe(self) -> None:
+        raise NotImplementedError
+
+    def write_partition_table(self, table: bytes) -> None:
+        """Write the one-partition table through THIS descriptor and ask the kernel to re-read it. Not a tool, not a path."""
+        raise NotImplementedError
+
+    def partition_devt(self, n: int) -> str | None:
+        """The kernel device number ('major:minor') partition `n` of THIS disk has: derived from the retained descriptor."""
         raise NotImplementedError
 
     def check_node(self, node: str) -> bool:
@@ -251,6 +310,19 @@ class RealHandle(Handle):
         os.fsync(self.fd)
         fcntl.ioctl(self.fd, BLKRRPART)
 
+    def write_partition_table(self, table: bytes) -> None:
+        if len(table) != MBR_SECTOR:
+            raise OSError('unexpected partition table size')
+        n = os.pwrite(self.fd, table, 0)
+        if n != MBR_SECTOR:
+            raise OSError('short write of the partition table')
+        os.fsync(self.fd)
+        fcntl.ioctl(self.fd, BLKRRPART)
+
+    def partition_devt(self, n: int) -> str | None:
+        major, minor = self.devt.split(':')
+        return f'{major}:{int(minor) + n}'            # sd and nvme style minors are consecutive within one disk's range
+
     def check_node(self, node: str) -> bool:
         if not _NODE.fullmatch(node):
             return False
@@ -298,25 +370,32 @@ class RealFs:
     """The few filesystem actions of the helper besides commands: the private mountpoint, the marker, the lock."""
 
     def ensure_mountpoint(self):
+        """The helper's private mountpoint must be a real directory, root-owned, private and not a link, below a parent that
+        nobody else can write to. Anything else is refused: `mount` follows links."""
+        parent = os.path.dirname(MOUNTPOINT)
+        os.makedirs(parent, mode=0o700, exist_ok=True)
         os.makedirs(MOUNTPOINT, mode=0o700, exist_ok=True)
+        for path in (parent, MOUNTPOINT):
+            st = os.lstat(path)
+            if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
+                raise OSError('the private mountpoint is not a private root-owned directory')
         if os.path.ismount(MOUNTPOINT):
             raise OSError('the private mountpoint is already in use')
 
-    def write_marker(self, data: bytes) -> bool:
-        path = os.path.join(MOUNTPOINT, M.MARKER_NAME)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o644)
+    def write_marker(self, data: bytes, expect_devt: str | None = None) -> bool:
+        """Write and verify the marker through a descriptor on the MOUNTED ROOT, proven to be the new filesystem: its device
+        number must be the expected partition's (and differ from the mountpoint's parent), so a substituted mountpoint, a
+        stale mount or another filesystem can never receive it. Every write is complete or an error."""
+        if not expect_devt:
+            return False
+        dfd = os.open(MOUNTPOINT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
         try:
-            os.write(fd, data)
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        dfd = os.open(MOUNTPOINT, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(dfd)
+            st, parent = os.fstat(dfd), os.stat(os.path.dirname(MOUNTPOINT))
+            if f'{os.major(st.st_dev)}:{os.minor(st.st_dev)}' != expect_devt or st.st_dev == parent.st_dev:
+                return False
+            return write_marker_at(dfd, data)
         finally:
             os.close(dfd)
-        with open(path, 'rb') as f:
-            return f.read(M.MAX_MARKER_BYTES + 1) == data
 
     @contextlib.contextmanager
     def lock(self):
@@ -368,7 +447,7 @@ class _Fence(Exception):
 
 def prepare_backup_media(request: dict, *, runner: Runner, probe=None, config: HelperConfig | None = None,
                          ops: DeviceOps | None = None, which=shutil.which, geteuid=os.geteuid, fs=None,
-                         audit=None) -> Result:
+                         audit=None, qualified: bool | None = None) -> Result:
     """Prepare ONE device instance named by hardware identity + kernel disk sequence + device number + capacity.
 
     Every safety decision is re-made here from the kernel's own view. The device is opened ONCE (the retained handle) and
@@ -380,6 +459,11 @@ def prepare_backup_media(request: dict, *, runner: Runner, probe=None, config: H
     ident, seq, devt, size = request['identity'], request['diskseq'], request['devt'], request['size_bytes']
     guarded = GuardedRunner(runner)
     audit(_audit_line('request', ident, op=request['op']))
+    if qualified is None:
+        qualified = QUALIFICATION is not None and config is not None and config.qualification == QUALIFICATION
+    if not qualified:              # the enforced deployment gate: closed before anything is probed, opened or written
+        return _refuse(audit, ident, M.MECHANISM_NOT_QUALIFIED,
+                       'destructive preparation is not qualified on this installation (ADR 0042 is Proposed)')
     if geteuid() != 0:
         return _refuse(audit, ident, M.PRIVILEGE_UNAVAILABLE, 'the helper is not running with privilege')
     missing = [u for u in REQUIRED_UTILITIES if which(u) is None]
@@ -464,17 +548,22 @@ def prepare_backup_media(request: dict, *, runner: Runner, probe=None, config: H
             handle.wipe()
             audit(_audit_line('step', ident, step='wipe', rc=0))
             fence('partition')
-            if not step('partition', _argv_sfdisk(disk_node(seq)), _SCRIPT):
+            try:
+                table = mbr_one_partition(size, os.urandom(4))
+                handle.write_partition_table(table)          # through the retained descriptor: no tool, no path
+            except (ValueError, OSError):
+                fence('partition-failed')          # a dead or replaced instance is reported as such, not as a tool failure
                 return _failed(audit, ident, 'partitioning failed')
+            audit(_audit_line('step', ident, step='partition', rc=0))
             fence('settle')
             if not step('settle', _argv_settle()):
                 return _failed(audit, ident, 'partitioning failed')
-            again = fence('layout')
+            again = fence('layout', unmounted=True)
             part = node_of(again, 'layout')
-            fence('mkfs')
+            fence('mkfs', unmounted=True)
             if not step('mkfs', _argv_mkfs(part)):
                 return _failed(audit, ident, 'filesystem creation failed')
-            fence('mount')
+            fence('mount', unmounted=True)
             node_of(again, 'mount')
             try:
                 fs.ensure_mountpoint()
@@ -487,7 +576,7 @@ def prepare_backup_media(request: dict, *, runner: Runner, probe=None, config: H
                     m = fence('marker')
                     if not any(MOUNTPOINT in p.mountpoints for p in m.partitions):
                         raise _Fence(M.FORMAT_FAILED, 'the new filesystem is not the one mounted')
-                    ok = fs.write_marker(M.encode_marker(request['media_uuid'], request['date']))
+                    ok = fs.write_marker(M.encode_marker(request['media_uuid'], request['date']), handle.partition_devt(1))
                 finally:
                     unmounted = step('unmount_new', _argv_umount_mp())     # cleanup of OUR private mountpoint only
             except _Fence as f:
@@ -563,7 +652,10 @@ class PrivilegedPreparer:
     BEFORE any mutation (PRIVILEGE_UNAVAILABLE); a connection that breaks AFTER the request was sent is an unknown
     outcome and raises (the manager then reports INTERRUPTED, never success)."""
 
-    def __init__(self, socket_path: str = SOCKET_PATH, timeout: float = 900.0, connect=None):
+    def __init__(self, socket_path: str = SOCKET_PATH, timeout: float = 900.0, connect=None, enabled: bool = False):
+        # `enabled` is the operator's explicit wiring decision on the Cue side; the helper's own gate (QUALIFICATION) is the
+        # authority and is closed in this release. Neither alone opens destructive preparation.
+        self.enabled = enabled
         self.socket_path, self.timeout = socket_path, timeout
         self._connect = connect or self._unix
 

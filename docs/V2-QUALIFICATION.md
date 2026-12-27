@@ -72,5 +72,11 @@ Nothing in this list has been performed. A simulated test is never a pass. Recor
 | Q43-13 | Unplug and remount a real backup stick during an export; confirm no byte reaches the appliance SSD and the held-volume check fires (PR 30 F04) | NOT RUN |
 | Q43-14 | `renameat2(RENAME_NOREPLACE)` and `syncfs` on exFAT, ext4 and FAT32 sticks; a pre-existing archive name is never replaced | NOT RUN |
 | Q43-15 | A read-only medium (write-protected stick) is offered as a restore source and refused as a backup destination | NOT RUN |
-| Q43-16 | `media.release` is reported safe only after `syncfs`; pull the stick immediately after and verify the archive from a second machine | NOT RUN |
+| Q43-16 | `media.release` reports `synchronised` (never `safe_to_remove`) while mounted and `safe_to_remove` only once unmounted; pull the stick immediately after and verify the archive from a second machine (R06) | NOT RUN |
 | Q43-17 | Responsiveness: GO/STOP and status stay prompt during a multi-GiB backup to a slow stick and while a stick is being unplugged | NOT RUN |
+| Q43-18 | Helper kernel binding: which of `mkfs.exfat`, `mount`, `fsck.exfat` re-open their by-diskseq node by path and whether a replacement can win that window (media Q14, designated expendable sticks only; R02) | NOT RUN |
+| Q43-19 | The retained descriptor keeps the disk's kernel minor reserved against a replacement on this kernel (media Q15; R02) | NOT RUN |
+| Q43-20 | The in-process MBR (type 0x07, LBA 2048) and the created exFAT volume are accepted by the target operating systems and `fsck.exfat` (media Q16; R02) | NOT RUN |
+| Q43-21 | The helper's private mountpoint and anchored marker write cannot be substituted between mount and write (media Q17; R02) | NOT RUN |
+| Q43-22 | Gate review: `QUALIFICATION` may become non-`None` only after Q11 and Q43-18 to Q43-21 pass; ADR 0042 acceptance is separate (R02) | NOT RUN |
+| Q43-23 | A restricted release capability (if one is ever added) unmounts exactly the confirmed volume and refuses a replaced or busy one (R06) | NOT RUN |

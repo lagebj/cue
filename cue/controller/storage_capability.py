@@ -36,12 +36,14 @@ class ArchiveExecutor:
         if op != R.ARCHIVE:
             return Handled('rejected', 'SELECTION_INVALID')
         try:
-            r = self.backup.archive(entity_ids, review_id)
+            r = self.backup.start_archive(entity_ids, review_id)      # admission only: the slow work is the storage job's
         except Exception as e:
             if not getattr(e, 'is_refusal', False):
                 raise
             return Handled('rejected', _reason(e.code), e.message)
-        return Handled('accepted', None, r['note'], r)
+        done = r.get('state') not in (None, 'running')
+        return Handled('accepted' if done else 'in_progress', None,
+                       'Started. Read the outcome with inspect.transaction.' if not done else 'Done.', r)
 
 
 def _reason(code: str) -> str:
@@ -89,11 +91,16 @@ class StorageProvider(CapabilityProvider):
     def confirmation_context(self, operation: str, payload: Mapping, observed=None):
         if operation != 'media.prepare' or not observed or observed == self.backup.UNRESPONSIVE:
             return None
-        return {'media': observed.media_id, 'topology': observed.topology_revision}
+        raw = observed.raw
+        return {'op': operation, 'media': observed.media_id, 'topology': observed.topology_revision,
+                'diskseq': getattr(raw, 'diskseq', None), 'devt': getattr(raw, 'devt', None),
+                'capacity': observed.capacity_bytes}
 
     def preflight(self, operation: str, payload: Mapping, observed=None):
         if operation != 'media.prepare' or self.backup is None or self.backup.media is None:
             return None
+        if not self.backup.media.preparation_enabled():
+            return 'PRIVILEGE_UNAVAILABLE'      # the capability gate: never offered for confirmation when it cannot run
         if observed == self.backup.UNRESPONSIVE:
             return 'STORAGE_UNRESPONSIVE'
         if not observed:
@@ -105,6 +112,19 @@ class StorageProvider(CapabilityProvider):
 
     def domain_revision(self) -> int | None:
         return self.view.revision()
+
+    def prepare_confirmed(self, operation: str, payload: Mapping, context):
+        if operation == 'media.prepare' and self.backup is not None:
+            # R01: the destructive staging is bound to the instance the operator confirmed; a fresh discovery may only validate it
+            try:
+                if not context or context.get('op') != operation or context.get('media') != payload.get('media_id'):
+                    return {'_refused': 'MEDIA_CHANGED', '_message': 'no confirmed device instance'}
+                return {'token': self.backup.stage_prepare(payload['media_id'], authorised=dict(context))}
+            except Exception as e:
+                if not getattr(e, 'is_refusal', False):
+                    raise
+                return {'_refused': _reason(e.code), '_message': e.message}
+        return self.prepare(operation, payload)
 
     def prepare(self, operation: str, payload: Mapping):
         """Assembly outside the arbitration lock. It never changes anything; for the V4.3 operations it is where the medium
@@ -148,7 +168,7 @@ class StorageProvider(CapabilityProvider):
                 b.check_restore(p['review_id'], p['media_id'], p['archive_id'], entity_ids=_ids(p),
                                 conflict=p.get('conflict', 'copy'))
             elif op == 'media.prepare':
-                return {'token': b.stage_prepare(p['media_id'])}
+                return {'_refused': 'MEDIA_CHANGED', '_message': 'a destructive preparation needs its confirmed instance'}
             return {}
         except Exception as e:
             if not getattr(e, 'is_refusal', False):

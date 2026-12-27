@@ -78,7 +78,7 @@ An attempt journal (`<dir>/<media_id>.json`, content `{"state": ...}` only) is w
 
 Specified in ADR 0042. In short: Cue Core is never root; a one-shot root helper is started per request by a `0600` Unix socket owned by the Cue user (systemd socket activation, `Accept=yes`); the request has seven fixed fields (operation, hardware identity, capacity, generated media UUID, date, **kernel disk sequence, device number**) and no path or command; the helper re-derives eligibility from `/sys` and `/proc`, binds the destructive work to the confirmed device *instance* (below), uses only allow-listed argument vectors without a shell, refuses before mutation without privilege, utilities or configuration, and logs one bounded line per step.
 
-**Device-instance binding.** `/dev/sdb` is not an identity. The confirmation, the plan and the helper request carry the kernel's disk sequence number (`/sys/block/<n>/diskseq`, never reused during a boot) and the device number. The helper requires exactly one device matching identity, capacity, `diskseq` and `devt` together; a missing `diskseq`, an unreadable or duplicated identity (identical or missing serial) or any unreadable topology is a refusal, never a fallback. It opens the whole disk once through `/dev/disk/by-diskseq/<seq>`, verifies the **open descriptor** (`fstat` device number and the `BLKGETDISKSEQ` ioctl) and keeps it. Before **every** phase (admission, each unmount, wipe, partition, settle, layout, mkfs, mount, marker, fsck, sync, final) a fence re-reads the topology and requires the same instance, still eligible and unprotected, with the retained descriptor still alive; a failed fence ends the operation and nothing destructive runs afterwards (only the unmount of the helper's own private mountpoint). The wipe (head and tail of the disk) is written **through the retained descriptor**, so a pulled or replaced device cannot be written. `sfdisk`, `mkfs.exfat`, `mount`, `fsck.exfat` and `umount` receive only `/dev/disk/by-diskseq/<seq>[-part<N>]` names (an allow-listed shape; a bare `/dev/sdX` is rejected by the guard) and each partition node is opened and checked against the disk sequence first. Remaining verify-to-exec window: see ADR 0042 residual risks.
+**Device-instance binding.** `/dev/sdb` is not an identity. The confirmation, the plan and the helper request carry the kernel's disk sequence number (`/sys/block/<n>/diskseq`, never reused during a boot) and the device number. The helper requires exactly one device matching identity, capacity, `diskseq` and `devt` together; a missing `diskseq`, an unreadable or duplicated identity (identical or missing serial) or any unreadable topology is a refusal, never a fallback. It opens the whole disk once through `/dev/disk/by-diskseq/<seq>`, verifies the **open descriptor** (`fstat` device number and the `BLKGETDISKSEQ` ioctl) and keeps it. Before **every** phase (admission, each unmount, wipe, partition, settle, layout, mkfs, mount, marker, fsck, sync, final) a fence re-reads the topology and requires the same instance, still eligible and unprotected, with the retained descriptor still alive; a failed fence ends the operation and nothing destructive runs afterwards (only the unmount of the helper's own private mountpoint). The wipe (head and tail of the disk) is written **through the retained descriptor**, so a pulled or replaced device cannot be written. The partition table is written **in-process through the same retained descriptor** (one 512-byte MBR, type `0x07`, from LBA 2048; disks over 2 TiB are refused), so `sfdisk` is no longer allow-listed or required. `mkfs.exfat`, `mount`, `fsck.exfat` and `umount` receive only `/dev/disk/by-diskseq/<seq>[-part<N>]` names (an allow-listed shape; a bare `/dev/sdX` is rejected by the guard) and each partition node is opened and checked against the disk sequence first. Remaining verify-to-exec window: see ADR 0042 residual risks.
 
 Units to install by the operator (not installed by software, not part of any test):
 
@@ -110,13 +110,42 @@ TimeoutStartSec=900
 
 Root-owned configuration (also operator-installed; `root:root`, not group/world writable, otherwise the helper refuses everything): `/etc/cue/media-helper.json` = `{"store_paths": ["<durable store>", "<cache>"], "import_roots": ["<setlist import mount root>"]}` with at least one store path.
 
-Required utilities: `umount`, `mount`, `sfdisk`, `udevadm`, `mkfs.exfat`, `fsck.exfat` (exfatprogs), `sync`. Mounting prepared media for backup reuses the appliance's existing USB mounting; this subsystem does not mount backup media for Core.
+Required utilities: `umount`, `mount`, `udevadm`, `mkfs.exfat`, `fsck.exfat` (exfatprogs), `sync`. Mounting prepared media for backup reuses the appliance's existing USB mounting; this subsystem does not mount backup media for Core.
 
 ## Backup targets, busy registry, safe removal
 
-`MediaManager.resolve_target(media_id, owner)` returns a `BackupTarget` (`root` for the archive writer only, `media_id`, `label`, `capacity_bytes`, `max_file_bytes` (4 GiB − 1 for FAT32, 2 GiB − 1 for FAT16, otherwise none), `writable`, `free_bytes()` measured from the medium, `still_present()` revalidating hardware identity, mount and layout, `release(synced=…)`) and claims the medium: it then cannot be prepared, imported from or claimed by another transaction. A setlist stick, a protected device, unprepared media without archives, unmounted media and a missing device are refused with stable codes. `safe_removal_status` reports `in_use`, `absent`, `safe_to_remove` (not mounted, or released with `synced=True` and unchanged layout) or `unknown` (mounted and not proven synchronised): it never claims safety it cannot establish.
+`MediaManager.resolve_target(media_id, owner)` returns a `BackupTarget` (`root` for the archive writer only, `media_id`, `label`, `capacity_bytes`, `max_file_bytes` (4 GiB − 1 for FAT32, 2 GiB − 1 for FAT16, otherwise none), `writable`, `free_bytes()` measured from the medium, `still_present()` revalidating hardware identity, mount and layout, `release(synced=…)`) and claims the medium: it then cannot be prepared, imported from or claimed by another transaction. A setlist stick, a protected device, unprepared media without archives, unmounted media and a missing device are refused with stable codes. `safe_removal_status` reports `in_use`, `mounted`, `synchronised` (flushed, still mounted: NOT safe), `safe_to_remove` (the confirmed filesystem is no longer mounted), `absent` (nothing is claimed) or `unknown` (a sync or release failed, or the medium changed since): it never claims safety it cannot establish. The synchronised record holds the ORIGINAL confirmed instance, layout and mount root. Cue Core holds no mount privilege (`can_unmount()` is false on Linux), so on the deployed class the status ends at `synchronised` and the response says the release capability is unavailable.
 
-**Anchoring and uses (PR 30, F04).** `resolve_target(media_id, owner, write=False)` opens the confirmed volume's root once (`O_DIRECTORY|O_NOFOLLOW`), proves it is the mount root of exactly this device (`MediaSystem.verify_volume`: the descriptor's device differs from its parent's and equals the partition's kernel device number from sysfs; an unknown answer is a refusal) and returns a `BackupTarget` whose `root` is `/proc/self/fd/N`. A disconnected or replaced volume therefore cannot redirect a write to the appliance's own disk. `still_present(fresh=True)` re-proves identity, layout and mount; once lost it stays lost. `write=True` refuses read-only media (`MEDIA_READ_ONLY`). `public_view()['uses']` distinguishes `read`, `restore`, `backup`, `prepare` and `release`; a read-only medium is a restore source, never a backup destination. `BackupTarget.sync()` is `syncfs` on the held volume and `release(synced=True)` records "safe to remove" only when the kernel confirmed it.
+**Anchoring and uses (PR 30, F04).** `resolve_target(media_id, owner, write=False)` opens the confirmed volume's root once (`O_DIRECTORY|O_NOFOLLOW`), proves it is the mount root of exactly this device (`MediaSystem.verify_volume`: the descriptor's device differs from its parent's and equals the partition's kernel device number from sysfs; an unknown answer is a refusal) and returns a `BackupTarget` whose `root` is `/proc/self/fd/N`. A disconnected or replaced volume therefore cannot redirect a write to the appliance's own disk. `still_present(fresh=True)` re-proves identity, layout and mount; once lost it stays lost. `write=True` refuses read-only media (`MEDIA_READ_ONLY`). `public_view()['uses']` distinguishes `read`, `restore`, `backup`, `prepare` and `release`; a read-only medium is a restore source, never a backup destination. `BackupTarget.sync()` is `syncfs` on the held volume and `release(synced=True)` records "synchronised" only when the kernel confirmed it. A backup also synchronises the whole volume and re-proves its identity before any evidence is written.
+
+## Kernel binding and the enforced gate (PR 30 round 2, R01 and R02)
+
+**Confirmation chain (R01).** The confirmation context (media identity, `diskseq`, `devt`, capacity, topology revision, operation) is
+built by the server, bound into both confirmation tokens, passed unchanged through `prepare_confirmed`, `stage_prepare`, the manager's
+token, the job and the helper request. Fresh discovery only validates it. Replacement at any handoff is `MEDIA_CHANGED`/`DEVICE_REPLACED`
+and nothing privileged runs (`tests/test_backup_prepare_binding.py`).
+
+**What each utility does, and what is therefore guaranteed (R02).** A `/dev/disk/by-diskseq/<seq>` name is a path, not a handle; the
+helper keeps one open descriptor on the whole disk and verifies it with `BLKGETDISKSEQ`.
+
+| Step | Mechanism | Established by |
+|---|---|---|
+| Wipe (head/tail), MBR | written **through the retained descriptor**; no path is opened | implementation (tested with a fake handle that cannot write a replaced instance) |
+| Fence before each phase | topology re-read; same instance, eligible, unprotected, descriptor alive; `unmounted=True` required at layout, mkfs and mount | implementation |
+| Disk minor reserved while the descriptor is open | the kernel does not hand the minor to a replacement while it is open | **platform behaviour**, not tested here |
+| `mkfs.exfat`, `mount`, `fsck.exfat` open their by-diskseq node **by path** | a replacement between a fence and the utility's `open` is **detected at the next fence**, not prevented | platform behaviour + qualification Q14 to Q16 |
+| Marker | `RealFs.write_marker`: private mountpoint opened `O_NOFOLLOW|O_DIRECTORY`, `st_dev` equal to the confirmed partition's and different from the parent's, then `write_marker_at` with `O_EXCL|O_NOFOLLOW` and `dir_fd`, short writes looped | implementation (real directories); the mount itself is qualification Q17 |
+| Private mountpoint | must be a real directory owned by the helper's uid, mode without group/other bits, and so must its parent | implementation |
+
+No container capability exists to verify mkfs/mount re-open behaviour (no exfatprogs, loop devices or root). The conclusion is
+deliberately conservative: **the destructive path stays disabled until that is qualified on the appliance.**
+
+**The gate is enforced code, not a runbook.** `cue.media.helper.QUALIFICATION` is `None` in this release. The destructive path opens
+only if that constant is not `None` *and* the root-owned helper configuration carries the same token (`MECHANISM_ID`,
+`retained-descriptor-1`); a request, an environment variable or the configuration alone cannot open it. Otherwise the helper answers
+`MECHANISM_NOT_QUALIFIED` before probing anything. The Cue-side `PrivilegedPreparer` is disabled by default, `preparation_enabled()` is
+false, the preflight answers `PRIVILEGE_UNAVAILABLE`, and the media view reports `preparation.available: false`. Opening the gate is a
+reviewed code change made after Q14 to Q18 pass, never a deployment setting. `tests/test_media_gate.py`.
 
 ## Operator runbook
 
@@ -125,7 +154,7 @@ Required utilities: `umount`, `mount`, `sfdisk`, `udevadm`, `mkfs.exfat`, `fsck.
 3. Wait for **Ready for backup**. If it says refused, failed or interrupted, nothing was resumed; start again deliberately or use another stick. A stick whose state is `device removed` must be reinserted and prepared again.
 4. Choose a backup profile and save material (ADR 0031, 0037); the stick is claimed while the transaction runs.
 5. After a verified backup optionally **Review material for removal**; this is separate and nothing is preselected.
-6. Use **Safely remove USB media** and wait for it to say safe before unplugging.
+6. Use **Safely remove USB media**. Unplug only when it says `safe_to_remove`; `synchronised` means the writes are flushed but the volume is still mounted, so unmount it with the system first.
 7. To restore, insert the stick (prepared media, or compatible media that already holds valid archives) and choose **Restore setlist** or **Restore selected songs**.
 
 ## Physical qualification checklist (operator-run, designated expendable media only)
@@ -146,6 +175,11 @@ All rows **NOT RUN**. Never use media holding anything of value; the procedure e
 | Q10 | Helper unreachable, not root, missing `mkfs.exfat`, missing or loose-permission configuration: refusals before mutation | NOT RUN |
 | Q11 | `/dev/disk/by-diskseq/<seq>` and `<seq>-part1` exist on the appliance's kernel/udev, the `BLKGETDISKSEQ` handle check and `diskseq` in sysfs behave as designed; pull and replace a stick between each phase (designated expendable sticks) and observe no write on the replacement | NOT RUN |
 | Q12 | `/proc/self/mountinfo` resolution of `/`, `/boot/efi`, swap and the store on the real OptiPlex layout (read-only probe) | NOT RUN |
+| Q14 | Which of `mkfs.exfat`, `mount`, `fsck.exfat` re-open their node by path, and whether a replacement can win that window (designated expendable sticks) | NOT RUN |
+| Q15 | The retained descriptor reserves the kernel minor on this kernel (replacement cannot reuse it while held) | NOT RUN |
+| Q16 | The in-process MBR is accepted by the target OSes and `fsck.exfat` | NOT RUN |
+| Q17 | The private mountpoint cannot be substituted between mount and marker write | NOT RUN |
+| Q18 | Opening the gate (`QUALIFICATION`) is justified only when Q11 and Q14 to Q17 pass | NOT RUN |
 
 ## Traceability
 

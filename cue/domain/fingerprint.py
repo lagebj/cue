@@ -55,3 +55,20 @@ def has_editable_material(lib, song_id: str) -> bool:
     """True when the song holds anything a performance export does not carry: a draft or earlier revisions."""
     s = lib.song(song_id)
     return s.draft is not None or len(s.revisions) > 1
+
+
+def export_identity(scope, setlist_id, build, gains, required, reserved, library):
+    """R05: the identity of the APPROVED PERFORMANCE an export carries, as one sha256 over canonical JSON: scope, setlist,
+    the published build's identity, policy and exact ordered revisions, the pinned gains (by content digest, never local
+    asset id), the required capabilities and the reserved metadata. None for an export that is not of a published build.
+    Computed identically from the source an export is made from and from the manifest an archive carries, so a replacement
+    archive with the same audio and structure but different approved semantics can never be taken for the original."""
+    if build is None:
+        return None
+    by_id = {a.asset_id: a.digest.value for a in library.assets}
+    doc = {'scope': scope, 'setlist': setlist_id,
+           'build': [build.build_id, build.setlist_id, build.library_generation, dict(build.policy),
+                     [list(e) for e in build.entries]],
+           'gains': {by_id.get(a, a): dict(g) for a, g in sorted((gains or {}).items())},
+           'required': sorted(required or ()), 'reserved': dict(reserved or {})}
+    return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(',', ':'), default=str).encode()).hexdigest()

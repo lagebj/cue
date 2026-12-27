@@ -433,7 +433,7 @@ class Store:
         for it in list(self._intents):
             if it.txn in self._active_exports:          # an export running in this process: its protection stays
                 continue
-            if (not self._intent_committed(it) and it.kind == 'publish' and it.build_id
+            if (not self._intent_committed(it) and it.kind in ('publish', 'commit') and it.build_id
                     and self.catalog.build(it.build_id) is None and not self._selection_names(it.build_id)):
                 b = self._p(L.BUILDS, it.build_id + '.json')
                 if fsio.kind(b) == 'file':
@@ -952,7 +952,7 @@ class Store:
     # -- retaining assets and library edits ---------------------------------------------------------------------
     def commit_library(self, *, sources=(), edit: Callable | None = None, pins_add=(), pins_remove=(),
                        extensions=None, expected_generation: int | None = None, category: str = 'created',
-                       max_object_bytes: int = L.MAX_OBJECT_BYTES) -> S.Catalog:
+                       max_object_bytes: int = L.MAX_OBJECT_BYTES, restored_build: dict | None = None) -> S.Catalog:
         """The one transaction that changes the retained library: retain audio (`sources`), apply a domain edit
         `edit(library, new_assets) -> library` (create, rename, publish a song revision, reorder a setlist, ... all through
         the domain model), pin or unpin digests, add or extend extension roots. Returns the new committed catalog.
@@ -990,6 +990,7 @@ class Store:
             with Admission(self.shared, reqs) as adm:
                 txn, sdir = self._begin()
                 pre: dict = {}                  # what this transaction touched in objects/: {digest: (owner, existed, bytes)}
+                bfile = None
                 try:
                     base = S.Intent(txn, 'commit', before[0], before[1])
                     self._write_intent(base, sdir, 'intent')
@@ -1005,8 +1006,8 @@ class Store:
                             written += st.size
                         staged.append((s, st))
                     digests = tuple(sorted({st.digest for _, st in staged}))
-                    self._write_intent(S.Intent(txn, 'commit', base.base_generation, base.base_seq, digests), sdir,
-                                       'intent2')
+                    self._write_intent(S.Intent(txn, 'commit', base.base_generation, base.base_seq, digests,
+                                                restored_build['build_id'] if restored_build else None), sdir, 'intent2')
                     adm.recheck(0, self._remaining(adm, written))
                     # Identity discovered while ingesting is resolved against the authoritative catalog BEFORE anything
                     # is published: retained content is owned by its RECORDED category, whatever the caller named. The
@@ -1053,6 +1054,19 @@ class Store:
                     if staged:
                         self.objects.sync()
                     new_cat = self._assemble(cat, staged, edit, pins_add, pins_remove, extensions, category)
+                    if restored_build is not None:
+                        # R04: the restored library and the approved performance built from it are ONE commit point
+                        bfile = self._p(L.BUILDS, restored_build['build_id'] + '.json')
+                        new_cat, _, bbytes = self._attach_restored_build(new_cat, restored_build, sdir)
+                        if 'published' in extra_cats:
+                            k = 1 + extra_cats.index('published')
+                            adm.expand(k, Request('published', adm.requests[k].final_bytes + bbytes,
+                                                  adm.requests[k].peak_bytes + bbytes + 2 * L.ALLOC_BLOCK, 'temporary'))
+                        else:
+                            k = adm.add(Request('published', bbytes, bbytes + 2 * L.ALLOC_BLOCK, 'temporary'))
+                            extra_cats.append('published')
+                        grown['published'] = grown.get('published', 0) + bbytes
+                        adm.recheck(k, bbytes)
                     data = S.encode_catalog(new_cat)
                     self._check_readable(data, S.decode_catalog, self.store_id)
                     need = max(0, L.alloc(len(data)) - L.alloc(old_cat))
@@ -1067,6 +1081,12 @@ class Store:
                 except _Uncertain as u:
                     raise self._uncertain_outcome(u, txn, 'library commit', adm, before) from u
                 except Exception as e:                  # PRE-commit only: the try-block ends at the commit point
+                    if bfile is not None:       # the restored build's manifest was never visible (no catalog names it)
+                        try:
+                            if fsio.kind(bfile) == 'file':
+                                os.unlink(bfile)
+                        except OSError:
+                            pass
                     self._abort(adm, self._split_residue(
                         adm, self._failed_residue(txn, sdir, [], pre=pre, new_category=category), category, extra_cats))
                     if isinstance(e, OSError):
@@ -1259,46 +1279,98 @@ class Store:
 
     def restore_build(self, setlist_id: str, entries, gains, policy, *, required, reserved, build_id: str | None = None,
                       expected_generation: int | None = None) -> str:
-        """Re-create a published build from an ARCHIVE of one (F03): the exact revisions it pinned (`entries`: ordered
-        (song_id, revision_id) of the retained library), its approved pinned gains and policy exactly as exported (validated
-        by the same rules as a fresh publication; nothing is recomputed), and its capability metadata verbatim. Immutable
-        like any build; it does NOT activate, change the selection, start audio or touch another build. A taken identity
-        is refused (the caller chooses a new one)."""
+        """Re-create a published build from an ARCHIVE of one (F03) as a transaction of its own (a library restoration uses
+        `commit_library(restored_build=...)` instead, so the library and its build are ONE atomic commit, R04). The exact
+        revisions it pinned, its approved pinned gains and policy exactly as exported, and its capability metadata verbatim.
+        Immutable like any build; it does NOT activate, change the selection, start audio or touch another build."""
         with self._mutex, self.shared.writers:
             self._need_writable()
             cat = self.catalog
             self._check_generation(expected_generation)
-            bid = L.need_uuid(build_id) if build_id else L.new_id()
-            if cat.build(bid) is not None or fsio.kind(self._p(L.BUILDS, bid + '.json')) is not None:
-                raise StoreError(E.BUILD_EXISTS, 'a published build is immutable and its identity is taken')
-            from ..domain.model import Build, BuildEntry
-            try:
-                sl = cat.library.setlist(setlist_id)
-                rows = []
-                for sid, rid in entries:
-                    rows.append(BuildEntry(sid, cat.library.song(sid).revision(rid)))
-                by_id = {a.asset_id: a for a in cat.library.assets}
-                need = []
-                for e in rows:
-                    for c in e.revision.cues:
-                        for l in c.layers:
-                            if by_id[l.asset_id] not in need:
-                                need.append(by_id[l.asset_id])
-                build = Build(bid, setlist_id, tuple(rows), tuple(need))
-            except (KeyError, StopIteration) as e:
-                raise StoreError(E.INVALID_LIBRARY, 'the archived build names material this library does not hold') from e
-            if [e.song_id for e in rows] != list(sl.songs):
-                raise StoreError(E.INVALID_LIBRARY, 'the archived build does not follow the setlist order')
-            pol = S.PinnedPolicy(**policy)
-            pinned = {}
-            for aid, g in gains.items():
-                pg = S.PinnedGain(aid, **{k: g[k] for k in S._GAIN_KEYS})
-                if aid not in {a.asset_id for a in need} or S.gain_problems(pg, pol) or pg.digest != by_id[aid].digest.value:
-                    raise StoreError(E.GAIN_NOT_PLAYABLE, 'an archived pinned gain is invalid or belongs to other content')
-                pinned[aid] = pg
-            if set(pinned) != {a.asset_id for a in need}:
-                raise StoreError(E.GAIN_NOT_PLAYABLE, 'the archived pinned gains do not cover the build')
+            bid, build, pinned, pol = self._resolve_restored_build(cat, setlist_id, entries, gains, policy, build_id)
             return self._publish(cat, bid, setlist_id, build, lambda: (pinned, pol), required=required, reserved=reserved)
+
+    def _resolve_restored_build(self, cat, setlist_id, entries, gains, policy, build_id):
+        bid = L.need_uuid(build_id) if build_id else L.new_id()
+        if cat.build(bid) is not None or fsio.kind(self._p(L.BUILDS, bid + '.json')) is not None:
+            raise StoreError(E.BUILD_EXISTS, 'a published build is immutable and its identity is taken')
+        from ..domain.model import Build, BuildEntry
+        try:
+            sl = cat.library.setlist(setlist_id)
+            rows = []
+            for sid, rid in entries:
+                rows.append(BuildEntry(sid, cat.library.song(sid).revision(rid)))
+            by_id = {a.asset_id: a for a in cat.library.assets}
+            need = []
+            for e in rows:
+                for c in e.revision.cues:
+                    for l in c.layers:
+                        if by_id[l.asset_id] not in need:
+                            need.append(by_id[l.asset_id])
+            build = Build(bid, setlist_id, tuple(rows), tuple(need))
+        except (KeyError, StopIteration) as e:
+            raise StoreError(E.INVALID_LIBRARY, 'the archived build names material this library does not hold') from e
+        if [e.song_id for e in rows] != list(sl.songs):
+            raise StoreError(E.INVALID_LIBRARY, 'the archived build does not follow the setlist order')
+        pol = S.PinnedPolicy(**policy)
+        pinned = {}
+        for aid, g in gains.items():
+            pg = S.PinnedGain(aid, **{k: g[k] for k in S._GAIN_KEYS})
+            if aid not in {a.asset_id for a in need} or S.gain_problems(pg, pol) or pg.digest != by_id[aid].digest.value:
+                raise StoreError(E.GAIN_NOT_PLAYABLE, 'an archived pinned gain is invalid or belongs to other content')
+            pinned[aid] = pg
+        if set(pinned) != {a.asset_id for a in need}:
+            raise StoreError(E.GAIN_NOT_PLAYABLE, 'the archived pinned gains do not cover the build')
+        return bid, build, pinned, pol
+
+    def _attach_restored_build(self, new_cat, spec: dict, sdir):
+        """Inside a library commit, BEFORE its commit point: resolve the archived build against the NEW library, verify its
+        closure, write its immutable manifest into place (invisible: the catalog does not name it yet) and return the catalog
+        that names it. Returns (catalog, build file path, bytes written)."""
+        bid, build, pinned, pol = self._resolve_restored_build(new_cat, spec['setlist_id'], spec['entries'], spec['gains'],
+                                                               spec['policy'], spec['build_id'])
+        bad = validate_build(build)
+        if bad:
+            raise StoreError(E.INVALID_LIBRARY, 'the resolved build is invalid',
+                             {'violations': [f'{v.code} {v.path}' for v in bad][:8]})
+        digests = tuple(sorted({a.digest.value for a in build.assets}))
+        problems = self._closure_problems(build, {d: new_cat.objects[d].size for d in digests})
+        if problems:
+            raise StoreError(E.INTEGRITY_FAILED, 'the asset closure is incomplete or damaged',
+                             {'problems': [p.as_dict() for p in problems[:8]]})
+        caps = tuple(sorted(set(CAP.required_for_revisions(e.revision for e in build.entries)) | set(spec['required'])
+                            | set(self._inherited_capabilities([e.song_id for e in build.entries], new_cat)[0])))
+        snap_lib = S.snapshot_library(new_cat.library, build)
+        pb = S.PublishedBuild(bid, spec['setlist_id'], build, MappingProxyType(pinned), pol,
+                              MappingProxyType({d: new_cat.objects[d].size for d in digests}), new_cat.generation,
+                              '', 0, snap_lib, caps, MappingProxyType(dict(spec['reserved'] or {})))
+        data = S.encode_build(pb, self.store_id, snap_lib)
+        self._check_readable(data, S.decode_build, self.store_id, bid)
+        rec = S.BuildRecord(bid, spec['setlist_id'], fsio.sha256_bytes(data), len(data), new_cat.generation, digests)
+        path = self._p(L.BUILDS, bid + '.json')
+        fsio.replace_noncommit(path, data, sdir, self.fault, 'build', 0o444)
+        return (S.Catalog(new_cat.store_id, new_cat.generation, new_cat.library, new_cat.objects, new_cat.builds + (rec,),
+                          new_cat.pins, new_cat.extensions), path, L.alloc(len(data)))
+
+    def _inherited_capabilities(self, song_ids, cat) -> tuple:
+        """R04: an unsupported required capability that a retained build declares for a song stays a requirement of every build
+        that publishes that song, whatever its revisions' structure shows. Republishing, editing a restored song or copying it
+        can therefore never turn a performance that needs a capability this release lacks into one that appears playable.
+        Returns (capability names, their reserved metadata); oldest build first, a later build's value wins."""
+        names, reserved = set(), {}
+        ids = set(song_ids)
+        for rec in sorted(cat.builds, key=lambda r: r.library_generation):
+            try:
+                pb, _ = self._load_build(rec.build_id)
+            except Exception:
+                pb = None
+            if pb is None or not ids & {e.song_id for e in pb.build.entries}:
+                continue
+            unknown = CAP.unsupported(pb.required)
+            if unknown:                    # the opaque metadata that accompanies the requirement travels with it
+                names.update(unknown)
+                reserved.update(pb.reserved)
+        return tuple(sorted(names)), reserved
 
     def _publish(self, cat, bid, setlist_id, build, pin, *, required=(), reserved=None) -> str:
         """Everything after the build is resolved: verify the complete closure, pin, write once, commit the catalog."""
@@ -1312,11 +1384,12 @@ class Store:
             raise StoreError(E.INTEGRITY_FAILED, 'the asset closure is incomplete or damaged',
                              {'problems': [p.as_dict() for p in problems[:8]]})
         gains, pol = pin()
-        caps = tuple(sorted(set(CAP.required_for_revisions(e.revision for e in build.entries)) | set(required)))
+        inherit, inherited_reserved = self._inherited_capabilities([e.song_id for e in build.entries], cat)
+        caps = tuple(sorted(set(CAP.required_for_revisions(e.revision for e in build.entries)) | set(required) | set(inherit)))
         snap_lib = S.snapshot_library(cat.library, build)
         pb = S.PublishedBuild(bid, setlist_id, build, MappingProxyType(gains), pol,
                               MappingProxyType({d: cat.objects[d].size for d in digests}), cat.generation + 1,
-                              '', 0, snap_lib, caps, MappingProxyType(dict(reserved or {})))
+                              '', 0, snap_lib, caps, MappingProxyType({**inherited_reserved, **dict(reserved or {})}))
         data = S.encode_build(pb, self.store_id, snap_lib)
         rec = S.BuildRecord(bid, setlist_id, fsio.sha256_bytes(data), len(data), cat.generation + 1, digests)
         new_cat = S.Catalog(cat.store_id, cat.generation + 1, cat.library, cat.objects, cat.builds + (rec,),
@@ -1745,12 +1818,18 @@ class Store:
         return Admission(self.shared, [Request('created', n, n + L.alloc(extra) + 4 * L.ALLOC_BLOCK, 'temporary')]), n
 
     def begin_attempt(self, *, profile: str, scope: str, setlist_id: str | None, songs, closure, export_id: str,
-                      media_id: str | None, media_label: str, clock: str, fingerprints=()) -> dict:
+                      media_id: str | None, media_label: str, clock: str, fingerprints=(), identity: str | None = None,
+                      expected_generation: int | None = None, expected_selection: int | None = None) -> dict:
         """Start an export attempt: protect the closure for its duration (a pending intent, a retention root) and persist a
         `started` receipt BEFORE the first byte goes to the medium, so a process that dies leaves evidence of an
         interrupted attempt. Holds no lock afterwards: the long stream does not block other store transactions."""
         with self._mutex, self.shared.writers:
             self._need_writable()
+            # R03: the attempt is admitted only against the very state the plan was made from; the closure is protected by an
+            # intent committed under the SAME writers lock, so nothing can change between this check and that protection
+            self._check_generation(expected_generation)
+            if expected_selection is not None and expected_selection != (self.selection.seq if self.selection else 0):
+                raise StoreError(E.REVISION_CONFLICT, 'the selection changed since it was read')
             digests = tuple(sorted({L.need_sha(d) for d in closure}))
             if len(digests) > EV.MAX_CLOSURE or len(songs) > EV.MAX_SONGS:
                 raise StoreError(E.LIMIT_EXCEEDED, 'the export is larger than the evidence the store keeps')
@@ -1760,7 +1839,7 @@ class Store:
             rid = L.new_id()
             doc = EV.Receipt(rid, self._next_seq(), EV.STARTED, profile, scope, setlist_id, tuple(songs), digests,
                              export_id, media_id, media_label, None, 0, None, clock,
-                             None, None, tuple(tuple(f) for f in fingerprints))
+                             None, None, tuple(tuple(f) for f in fingerprints), identity)
             data = EV.encode_receipt(doc, self.store_id)
             self._check_readable(data, lambda d, sid: EV.decode(d, sid, rid), self.store_id)
             txn = L.new_id()

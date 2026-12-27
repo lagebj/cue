@@ -88,6 +88,13 @@ class CapabilityProvider:
     def prepare(self, operation: str, payload: Mapping):
         return None
 
+    def prepare_confirmed(self, operation: str, payload: Mapping, context):
+        """SLOW, outside every lock. `context` is the SERVER-OWNED confirmation context (what `confirmation_context` returned
+        for this exact request, already bound into the confirmation the operator gave and consumed): the instance that was
+        authorised. A provider must validate it against fresh observation and never replace it by a new selection. It is never
+        part of the payload, so a controller cannot supply or override it. Default: `prepare`."""
+        return self.prepare(operation, payload)
+
     def handle(self, operation: str, payload: Mapping, prepared=None) -> Handled:
         return Handled('rejected', 'CAPABILITY_UNAVAILABLE')
 
@@ -520,12 +527,14 @@ class ControllerCore:
             want = req.expect.get('domain')
             if want is not None and want != domain:
                 return self._answer('REVISION_CONFLICT', 'The data changed since it was read.', req=req), None, None
+            authorised = None
             if op.confirm:
                 pre = self.provider.preflight(op.id, thaw(req.payload), observed)
                 if pre is not None:
                     return self._answer(pre, codes.meaning(pre), req=req), None, None
                 stages = self.provider.confirmation_stages(op.id, thaw(req.payload))
                 extra = self.provider.confirmation_context(op.id, thaw(req.payload), observed)
+                authorised = extra
                 key = (req.epoch, op.id, domain, json.dumps(thaw(req.payload), sort_keys=True),
                        json.dumps(extra, sort_keys=True, default=str))
                 held = self._stage.get(sess.id)
@@ -557,7 +566,7 @@ class ControllerCore:
             if op.resource:      # the order of admission decides which of two conflicting operations wins
                 n = self._resource_seq[op.resource] = self._resource_seq.get(op.resource, 0) + 1
                 claim = (op.resource, n)
-            return None, None, (ticket, self.app.mode, claim)
+            return None, None, (ticket, self.app.mode, claim, authorised)
         observed = None
         if op.confirm:       # F06: blocking observation of the outside world happens BEFORE and OUTSIDE the arbitration lock
             try:
@@ -569,9 +578,9 @@ class ControllerCore:
             if extra == 'consequences' and refused.reason == 'CONFIRMATION_REQUIRED':
                 return self._with_consequences(refused, op, req)
             return refused
-        ticket, mode, claim = admitted
+        ticket, mode, claim, authorised = admitted
         try:
-            prepared = self.provider.prepare(op.id, thaw(req.payload))        # slow; outside every lock
+            prepared = self.provider.prepare_confirmed(op.id, thaw(req.payload), authorised)   # slow; outside every lock
             return self.app.atomically(lambda: self._commit_provider(req, op, mode, claim, prepared))
         finally:
             if ticket is not None:

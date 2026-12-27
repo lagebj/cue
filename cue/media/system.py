@@ -29,6 +29,14 @@ class MediaSystem:
         otherwise the reason ('NOT_MOUNTED' or 'MEDIA_CHANGED'). Fail closed: the base class cannot verify anything."""
         return 'MEDIA_CHANGED'
 
+    def can_unmount(self) -> bool:
+        """Whether this deployment can release a mounted medium. Cue Core is unprivileged and holds no mount capability: the
+        Linux class says False, and physical release is then reported as unavailable, never advertised (R06)."""
+        return False
+
+    def unmount_volume(self, raw: RawDevice) -> bool:
+        return False
+
     def sync_volume(self, fd: int) -> bool:
         """Flush the filesystem `fd` lives on. True only when the kernel confirmed it."""
         return fsio.sync_filesystem(fd)
@@ -102,6 +110,23 @@ class FakeMediaSystem(MediaSystem):
 
     def mutate(self, name: str, **changes) -> None:
         self.devices[name] = replace(self.devices[name], **changes)
+
+    unmount_supported: bool = True           # a deployment WITH a restricted release capability (a simulation of one)
+    unmount_fails: bool = False              # the release is refused (busy, error)
+    other_writer: bool = False               # another process still has the volume open for writing
+
+    def can_unmount(self) -> bool:
+        return self.unmount_supported
+
+    def unmount_volume(self, raw: RawDevice) -> bool:
+        if not self.unmount_supported or self.unmount_fails or self.other_writer:
+            return False
+        cur = self.devices.get(raw.name)
+        if cur is None or cur.identity != raw.identity or cur.diskseq != raw.diskseq or cur.mount_root is None:
+            return False
+        parts = tuple(replace(p, mountpoints=()) for p in cur.partitions)
+        self.devices[raw.name] = replace(cur, mount_root=None, partitions=parts)
+        return True
 
     volume_fault: str | None = None          # simulate the volume no longer being the confirmed mount ('NOT_MOUNTED' ...)
     sync_fails: bool = False

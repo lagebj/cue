@@ -129,5 +129,123 @@ class ResponsivenessTests(unittest.TestCase):
         self.stall.release.set()
 
 
+class ArchivalAndObservationTests(unittest.TestCase):
+    """R07: archival and physical reclamation run as the bounded storage job; the controller lock is held for admission only."""
+
+    def setUp(self):
+        self.w = Wired(setlist=False, spare=True)
+        self.addCleanup(self.w.close)
+        self.stall = Stall()
+        self.addCleanup(self.stall.release.set)
+        self.other = SimulatedController(self.w.core)
+        self.other.connect()
+
+    check = ResponsivenessTests.assert_the_appliance_stays_responsive
+
+    def start_archive(self, arm=None):
+        self.w.backup('performance', entity_ids=['s1'])
+        if arm:
+            arm()
+        rv = self.w.c.send('inspect.storage_review', {'disposition': 'archive', 'entity_ids': ['s1']}).result
+        p = {'entity_ids': ['s1'], 'review_id': rv['review']}
+        first = self.w.c.send('storage.archive', p, expect=self.w.rev())
+        t0 = time.monotonic()
+        res = self.w.c.send('storage.archive', p, expect=self.w.rev(), confirmation=first.result['confirmation_token'])
+        self.assertLess(time.monotonic() - t0, PROMPT)               # admission returns at once
+        return res
+
+    def assert_other_permitted_operations(self):
+        self.assertEqual(prompt(self, lambda: self.other.send('inspect.storage_review',
+                          {'disposition': 'archive', 'entity_ids': ['s2']}), 'a review').outcome, 'accepted')
+        busy = prompt(self, lambda: self.other.send('storage.reconcile', {'media_id': self.w.media_id()}), 'a second storage op')
+        self.assertEqual(busy.outcome, 'rejected')                    # mutual exclusion is preserved, and prompt
+
+    def test_a_blocked_metadata_commit_does_not_hold_the_controller_lock(self):
+        store = self.w.l.r.store
+        real = store.archive_songs
+        store.archive_songs = lambda *a, **k: (self.stall.block(), real(*a, **k))[1]
+        res = self.start_archive()
+        self.assertEqual(res.outcome, 'in_progress')
+        self.assertTrue(self.stall.entered.wait(3))
+        self.check()
+        self.assert_other_permitted_operations()
+        self.assertEqual(self.other.send('inspect.transaction').result['transaction']['state'], 'running')
+        self.stall.release.set()
+        self.assertEqual(self.w.wait()['state'], 'succeeded')
+        self.assertNotIn('s1', [s.song_id for s in self.w.l.r.store.snapshot().library.songs])
+
+    def test_blocked_physical_reclamation_does_not_hold_the_controller_lock(self):
+        store = self.w.l.r.store
+        real = store._reclaim_after_commit
+
+        def arm():
+            store._reclaim_after_commit = lambda *a, **k: (self.stall.block(), real(*a, **k))[1]
+        res = self.start_archive(arm)
+        self.assertEqual(res.outcome, 'in_progress')
+        self.assertTrue(self.stall.entered.wait(3))          # the metadata is committed; the bytes are being reclaimed
+        self.check()
+        self.assert_other_permitted_operations()
+        self.stall.release.set()
+        self.assertEqual(self.w.wait()['state'], 'succeeded')
+
+    def test_the_archive_job_does_not_run_under_the_arbitration_lock_at_all(self):
+        store = self.w.l.r.store
+        seen = {}
+        real = store.archive_songs
+
+        def probe(*a, **k):
+            seen['free'] = self.w.app._lock.acquire(timeout=1.0)   # the one arbitration lock; free once admission returns
+            if seen['free']:
+                self.w.app._lock.release()
+            return real(*a, **k)
+        store.archive_songs = probe
+        self.start_archive()
+        self.w.wait()
+        self.assertIs(seen.get('free'), True)
+
+    def test_a_permanently_stalled_observation_never_accumulates_workers(self):
+        mid = self.w.media_id()
+        self.w.provider.observe_timeout = 0.05
+        self.w.l.system.scan = lambda: (self.stall.block(), [])[1]
+        base = threading.active_count()
+        before = len([t for t in threading.enumerate() if t.name == 'cue-media-observe'])
+        results = [self.w.l.service.observe_media(mid, 0.02) for _ in range(40)]
+        self.assertTrue(all(r == self.w.l.service.UNRESPONSIVE for r in results))
+        workers = [t for t in threading.enumerate() if t.name == 'cue-media-observe']
+        self.assertLessEqual(len(workers) - before, self.w.l.service.OBSERVE_WORKERS)
+        self.assertLessEqual(threading.active_count() - base, self.w.l.service.OBSERVE_WORKERS)
+        t0 = time.monotonic()
+        self.assertEqual(self.w.l.service.observe_media(mid, 5), self.w.l.service.UNRESPONSIVE)   # saturated: immediate refusal
+        self.assertLess(time.monotonic() - t0, PROMPT)
+        self.stall.release.set()
+
+    def test_the_observer_recovers_when_the_device_answers_again(self):
+        mid = self.w.media_id()
+        real = self.w.l.system.scan
+        self.w.l.system.scan = lambda: (self.stall.block(), real())[1]
+        for _ in range(5):
+            self.w.l.service.observe_media(mid, 0.02)
+        self.stall.release.set()
+        self.w.l.system.scan = real
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            got = self.w.l.service.observe_media(mid, 1.0)
+            if got != self.w.l.service.UNRESPONSIVE:
+                break
+            time.sleep(0.02)
+        self.assertNotEqual(got, self.w.l.service.UNRESPONSIVE)
+
+    def test_a_stalled_observation_through_the_controller_is_refused_promptly_and_repeatably(self):
+        mid = self.w.media_id(prepared=False)
+        self.w.provider.observe_timeout = 0.05
+        self.w.l.system.scan = lambda: (self.stall.block(), [])[1]
+        for _ in range(10):
+            r = prompt(self, lambda: self.w.c.send('media.prepare', {'media_id': mid}), 'a repeated prepare request')
+            self.assertEqual((r.outcome, r.reason), ('rejected', 'STORAGE_UNRESPONSIVE'))
+        self.assertLessEqual(self.w.l.service._observers, self.w.l.service.OBSERVE_WORKERS)
+        self.check()
+        self.stall.release.set()
+
+
 if __name__ == '__main__':
     unittest.main()

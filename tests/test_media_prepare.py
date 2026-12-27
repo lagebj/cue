@@ -388,17 +388,19 @@ class TargetAndSafeRemovalTests(Base):
         self.refused(M.NOT_MOUNTED, self.mgr.resolve_target, mid_of(raw), 'export')
 
     def test_safe_removal_is_honest(self):
-        self.assertEqual(self.mgr.safe_removal_status(self.tid)['state'], 'unknown')       # mounted, not proven synced
+        self.assertEqual(self.mgr.safe_removal_status(self.tid)['state'], 'mounted')       # mounted, nothing done
         tgt = self.mgr.resolve_target(self.tid, 'export')
         tgt.release(synced=True)
-        self.assertEqual(self.mgr.safe_removal_status(self.tid)['state'], 'safe_to_remove')
+        st = self.mgr.safe_removal_status(self.tid)
+        self.assertEqual((st['state'], st['safe']), ('synchronised', False))               # flushed but STILL MOUNTED
         self.sys.mutate('sdc', partitions=(R.part('sdc1', 'exfat', mounts=('/media/q',)),))
-        self.assertEqual(self.mgr.safe_removal_status(self.tid)['safe'], False)
+        self.assertEqual(self.mgr.safe_removal_status(self.tid)['state'], 'unknown')       # it changed after the sync
         tgt = self.mgr.resolve_target(self.tid, 'export')
         tgt.release(synced=False)
         self.assertFalse(self.mgr.safe_removal_status(self.tid)['safe'])
         self.sys.remove('sdc')
-        self.assertEqual(self.mgr.safe_removal_status(self.tid)['state'], 'absent')
+        st = self.mgr.safe_removal_status(self.tid)
+        self.assertEqual((st['state'], st['safe']), ('absent', False))
 
     def test_existing_archives_survive_everything_but_an_explicit_preparation(self):
         marker = os.path.join(self.root, 'ARCH')

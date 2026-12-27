@@ -11,7 +11,7 @@ from cue.media.prepare import MediaManager, MediaRefused, PrepareOutcome
 from tests import mediarig as R
 from tests.test_media_helper import HelperBase, RecordingRunner, SEQ, request
 
-PHASES = ['wipe', 'sfdisk', 'settle', 'mkfs', 'mount', 'marker', 'unmount_new', 'fsck', 'sync']
+PHASES = ['wipe', 'partition', 'settle', 'mkfs', 'mount', 'marker', 'unmount_new', 'fsck', 'sync']
 LATE = {M.DEVICE_REPLACED, M.DEVICE_GONE}
 
 
@@ -135,7 +135,7 @@ class IndependentProtection(HelperBase):
         return H.prepare_backup_media(
             request(identity='usb:0781:5567:SER1', diskseq=self.seq, devt=self.devt, size_bytes=512000), runner=self.runner,
             probe=probe, which=lambda n: '/x', geteuid=lambda: 0, fs=self.fs, audit=self.audit.append,
-            ops=R.FakeOps(self.world))
+            ops=R.FakeOps(self.world), qualified=True)
 
     def build(self, **kw):
         self.tree.disk('sda', False, parts=('sda1',), seq=7)

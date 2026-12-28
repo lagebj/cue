@@ -195,5 +195,168 @@ class KilledChildTests(Base):
         self.assertEqual(rd(os.path.join(t.root, 'pending', TXN + '.json')), b'garbage')
 
 
+class KnownEvidenceMustStillBeTheEvidenceTests(unittest.TestCase):
+    """F14: a familiar filename is not evidence. A pending intent classified as safe (an export intent, or the residue of a commit
+    confirmed durable) is safe only while its CURRENT bytes are the ones this store validated or wrote. Real filesystem; a real
+    backup attempt creates the legitimate export intent."""
+
+    def setUp(self):
+        self.t = TimingRig(enable=True, songs=('alpha', 'beta'))
+        self.addCleanup(self.t.cleanup)
+        st = self.t.store
+        song = st.catalog.library.songs[0]
+        self.closure = sorted({a.digest.value for a in st.catalog.library.assets})[:1]
+        st.begin_attempt(profile='performance', scope='songs', setlist_id=None, songs=[(song.song_id, 1, song.revisions[-1].revision_id)],
+                         closure=self.closure, export_id='e' * 8 + '-0000-4000-8000-000000000000', media_id='m', media_label='L',
+                         clock='reliable')
+        names = os.listdir(os.path.join(self.t.root, 'pending'))
+        self.assertEqual(len(names), 1)
+        self.name = names[0]
+        self.txn = self.name[:-5]
+        self.path = os.path.join(self.t.root, 'pending', self.name)
+        self.original = rd(self.path)
+
+    def snapshot(self):
+        root = self.t.root
+        out = {}
+        for sub in ('pending', 'objects', 'builds', 'receipts'):
+            for base, _, names in os.walk(os.path.join(root, sub)):
+                for n in names:
+                    out[os.path.relpath(os.path.join(base, n), root)] = rd(os.path.join(base, n))
+        for n in ('catalog.json', 'selection.json'):
+            if os.path.exists(os.path.join(root, n)):
+                out[n] = rd(os.path.join(root, n))
+        return out
+
+    def operations(self):
+        t, st = self.t, self.t.store
+        return {
+            'timing observe': lambda: t.observe(0),
+            'commit_library': lambda: st.commit_library(sources=[t.source(91)]),
+            'publish_build': lambda: st.publish_build('nope'),
+            'activate': lambda: st.activate('f' * 8 + '-0000-4000-8000-000000000000', idle=True),
+            'rollback': lambda: st.rollback(idle=True),
+            'archive_songs': lambda: st.archive_songs(['beta'], idle=True),
+        }
+
+    def assert_everything_refused(self, content):
+        put(self.path, content)
+        before = self.snapshot()
+        gen = self.t.store.catalog.generation
+        for name, op in self.operations().items():
+            with self.assertRaises(StoreError, msg=name) as c:
+                op()
+            self.assertIn(c.exception.code, (E.STORE_UNRECONCILED, E.TIMING_REFUSED), f'{name} {c.exception.code} {c.exception.detail}')
+            self.assertEqual(self.t.store.catalog.generation, gen, name)
+            self.assertEqual(self.snapshot(), before, name)
+        self.assertEqual(rd(self.path), content)                                    # preserved, not repaired or removed
+
+    def intent(self, kind='export', store_id=None, txn=None, digests=None, gen=None):
+        st = self.t.store
+        return S.encode_intent(S.Intent(txn or self.txn, kind, st.catalog.generation if gen is None else gen, 0,
+                                        tuple(self.closure if digests is None else digests)), store_id or st.store_id)
+
+    def test_the_independent_reproduction_a_corrupted_known_export_intent_blocks_a_timing_mutation(self):
+        put(self.path, b'\xff not an intent')
+        gen = self.t.store.catalog.generation
+        with self.assertRaises(StoreError):
+            self.t.observe(0)
+        self.assertEqual(self.t.store.catalog.generation, gen)
+        self.assertEqual(rd(self.path), b'\xff not an intent')
+
+    def test_the_corrupted_known_export_intent_blocks_every_generation_changing_operation(self):
+        self.assert_everything_refused(b'garbage')
+
+    def test_a_truncated_or_emptied_known_intent_is_refused(self):
+        self.assert_everything_refused(self.original[:20])
+
+    def test_a_valid_but_inconsistent_replacement_is_refused(self):
+        self.assert_everything_refused(self.intent(digests=()))
+
+    def test_a_different_transaction_kind_is_refused(self):
+        self.assert_everything_refused(self.intent(kind='commit'))
+
+    def test_a_different_base_generation_is_refused(self):
+        self.assert_everything_refused(self.intent(gen=self.t.store.catalog.generation + 5))
+
+    def test_an_incompatible_store_identity_is_refused(self):
+        self.assert_everything_refused(self.intent(store_id='11111111-1111-4111-8111-111111111111'))
+
+    def test_an_incompatible_transaction_identity_is_refused(self):
+        self.assert_everything_refused(self.intent(txn='99999999-9999-4999-8999-999999999999'))
+
+    def test_a_file_replaced_by_a_directory_is_refused(self):
+        os.unlink(self.path)
+        os.mkdir(self.path)
+        with self.assertRaises(StoreError):
+            self.t.observe(0)
+
+    def test_a_legitimate_unchanged_export_intent_blocks_nothing_and_still_protects_its_closure(self):
+        gen = self.t.store.catalog.generation
+        self.t.observe(0)
+        self.t.store.commit_library(sources=[self.t.source(92)])
+        self.assertGreater(self.t.store.catalog.generation, gen)
+        self.assertEqual(rd(self.path), self.original)
+        self.t.store.recover()
+        for d in self.closure:
+            self.assertTrue(os.path.exists(self.t.store.objects.path(d)))
+
+    def test_the_transaction_machinery_updating_its_own_intent_keeps_it_known(self):
+        st = self.t.store
+        newer = S.Intent(self.txn, 'export', st.catalog.generation, 0, tuple(self.closure))
+        st._write_intent(newer, os.path.join(self.t.root, 'staging'), 'intent')
+        self.assertEqual(rd(self.path), S.encode_intent(newer, st.store_id))
+        self.t.observe(0)                                                          # the store's own rewrite is the current known evidence
+
+    def test_reopening_with_the_untouched_intent_is_still_legitimate(self):
+        self.t.reopen()                                  # recovery judges the abandoned attempt; ordinary work continues
+        self.t.observe(0)
+
+    def test_reconciliation_restores_operations_after_the_evidence_is_resolved(self):
+        put(self.path, b'garbage')
+        with self.assertRaises(StoreError):
+            self.t.observe(0)
+        os.unlink(self.path)                                                       # the operator's explicit disposal
+        st = self.t.reopen()
+        st.recover()
+        self.t.observe(0)
+
+    def test_previously_confirmed_durable_residue_that_is_later_corrupted_blocks_mutation(self):
+        h = Hook()
+        r = Rig(fault=h)
+        self.addCleanup(r.cleanup)
+        baseline(r)
+        h.arm('intent.clearing', 5)
+        r.store.commit_library(sources=[r.source(47)])                             # committed durably; the intent stays behind
+        h.disarm()
+        names = os.listdir(os.path.join(r.root, 'pending'))
+        self.assertEqual(len(names), 1)
+        r.store.commit_library(sources=[r.source(48)])                             # confirmed and unchanged residue is harmless
+        path = os.path.join(r.root, 'pending', os.listdir(os.path.join(r.root, 'pending'))[0])
+        before = rd(path)
+        put(path, b'garbage')
+        gen = r.store.catalog.generation
+        with self.assertRaises(StoreError) as c:
+            r.store.commit_library(sources=[r.source(49)])
+        self.assertEqual(c.exception.code, E.STORE_UNRECONCILED)
+        self.assertEqual(r.store.catalog.generation, gen)
+        self.assertEqual(rd(path), b'garbage')
+        self.assertNotEqual(before, b'garbage')
+
+    def test_residue_replaced_by_a_different_valid_intent_is_refused(self):
+        h = Hook()
+        r = Rig(fault=h)
+        self.addCleanup(r.cleanup)
+        baseline(r)
+        h.arm('intent.clearing', 5)
+        r.store.commit_library(sources=[r.source(47)])
+        h.disarm()
+        name = os.listdir(os.path.join(r.root, 'pending'))[0]
+        other = S.encode_intent(S.Intent(name[:-5], 'publish', 0, 0, ()), r.store.store_id)
+        put(os.path.join(r.root, 'pending', name), other)
+        with self.assertRaises(StoreError):
+            r.store.commit_library(sources=[r.source(49)])
+
+
 if __name__ == '__main__':
     unittest.main()

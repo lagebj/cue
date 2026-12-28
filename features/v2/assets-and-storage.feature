@@ -510,6 +510,19 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
 
   # ---- V4T T2: timing persistence, catalog format 2 and admission (implemented in PR 35; software and real-temporary-filesystem tests only) ----
 
+  @status:implemented @spec:A117 @adr:0043 @test:tests.test_store_evidence_classification.KnownEvidenceMustStillBeTheEvidenceTests.test_the_independent_reproduction_a_corrupted_known_export_intent_blocks_a_timing_mutation @test:tests.test_store_evidence_classification.KnownEvidenceMustStillBeTheEvidenceTests.test_a_different_transaction_kind_is_refused @test:tests.test_store_evidence_classification.KnownEvidenceMustStillBeTheEvidenceTests.test_previously_confirmed_durable_residue_that_is_later_corrupted_blocks_mutation @test:tests.test_store_evidence_classification.KnownEvidenceMustStillBeTheEvidenceTests.test_a_legitimate_unchanged_export_intent_blocks_nothing_and_still_protects_its_closure
+  Scenario: A known pending intent keeps its safe classification only while its current content is the validated content (F14)
+    Given a legitimate export intent or confirmed commit residue whose file is later corrupted, replaced or re-identified
+    When any generation-changing operation is requested
+    Then it is refused with the evidence preserved, and an unchanged legitimate export intent still blocks nothing
+
+  @status:implemented @spec:A117 @adr:0043 @test:tests.test_store_timing_publication_guard.ReproductionTests.test_the_32_to_33_capability_reproduction_is_refused_by_ordinary_publication @test:tests.test_store_timing_publication_guard.RestorationTests.test_the_atomic_library_and_build_restoration_is_refused_without_committing_either_part @test:tests.test_store_timing_publication_guard.AdmissionInvariantTests.test_a_publication_involving_only_unrelated_songs_is_not_blocked_by_an_oversized_timing_song
+  Scenario: Publication and restoration cannot make a timing-bearing song's Full scope unrecoverable through inherited capability provenance (F15)
+    Given a timing-bearing song whose Full scope is viable and a build that would make it inherit more requirements than an archive may carry
+    When the build is published or restored
+    Then the operation is refused before anything is written, and unrelated publications are unaffected
+
+
   @status:implemented @spec:A117 @adr:0043 @test:tests.test_backup_worker_admission.SixtyFiveSongSetlistTests.test_explicitly_launching_the_known_non_executable_plan_refuses_before_anything_is_created @test:tests.test_backup_worker_admission.RevalidationTests.test_a_previously_executable_plan_that_became_structurally_inadmissible_is_refused @test:tests.test_backup_worker_admission.TimingGuardAtTheWorkerTests.test_a_timing_dependent_full_backup_cannot_be_executed_by_the_worker
   Scenario: The backup worker re-derives the plan and refuses a non-executable one before any write (F08)
     Given a plan whose revalidated decision is not executable (a 65-song setlist, changed constraints or a timing dependency)

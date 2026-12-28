@@ -320,10 +320,10 @@ class TimingOps:
         return self.catalog
 
     # -- backup viability (ADR 0043 section 11): decided BEFORE the commit point, on the projected state ------------------------------
-    def _viability_measure(self, cat: S.Catalog, ids) -> V.Measure:
+    def _viability_measure(self, cat: S.Catalog, ids, projected=None) -> V.Measure:
         sizes = {d: o.size for d, o in cat.objects.items()}
         try:
-            required, reserved = self._inherited_capabilities(list(ids), cat)      # the capability provenance a Full export carries
+            required, reserved = self._inherited_capabilities(list(ids), cat, projected)      # the capability provenance a Full export carries
         except StoreError as e:
             raise V.NotEvaluable(f'capability provenance is unknown ({e.code})') from e
         return V.measure(cat.library, ids, sizes, cat.timing, store_id=self.store_id, required=required, reserved=reserved)
@@ -386,6 +386,31 @@ class TimingOps:
                                  {'scope': 'song', 'song_id': sid, 'reasons': [['*', 'NOT_EVALUABLE']], 'why': str(e)}) from e
             if not verdict.ok:
                 raise self._refuse_not_viable('song', verdict, song_id=sid)
+
+    def _guard_build_for_timing(self, old: S.Catalog, new: S.Catalog, bid: str, build, caps, reserved) -> None:
+        """Publication and restoration add a build, and a build's capability provenance is inherited by every song it includes (F15). The
+        PROJECTED build (nothing is written yet; the constructed representation is counted as if retained) is therefore an input to
+        the complete Full scope of every timing-bearing song it includes: such a song may not become unrecoverable or worsen an
+        oversized dimension (ADR 0043 11.2), judged per dimension against the state before the operation. Songs without timing and
+        songs the build does not include are never evaluated. This is individual-song Full admission; admission of the build's own
+        Performance closure with timing pins is T3."""
+        if old.timing is None:
+            return
+        projected = (bid, tuple(e.song_id for e in build.entries), tuple(caps), dict(reserved or {}))
+        existing = {s.song_id for s in old.library.songs}
+        for sid in sorted({e.song_id for e in build.entries}):
+            ts = old.timing.songs.get(sid)
+            if ts is None or ts.empty or sid not in existing:
+                continue
+            try:
+                b, a = self._viability_measure(old, [sid]), self._viability_measure(new, [sid], projected)
+                verdict = V.judge(b, a)
+            except V.NotEvaluable as e:
+                raise StoreError(E.BACKUP_NOT_VIABLE, 'the backup viability of an included song cannot be established',
+                                 {'scope': 'song', 'song_id': sid, 'reasons': [['*', 'NOT_EVALUABLE']], 'why': str(e)}) from e
+            if not verdict.ok:
+                raise self._refuse_not_viable('song', verdict, song_id=sid, cause='BUILD_PROVENANCE', before_measure=b.as_dict(),
+                                              projected_measure=a.as_dict(), limits=dict(V.LIMITS))
 
     def _after_removal(self) -> None:
         """Working documents that no root names any more are ordinary unreferenced objects: collected by the existing recovery

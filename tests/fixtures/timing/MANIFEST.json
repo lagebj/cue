@@ -1,0 +1,54 @@
+{
+ "documents": {
+  "candidate.json": {
+   "bytes": 1564,
+   "kind": "timing-candidate",
+   "sha256": "b80cc2e1d03f89cb1aab693724336200cb7514e55a7026a207264d343ca065b4"
+  },
+  "observation.json": {
+   "bytes": 1652,
+   "kind": "timing-observation",
+   "sha256": "a5463a22cdc0fe94510c794f69d2d4e95d49290842a8a5bb6b43b1117f8d2843"
+  },
+  "profile.json": {
+   "bytes": 1482,
+   "kind": "timing-profile",
+   "sha256": "0dc7c0df1c1bd07442acae28a329acf078056208055baf592df47b827ac69497"
+  },
+  "revision.json": {
+   "bytes": 416,
+   "kind": "timing-revision",
+   "sha256": "a03a5e2fd0d3cd264ea1272fa661910568157f9e17513c2ac68c65295a4107e0"
+  }
+ },
+ "passage_only": {
+  "candidate-passage-only.json": {
+   "bytes": 1233,
+   "kind": "timing-candidate",
+   "sha256": "2be1a508d48a28821760e4dbf49fe8a2fb37bc42d89fc6bc31ffc9ce8294c0b1"
+  },
+  "observation-passage-only.json": {
+   "bytes": 1289,
+   "kind": "timing-observation",
+   "sha256": "93585d8be9a6cb1a630498f2439cec4caeb3f3c469bfa63dd9fe89aca9420a02"
+  },
+  "profile-passage-only.json": {
+   "bytes": 1151,
+   "kind": "timing-profile",
+   "sha256": "22295f458052c918474b42abc48af26be17804e9c74aab44cea6bb31cfbbbe5c"
+  },
+  "revision-passage-only.json": {
+   "bytes": 384,
+   "kind": "timing-revision",
+   "sha256": "ee9cc7f4b3d95273bf6aedbd30657d84b07b5cf4a944f130903602d862f9c8b5"
+  }
+ },
+ "schema": 1,
+ "structure": {
+  "bytes": 464,
+  "cue_count": 2,
+  "file": "structure.json",
+  "sha256": "b54d441e271beb3b35fa4dd2c2d9985f008e7130c1070da96f2f1cf3d8780bb8",
+  "version": 1
+ }
+}

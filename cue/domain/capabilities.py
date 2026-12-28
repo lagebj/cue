@@ -12,6 +12,9 @@ from .model import Extent, Termination
 
 # What this release can PLAY. A required capability outside it is reported, never ignored (spec 11.6, V4.3).
 PLAYBACK_CAPABILITIES = frozenset(('legacy_cue',))
+# Derived from a published build's real timing dependency (ADR 0043 7, V4T T3). It is deliberately NOT a playback capability: this release
+# implements and qualifies no adaptive playback, so a build that pins timing is structurally valid, verified and retained but never ready.
+ADAPTIVE_TIMING = 'adaptive_timing'
 NAME = re.compile(r'[a-z][a-z0-9_]{0,47}')
 MAX_REQUIRED = 32
 MAX_RESERVED_BYTES = 64 << 10
@@ -31,6 +34,11 @@ def required_for_revisions(revisions) -> tuple:
                 if l.extent is Extent.INDEFINITE:
                     need.add('sustained_layers')
     return tuple(sorted(need or {'legacy_cue'}))
+
+
+def required_for_pins(pins) -> tuple:
+    """What a published build's timing dependency adds: `adaptive_timing` for any pin, nothing otherwise (never asserted by a writer alone)."""
+    return (ADAPTIVE_TIMING,) if pins else ()
 
 
 def required_for_library(library) -> tuple:

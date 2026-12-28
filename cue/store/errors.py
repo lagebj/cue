@@ -43,6 +43,7 @@ TIMING_UNKNOWN = 'TIMING_UNKNOWN'             # the named song, candidate, obser
 TIMING_REFUSED = 'TIMING_REFUSED'             # another explicit precondition (authorisation, state, duplicate, transition) is not met
 TIMING_BACKUP_UNSUPPORTED = 'TIMING_BACKUP_UNSUPPORTED'   # timing-bearing material cannot yet be backed up completely (T2 staging guard)
 TIMING_DOCUMENT_INVALID = 'TIMING_DOCUMENT_INVALID'   # a retained timing object is missing its kind, schema, canonical form or identity: retention fails closed
+TIMING_PIN_INVALID = 'TIMING_PIN_INVALID'     # a requested or retained published timing pin is not an exact, eligible, verified approved revision (detail.reason is the stable code)
 BACKUP_NOT_VIABLE = 'BACKUP_NOT_VIABLE'       # the projected closure would not be backup-viable or would worsen an existing violation (ADR 0043 11.2)
 PLAYBACK_NOT_READY = 'PLAYBACK_NOT_READY'     # the build is not prepared (verified in this session) or is damaged
 

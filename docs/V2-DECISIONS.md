@@ -171,6 +171,8 @@ An owner **product direction** of 2026-12-27, recorded as requirements, and the 
 
 **ADR 0043 T2 second remediation (owner findings F08 to F13, 2026-12-28, PR 35; T2 only).** No decision changed; D1 to D6 are enforced consistently: the worker's revalidated plan decision binds (F08); the archive format follows the selected dependencies, not the catalog format (F09); oversized scopes are measured exactly and byte widths are proven maxima (F10); approved meaning is verified against the retained song (F11); one evidence classification guards every generation-changing operation (F12); malformed associations are stable refusals (F13). Recorded in the ADR 0043 "T2 second remediation record". T3 to T6 remain unauthorised.
 
+**ADR 0043 T3 authorisation (owner, 2026-12-28; PR 35 merged as 9098a65).** The owner authorised **T3 only**: explicit per-song timing pins at publication, the immutable published build format 2, one verification chain for publication, reading, readiness, activation, rollback, verification and recovery, retention of both pinned documents, honest derivation of `adaptive_timing` without making it a playback capability, the complete Performance backup-viability guard of a timing-pinned build, and the PR 35 intent-cache housekeeping. T4 to T6 remain unauthorised and unstarted; T3 is not qualification, not deployment, not adaptive-timing support and not an export or restore of timing. No ADR changes status. Open owner decisions are recorded in the ADR 0043 "T3 implementation record".
+
 ## Items not carried by an ADR
 
 | Item | Why | Where |

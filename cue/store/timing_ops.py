@@ -211,6 +211,10 @@ class TimingOps:
                         seen = T.UNKNOWN_SONG_REVISION
                 if seen is not None:
                     out.append((r.revision_digest[:16], seen))
+        for rec in self.catalog.builds:        # every retained build's published timing dependency, against the build's OWN song revision (T3)
+            pb, _ = self._load_build(rec.build_id)
+            if pb is not None and pb.pins:
+                out.extend(self._pin_findings(pb))
         return out
 
     def _check_working(self, song, assoc, passages) -> dict:
@@ -278,11 +282,7 @@ class TimingOps:
         before = (cat.generation, self.selection.seq if self.selection else 0)
         digests = tuple(sorted(docs))
         with Admission(self.shared, [Request(L.TIMING_CATEGORY, fin, peak, 'temporary')]) as adm:
-            try:
-                txn, sdir = self._begin()
-            except OSError as e:                          # the staging directory could not be made: unknown residue stays accounted
-                self._abort(adm, None)
-                raise self._wrap_oserror(e) from e
+            txn, sdir = self._begin_in(adm)
             pre: dict = {}
             try:
                 self._write_intent(S.Intent(txn, kind, before[0], before[1]), sdir, 'intent')

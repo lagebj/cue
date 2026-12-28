@@ -23,6 +23,7 @@ from . import errors as E
 FORMAT = 1                          # the marker, selection, builds and ordinary intents (and every catalog that carries no timing)
 CATALOG_FORMAT_TIMING = 2           # a catalog that carries the `timing` section: reached only by the explicit one-way `enable_timing`
 CATALOG_FORMATS = (FORMAT, CATALOG_FORMAT_TIMING)
+BUILD_FORMAT_TIMING = 2             # a published build that carries the `timing` pin block (the lowest compatible format: no pin, format 1)
 TIMING_CATEGORY = 'timing'
 MAX_INTENT_BYTES = 1 << 20          # the read cap of one transaction intent (also bounds the export closure an intent may name)
 MARKER_KIND = 'cue-managed-store'

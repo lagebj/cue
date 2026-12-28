@@ -417,7 +417,7 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     When more evidence is committed
     Then it is condensed or refused with a reason and storage grows no further
 
-  @status:planned @spec:A118 @adr:0040 @adr:0036
+  @status:implemented @spec:A118 @adr:0040 @adr:0036 @test:tests.test_store_timing_pin_retention.SurvivalTests.test_storage_pressure_collection_never_removes_a_pinned_document @test:tests.test_store_timing_pin_retention.RootTests.test_both_documents_are_named_roots_of_the_build_and_of_the_derived_graph
   Scenario: Housekeeping and storage pressure never remove approved timing profiles referenced by retained performances
     Given approved profile revisions referenced by retained and published revisions and unreferenced candidates
     When storage pressure triggers cleanup
@@ -645,19 +645,19 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     When a performance is published and the candidate is evolved by a later observation run
     Then the published performance pins only the approved revision, the candidate is distinguishable in every view and nothing promotes it without an explicit approval
 
-  @status:planned @spec:A117 @adr:0040 @adr:0036
+  @status:implemented @spec:A117 @adr:0040 @adr:0036 @test:tests.test_timing_association_immutability.IdentityAndImmutabilityTests.test_approving_another_revision_changes_no_byte_of_an_existing_build_and_a_new_build_pins_the_new_one
   Scenario: Approval creates an immutable revision and changes nothing else
     Given an active published performance and a candidate the operator reviewed while playback was stopped
     When the candidate is approved as a new revision
     Then the earlier approved revisions and the active and previous builds are byte-identical, no audio is regenerated or duplicated and nothing is activated
 
-  @status:planned @spec:A117 @adr:0040 @adr:0036
+  @status:implemented @spec:A117 @adr:0040 @adr:0036 @test:tests.test_timing_association_immutability.IdentityAndImmutabilityTests.test_approving_another_revision_changes_no_byte_of_an_existing_build_and_a_new_build_pins_the_new_one @test:tests.test_timing_association_immutability.IdentityAndImmutabilityTests.test_identical_audio_is_stored_once_whatever_the_number_of_builds_and_pins
   Scenario: A new publication pins the new revision and reuses every unchanged audio asset
     Given an approved revision newer than the one a published build pins
     When the operator publishes a new performance that pins it and later activates it as a separate step
     Then the new build names the revision by identity and digest, every unchanged audio object is stored once and the earlier build still pins its own revision
 
-  @status:planned @spec:A118 @adr:0040 @adr:0036
+  @status:implemented @spec:A118 @adr:0040 @adr:0036 @test:tests.test_store_timing_pin_retention.RootTests.test_every_retained_build_protects_its_pins_not_only_the_active_and_previous @test:tests.test_store_timing_pin_retention.RootTests.test_a_pending_publication_protects_both_documents @test:tests.test_store_timing_pin_retention.CorruptEvidenceTests.test_a_corrupt_build_file_protects_its_pins_and_blocks_collection @test:tests.test_store_timing_pin_retention.CorruptEvidenceTests.test_a_missing_pinned_document_is_not_an_absent_root
   Scenario: Approved revisions pinned by any retained build are retention roots
     Given approved revisions pinned by a published inactive build, the active build, the previous build and a pending transaction
     When garbage collection, recovery and storage pressure run
@@ -723,7 +723,7 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     When the storage view and the reclamation review are read
     Then timing bytes are accounted in their category, each song shows observations, candidate versions and revisions with pinned, retired and backed-up state in musical terms, and removal of working data is an explicit revalidated operator action
 
-  @status:planned @spec:A118 @adr:0043 @adr:0036
+  @status:implemented @spec:A118 @adr:0043 @adr:0036 @test:tests.test_store_timing_pin_retention.SurvivalTests.test_a_pinned_revision_survives_retirement_working_data_reset_and_recovery @test:tests.test_store_timing_pin_retention.SurvivalTests.test_working_data_of_the_same_song_is_collected_while_the_pinned_documents_stay
   Scenario: Retiring or resetting timing never removes a pinned approved revision
     Given an approved revision pinned by a retained build and unpinned working data
     When the operator retires the revision and resets learned timing with confirmation
@@ -873,13 +873,13 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     When the transition, recovery or the refusal occurs
     Then no audio starts, the active and previous selection are unchanged and the V1 USB-only workflow is unaffected
 
-  @status:planned @spec:A117 @adr:0043 @adr:0040
+  @status:implemented @spec:A117 @adr:0043 @adr:0040 @test:tests.test_timing_association_immutability.IdentityAndImmutabilityTests.test_a_working_association_candidate_or_observation_never_changes_a_published_build
   Scenario: Changing a working passage association never modifies an approved revision or a published build
     Given an approved revision pinned by a published build and a candidate whose working association then changes
     When the working association is edited and the store is verified
     Then the approved revision documents, the build and its pin are byte-identical and the earlier meaning is unchanged
 
-  @status:planned @spec:A117 @adr:0043 @adr:0040
+  @status:implemented @spec:A117 @adr:0043 @adr:0040 @test:tests.test_timing_association_immutability.IdentityAndImmutabilityTests.test_one_profile_document_approved_against_two_structures_is_two_meanings_and_two_revision_documents @test:tests.test_timing_association_immutability.IdentityAndImmutabilityTests.test_a_pin_never_verifies_against_a_song_revision_it_was_not_approved_for
   Scenario: Publishing updated associations requires a new approved revision
     Given an approved revision and a changed association or a changed song structure
     When the operator approves and publishes the change
@@ -897,13 +897,13 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     When an approved revision with associations is restored
     Then the revision and profile documents keep their digests, the associations still mean the same cues by ordinal and structure, and the build pin resolves
 
-  @status:planned @spec:A117 @adr:0043 @adr:0036
+  @status:implemented @spec:A117 @adr:0043 @adr:0036 @test:tests.test_store_timing_pins.CapabilityHonestyTests.test_a_pin_that_no_longer_verifies_refuses_activation_and_preserves_the_selection @test:tests.test_store_timing_pins.CapabilityHonestyTests.test_prepare_refuses_a_broken_pin_and_marks_only_that_build_damaged @test:tests.test_store_timing_pins.InvalidRequestTests.test_a_structure_that_is_not_the_one_in_the_build_is_refused
   Scenario: A missing or inconsistent approved association prevents unsupported playback
     Given a build whose revision document is missing, unreadable, out of range or bound to a different song structure
     When readiness is evaluated
     Then the build is not ready, the reason is stated and nothing is reinterpreted or repaired
 
-  @status:planned @spec:A118 @adr:0043 @adr:0036
+  @status:implemented @spec:A118 @adr:0043 @adr:0036 @test:tests.test_store_timing_pin_retention.SurvivalTests.test_builds_sharing_documents_keep_one_physical_copy @test:tests.test_timing_association_immutability.IdentityAndImmutabilityTests.test_returning_to_earlier_knowledge_is_a_new_logical_identity_with_the_same_documents_stored_once
   Scenario: Unchanged document bytes are stored only once
     Given several revisions, candidates and builds that share identical timing document bytes
     When they are committed, published and collected
@@ -937,11 +937,11 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     When a timing observation, candidate, approval or song revision change would push its unique closure beyond any archive limit
     Then the operation is refused with a stable code before any commit, the retained content is byte-identical, and the operator is told which kind of content to remove explicitly
 
-  @status:planned @spec:A117 @adr:0043 @adr:0031
+  @status:implemented @spec:A117 @adr:0043 @adr:0031 @test:tests.test_store_timing_pin_performance.ProductionLimitTests.test_exactly_1024_songs_publish_and_1025_are_refused_although_every_song_is_individually_viable @test:tests.test_store_timing_pin_performance.AssetRecordLimitTests.test_8192_distinct_asset_records_sharing_content_publish_and_8193_are_refused_with_every_violated_dimension @test:tests.test_store_timing_pin_performance.ProductionLimitTests.test_exactly_32_required_capabilities_publish_and_33_are_refused
   Scenario: A publication that could not be backed up as one complete performance is refused before the build exists
     Given a setlist whose pinned song closures plus two pinned timing documents per song exceed the Performance archive limits
     When publication is requested
-    Then no build, active or previous selection or retention change results and the refusal names the limit and the safe alternatives
+    Then no build, active or previous selection or retention change results, the refusal names every violated dimension with its measured value and its limit, and it never proposes splitting a published performance
 
   @status:planned @spec:A117 @adr:0043 @adr:0036
   Scenario: Pre-existing oversized legacy content is preserved and inspectable and never made worse in any dimension
@@ -966,3 +966,42 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     Given a format 2 store holding observation, candidate, profile and revision documents
     When roots are derived, the inventory is built and collection and verification run
     Then each document is named by a root and an inventory entry, no timing object is reported corrupt or collectable while rooted, and an unknown category is still refused
+
+  # ---- V4T T3: immutable timing pins, derived capability and Performance admission (implemented in this PR; software and real-temporary-filesystem tests only) ----
+  # Nothing here is hardware evidence (A21, A22, A42, A46, A117, A118 and I34 stay NOT RUN), plays timing or makes adaptive_timing a playback capability.
+
+  @status:implemented @spec:A117 @adr:0043 @adr:0040 @test:tests.test_store_timing_pins.ExplicitChoiceTests.test_a_pin_is_exactly_the_requested_revision_and_nothing_else @test:tests.test_store_timing_pins.ExplicitChoiceTests.test_without_a_request_no_pin_exists_whatever_timing_is_retained @test:tests.test_store_timing_pins.InvalidRequestTests.test_a_duplicate_or_contradictory_pin_is_refused @test:tests.test_store_timing_pins.InvalidRequestTests.test_a_revision_of_another_song_is_refused @test:tests.test_store_timing_pins.InvalidRequestTests.test_a_wrong_revision_digest_is_refused_and_is_never_replaced @test:tests.test_store_timing_pins.InvalidRequestTests.test_a_retired_revision_is_not_newly_pinned_and_return_is_the_way_back @test:tests.test_store_timing_pins.InvalidRequestTests.test_a_pin_in_a_format_1_store_is_refused_and_never_transitions_it
+  Scenario: A publication pins only the approved revision the caller names and nothing is ever chosen for it
+    Given retained observations, a candidate, several approved revisions (one retired) and a format 1 and a format 2 store
+    When a publication names, per song, an exact revision, none, a duplicate, another song's revision, a wrong digest or a retired revision
+    Then only the exact eligible named revision is pinned, every other request is refused before anything is created with the store byte-identical, nothing is defaulted, substituted or reassociated, and a publication never makes the format transition
+
+  @status:implemented @spec:A117 @adr:0043 @test:tests.test_store_timing_pins.BuildFormatTests.test_a_pinned_build_is_format_2_with_the_canonical_block_and_the_derived_capability @test:tests.test_store_timing_pins.BuildFormatTests.test_unknown_malformed_or_contradictory_timing_blocks_fail_closed @test:tests.test_store_timing_pins.BuildFormatTests.test_a_timing_independent_build_of_a_format_2_store_is_the_format_1_document @test:tests.test_store_timing_pins.BuildFormatTests.test_a_format_2_build_without_a_block_or_a_format_1_build_with_one_is_corrupt @test:tests.test_store_timing_pins.BuildFormatTests.test_the_format_2_document_of_an_unchanged_build_never_changes_when_timing_changes_later @test:tests.test_store_timing_pins.CompatibilityTests.test_the_frozen_v43_reader_still_refuses_a_store_with_a_pinned_build_and_changes_no_byte
+  Scenario: A published build is written at the lowest compatible format and an existing build is never rewritten
+    Given builds published with and without a timing pin from a format 2 store and a hostile or malformed pin block
+    When they are written, read, verified and the timing knowledge later changes
+    Then a build without a pin is the format 1 document, a build with one is format 2 with the complete pinned closure, unknown keys, identities and formats fail closed and no existing build byte changes
+
+  @status:implemented @spec:A117 @adr:0043 @test:tests.test_store_timing_pins.CapabilityHonestyTests.test_a_valid_pinned_build_is_structurally_valid_and_inspectable_but_names_the_missing_capability @test:tests.test_store_timing_pins.CapabilityHonestyTests.test_adaptive_timing_is_not_a_playback_capability_of_this_release @test:tests.test_store_timing_pins.CapabilityHonestyTests.test_activation_verifies_the_chain_reports_the_gap_and_playback_is_refused @test:tests.test_store_timing_pins.CapabilityHonestyTests.test_rollback_to_a_build_whose_pin_no_longer_verifies_is_refused_and_preserves_the_selection @test:tests.test_store_timing_pins.CapabilityHonestyTests.test_a_restart_selects_prepares_and_plays_nothing @test:tests.test_store_timing_pins.CapabilityHonestyTests.test_a_stated_opaque_adaptive_timing_requirement_without_pins_keeps_its_old_meaning @test:tests.test_store_timing_pins.CapabilityHonestyTests.test_a_later_timing_independent_publication_does_not_inherit_the_derived_requirement
+  Scenario: A build that pins timing is verified and retained but is never ready for playback in this release
+    Given a published build that pins an approved revision and a release that does not support adaptive timing
+    When it is inspected, activated, rolled back to, prepared and the appliance restarts
+    Then adaptive_timing is derived from the pin and named as the missing capability, the build is structurally valid and inspectable, playback is refused without a free-running fallback, a refusal preserves the active and previous selection and nothing starts
+
+  @status:implemented @spec:A117 @adr:0043 @test:tests.test_store_timing_pin_performance.RepresentationTests.test_the_measure_is_the_export_of_the_projected_build_with_its_pins_and_nothing_that_learned @test:tests.test_store_timing_pin_performance.RepresentationTests.test_the_measure_uses_the_exact_pinned_song_revision_not_the_latest_editable_one @test:tests.test_store_timing_pin_performance.ReducedLimitAndSizeTests.test_the_manifest_dimension_is_exact_at_its_limit_and_refused_one_over @test:tests.test_store_timing_pin_performance.ReducedLimitAndSizeTests.test_several_violated_dimensions_are_all_reported @test:tests.test_store_timing_pin_performance.ReducedLimitAndSizeTests.test_a_scope_that_cannot_be_measured_fails_closed_and_changes_nothing @test:tests.test_store_timing_pin_performance.ProductionLimitTests.test_reserved_metadata_exactly_at_the_limit_publishes_and_one_over_is_refused @test:tests.test_store_timing_pin_performance.ProductionLimitTests.test_a_pinned_build_of_another_setlist_is_not_blocked_by_an_oversized_legacy_one @test:tests.test_store_timing_pin_performance.IndependenceTests.test_the_t2_full_scope_guard_still_runs_for_a_pinned_publication
+  Scenario: A published performance is admitted as one indivisible Performance scope measured from its projected immutable build
+    Given a projected build with its pinned song revisions, selected asset records, gains, capabilities, reserved metadata and pinned timing documents
+    When it is measured by the one evaluator at, one below and one above each limit, with historical pins, shared digests and several simultaneous violations
+    Then only the projected build's own export is measured (never unrelated history or the latest editable revisions), digests count physically once and asset records independently, an unmeasurable scope or any violation is refused as BACKUP_NOT_VIABLE naming the Performance scope, and the T2 Full scope guard still applies independently
+
+  @status:implemented @spec:A117 @adr:0043 @adr:0036 @test:tests.test_store_timing_pin_recovery.DeathAtEveryBoundaryTests.test_publication_of_a_pinned_build_survives_a_killed_process_at_every_boundary @test:tests.test_store_timing_pin_recovery.DeathAtEveryBoundaryTests.test_activation_and_rollback_of_a_pinned_build_are_atomic_at_every_boundary @test:tests.test_store_timing_pin_recovery.InjectedFailureTests.test_eio_at_every_boundary_is_nothing_committed_or_visibly_unconfirmed @test:tests.test_store_timing_pin_recovery.InjectedFailureTests.test_enospc_at_every_physical_write_commits_nothing_and_leaves_no_residue @test:tests.test_store_timing_pin_recovery.InjectedFailureTests.test_a_failed_directory_sync_after_the_rename_is_uncertain_and_reconciles_to_the_complete_build
+  Scenario: Publication, activation and rollback of a pinned build are atomic at every durability boundary
+    Given a real temporary store and the existing fault points
+    When a process is killed or EIO, ENOSPC or an uncertain durability is injected at every boundary of publishing, activating or rolling back a pinned build
+    Then the old state or the complete new state remains, no build exists without its complete timing dependencies, no retention root is missing, nothing unsafe is collected and no unsupported performance becomes silently active
+
+  @status:implemented @spec:A117 @adr:0043 @adr:0036 @test:tests.test_store_intent_cache.AccumulationTests.test_repeated_successful_transactions_leave_no_entries @test:tests.test_store_intent_cache.AccumulationTests.test_repeated_export_transactions_leave_no_entries @test:tests.test_store_intent_cache.FailedCleanupTests.test_a_failed_clearing_after_a_confirmed_commit_keeps_the_evidence_and_it_stays_protected @test:tests.test_store_intent_cache.FailedCleanupTests.test_recovery_converges_the_cache_on_what_is_outstanding @test:tests.test_store_intent_cache.EvidenceStillProtectedTests.test_a_changed_active_export_intent_still_blocks_mutation_and_the_entry_survives_the_refusal @test:tests.test_store_intent_cache.EvidenceStillProtectedTests.test_an_uncertain_commit_keeps_every_outstanding_entry_until_it_is_reconciled
+  Scenario: The pending-intent evidence cache holds exactly the outstanding evidence
+    Given a long-running store that completes many transactions and exports and some whose cleanup or durability fails
+    When transactions finish, cleanup is retried and recovery runs
+    Then the exact-byte evidence of a cleared transaction is forgotten, that of an unresolved, residual, active or uncertain one is kept, a changed known intent still blocks mutation, and no full recovery or background work is needed

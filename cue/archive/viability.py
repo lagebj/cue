@@ -37,6 +37,7 @@ from ..store import fsio
 from ..store import layout as L
 from ..store import schema as S
 from ..store import timing_records as TR
+from . import performance as PF
 from . import schema as A
 from . import timing_block as TB
 from . import writer as W
@@ -218,6 +219,30 @@ def measure(library: Library, song_ids, sizes, timing: TR.TimingCatalog | None, 
     except Exception as e:
         raise NotEvaluable(f'the scope cannot be measured: {e.__class__.__name__}') from e
     return measure_source(src, held or None, (), chunk_size=chunk_size, store_id=store_id)
+
+
+def measure_performance(library: Library, pb, sizes, timing: TR.TimingCatalog | None, *, chunk_size: int = CHUNK_SIZE,
+                        store_id: str = _ID) -> Measure:
+    """The `performance`-profile export of ONE immutable published build (V4T T3; ADR 0043 11.2, decision D5): built by the SAME
+    construction the backup service writes from (`archive.performance`), from the build itself and nothing else. `pb` may be a build that
+    does not exist yet (the PROJECTED build): its pinned song revisions, selected asset records, pinned gains and policy, capability
+    requirements and reserved metadata, and, for a timing pin, exactly the pinned approved revisions (their two documents as assets and the
+    canonical `timing` block with the pins). Observations, candidates, working associations and unpinned revisions are never part of it, and
+    the latest editable song revisions are never consulted. `sizes` must hold every digest of the closure: an unknown size is NotEvaluable."""
+    try:
+        held, pins = {}, []
+        for p in pb.pins:
+            rec = timing.song(p.song_id).revision(p.revision_id) if timing is not None else None
+            if rec is None or (rec.revision_digest, rec.profile_digest) != (p.revision_digest, p.profile_digest):
+                raise NotEvaluable('a pinned revision is not retained as pinned')
+            held[p.song_id] = TR.TimingSong(revisions=(rec,))
+            pins.append((p.song_id, p.revision_id, p.revision_digest))
+        src = PF.source_from_build(library, pb, 'performance', sizes=dict(sizes), timing=held or None)
+    except NotEvaluable:
+        raise
+    except Exception as e:
+        raise NotEvaluable(f'the scope cannot be measured: {e.__class__.__name__}') from e
+    return measure_source(src, held or None, pins, chunk_size=chunk_size, store_id=store_id)
 
 
 @dataclass(frozen=True)

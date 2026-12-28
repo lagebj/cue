@@ -33,6 +33,7 @@ from .errors import Problem, StoreError
 from .objects import ObjectStore
 from .shared import Admission, SharedStorage
 from .timing_ops import TimingOps
+from .timing_pins import TimingPins
 
 
 READY, DEGRADED, UNAVAILABLE = 'ready', 'degraded', 'unavailable'
@@ -94,6 +95,7 @@ class Snapshot:
     tombstones: tuple = ()         # only EFFECTIVE ones (the catalog reached their generation)
     evidence_seq: int = 0
     timing: object = None          # TR.TimingCatalog once timing is enabled (format 2), else None
+    build_capabilities: object = field(default_factory=lambda: MappingProxyType({}))   # build_id -> (unsupported required capabilities, pinned timing revisions)
 
 
 @dataclass
@@ -177,7 +179,7 @@ def playback_support(build, required=()) -> tuple:
     return (not reasons, tuple(reasons))
 
 
-class Store(TimingOps):
+class Store(TimingOps, TimingPins):
     def __init__(self, root: str, shared: SharedStorage, fault=fsio.no_fault):
         self.root, self.shared, self.fault = root, shared, fault
         self.objects = ObjectStore(root, fault)
@@ -510,9 +512,9 @@ class Store(TimingOps):
                 os.unlink(p)
                 rep.intents_cleared += 1
                 rep.bytes_freed += n
-                self._intents.remove(it)
+                self._forget_intent(it.txn)
             except FileNotFoundError:
-                self._intents.remove(it)
+                self._forget_intent(it.txn)
             except OSError as e:
                 self._cleanup_failed('pending', e)
                 rep.evidence_preserved += 1
@@ -607,6 +609,7 @@ class Store(TimingOps):
         for n in strays:
             self._problems.append(Problem(E.STRAY_ENTRY, f'objects/{n[:40]}', 'unexpected entry'))
         self._timing_problems(found)
+        self._damage_from_pin_findings()
         self._load_evidence()
         named = {b.build_id for b in self.catalog.builds}
         evidenced = {i.build_id for i in self._intents if i.build_id}
@@ -631,6 +634,14 @@ class Store(TimingOps):
         for subject, why in self._timing_findings(found):
             self._problems.append(Problem(E.TIMING_DOCUMENT_INVALID, subject, f'a retained timing document or relationship is not '
                                                                               f'valid: {why}'))
+
+    def _damage_from_pin_findings(self) -> None:
+        """A build whose pinned timing dependency does not verify is damaged (and no longer prepared); only that build."""
+        for p in self._problems:
+            if p.code == E.TIMING_DOCUMENT_INVALID and p.subject.startswith('build:'):
+                bid = p.subject[6:]
+                self._prepared.pop(bid, None)
+                self._damaged[bid] = tuple(sorted({E.TIMING_PIN_INVALID} | set(self._damaged.get(bid, ()))))
 
     def _state_from_problems(self) -> None:
         self.state = DEGRADED if self._problems else READY
@@ -684,7 +695,7 @@ class Store(TimingOps):
     def _publish_snapshot(self) -> None:
         cat, sel = self.catalog, self.selection
         roots = MappingProxyType(derive_roots(cat, sel, self._intents)) if cat else MappingProxyType({})
-        support, songs_of = {}, {}
+        support, songs_of, capab = {}, {}, {}
         if cat is not None:
             for rec in cat.builds:
                 hit = self._support.get(rec.build_id)
@@ -693,8 +704,9 @@ class Store(TimingOps):
                     if pb is None:
                         continue
                     hit = self._support[rec.build_id] = (rec.manifest_sha256, playback_support(pb.build, pb.required),
-                                                         tuple(e.song_id for e in pb.build.entries))
-                support[rec.build_id], songs_of[rec.build_id] = hit[1], hit[2]
+                                                         tuple(e.song_id for e in pb.build.entries),
+                                                         (CAP.unsupported(pb.required), len(pb.pins)))
+                support[rec.build_id], songs_of[rec.build_id], capab[rec.build_id] = hit[1], hit[2], hit[3]
         evseq, rcpts, rest, tombs = self._evidence_view()
         self._snapshot = Snapshot(
             self.store_id, self.state, (cat.generation if cat else 0) + (sel.seq if sel else 0) + evseq,
@@ -704,7 +716,7 @@ class Store(TimingOps):
             tuple(i.txn for i in self._intents), tuple(self._problems), roots, MappingProxyType(support),
             MappingProxyType(songs_of),
             MappingProxyType({rec.build_id: self.readiness(rec.build_id) for rec in (cat.builds if cat else ())}),
-            self._uncertain is not None, rcpts, rest, tombs, evseq, cat.timing if cat else None)
+            self._uncertain is not None, rcpts, rest, tombs, evseq, cat.timing if cat else None, MappingProxyType(capab))
 
     # -- readable published builds ---------------------------------------------------------------------------------
     def _load_build(self, build_id: str):
@@ -726,13 +738,15 @@ class Store(TimingOps):
             pb = S.decode_build(fsio.parse_json(data), self.store_id, build_id)
         except StoreError as e:
             return None, Problem(E.BUILD_CORRUPT, build_id, e.message)
-        want = tuple(sorted({a.digest.value for a in pb.build.assets}))
+        want = tuple(sorted({a.digest.value for a in pb.build.assets} | S.pin_digests(pb.pins)))
         if (want != rec.digests or pb.setlist_id != rec.setlist_id
                 or any(self.catalog.objects[d].size != n for d, n in pb.objects.items() if d in self.catalog.objects)):
             return None, Problem(E.BUILD_CORRUPT, build_id, 'the published build disagrees with the catalog record')
+        if pb.pins and self.catalog.timing is None:
+            return None, Problem(E.BUILD_CORRUPT, build_id, 'a format 2 build exists in a store that never enabled timing')
         return S.PublishedBuild(pb.build_id, pb.setlist_id, pb.build, pb.gains, pb.policy, pb.objects,
                                 pb.library_generation, rec.manifest_sha256, rec.manifest_bytes, pb.snapshot, pb.required,
-                                pb.reserved), None
+                                pb.reserved, pb.pins), None
 
     def published_build(self, build_id: str) -> S.PublishedBuild:
         with self._mutex:
@@ -828,9 +842,27 @@ class Store(TimingOps):
         p = self._p(L.PENDING, txn + '.json')
         if fsio.kind(p) == 'file':
             os.unlink(p)
-        self._intents = [x for x in self._intents if x.txn != txn]
+        self._forget_intent(txn)
         fsio.fsync_dir(self._p(L.PENDING))
         self.fault('intent.cleared')
+
+    def _forget_intent(self, txn: str) -> None:
+        """The ONE place a transaction's evidence leaves memory, called only once its file is KNOWN to be gone. `_intent_raw` (the exact bytes
+        validated or written, F14) exists to detect a changed or corrupted pending file, so it must hold exactly the intents that are
+        still pending: an entry for a cleared transaction protects nothing and would only accumulate over a long-running process.
+        A failed unlink never reaches here, so unresolved evidence, confirmed durable residue, active exports and uncertain outcomes
+        keep their cached bytes."""
+        self._intents = [x for x in self._intents if x.txn != txn]
+        self._intent_raw.pop(txn, None)
+
+    def _begin_in(self, adm):
+        """`_begin` inside an admission: a staging directory that could not be made is a failure BEFORE any commit point, so it settles the
+        reservation (unknown residue stays accounted until a scan) and is the stable IO_FAILED or STORAGE_FULL refusal, never a raw OSError."""
+        try:
+            return self._begin()
+        except OSError as e:
+            self._abort(adm, None)
+            raise self._wrap_oserror(e) from e
 
     def _begin(self):
         txn = L.new_id()
@@ -986,7 +1018,7 @@ class Store(TimingOps):
             try:
                 if fsio.kind(p) == 'file':
                     os.unlink(p)
-                self._intents = [x for x in self._intents if x.txn != txn]
+                self._forget_intent(txn)
             except OSError:
                 leftover['temporary'] += fsio.physical_bytes(p)
             try:
@@ -1104,7 +1136,7 @@ class Store(TimingOps):
                 fin = req.final_bytes
             before = (cat.generation, self.selection.seq if self.selection else 0)
             with Admission(self.shared, reqs) as adm:
-                txn, sdir = self._begin()
+                txn, sdir = self._begin_in(adm)
                 pre: dict = {}                  # what this transaction touched in objects/: {digest: (owner, existed, bytes)}
                 bfile, owned = None, []         # `owned` marks that the create step was reached; removal still needs the evidence
                 try:
@@ -1386,10 +1418,14 @@ class Store(TimingOps):
 
     # -- publication ------------------------------------------------------------------------------------------------
     def publish_build(self, setlist_id: str, *, policy: N.NormalizationPolicy | None = None, decisions=None,
-                      expected_generation: int | None = None, build_id: str | None = None) -> str:
+                      expected_generation: int | None = None, build_id: str | None = None, timing=None) -> str:
         """Publish an immutable build of one retained setlist: resolve it, verify the complete closure (every object is
         read and hashed), pin one approved gain per asset, write the manifest once, commit the catalog. It does NOT
-        activate, change the selection, start audio, mutate a published build or remove anything. Returns the build id."""
+        activate, change the selection, start audio, mutate a published build or remove anything. Returns the build id.
+
+        `timing` (V4T T3) is the caller's EXPLICIT per-song choice of an approved timing revision: None (the default; no timing, exactly
+        the V4.2 behaviour), or a sequence of `T.PublishedTimingPin` and `(song_id, None)` entries. Nothing is ever chosen for the caller;
+        see `cue.store.timing_pins`. A pin makes the build format 2 and derives the required capability `adaptive_timing`."""
         with self._mutex, self.shared.writers:
             self._need_writable()
             cat = self.catalog
@@ -1402,7 +1438,7 @@ class Store(TimingOps):
             except DomainError as e:
                 raise StoreError(E.INVALID_LIBRARY, 'the setlist cannot be published',
                                  {'violations': [f'{v.code} {v.path}' for v in e.violations][:8]}) from e
-            return self._publish(cat, bid, setlist_id, build, lambda: self._pin_gains(build, policy, decisions))
+            return self._publish(cat, bid, setlist_id, build, lambda: self._pin_gains(build, policy, decisions), timing=timing)
 
     def restore_build(self, setlist_id: str, entries, gains, policy, *, required, reserved, build_id: str | None = None,
                       expected_generation: int | None = None) -> str:
@@ -1517,7 +1553,9 @@ class Store(TimingOps):
                 continue
             if not ids & {e.song_id for e in pb.build.entries}:
                 continue
-            names.update(CAP.unsupported(pb.required))
+            # a build that pins timing REQUIRES adaptive_timing because of its own dependency; that is not provenance of the songs, so a
+            # later timing-independent publication of the same songs does not inherit it (a stated, opaque requirement always does)
+            names.update(n for n in CAP.unsupported(pb.required) if not (pb.pins and n == CAP.ADAPTIVE_TIMING))
             if pb.reserved:
                 sources.append((rec.build_id, dict(pb.reserved)))
         if projected is not None and ids & set(projected[1]):
@@ -1550,26 +1588,33 @@ class Store(TimingOps):
         with self._mutex:
             return self._inherited_capabilities(list(song_ids), self.catalog)
 
-    def _publish(self, cat, bid, setlist_id, build, pin, *, required=(), reserved=None) -> str:
+    def _publish(self, cat, bid, setlist_id, build, pin, *, required=(), reserved=None, timing=None) -> str:
         """Everything after the build is resolved: verify the complete closure, pin, write once, commit the catalog."""
         bad = validate_build(build)
         if bad:
             raise StoreError(E.INVALID_LIBRARY, 'the resolved build is invalid',
                              {'violations': [f'{v.code} {v.path}' for v in bad][:8]})
-        digests = tuple(sorted({a.digest.value for a in build.assets}))
-        problems = self._closure_problems(build, {d: cat.objects[d].size for d in digests})
+        audio = tuple(sorted({a.digest.value for a in build.assets}))
+        problems = self._closure_problems(build, {d: cat.objects[d].size for d in audio})
         if problems:
             raise StoreError(E.INTEGRITY_FAILED, 'the asset closure is incomplete or damaged',
                              {'problems': [p.as_dict() for p in problems[:8]]})
+        snap_lib = S.snapshot_library(cat.library, build)
+        pins = self._resolve_pins(cat, build, snap_lib, timing)          # explicit, exact, verified: nothing chosen for the caller
+        digests = tuple(sorted(set(audio) | S.pin_digests(pins)))        # the build's retention closure: audio and both documents of every pin
         gains, pol = pin()
         inherit, inherited_reserved = self._inherited_capabilities([e.song_id for e in build.entries], cat)
-        caps = tuple(sorted(set(CAP.required_for_revisions(e.revision for e in build.entries)) | set(required) | set(inherit)))
-        snap_lib = S.snapshot_library(cat.library, build)
+        caps = tuple(sorted(set(CAP.required_for_revisions(e.revision for e in build.entries)) | set(required) | set(inherit)
+                            | set(CAP.required_for_pins(pins))))
+        stated = set(required) | set(inherit)
+        provenance = tuple(c for c in caps if not (pins and c == CAP.ADAPTIVE_TIMING and c not in stated))   # derived from THIS build's pins, not song provenance
         merged = self._merge_reserved([('retained builds', inherited_reserved), ('this publication', dict(reserved or {}))])
-        self._guard_build_for_timing(cat, cat, bid, build, caps, merged)
         pb = S.PublishedBuild(bid, setlist_id, build, MappingProxyType(gains), pol,
-                              MappingProxyType({d: cat.objects[d].size for d in digests}), cat.generation + 1,
-                              '', 0, snap_lib, caps, MappingProxyType(merged))
+                              MappingProxyType({d: cat.objects[d].size for d in audio}), cat.generation + 1,
+                              '', 0, snap_lib, caps, MappingProxyType(merged), pins)
+        if pins:
+            self._guard_performance(cat, pb)          # scope 2 (T3): the immutable performance as ONE recoverable export; before the build exists
+        self._guard_build_for_timing(cat, cat, bid, build, provenance, merged)       # scope 1 (T2 F15): each timing-bearing song's Full scope
         data = S.encode_build(pb, self.store_id, snap_lib)
         rec = S.BuildRecord(bid, setlist_id, fsio.sha256_bytes(data), len(data), cat.generation + 1, digests)
         new_cat = S.Catalog(cat.store_id, cat.generation + 1, cat.library, cat.objects, cat.builds + (rec,),
@@ -1583,7 +1628,7 @@ class Store(TimingOps):
                 Request('created', cdelta, cdelta + L.alloc(len(cdata)) + 3 * L.ALLOC_BLOCK, 'temporary')]
         before = (cat.generation, self.selection.seq if self.selection else 0)
         with Admission(self.shared, reqs) as adm:
-            txn, sdir = self._begin()
+            txn, sdir = self._begin_in(adm)
             owned = []                          # the manifest is removed on failure ONLY if this transaction created it
             try:
                 it = S.Intent(txn, 'publish', before[0], before[1], digests)
@@ -1715,6 +1760,12 @@ class Store(TimingOps):
         if not ready.ready:
             raise StoreError(E.ACTIVATION_REFUSED, f'the build cannot be selected: {ready.reason}',
                              {'reason': ready.reason, 'assets': list(ready.detail)[:8]})
+        if (findings := self._pin_findings(pb)):       # the timing dependency: the SAME verification as publication (T3); never substituted
+            self._prepared.pop(build_id, None)
+            self._damaged[build_id] = tuple(sorted({E.TIMING_PIN_INVALID} | set(self._damaged.get(build_id, ()))))
+            self._publish_snapshot()
+            raise StoreError(E.ACTIVATION_REFUSED, 'the build cannot be selected: its pinned timing dependency does not verify',
+                             {'reason': E.TIMING_PIN_INVALID, 'findings': [[a, b] for a, b in findings[:8]]})
         return pb
 
     def _commit_selection(self, kind: str, new: S.Selection, build_id: str, digests, idle) -> None:
@@ -1724,7 +1775,7 @@ class Store(TimingOps):
         req = Request('created', 0, 3 * L.ALLOC_BLOCK + L.alloc(len(data)), 'temporary')
         before = (self.catalog.generation, sel.seq)
         with Admission(self.shared, [req]) as adm:
-            txn, sdir = self._begin()
+            txn, sdir = self._begin_in(adm)
             try:
                 it = S.Intent(txn, kind, before[0], before[1], tuple(sorted(digests)), build_id)
                 self._write_intent(it, sdir, 'intent')
@@ -1787,6 +1838,7 @@ class Store(TimingOps):
     def _selection_result(new: S.Selection, pb) -> dict:
         ok, why = playback_support(pb.build, pb.required)
         return {'active': new.active, 'previous': new.previous, 'playback_supported': ok, 'playback_reasons': list(why),
+                'missing_capabilities': list(CAP.unsupported(pb.required)),
                 'prepared': True, 'playback_ready': ok, 'audio_started': False}
 
     # -- preparation: the boundary between "valid on disk once" and "ready now" ------------------------------------
@@ -1862,7 +1914,8 @@ class Store(TimingOps):
             self._mark_prepared(pb)
             self._publish_snapshot()
             ok, why = playback_support(pb.build, pb.required)
-            return {'build_id': bid, 'prepared': True, 'playback_supported': ok, 'playback_reasons': list(why)}
+            return {'build_id': bid, 'prepared': True, 'playback_supported': ok, 'playback_reasons': list(why),
+                    'missing_capabilities': list(CAP.unsupported(pb.required))}
 
     def readiness(self, build_id: str) -> tuple:
         """(state, reasons): 'prepared', 'unverified' (nothing known to be wrong, nothing verified this session) or
@@ -2004,7 +2057,8 @@ class Store(TimingOps):
 
     def begin_attempt(self, *, profile: str, scope: str, setlist_id: str | None, songs, closure, export_id: str,
                       media_id: str | None, media_label: str, clock: str, fingerprints=(), identity: str | None = None,
-                      expected_generation: int | None = None, expected_selection: int | None = None) -> dict:
+                      expected_generation: int | None = None, expected_selection: int | None = None,
+                      build_id: str | None = None) -> dict:
         """Start an export attempt: protect the closure for its duration (a pending intent, a retention root) and persist a
         `started` receipt BEFORE the first byte goes to the medium, so a process that dies leaves evidence of an
         interrupted attempt. Holds no lock afterwards: the long stream does not block other store transactions."""
@@ -2020,6 +2074,11 @@ class Store(TimingOps):
                 if held:        # defence in depth (V4T T2): a format 1 export is never an attempt at a COMPLETE backup of timing knowledge
                     raise StoreError(E.TIMING_BACKUP_UNSUPPORTED, 'a complete backup of songs that hold timing knowledge is not '
                                      'available yet', {'songs': held[:16]})
+            if build_id is not None:        # defence in depth (V4T T3): a format 1 export is never an attempt at a COMPLETE backup of a pinned performance
+                pb, _ = self._load_build(L.need_uuid(build_id))
+                if pb is None or pb.pins:
+                    raise StoreError(E.TIMING_BACKUP_UNSUPPORTED, 'a complete backup of a performance that pins timing knowledge is not '
+                                     'available yet', {'build_id': build_id})
             digests = tuple(sorted({L.need_sha(d) for d in closure}))
             if len(digests) > EV.MAX_CLOSURE or len(songs) > EV.MAX_SONGS:
                 raise StoreError(E.LIMIT_EXCEEDED, 'the export is larger than the evidence the store keeps')
@@ -2254,7 +2313,7 @@ class Store(TimingOps):
             peak = fin + L.alloc(len(data)) + 4 * L.ALLOC_BLOCK
             written = []
             with Admission(self.shared, [Request('created', fin, peak, 'temporary')]) as adm:
-                txn, sdir = self._begin()
+                txn, sdir = self._begin_in(adm)
                 try:
                     self._write_intent(S.Intent(txn, 'archive', before[0], before[1], gone_digests), sdir, 'intent')
                     for t, d in zip(tombs, tomb_data):
@@ -2332,12 +2391,14 @@ class Store(TimingOps):
             self._problems = [p for p in self._problems if p.code != E.TIMING_DOCUMENT_INVALID]
             self._timing_problems({d: i.size for d, i in self.catalog.objects.items() if d not in bad_objects})
             out += [p for p in self._problems if p.code == E.TIMING_DOCUMENT_INVALID]
+            pin_bad = {p.subject[6:] for p in self._problems if p.code == E.TIMING_DOCUMENT_INVALID and p.subject.startswith('build:')}
             for rec in self.catalog.builds:
                 _, prob = self._load_build(rec.build_id)
                 codes = [prob.code] if prob else []
                 if prob:
                     out.append(prob)
                 codes += [bad_objects[d] for d in rec.digests if bad_objects.get(d, E.OBJECT_UNREADABLE) != E.OBJECT_UNREADABLE]
+                codes += [E.TIMING_PIN_INVALID] if rec.build_id in pin_bad else []
                 unread = any(bad_objects.get(d) == E.OBJECT_UNREADABLE for d in rec.digests)
                 if codes:
                     self._damaged[rec.build_id] = tuple(sorted(set(codes)))

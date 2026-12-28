@@ -81,7 +81,7 @@ class StrictDecodingTests(Base):
         return lambda d: d['timing']['songs'].update({SONG: rec})
 
     def rec(self, **over):
-        base = {'observations': [], 'candidates': [], 'revisions': [], 'working': {}}
+        base = {'observations': [], 'candidates': [], 'revisions': [], 'working': {}, 'current': None}
         base.update(over)
         return base
 

@@ -34,7 +34,6 @@ from .objects import ObjectStore
 from .shared import Admission, SharedStorage
 from .timing_ops import TimingOps
 
-A_CHUNK_MAX = 1 << 30           # `cue.archive.schema.CHUNK_MAX` (ADR 0037), restated to keep the durable store free of an archive import cycle
 
 READY, DEGRADED, UNAVAILABLE = 'ready', 'degraded', 'unavailable'
 
@@ -196,8 +195,6 @@ class Store(TimingOps):
         self._uncertain: dict | None = None    # a commit that may have happened and is not yet reconciled
         self._prepared: dict = {}              # build_id -> PublishedBuild verified in THIS session (closure hashed)
         self._damaged: dict = {}               # build_id -> tuple(problem codes) found by inspection or verification
-        self.backup_chunk_size = A_CHUNK_MAX      # the chunk size the viability model assumes (the writer's own maximum unless wired)
-        self._timing_valid: set = set()        # (digest, kind) of retained timing documents validated in this process
         self._bad_digests: dict = {}           # content digest -> problem code: integrity is a property of CONTENT
         self._pending_obs: dict = {}           # observations made during planning, flushed before any decision
         self._unverifiable: dict = {}          # build_id -> reasons: verification could not be performed
@@ -398,9 +395,11 @@ class Store(TimingOps):
             try:
                 if not n.endswith('.json') or not L.is_uuid(n[:-5]) or fsio.kind(p) != 'file':
                     raise StoreError(E.STORE_CORRUPT, 'unexpected entry')
-                it = S.decode_intent(fsio.parse_json(fsio.read_bounded(p, 1 << 20)), self.store_id)
+                it = S.decode_intent(fsio.parse_json(fsio.read_bounded(p, L.MAX_INTENT_BYTES)), self.store_id)
                 if it.txn != n[:-5]:
                     raise StoreError(E.STORE_CORRUPT, 'intent name mismatch')
+                if it.kind in S.TIMING_INTENT_KINDS and self.catalog is not None and self.catalog.timing is None:
+                    raise StoreError(E.STORE_CORRUPT, 'a timing transaction intent exists under a format 1 catalog')
             except (StoreError, OSError) as e:
                 self._problems.append(Problem(E.PENDING_UNREADABLE, n[:40], getattr(e, 'message', str(e))))
                 continue
@@ -558,7 +557,6 @@ class Store(TimingOps):
         damaged, so a damaged build is never reported as ready."""
         keep = (E.UNSAFE_LAYOUT, E.CATALOG_CORRUPT, E.SELECTION_CORRUPT, E.CATALOG_UNSUPPORTED, E.PENDING_UNREADABLE,
                 E.COMMIT_UNCONFIRMED)
-        self._timing_valid = {(d, k) for d, k in self._timing_valid if d in self.catalog.objects}
         self._problems = [p for p in self._problems if p.code in keep]
         found, strays = self.objects.listing()
         damage: dict = {}
@@ -619,32 +617,14 @@ class Store(TimingOps):
                                               'for; kept, and the content it may name is not collected'))
 
     def _timing_problems(self, found: dict) -> None:
-        """Retained timing documents are re-read and validated (identity, kind, schema, canonical form) once per process: they are
-        small, immutable and content-addressed, and ANY that is not what its record says makes retention fail closed (no object is
-        collected) rather than guessed at. A missing or wrongly sized one is already reported above."""
-        tc = self.catalog.timing
-        if tc is None:
-            return
-        kinds: dict = {}
-        for sid, ts in tc.songs.items():
-            for o in ts.observations:
-                kinds.setdefault(o.digest, T.OBSERVATION)
-            for c in ts.candidates:
-                kinds.setdefault(c.digest, T.CANDIDATE)
-            for r in ts.revisions:
-                kinds.setdefault(r.profile_digest, T.PROFILE)
-                kinds.setdefault(r.revision_digest, T.REVISION)
-        for d, kind in sorted(kinds.items()):
-            if d not in found or (d, kind) in self._timing_valid:
-                continue
-            try:
-                data = fsio.read_bounded(self.objects.path(d), T.BYTE_LIMITS[kind])
-                T.verify_content_digest(data, d)
-                T.decode_document(data, expected_kind=kind)
-                self._timing_valid.add((d, kind))
-            except (OSError, StoreError, T.TimingError) as e:
-                self._problems.append(Problem(E.TIMING_DOCUMENT_INVALID, d[:16], f'a retained timing document is not valid: '
-                                              f'{getattr(e, "code", None) or e.__class__.__name__}'))
+        """Every retained timing document and every relationship the catalog records is re-read and re-verified FROM THE BYTES on every
+        call (identity, kind, schema, canonical form, run identity, lineage, revision/profile pair, working association): the result
+        is never remembered, so corruption that keeps a document's size cannot hide behind an earlier reading. ANY finding makes
+        retention fail closed (nothing is collected) rather than guessed at; nothing is repaired or reinterpreted. A missing or wrongly
+        sized object is already reported above."""
+        for subject, why in self._timing_findings(found):
+            self._problems.append(Problem(E.TIMING_DOCUMENT_INVALID, subject, f'a retained timing document or relationship is not '
+                                                                              f'valid: {why}'))
 
     def _state_from_problems(self) -> None:
         self.state = DEGRADED if self._problems else READY
@@ -1972,6 +1952,11 @@ class Store(TimingOps):
             self._check_generation(expected_generation)
             if expected_selection is not None and expected_selection != (self.selection.seq if self.selection else 0):
                 raise StoreError(E.REVISION_CONFLICT, 'the selection changed since it was read')
+            if profile == 'full' and self.catalog.timing is not None:
+                held = sorted(s[0] for s in songs if not self.catalog.timing.song(s[0]).empty)
+                if held:        # defence in depth (V4T T2): a format 1 export is never an attempt at a COMPLETE backup of timing knowledge
+                    raise StoreError(E.TIMING_BACKUP_UNSUPPORTED, 'a complete backup of songs that hold timing knowledge is not '
+                                     'available yet', {'songs': held[:16]})
             digests = tuple(sorted({L.need_sha(d) for d in closure}))
             if len(digests) > EV.MAX_CLOSURE or len(songs) > EV.MAX_SONGS:
                 raise StoreError(E.LIMIT_EXCEEDED, 'the export is larger than the evidence the store keeps')
@@ -2281,7 +2266,7 @@ class Store(TimingOps):
                 if code:
                     bad_objects[d] = code
             self._bad_digests = dict(bad_objects)       # a full hash pass is the authoritative integrity observation
-            self._timing_valid.clear()                  # and the authoritative re-validation of every retained timing document
+            self._problems = [p for p in self._problems if p.code != E.TIMING_DOCUMENT_INVALID]
             self._timing_problems({d: i.size for d, i in self.catalog.objects.items() if d not in bad_objects})
             out += [p for p in self._problems if p.code == E.TIMING_DOCUMENT_INVALID]
             for rec in self.catalog.builds:

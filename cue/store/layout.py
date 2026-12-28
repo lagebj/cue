@@ -24,6 +24,7 @@ FORMAT = 1                          # the marker, selection, builds and ordinary
 CATALOG_FORMAT_TIMING = 2           # a catalog that carries the `timing` section: reached only by the explicit one-way `enable_timing`
 CATALOG_FORMATS = (FORMAT, CATALOG_FORMAT_TIMING)
 TIMING_CATEGORY = 'timing'
+MAX_INTENT_BYTES = 1 << 20          # the read cap of one transaction intent (also bounds the export closure an intent may name)
 MARKER_KIND = 'cue-managed-store'
 MARKER = 'CUE-STORE'
 LOCK = 'lock'

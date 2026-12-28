@@ -82,11 +82,23 @@ class TimingOps:
         if self.catalog.timing is None:
             raise _refuse('NOT_ENABLED', 'timing knowledge is not enabled in this store; the explicit one-way transition has not '
                           'been made', E.TIMING_NOT_ENABLED)
-        if self._intents:
-            raise _refuse('UNRESOLVED_TRANSACTION', 'an earlier transaction is unresolved; recover before changing timing knowledge')
+        self._need_clean_transactions()
         if type(expected_generation) is not int:
             raise _refuse('REVISION_REQUIRED', 'a fresh expected domain revision is required')
         self._check_generation(expected_generation)
+
+    def _need_clean_transactions(self) -> None:
+        """No timing change while ANY transaction evidence is unresolved, uncertain or unreadable. Unknown evidence is never absence: the
+        pending directory is read again (an intent that could not be decoded is not in `_intents`), the diagnostic state of the existing
+        recovery authority is consulted, and nothing is resolved here (recover() and reconcile() remain the only authorities)."""
+        try:
+            entries = os.listdir(self._p(L.PENDING))
+        except OSError as e:
+            raise _refuse('TRANSACTION_EVIDENCE_UNKNOWN', 'the transaction evidence cannot be read') from e
+        unreadable = [p for p in self._problems if p.code in (E.PENDING_UNREADABLE, E.COMMIT_UNCONFIRMED)]
+        if self._intents or entries or unreadable or self._uncertain:
+            raise _refuse('UNRESOLVED_TRANSACTION', 'transaction evidence is unresolved, uncertain or unreadable; recover and reconcile '
+                          'before changing timing knowledge')
 
     def _song(self, song_id: str):
         if not (type(song_id) is str and ID_PATTERN.fullmatch(song_id)):
@@ -110,6 +122,83 @@ class TimingOps:
             return T.decode_document(data, expected_kind=kind), data
         except T.TimingError as e:
             raise StoreError(E.INTEGRITY_FAILED, 'a retained timing document is damaged or of the wrong kind', {'reason': e.code}) from e
+
+    def _timing_findings(self, found: dict) -> list:
+        """The CURRENT integrity observation of every retained timing root (ADR 0043 D4/F04), as (subject, why) findings; empty means every
+        retained timing document and every relationship the catalog records is understood. Nothing is cached, repaired, reinterpreted or
+        removed: the documents are re-read and re-verified from the bytes each time, because collection safety rests on THIS reading.
+        A digest recorded under two document kinds is a finding even when its bytes are canonical for one of them. `found` is the
+        object listing; a missing or wrongly sized object is already reported as such and is not read."""
+        tc = self.catalog.timing
+        out: list = []
+        if tc is None:
+            return out
+        roles: dict = {}
+        for sid, ts in tc.songs.items():
+            for kind, digests in ((T.OBSERVATION, (o.digest for o in ts.observations)), (T.CANDIDATE, (c.digest for c in ts.candidates)),
+                                  (T.PROFILE, (r.profile_digest for r in ts.revisions)),
+                                  (T.REVISION, (r.revision_digest for r in ts.revisions))):
+                for d in digests:
+                    roles.setdefault(d, set()).add(kind)
+        conflicted = {d for d, ks in roles.items() if len(ks) > 1}
+        for d in sorted(conflicted):
+            out.append((d[:16], 'ROLE_CONFLICT'))
+        docs: dict = {}
+
+        def load(d, kind):
+            if d in conflicted or d not in found or found[d] != self.catalog.objects[d].size:
+                return None
+            if (d, kind) not in docs:
+                try:
+                    data = fsio.read_bounded(self.objects.path(d), T.BYTE_LIMITS[kind])
+                    T.verify_content_digest(data, d)
+                    docs[(d, kind)] = T.decode_document(data, expected_kind=kind)
+                except (OSError, StoreError, T.TimingError) as e:
+                    docs[(d, kind)] = None
+                    out.append((d[:16], getattr(e, 'code', None) or e.__class__.__name__))
+            return docs[(d, kind)]
+
+        by_id = {x.song_id: x for x in self.catalog.library.songs}
+        for sid, ts in sorted(tc.songs.items()):
+            song = by_id.get(sid)
+            if song is None:
+                out.append((sid, 'SONG_UNKNOWN'))
+                continue
+            for o in ts.observations:
+                doc = load(o.digest, T.OBSERVATION)
+                if doc is None:
+                    continue
+                if doc.run.run_id != o.run_id:
+                    out.append((o.digest[:16], 'RUN_IDENTITY_MISMATCH'))
+                try:
+                    self._structure_known(sid, song, doc)
+                except StoreError:
+                    out.append((o.digest[:16], 'STRUCTURE_UNKNOWN'))
+            for c in ts.candidates:
+                doc = load(c.digest, T.CANDIDATE)
+                if doc is None:
+                    continue
+                base = None if c.based_on is None else ts.revision(c.based_on)
+                if (c.based_on is None) != (doc.lineage.based_on is None) or (base is not None and base.revision_digest != doc.lineage.based_on):
+                    out.append((c.digest[:16], 'LINEAGE_MISMATCH'))
+                if ts.current == c.candidate_id:
+                    keys = tuple(p.key for p in doc.passages)
+                    w = ts.working
+                    if tuple(sorted(w, key=T._knum)) != keys or any((k == 'p0') != (v is None) for k, v in w.items()):
+                        out.append((c.digest[:16], 'WORKING_ASSOCIATION_INVALID'))
+            for r in ts.revisions:
+                rev = load(r.revision_digest, T.REVISION)
+                prof = load(r.profile_digest, T.PROFILE)
+                if rev is None or prof is None:
+                    continue
+                if rev.profile != r.profile_digest:
+                    out.append((r.revision_digest[:16], 'PROFILE_MISMATCH'))
+                    continue
+                try:
+                    T.check_associations(rev, prof)
+                except T.TimingError as e:
+                    out.append((r.revision_digest[:16], e.code))
+        return out
 
     def _check_working(self, song, assoc, passages) -> dict:
         """The working association of a candidate: exactly the candidate's passage keys, p0 (when present) to null, every other
@@ -212,22 +301,23 @@ class TimingOps:
     # -- backup viability (ADR 0043 section 11): decided BEFORE the commit point, on the projected state ------------------------------
     def _viability_measure(self, cat: S.Catalog, ids) -> V.Measure:
         sizes = {d: o.size for d, o in cat.objects.items()}
-        return V.measure(cat.library, ids, sizes, cat.timing, chunk_size=self.backup_chunk_size, store_id=self.store_id)
+        try:
+            required, reserved = self._inherited_capabilities(list(ids), cat)      # the capability provenance a Full export carries
+        except StoreError as e:
+            raise V.NotEvaluable(f'capability provenance is unknown ({e.code})') from e
+        return V.measure(cat.library, ids, sizes, cat.timing, store_id=self.store_id, required=required, reserved=reserved)
 
     def _refuse_not_viable(self, scope: str, verdict) -> StoreError:
         return StoreError(E.BACKUP_NOT_VIABLE, 'the projected retained state could not be backed up within the confirmed bounds; '
                           'nothing was changed', {'scope': scope, **verdict.as_dict()})
 
     def _check_viability(self, old: S.Catalog, new: S.Catalog, song_id: str) -> None:
-        """Every scope that can actually be exported and contains this song: the song on its own and each setlist that names it. Each
-        dimension is judged independently; a scope that does not contain the song is never evaluated (an unrelated oversized scope
-        never blocks), an already oversized one may not worsen, an improving change is allowed. A scope that cannot be measured is
-        refused (fail closed), never assumed viable. Published builds join the scopes when T3 pins timing."""
-        have = {s.song_id for s in new.library.songs if s.revisions}
+        """The ADMISSION SCOPE is the affected song's own complete Full dependency closure (decision D5). An editable setlist is NOT an
+        indivisible scope: a Full setlist may be backed up in several independently complete groups (T5), so a setlist larger than one
+        archive never refuses a timing change while every song stays recoverable on its own. Each dimension is judged independently;
+        an already oversized song may not worsen, an improving change is allowed, and a scope that cannot be measured is refused
+        (fail closed). The immutable published build's Performance closure joins the scopes when T3 pins timing."""
         scopes = [('song', [song_id], V.SONGS_PER_PLAN)]
-        for sl in new.library.setlists:
-            if song_id in sl.songs:
-                scopes.append((f'setlist', [i for i in dict.fromkeys(sl.songs) if i in have], V.SONGS_PER_ARCHIVE))
         for scope, ids, limit in scopes:
             try:
                 after = self._viability_measure(new, ids)
@@ -299,8 +389,7 @@ class TimingOps:
             if type(expected_generation) is not int:
                 raise _refuse('REVISION_REQUIRED', 'a fresh expected domain revision is required')
             self._check_generation(expected_generation)
-            if self._intents:
-                raise _refuse('UNRESOLVED_TRANSACTION', 'a transaction is unresolved; recover before the transition')
+            self._need_clean_transactions()
             if (why := self._understood()) or self.state == 'unavailable':
                 raise _refuse('ROOTS_NOT_UNDERSTOOD', 'a retention root is not understood: ' + str(why))
             new = S.Catalog(cat.store_id, cat.generation + 1, cat.library, cat.objects, cat.builds, cat.pins, cat.extensions,
@@ -357,16 +446,16 @@ class TimingOps:
             self._structure_known(song_id, song, obs)
             seq = cat.generation + 1
             docs = {odigest: odata}
-            cands, work = ts.candidates, ts.working
+            cands, work, cur = ts.candidates, ts.working, ts.current
             if candidate is not None:
                 rec, cdata, cdigest, w = self._new_candidate(ts, song, candidate, based_on, working, seq)
                 if cdigest == odigest:
                     raise _refuse('DUPLICATE_DOCUMENT', 'a candidate and an observation cannot be one document')
                 docs[cdigest] = cdata
-                cands, work = ts.candidates + (rec,), MappingProxyType(w)
+                cands, work, cur = ts.candidates + (rec,), MappingProxyType(w), rec.candidate_id
             elif candidate is None and (working is not None or based_on is not None):
                 raise _refuse('CANDIDATE_MISSING', 'a working association needs the candidate it belongs to')
-            new_song = TR.TimingSong(ts.observations + (TR.ObservationRecord(odigest, obs.run.run_id, seq),), cands, ts.revisions, work)
+            new_song = TR.TimingSong(ts.observations + (TR.ObservationRecord(odigest, obs.run.run_id, seq),), cands, ts.revisions, work, cur)
             TR._check_song(new_song, song_id)
             new = self._with_timing(cat.timing.with_song(song_id, new_song), docs)
             return self._commit_timing('observe', new, docs, song_id=song_id)
@@ -383,7 +472,7 @@ class TimingOps:
             song = self._song(song_id)
             ts = cat.timing.song(song_id)
             rec, cdata, cdigest, w = self._new_candidate(ts, song, candidate, based_on, working, cat.generation + 1)
-            new_song = TR.TimingSong(ts.observations, ts.candidates + (rec,), ts.revisions, MappingProxyType(w))
+            new_song = TR.TimingSong(ts.observations, ts.candidates + (rec,), ts.revisions, MappingProxyType(w), rec.candidate_id)
             TR._check_song(new_song, song_id)
             docs = {cdigest: cdata}
             return self._commit_timing('candidate', self._with_timing(cat.timing.with_song(song_id, new_song), docs), docs, song_id=song_id)
@@ -407,6 +496,9 @@ class TimingOps:
         published song revision named. No earlier revision, build, selection or asset changes."""
         _mode(mode, ('rehearsal', 'creative'), 'approving timing knowledge')
         _authorised(authorised)
+        if not all(isinstance(x, str) for x in (song_revision_id, candidate_id, candidate_digest)):
+            raise StoreError(E.TIMING_INVALID, 'the song revision, the candidate and its digest must be named exactly',
+                             {'reason': 'MALFORMED_REQUEST'})
         with self._mutex, self.shared.writers:
             if not self._idle(idle):
                 raise StoreError(E.NOT_IDLE, 'the appliance is not safely idle')
@@ -420,6 +512,11 @@ class TimingOps:
             if not isinstance(working, dict) or dict(working) != dict(ts.working):
                 raise _refuse('WORKING_CHANGED', 'the working association is not the one the operator reviewed', E.TIMING_STALE)
             cand, _ = self._read_document(cur.digest, T.CANDIDATE)
+            keys = tuple(p.key for p in cand.passages)
+            if (tuple(sorted(ts.working, key=T._knum)) != keys or not all(v is None or isinstance(v, str) for v in ts.working.values())
+                    ):
+                raise StoreError(E.TIMING_INVALID, 'there is no complete working association for this candidate; establish one first',
+                                 {'reason': 'WORKING_INCOMPLETE'})
             try:
                 structure = T.song_revision_structure(cat.library, song_id, song_revision_id)
             except T.TimingError as e:
@@ -447,7 +544,7 @@ class TimingOps:
             prev = ts.current_approved
             rec = TR.RevisionRecord(L.new_id(), len(ts.revisions) + 1, rdigest, pdigest, cat.generation + 1, 'approved',
                                     prev.revision_id if prev else None)
-            new_song = TR.TimingSong(ts.observations, ts.candidates, ts.revisions + (rec,), ts.working)
+            new_song = TR.TimingSong(ts.observations, ts.candidates, ts.revisions + (rec,), ts.working, ts.current)
             TR._check_song(new_song, song_id)
             docs = {pdigest: pdata, rdigest: rdata}
             return self._commit_timing('approve', self._with_timing(cat.timing.with_song(song_id, new_song), docs), docs, song_id=song_id)
@@ -471,7 +568,7 @@ class TimingOps:
                 raise _refuse('ALREADY_RETIRED', 'the revision is already retired')
             revs = tuple(TR.RevisionRecord(x.revision_id, x.index, x.revision_digest, x.profile_digest, x.seq,
                                            'retired' if x is r else x.state, x.supersedes) for x in ts.revisions)
-            new_song = TR.TimingSong(ts.observations, ts.candidates, revs, ts.working)
+            new_song = TR.TimingSong(ts.observations, ts.candidates, revs, ts.working, ts.current)
             return self._commit_timing('retire', self._with_timing(cat.timing.with_song(song_id, new_song), {}), {}, song_id=song_id)
 
     def return_to_revision(self, song_id: str, revision_id: str, *, song_revision_id: str, mode, authorised, idle,
@@ -504,7 +601,7 @@ class TimingOps:
             prev = ts.current_approved
             rec = TR.RevisionRecord(L.new_id(), len(ts.revisions) + 1, old.revision_digest, old.profile_digest, cat.generation + 1,
                                     'approved', prev.revision_id if prev else None)
-            new_song = TR.TimingSong(ts.observations, ts.candidates, ts.revisions + (rec,), ts.working)
+            new_song = TR.TimingSong(ts.observations, ts.candidates, ts.revisions + (rec,), ts.working, ts.current)
             TR._check_song(new_song, song_id)
             return self._commit_timing('approve', self._with_timing(cat.timing.with_song(song_id, new_song), {}), {}, song_id=song_id)
 
@@ -531,13 +628,15 @@ class TimingOps:
                 keep = tuple(o for o in ts.observations if o.digest != observation)
                 if len(keep) == len(ts.observations):
                     raise _refuse('OBSERVATION_UNKNOWN', 'that observation is not retained', E.TIMING_UNKNOWN)
-                new_song = TR.TimingSong(keep, ts.candidates, ts.revisions, ts.working)
+                new_song = TR.TimingSong(keep, ts.candidates, ts.revisions, ts.working, ts.current)
             else:
                 keep = tuple(c for c in ts.candidates if c.candidate_id != candidate_id)
                 if len(keep) == len(ts.candidates):
                     raise _refuse('CANDIDATE_UNKNOWN', 'that candidate is not retained', E.TIMING_UNKNOWN)
-                was_current = ts.current_candidate.candidate_id == candidate_id
-                new_song = TR.TimingSong(ts.observations, keep, ts.revisions, MappingProxyType({}) if was_current else ts.working)
+                was_current = ts.current == candidate_id
+                # ADR 0043 D6: an older candidate never becomes the working candidate by the removal of the current one
+                new_song = TR.TimingSong(ts.observations, keep, ts.revisions, MappingProxyType({}) if was_current else ts.working,
+                                         None if was_current else ts.current)
             TR._check_song(new_song, song_id)
             out = self._commit_timing('discard', self._with_timing(cat.timing.with_song(song_id, new_song), {}), {}, song_id=song_id)
         self._after_removal()
@@ -561,7 +660,7 @@ class TimingOps:
                 raise _refuse('REVIEW_STALE', 'the working data is not what the operator reviewed', E.TIMING_STALE)
             if not current:
                 raise _refuse('NOTHING_TO_RESET', 'there is no working timing data to remove')
-            new_song = TR.TimingSong((), (), ts.revisions, MappingProxyType({}))
+            new_song = TR.TimingSong((), (), ts.revisions, MappingProxyType({}), None)
             out = self._commit_timing('reset', self._with_timing(cat.timing.with_song(song_id, new_song), {}), {}, song_id=song_id)
         self._after_removal()
         return out

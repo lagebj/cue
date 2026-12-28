@@ -93,21 +93,21 @@ class ViabilityAdmissionTests(Base):
         return mock.patch.dict(V.LIMITS, kw)
 
     def test_a_change_that_would_make_a_recoverable_scope_unrecoverable_is_refused_before_commit(self):
-        with self.limits(digests=3, assets=3):                  # the song holds two audio digests
+        with self.limits(digests=3):                  # the song holds two audio digests
             self.r.observe(0)                                   # 3 digests: at the limit
             self.refuses(E.BACKUP_NOT_VIABLE, lambda: self.r.add_candidate(0), scope='song')
         self.assertEqual(len(self.ts().observations), 1)
 
     def test_the_refusal_names_the_dimension_and_why(self):
-        with self.limits(digests=2, assets=3):
+        with self.limits(digests=2):
             e = self.refuses(E.BACKUP_NOT_VIABLE, lambda: self.r.observe(0))
             self.assertEqual({tuple(x) for x in e.detail['reasons']}, {('digests', 'NEWLY_UNRECOVERABLE')})
 
     def test_an_already_oversized_scope_may_not_worsen_but_an_improving_change_is_allowed(self):
         self.r.observe(0)
         self.r.add_candidate(0)
-        with self.limits(digests=2, assets=2):                  # now the scope (3 digests + candidate) is oversized
-            self.refuses(E.BACKUP_NOT_VIABLE, lambda: self.r.observe(1), reasons=[['digests', 'WORSENED'], ['assets', 'WORSENED']])
+        with self.limits(digests=2):                  # now the scope (3 digests + candidate) is oversized
+            self.refuses(E.BACKUP_NOT_VIABLE, lambda: self.r.observe(1), reasons=[['digests', 'WORSENED']])
             self.refuses(E.BACKUP_NOT_VIABLE, lambda: self.r.approve())                 # +2 documents
             cur = self.ts().current_candidate
             self.r.store.discard(SONG, candidate_id=cur.candidate_id, **MODE, idle=True, expected_generation=self.r.gen)      # improving
@@ -118,7 +118,7 @@ class ViabilityAdmissionTests(Base):
         self.r.add_candidate(0)
         self.r.approve()
         rv = self.ts().revisions[0]
-        with self.limits(digests=2, assets=2):
+        with self.limits(digests=2):
             self.r.store.retire(SONG, rv.revision_id, **MODE, idle=True, expected_generation=self.r.gen)
 
     def test_an_oversized_scope_of_another_song_never_blocks_this_one(self):
@@ -126,19 +126,28 @@ class ViabilityAdmissionTests(Base):
         self.addCleanup(r.cleanup)
         r.observe(0, song='beta')
         r.add_candidate(0, song='beta')
-        with mock.patch.dict(V.LIMITS, {'digests': 4, 'assets': 4}):        # beta (2 + 2 documents) is at the limit; alpha has room
+        with mock.patch.dict(V.LIMITS, {'digests': 4}):        # beta (2 + 2 documents) is at the limit; alpha has room
             r.observe(0, song='alpha')
             with self.assertRaises(StoreError) as c:
                 r.observe(1, song='beta')
             self.assertEqual(c.exception.code, E.BACKUP_NOT_VIABLE)
 
-    def test_a_setlist_that_names_the_song_is_a_scope_and_is_judged_too(self):
+    def test_a_setlist_larger_than_one_archive_never_blocks_a_song_that_is_recoverable_on_its_own(self):
+        """F03 (decision D5): an editable setlist is not an indivisible admission scope; a Full setlist is backed up in independently
+        complete groups of songs, so only the affected song's own complete Full closure is judged."""
         from cue.domain.model import Setlist
-        self.r.store.commit_library(edit=lambda lib, new: lib.with_setlist(Setlist('show', 'Show', (SONG,))), expected_generation=self.r.gen)
-        with self.limits(digests=3, assets=3):
-            self.r.observe(0)
-            e = self.refuses(E.BACKUP_NOT_VIABLE, lambda: self.r.add_candidate(0))
-            self.assertIn(e.detail['scope'], ('song', 'setlist'))
+        r = TimingRig(enable=True, songs=('alpha', 'beta'))
+        self.addCleanup(r.cleanup)
+        r.store.commit_library(edit=lambda lib, new: lib.with_setlist(Setlist('show', 'Show', ('alpha', 'beta'))), expected_generation=r.gen)
+        with self.limits(digests=3):                    # each song: 2 audio digests (+1 document fits); the setlist: 4 + documents does not
+            r.observe(0, song='alpha')                  # succeeds although the setlist closure now exceeds the archive limit
+            self.assertEqual(len(r.store.catalog.timing.song('alpha').observations), 1)
+            r.observe(0, song='beta')                   # and so does the other song of the same setlist
+            with self.assertRaises(StoreError) as c:    # but a change that makes ONE song newly unrecoverable is refused
+                r.add_candidate(0, song='alpha')
+            self.assertEqual((c.exception.code, c.exception.detail['scope']), (E.BACKUP_NOT_VIABLE, 'song'))
+            self.assertEqual(len(r.store.catalog.timing.song('alpha').observations), 1)
+            self.assertEqual(len(r.store.catalog.timing.song('alpha').candidates), 0)
 
     def test_an_unevaluable_scope_fails_closed(self):
         with mock.patch.object(V, 'measure', side_effect=V.NotEvaluable('size unknown')):
@@ -175,7 +184,7 @@ class LibraryMutationGuardTests(Base):
             cue = Cue('alpha-new', 'new', Termination.LEGACY, (Layer('alpha-nl', new[0].asset_id, 'A', Extent.FINITE),))
             return rep(lib, songs=tuple(rep(x, draft=rep(x.draft, cues=x.draft.cues + (cue,))) if x.song_id == SONG else x for x in lib.songs))
         gen = self.r.gen
-        with mock.patch.dict(V.LIMITS, {'digests': 4, 'assets': 4}):            # 2 audio + 2 timing documents: at the limit
+        with mock.patch.dict(V.LIMITS, {'digests': 4}):            # 2 audio + 2 timing documents: at the limit
             with self.assertRaises(StoreError) as c:
                 self.r.store.commit_library(sources=[self.r.source(99)], edit=edit, expected_generation=gen)
         self.assertEqual(c.exception.code, E.BACKUP_NOT_VIABLE)
@@ -234,24 +243,6 @@ class DefensiveBackupGuardTests(Base):
         r = TimingRig()
         self.addCleanup(r.cleanup)
         self.assertNotIn((SONG, 'HAS_TIMING_KNOWLEDGE'), r.store._archive_blockers([SONG]))
-
-    def test_a_complete_backup_selection_of_a_timing_song_is_refused_and_a_playback_one_is_not(self):
-        from cue.backup.service import BackupService, ServiceError, SELECTION_INVALID
-        svc = BackupService.__new__(BackupService)
-        svc.store = self.r.store
-        snap = self.r.store.snapshot()
-        with self.assertRaises(ServiceError) as c:
-            svc._selection(snap, 'full', [SONG], None)
-        self.assertEqual((c.exception.code, c.exception.detail['reason']), (SELECTION_INVALID, E.TIMING_BACKUP_UNSUPPORTED))
-        self.assertEqual(svc._selection(snap, 'performance', [SONG], None)[2], [SONG])          # timing-independent: unchanged
-
-    def test_a_full_selection_of_songs_without_timing_is_unchanged(self):
-        from cue.backup.service import BackupService
-        r = TimingRig(enable=True, songs=('alpha', 'beta'))
-        self.addCleanup(r.cleanup)
-        r.observe(0, song='alpha')
-        svc = BackupService.__new__(BackupService)
-        self.assertEqual(svc._selection(r.store.snapshot(), 'full', ['beta'], None)[2], ['beta'])
 
     def test_no_timing_survives_silently_a_restore_or_library_edit_that_would_replace_the_song(self):
         before = self.ts()

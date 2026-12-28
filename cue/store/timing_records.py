@@ -63,10 +63,11 @@ class TimingSong:
     candidates: tuple = ()
     revisions: tuple = ()
     working: object = field(default_factory=lambda: MappingProxyType({}))     # passage key -> cue_id | None, of the CURRENT candidate
+    current: str | None = None      # candidate_id of the ONE approvable working candidate; every other candidate is retained history
 
     @property
     def empty(self) -> bool:
-        return not (self.observations or self.candidates or self.revisions or self.working)
+        return not (self.observations or self.candidates or self.revisions or self.working or self.current)
 
     def digests(self) -> set:
         out = {o.digest for o in self.observations} | {c.digest for c in self.candidates}
@@ -77,7 +78,8 @@ class TimingSong:
 
     @property
     def current_candidate(self) -> CandidateRecord | None:
-        return self.candidates[-1] if self.candidates else None
+        """The explicitly established working candidate, never inferred from history or position (ADR 0043 D6)."""
+        return next((c for c in self.candidates if c.candidate_id == self.current), None) if self.current else None
 
     @property
     def current_approved(self) -> RevisionRecord | None:
@@ -127,7 +129,8 @@ def encode(tc: TimingCatalog) -> dict:
             'revisions': [{'revision_id': r.revision_id, 'index': r.index, 'revision_digest': r.revision_digest,
                            'profile_digest': r.profile_digest, 'seq': r.seq, 'state': r.state, 'supersedes': r.supersedes}
                           for r in s.revisions],
-            'working': {k: {'cue_id': v} for k, v in sorted(s.working.items(), key=lambda kv: T._knum(kv[0]))}}
+            'working': {k: {'cue_id': v} for k, v in sorted(s.working.items(), key=lambda kv: T._knum(kv[0]))},
+            'current': s.current}
     return {'songs': songs}
 
 
@@ -149,7 +152,9 @@ def decode(doc, generation: int, song_ids) -> TimingCatalog:
     for sid, rec in doc['songs'].items():
         if not isinstance(sid, str) or bad_id(sid) or sid not in song_ids:
             raise _corrupt('a timing record names a song that is not retained')
-        _exact(rec, ('observations', 'candidates', 'revisions', 'working'), 'a song timing record')
+        _exact(rec, ('observations', 'candidates', 'revisions', 'working', 'current'), 'a song timing record')
+        if not (rec['current'] is None or is_uuid(rec['current'])):
+            raise _corrupt('the current candidate identity is invalid')
         obs, cands, revs = [], [], []
         for lst, name in ((rec['observations'], 'observations'), (rec['candidates'], 'candidates'), (rec['revisions'], 'revisions')):
             if not isinstance(lst, list):
@@ -184,7 +189,8 @@ def decode(doc, generation: int, song_ids) -> TimingCatalog:
                     or (key == 'p0') != (cue is None)):
                 raise _corrupt('a working association is invalid')
             working[key] = cue
-        song = TimingSong(tuple(obs), tuple(cands), tuple(revs), MappingProxyType(dict(sorted(working.items(), key=lambda kv: T._knum(kv[0])))))
+        song = TimingSong(tuple(obs), tuple(cands), tuple(revs), MappingProxyType(dict(sorted(working.items(), key=lambda kv: T._knum(kv[0])))),
+                          rec['current'])
         _check_song(song, sid)
         if song.empty:
             raise _corrupt('a timing record for a song holds no record')
@@ -192,6 +198,8 @@ def decode(doc, generation: int, song_ids) -> TimingCatalog:
     if list(doc['songs']) != sorted(doc['songs']):
         raise _corrupt('timing songs are not in canonical order')
     tc = TimingCatalog(MappingProxyType(songs))
+    if role_conflict(tc) is not None:
+        raise _corrupt('a content identity is recorded under two incompatible document kinds')
     if (problem := bounds_problem(tc)) is not None:
         raise _corrupt('the timing section exceeds a confirmed limit', constraint=problem)
     return tc
@@ -220,6 +228,22 @@ def _check_song(s: TimingSong, sid: str) -> None:
             raise _corrupt('a candidate is based on a revision that is not retained', song=sid)
     if s.working and not s.candidates:
         raise _corrupt('a working association exists without a candidate', song=sid)
+    if s.current is not None and s.current not in {c.candidate_id for c in s.candidates}:
+        raise _corrupt('the current candidate is not a retained candidate', song=sid)
+    if bool(s.working) != (s.current is not None):
+        raise _corrupt('a working association and a current candidate exist together or not at all', song=sid)
+
+
+def role_conflict(tc: TimingCatalog) -> str | None:
+    """The first digest recorded under two incompatible document kinds, else None: a content identity has exactly one role."""
+    roles: dict = {}
+    for ts in tc.songs.values():
+        for kind, digests in ((T.OBSERVATION, [o.digest for o in ts.observations]), (T.CANDIDATE, [c.digest for c in ts.candidates]),
+                              (T.PROFILE, [r.profile_digest for r in ts.revisions]), (T.REVISION, [r.revision_digest for r in ts.revisions])):
+            for d in digests:
+                if roles.setdefault(d, kind) != kind:
+                    return d
+    return None
 
 
 def bounds_problem(tc: TimingCatalog) -> str | None:

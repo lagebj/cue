@@ -31,8 +31,11 @@ def _refuse(reason: str, message: str, code: str = E.TIMING_PIN_INVALID, **detai
 
 class TimingPins:
     # -- the one verification of a pin -------------------------------------------------------------------------------
-    def _pin_bytes(self, cat: S.Catalog, digest: str, kind: str):
-        """The bytes of a retained timing document, or None (missing, unrecorded, of another category, unreadable or over its bound)."""
+    def _pin_bytes(self, cat: S.Catalog, digest: str, kind: str, memo: dict | None = None):
+        """The bytes of a retained timing document, or None (missing, unrecorded, of another category, unreadable or over its bound). Within
+        one operation a document already observed (`memo`) is not read again."""
+        if memo is not None and digest in memo:
+            return memo[digest][1]
         info = cat.objects.get(digest)
         if info is None or info.category != L.TIMING_CATEGORY:
             return None
@@ -41,7 +44,55 @@ class TimingPins:
         except (OSError, StoreError):
             return None
 
-    def _verify_pin(self, cat: S.Catalog, library, song_revision_id: str, pin: S.PinnedRevision) -> None:
+    # -- shared CONTENT integrity: one observation, one propagation ------------------------------------------------
+    def _observe_timing_document(self, cat: S.Catalog, digest: str, kind: str, known: dict | None):
+        """(state, bytes) of ONE retained timing document: 'ok', 'damaged' (confirmed: missing, wrong size, wrong digest, not a valid canonical
+        document of its kind), 'unavailable' (the verification could not be performed: nothing is established) or 'record' (the catalog
+        holds no timing record of it: a relationship, not content). Physical content only; whether the document means the right thing for
+        a build is decided by the pin chain. With `known` (a digest -> code map from a verification that already hashed the objects, or
+        from the object listing) nothing is hashed again and nothing is recorded; without it the store's one observation (`_observe`)
+        records the result against the content identity for propagation to every build that names it."""
+        info = cat.objects.get(digest)
+        if info is None or info.category != L.TIMING_CATEGORY:
+            return 'record', None
+        record = known is None
+        code = self._observe(digest, info.size) if record else known.get(digest, E.OBJECT_MISSING)
+        data = None
+        if code != E.OBJECT_MISSING:
+            try:
+                data = fsio.read_bounded(self.objects.path(digest), T.BYTE_LIMITS[kind])
+            except FileNotFoundError:
+                code = code or E.OBJECT_MISSING
+            except OSError:
+                code = code or E.OBJECT_UNREADABLE                      # a read that could not be performed: not damage
+            except StoreError:
+                code = code or E.OBJECT_SIZE                            # larger than the bound of its kind: established
+        if code is None and data is not None:
+            try:
+                T.verify_content_digest(data, digest)
+                T.decode_document(data, expected_kind=kind)
+            except T.TimingError:
+                code = E.TIMING_DOCUMENT_INVALID
+        if code is not None and record:
+            self._pending_obs[digest] = code
+        state = 'ok' if code is None else 'unavailable' if code == E.OBJECT_UNREADABLE else 'damaged'
+        return state, data
+
+    def _pin_documents(self, cat: S.Catalog, pins, memo: dict, known: dict | None = None) -> str:
+        """Observe both documents of every pin ONCE per operation (`memo`) and, when the observation is the store's own, propagate it before
+        returning: every retained build that names a digest found damaged or unverifiable loses its preparation, whichever entry point
+        found it. 'damaged' wins over 'unavailable' (an established finding is not downgraded); then 'ok'."""
+        states = []
+        for p in pins:
+            for digest, kind in ((p.revision_digest, T.REVISION), (p.profile_digest, T.PROFILE)):
+                if digest not in memo:
+                    memo[digest] = self._observe_timing_document(cat, digest, kind, known)
+                states.append(memo[digest][0])
+        if known is None:
+            self._flush_observations()
+        return 'damaged' if 'damaged' in states else 'unavailable' if 'unavailable' in states else 'ok'
+
+    def _verify_pin(self, cat: S.Catalog, library, song_revision_id: str, pin: S.PinnedRevision, memo: dict | None = None) -> None:
         """Raise `T.TimingError` unless the pin verifies completely against `library` (the self-contained library of the build: the exact
         song revisions it holds). The authoritative logical record is the catalog's, and the pin must agree with it in every identity."""
         rec = cat.timing.song(pin.song_id).revision(pin.revision_id) if cat.timing is not None else None
@@ -49,52 +100,32 @@ class TimingPins:
         if logical is not None and logical.profile_digest != pin.profile_digest:
             raise T.TimingError(T.IDENTITY_MISMATCH, 'profile_digest', 'the pin names another profile than the logical revision')
         T.verify_published_pin(pin=T.PublishedTimingPin(pin.song_id, pin.revision_id, pin.revision_digest), logical=logical,
-                               revision_bytes=self._pin_bytes(cat, pin.revision_digest, T.REVISION),
-                               profile_lookup=lambda d: self._pin_bytes(cat, d, T.PROFILE) if d == pin.profile_digest else None,
+                               revision_bytes=self._pin_bytes(cat, pin.revision_digest, T.REVISION, memo),
+                               profile_lookup=lambda d: self._pin_bytes(cat, d, T.PROFILE, memo) if d == pin.profile_digest else None,
                                library=library, song_revision_id=song_revision_id)
 
-    def _observe_pin_documents(self, pb) -> bool:
-        """Verify the CONTENT of both documents of every pin of `pb` through the store's one integrity observation (`_observe`: read, hash,
-        size) and, when the bytes are intact, that each is a valid canonical document of its kind. Whatever is learned belongs to the content
-        identity and is propagated by the caller's `_flush_observations` to EVERY retained build that names the digest (shared documents are
-        stored once, so one discovery concerns all of them). Returns True when verification could not be performed (not damage). It reads
-        only at preparation, activation and verification, never in a playback path, and the bytes of an intact document are decoded once."""
-        unavailable = False
-        for p in pb.pins:
-            for digest, kind in ((p.revision_digest, T.REVISION), (p.profile_digest, T.PROFILE)):
-                info = self.catalog.objects.get(digest)
-                if info is None or info.category != L.TIMING_CATEGORY:
-                    continue                      # not a content failure: the chain check reports a missing record as this build's own
-                code = self._observe(digest, info.size)
-                if code is None:
-                    data = self._pin_bytes(self.catalog, digest, kind)
-                    try:
-                        if data is None:
-                            raise T.TimingError(T.DOCUMENT_MISSING, 'document', 'unreadable')
-                        T.decode_document(data, expected_kind=kind)
-                    except T.TimingError as e:
-                        if data is not None:
-                            self._pending_obs[digest] = E.TIMING_DOCUMENT_INVALID
-                            continue
-                        self._pending_obs[digest] = E.OBJECT_UNREADABLE
-                        code = E.OBJECT_UNREADABLE
-                if code == E.OBJECT_UNREADABLE:
-                    unavailable = True
-        return unavailable
-
-    def _pin_findings(self, pb) -> list:
-        """(subject, why) for every pin of a retained build that does not verify NOW (re-read from the bytes; never remembered)."""
-        out = []
+    def _pin_findings(self, pb, memo: dict | None = None, known: dict | None = None) -> list:
+        """(subject, why) for every pin of a retained build that does not verify NOW (re-read from the bytes; never remembered). Content
+        first (`_pin_documents`: shared, propagated), then, when the content can be verified at all, the build's own approved meaning (the
+        pin chain). A verification that could not be performed is reported as `VERIFICATION_UNAVAILABLE` under the subject
+        `unverified:<build>`, never as damage; a confirmed failure is `build:<build>`."""
+        memo = {} if memo is None else memo
         revs = {e.song_id: e.revision.revision_id for e in pb.build.entries}
         if pb.pins and self.catalog.timing is None:
             return [(f'build:{pb.build_id}', 'FORMAT_1_STORE')]
+        state = self._pin_documents(self.catalog, pb.pins, memo, known)
+        if state == 'unavailable':
+            return [(f'unverified:{pb.build_id}', 'VERIFICATION_UNAVAILABLE')]
+        out = []
         for p in pb.pins:
             try:
-                self._verify_pin(self.catalog, pb.snapshot, revs[p.song_id], p)
+                self._verify_pin(self.catalog, pb.snapshot, revs[p.song_id], p, memo)
             except T.TimingError as e:
                 out.append((f'build:{pb.build_id}', e.code))
             except Exception as e:                                  # an unforeseen failure is a failure to verify, never a pass
                 out.append((f'build:{pb.build_id}', e.__class__.__name__))
+        if state == 'damaged' and not out:
+            out.append((f'build:{pb.build_id}', 'DOCUMENT_DAMAGED'))
         return out
 
     # -- the explicit request ----------------------------------------------------------------------------------------
@@ -110,7 +141,7 @@ class TimingPins:
         held = {e.song_id: e.revision for e in build.entries}
         if len(items) > len(held):
             raise _refuse('DUPLICATE_PIN', 'a publication names more timing choices than it has songs')
-        seen, pins = set(), []
+        seen, pins, memo = set(), [], {}
         for it in items:
             if isinstance(it, T.PublishedTimingPin):
                 sid, pin = it.song_id, it
@@ -138,11 +169,16 @@ class TimingPins:
             if rec.state != 'approved':      # a retired revision is never newly pinned (ADR 0043 6): "return" approves it again, as a new logical revision
                 raise _refuse('REVISION_RETIRED', 'a retired revision cannot be pinned by a new publication', song_id=sid)
             p = S.PinnedRevision(sid, rec.revision_id, rec.revision_digest, rec.profile_digest)
+            state = self._pin_documents(cat, [p], memo)      # the same observation as preparation; propagated BEFORE this refusal returns
+            if state == 'unavailable':
+                raise _refuse('VERIFICATION_UNAVAILABLE', 'a pinned timing document could not be verified; nothing is established', song_id=sid)
             try:
-                self._verify_pin(cat, snapshot_library, held[sid].revision_id, p)
+                self._verify_pin(cat, snapshot_library, held[sid].revision_id, p, memo)
             except T.TimingError as e:
                 raise _refuse(e.code, 'the pinned revision does not verify against the exact song revision of this build',
                               song_id=sid) from e
+            if state == 'damaged':
+                raise _refuse('DOCUMENT_DAMAGED', 'a pinned timing document is damaged', song_id=sid)
             pins.append(p)
         return tuple(sorted(pins, key=lambda p: p.song_id))
 

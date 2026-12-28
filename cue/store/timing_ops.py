@@ -117,7 +117,7 @@ class TimingOps:
         except T.TimingError as e:
             raise StoreError(E.INTEGRITY_FAILED, 'a retained timing document is damaged or of the wrong kind', {'reason': e.code}) from e
 
-    def _timing_findings(self, found: dict) -> list:
+    def _timing_findings(self, found: dict, known: dict | None = None) -> list:
         """The CURRENT integrity observation of every retained timing root (ADR 0043 D4/F04), as (subject, why) findings; empty means every
         retained timing document and every relationship the catalog records is understood. Nothing is cached, repaired, reinterpreted or
         removed: the documents are re-read and re-verified from the bytes each time, because collection safety rests on THIS reading.
@@ -214,7 +214,7 @@ class TimingOps:
         for rec in self.catalog.builds:        # every retained build's published timing dependency, against the build's OWN song revision (T3)
             pb, _ = self._load_build(rec.build_id)
             if pb is not None and pb.pins:
-                out.extend(self._pin_findings(pb))
+                out.extend(self._pin_findings(pb, None, {d: None for d in found} if known is None else known))   # never hashes or records here
         return out
 
     def _check_working(self, song, assoc, passages) -> dict:

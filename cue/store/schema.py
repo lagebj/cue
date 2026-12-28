@@ -421,8 +421,7 @@ def decode_build(doc: dict, store_id: str, build_id: str) -> PublishedBuild:
     stated = ()
     if fmt == BUILD_FORMAT_TIMING:        # the two reasons for a requirement are both kept, and they must account for it exactly
         stated = cap['stated']
-        if (not isinstance(stated, list) or len(stated) > CAP.MAX_REQUIRED or stated != sorted(set(stated))
-                or not all(isinstance(c, str) and CAP.NAME.fullmatch(c) for c in stated)
+        if (not isinstance(stated, list) or not CAP.valid_names(stated, 0)
                 or set(cap['required']) != set(stated) | derived):
             raise _corrupt('the stated capability provenance is invalid or does not account for the required capabilities')
         stated = tuple(stated)

@@ -198,7 +198,7 @@ attempt admission is `PLAN_STALE`, never a different export. Performance `not_co
 (`commit_library(restored_build=...)`); every crash boundary is all-or-nothing after restart. A restore of a partial selection that
 cannot re-create the performance reports `restored_without_build` and says so. Unknown required capabilities and reserved metadata
 are inherited by every later publication of the same songs, so republishing, editing, copying, restart and re-export never discard
-them. No timing semantics are implemented (V4T). A published build that pins timing (V4T T3) is refused by planning, confirmation, the worker and the store's attempt admission until archive format 2 exists (T5); no partial format 1 archive, receipt or reclamation authority results. `tests/test_backup_restore_atomicity.py` (forked-process crash tests).
+them. No timing semantics are implemented (V4T). A published build that pins timing (V4T T3) is refused by planning, confirmation, the worker and the store's attempt admission until archive format 2 exists (T5); no partial format 1 archive, receipt or reclamation authority results. The pure viability evaluator already measures the prospective archive format 2 manifest including its `capabilities.stated` provenance field (exact, or bounded by `required`); writing, reading and restoring it is T5. `tests/test_backup_restore_atomicity.py` (forked-process crash tests).
 
 **R05 evidence is durable before it authorises anything.** (a) A non-durable receipt returns `offer: null`; the removal offer exists
 only on durable evidence. (b) Reconciliation evaluates the durability `settle_unrecorded` reports; an unconfirmed record is

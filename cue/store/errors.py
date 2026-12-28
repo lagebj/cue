@@ -50,7 +50,6 @@ PLAYBACK_NOT_READY = 'PLAYBACK_NOT_READY'     # the build is not prepared (verif
 # Integrity problems (Problem.code): reported, never repaired by guessing
 OBJECT_UNREADABLE = 'OBJECT_UNREADABLE'   # exists but could not be read: damage is NOT established, verification failed
 OBJECT_MISSING = 'OBJECT_MISSING'
-TIMING_DOCUMENT_INVALID = 'TIMING_DOCUMENT_INVALID'   # a retained timing document hashes to its name but is not a valid canonical document (content-level, shared by every build that names it)
 OBJECT_CORRUPT = 'OBJECT_CORRUPT'
 OBJECT_SIZE = 'OBJECT_SIZE'
 STRAY_ENTRY = 'STRAY_ENTRY'

@@ -175,6 +175,8 @@ An owner **product direction** of 2026-12-27, recorded as requirements, and the 
 
 **ADR 0043 T3 remediation directions (PR 37, after independent review F01 to F05; T3 only; proposed for owner confirmation, not earlier approvals).** D-T3-1: refuse activation and rollback of a genuinely timing-dependent build whose capability is unsupported, preserving the selection; the legacy V4.3 report-only contract for stated opaque capabilities is unchanged. D-T3-2: a retired revision is never newly pinned; existing pins stay valid; `return_to_revision` is the way back. D-T3-3: the operational maximum of 64 songs applies to an indivisible Performance backup and therefore to timing-pinned publication (the archive format's 1024 is unchanged). D-T3-4: `profile_digest` stays in the persisted pin as a verified retention dependency; the revision document remains the sole authority of meaning. Alternatives, consequences and what each blocks are in the ADR 0043 "T3 implementation record"; nothing is blocked. T4 to T6 remain unauthorised.
 
+**ADR 0043 T3 second remediation (PR 37, findings F06 to F08; T3 only).** No decision changed and no new owner decision is claimed: D-T3-1 to D-T3-4 above remain proposed for owner confirmation. F06 completed the shared timing-document integrity contract (one observation and propagation for every entry point; confirmed damage, unavailable verification and build-specific meaning kept apart), F07 made persisted capability lists validate in a safe order, and F08 made the pure viability evaluator measure the `capabilities.stated` provenance of the prospective format 2 manifest. The format 2 writer, reader and restore that must honour it remain T5; T4 to T6 stay unauthorised.
+
 ## Items not carried by an ADR
 
 | Item | Why | Where |

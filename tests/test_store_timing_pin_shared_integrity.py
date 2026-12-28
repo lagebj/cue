@@ -3,7 +3,6 @@ malformed, every retained build that depends on that content identity loses its 
 was being inspected, exactly as for audio. A failure that belongs to one build's own association stays that build's. A repair never
 restores preparation; only a fresh `prepare` does. Real temporary store; no hot-path I/O is added."""
 import os
-import hashlib
 import shutil
 import unittest
 from unittest import mock
@@ -84,16 +83,18 @@ class SharedDocumentFailureTests(Base):
         self.assertEqual(open(self.path(self.rec.profile_digest), 'rb').read(), bad)
 
     def test_a_confirmed_malformed_shared_document_propagates(self):
-        """The bytes hash to their name but are not a valid canonical document (an invalid object written under its own digest)."""
-        d = self.rec.profile_digest
-        junk = b'{"not":"a timing document"}'
-        fake = hashlib.sha256(junk).hexdigest()
-        with mock.patch.object(TimingPins, '_pin_bytes', side_effect=lambda cat, digest, kind: junk if digest == d else
-                               open(self.path(digest), 'rb').read()):
+        """The bytes hash to their name but are not a valid canonical document of their kind (controlled injection: such an object cannot
+        be produced through the store, which only ever writes valid documents)."""
+        real = T.decode_document
+
+        def decode(data, *, expected_kind=None):
+            if expected_kind == T.PROFILE:
+                raise T.TimingError(T.NOT_CANONICAL, 'document', 'injected')
+            return real(data, expected_kind=expected_kind)
+        with mock.patch.object(T, 'decode_document', decode):
             with self.assertRaises(StoreError):
                 self.st.prepare(self.a)
         self.assert_only_c_ready()
-        self.assertNotEqual(fake, d)
 
     def test_the_restart_state_agrees_after_verify_and_recovery(self):
         os.unlink(self.path(self.rec.profile_digest))

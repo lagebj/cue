@@ -68,4 +68,4 @@ def source_from_build(lib: Library, pb, profile: str, *, sizes=None, objects=Non
                        tuple((e.song_id, e.revision.revision_id) for e in pb.build.entries))
     required = tuple(sorted(set(A.required_capabilities(sub)) | set(pb.required)))
     return W.ExportSource(profile, 'setlist', pb.setlist_id, sub, tuple(out), sizes, opener, gains, {}, dict(pb.reserved or {}), required,
-                          version, info)
+                          version, info, tuple(pb.stated))

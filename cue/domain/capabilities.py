@@ -93,10 +93,19 @@ def small_json(v, budget: int = MAX_RESERVED_BYTES, depth: int = 0) -> int:
     return n
 
 
+def valid_names(names, minimum: int = 1) -> bool:
+    """A persisted list of capability names, validated in a SAFE order on untrusted input (never sorting, hashing or matching an element
+    before it is known to be a string): container, length, element types, vocabulary, canonical order, uniqueness."""
+    if not isinstance(names, (list, tuple)) or not minimum <= len(names) <= MAX_REQUIRED:
+        return False
+    if not all(type(c) is str for c in names) or not all(NAME.fullmatch(c) for c in names):
+        return False
+    return all(a < b for a, b in zip(names, names[1:]))          # strictly increasing: sorted and unique at once
+
+
 def valid_capabilities(required, reserved) -> bool:
     """The persisted/exported form: sorted unique names, a mapping of reserved name -> small JSON."""
-    if not isinstance(required, (list, tuple)) or not 1 <= len(required) <= MAX_REQUIRED \
-            or list(required) != sorted(set(required)) or not all(isinstance(c, str) and NAME.fullmatch(c) for c in required):
+    if not valid_names(required, 1):
         return False
     if not isinstance(reserved, dict) or not all(isinstance(k, str) and NAME.fullmatch(k) for k in reserved):
         return False

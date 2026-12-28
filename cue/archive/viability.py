@@ -22,6 +22,8 @@ How each quantity is measured (every figure is EXACT for the selection it descri
   label (64), the archive name (128) and failure and partial names (64, 128) of the receipt; the clock word is the longest of the three;
   counters use `MAX_COUNTER` (2^53 - 1, the largest integer a JSON reader keeps exactly) and the exported byte count its format maximum.
   Values that ARE known (labels, ids, asset names, capability provenance, reserved metadata) are the real ones, measured as serialised.
+  The prospective FORMAT 2 manifest also carries `capabilities.stated` (the stated or inherited names, as in a published build): exact when
+  the source knows it, otherwise the proven upper bound `required` (`stated ⊆ required`; a subset's serialised list is never longer).
   A scope that cannot be measured at all (an unknown size, an invalid structure) is `NotEvaluable`: the caller refuses.
 
 Logical asset identities and content digests are different things and are counted separately: `assets` is the number of DISTINCT
@@ -174,6 +176,11 @@ def measure_source(src: W.ExportSource, timing_songs: dict | None = None, pins=(
         if timing_songs:
             doc['format'] = 2
             doc['timing'] = TB.block(timing_songs, pins)
+            # the prospective format 2 capability section carries the SAME provenance field as a published build (`stated`, ADR 0043 T3 F02;
+            # the T5 writer must emit it). EXACT when the source knows it; otherwise `required`, which is a proven upper bound because the
+            # invariant `stated ⊆ required` holds for every admissible build and the serialised size of a sorted list of names is monotone in
+            # the set (a subset is never longer): the measurement never under-estimates.
+            doc['capabilities']['stated'] = sorted(src.stated if src.stated is not None else required)
         manifest = _json_len(doc) + sum(chunk_list_bytes(n, chunk_size) for n in sizes.values())
         songs = list(src.songs)
         label, name = _wide(64), _wide(128)
@@ -213,7 +220,8 @@ def measure(library: Library, song_ids, sizes, timing: TR.TimingCatalog | None, 
             out.append(A.SongOut(s.song_id, s.label or s.song_id, s.revisions[-1].revision_id, len(s.revisions),
                                  tuple(sorted(audio | tds))))
         caps = tuple(sorted(set(A.required_capabilities(sub)) | set(required)))
-        src = W.ExportSource('full', 'songs', None, sub, tuple(out), dict(sizes), None, {}, {}, dict(reserved or {}), caps, '1')
+        src = W.ExportSource('full', 'songs', None, sub, tuple(out), dict(sizes), None, {}, {}, dict(reserved or {}), caps, '1', None,
+                             tuple(sorted(set(required))))      # a song archive has no pins: what it states is exactly the inherited provenance
     except NotEvaluable:
         raise
     except Exception as e:

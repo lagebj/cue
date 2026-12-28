@@ -625,13 +625,13 @@ class Store(TimingOps, TimingPins):
                                               'a published-build manifest no catalog record or transaction accounts '
                                               'for; kept, and the content it may name is not collected'))
 
-    def _timing_problems(self, found: dict) -> None:
+    def _timing_problems(self, found: dict, known: dict | None = None) -> None:
         """Every retained timing document and every relationship the catalog records is re-read and re-verified FROM THE BYTES on every
         call (identity, kind, schema, canonical form, run identity, lineage, revision/profile pair, working association): the result
         is never remembered, so corruption that keeps a document's size cannot hide behind an earlier reading. ANY finding makes
         retention fail closed (nothing is collected) rather than guessed at; nothing is repaired or reinterpreted. A missing or wrongly
         sized object is already reported above."""
-        for subject, why in self._timing_findings(found):
+        for subject, why in self._timing_findings(found, known):
             self._problems.append(Problem(E.TIMING_DOCUMENT_INVALID, subject, f'a retained timing document or relationship is not '
                                                                               f'valid: {why}'))
 
@@ -642,6 +642,11 @@ class Store(TimingOps, TimingPins):
                 bid = p.subject[6:]
                 self._prepared.pop(bid, None)
                 self._damaged[bid] = tuple(sorted({E.TIMING_PIN_INVALID} | set(self._damaged.get(bid, ()))))
+            elif p.code == E.TIMING_DOCUMENT_INVALID and p.subject.startswith('unverified:'):      # could not be verified: not damage
+                bid = p.subject[11:]
+                self._prepared.pop(bid, None)
+                if bid not in self._damaged:
+                    self._unverifiable[bid] = ('VERIFICATION_UNAVAILABLE',)
 
     def _state_from_problems(self) -> None:
         self.state = DEGRADED if self._problems else READY
@@ -1758,8 +1763,9 @@ class Store(TimingOps, TimingPins):
                     present[a.asset_id] = ContentDigest('sha256', fsio.sha256_path(self.objects.path(d))[0])
                 except (OSError, StoreError):
                     pass
-        unavailable = self._observe_pin_documents(pb) if pb.pins else False        # shared timing documents: the same observation, same propagation
+        findings = self._pin_findings(pb) if pb.pins else []      # shared timing documents: the same observation, propagated to every dependent build
         self._flush_observations()                  # every build sharing this content is affected, not only this one
+        unavailable = any(s.startswith('unverified:') for s, _ in findings)
         if unavailable:                             # not established damage: a verification that could not be performed
             self._prepared.pop(build_id, None)
             raise StoreError(E.ACTIVATION_REFUSED, 'the build cannot be selected: a pinned timing document could not be verified',
@@ -1768,7 +1774,7 @@ class Store(TimingOps, TimingPins):
         if not ready.ready:
             raise StoreError(E.ACTIVATION_REFUSED, f'the build cannot be selected: {ready.reason}',
                              {'reason': ready.reason, 'assets': list(ready.detail)[:8]})
-        if (findings := self._pin_findings(pb)):       # the timing dependency: the SAME verification as publication (T3); never substituted
+        if findings:                                   # the timing dependency: the SAME verification as publication (T3); never substituted
             self._prepared.pop(build_id, None)
             self._damaged[build_id] = tuple(sorted({E.TIMING_PIN_INVALID} | set(self._damaged.get(build_id, ()))))
             self._publish_snapshot()
@@ -2409,9 +2415,11 @@ class Store(TimingOps, TimingPins):
                     bad_objects[d] = code
             self._bad_digests = dict(bad_objects)       # a full hash pass is the authoritative integrity observation
             self._problems = [p for p in self._problems if p.code != E.TIMING_DOCUMENT_INVALID]
-            self._timing_problems({d: i.size for d, i in self.catalog.objects.items() if d not in bad_objects})
+            self._timing_problems({d: i.size for d, i in self.catalog.objects.items() if d not in bad_objects},
+                                  {d: bad_objects.get(d) for d in self.catalog.objects})      # the hash pass above is THE observation: nothing is hashed twice
             out += [p for p in self._problems if p.code == E.TIMING_DOCUMENT_INVALID]
             pin_bad = {p.subject[6:] for p in self._problems if p.code == E.TIMING_DOCUMENT_INVALID and p.subject.startswith('build:')}
+            pin_unavailable = {p.subject[11:] for p in self._problems if p.code == E.TIMING_DOCUMENT_INVALID and p.subject.startswith('unverified:')}
             for rec in self.catalog.builds:
                 _, prob = self._load_build(rec.build_id)
                 codes = [prob.code] if prob else []
@@ -2419,7 +2427,7 @@ class Store(TimingOps, TimingPins):
                     out.append(prob)
                 codes += [bad_objects[d] for d in rec.digests if bad_objects.get(d, E.OBJECT_UNREADABLE) != E.OBJECT_UNREADABLE]
                 codes += [E.TIMING_PIN_INVALID] if rec.build_id in pin_bad else []
-                unread = any(bad_objects.get(d) == E.OBJECT_UNREADABLE for d in rec.digests)
+                unread = any(bad_objects.get(d) == E.OBJECT_UNREADABLE for d in rec.digests) or rec.build_id in pin_unavailable
                 if codes:
                     self._damaged[rec.build_id] = tuple(sorted(set(codes)))
                     self._prepared.pop(rec.build_id, None)

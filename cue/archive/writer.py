@@ -123,11 +123,39 @@ def manifest_document(source: ExportSource, assets: dict, export_id: str, create
                         'songs': {s.song_id: s.revision_index for s in source.songs}, 'closure': closure}}
 
 
-def seal(root, name) -> dict:
+def payload_tree(archive_dir) -> dict:
+    """Bounded metadata of the whole payload tree (`assets/`, nested directories and every chunk file), read without following
+    links: relative path -> (kind, device, inode, size, mtime, ctime). A removed, truncated, replaced or rewritten chunk, a
+    replaced nested or top directory, or an added entry changes it. Metadata, not a second read of the audio: it is taken
+    BEFORE the chunk verification and compared after it, so a payload that changed after it was verified cannot be accepted
+    by a baseline taken later (P01)."""
+    out = {}
+    base = os.path.join(archive_dir, A.ASSETS)
+
+    def entry(path, rel):
+        st = os.lstat(path)
+        if stat.S_ISDIR(st.st_mode):
+            out[rel] = ('d', st.st_dev, st.st_ino, 0, st.st_mtime_ns, st.st_ctime_ns)
+            for n in sorted(os.listdir(path)):
+                entry(os.path.join(path, n), rel + '/' + n)
+        elif stat.S_ISREG(st.st_mode):
+            out[rel] = ('f', st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        else:
+            raise OSError('unexpected entry in the payload tree')
+    try:
+        entry(base, A.ASSETS)
+    except OSError as e:
+        raise ArchiveError(A.ARCHIVE_CHANGED, 'the archive payload is missing or not what was verified', stage='renamed',
+                           uncertain=True) from e
+    return out
+
+
+def seal(root, name, payload=None) -> dict:
     """The identity of one finalised archive at one moment (P01): its directory (device, inode, change time), its manifest and
-    its completion marker (inode, size, times and content digest), read through the anchored `root` without following links.
-    A directory that was removed and recreated, a manifest or marker that was replaced, or an archive that is absent cannot
-    match a seal taken earlier: an open descriptor to a deleted directory is not evidence that the archive still exists."""
+    its completion marker (inode, size, times and content digest) and its whole payload tree (`payload_tree`), read through the
+    anchored `root` without following links. `payload` substitutes the payload baseline taken before verification, so the
+    seal is tied to what was verified. A directory that was removed and recreated, a manifest, marker or chunk that was
+    replaced, or an archive that is absent cannot match: an open descriptor to a deleted directory is not evidence."""
     path = os.path.join(root, name)
     try:
         d = os.lstat(path)
@@ -144,12 +172,13 @@ def seal(root, name) -> dict:
     except (OSError, ArchiveError) as e:
         raise ArchiveError(A.ARCHIVE_CHANGED, 'the archive is not present under its final name with its manifest and '
                            'completion marker', stage='renamed', uncertain=True) from e
+    out['payload'] = payload if payload is not None else payload_tree(path)
     return out
 
 
 def check_seal(root, name, sealed: dict) -> None:
     """The final validation boundary: the archive must still be exactly the one that was sealed."""
-    if seal(root, name) != sealed:
+    if seal(root, name) != sealed:                  # includes the payload tree, taken fresh
         raise ArchiveError(A.ARCHIVE_CHANGED, 'the archive changed or was replaced before its completion was confirmed',
                            stage='renamed', uncertain=True)
 
@@ -254,6 +283,7 @@ def export(source: ExportSource, target, name: str, *, export_id: str, created: 
             if progress:
                 progress('verifying', vdone[0], total)
         fault('archive.verify.begin')
+        payload = payload_tree(partial)          # BEFORE the chunk verification: what is verified is what is held to
         try:
             reader.verify_assets(partial, got, guard=lambda: check('verifying'), cancel=cancel, progress=vtick)
         except ArchiveError as e:
@@ -281,7 +311,7 @@ def export(source: ExportSource, target, name: str, *, export_id: str, created: 
                                partial=name + A.PARTIAL) from None
         stage = 'renamed'
         fault('archive.renamed')
-        sealed = seal(root, name)               # the identity every later step is held to
+        sealed = seal(root, name, payload)      # the identity every later step is held to (payload: as verified)
         if sealed['manifest'][4] != mdigest:
             raise ArchiveError(A.ARCHIVE_CHANGED, 'the manifest on the medium is not the verified one', stage=stage,
                                uncertain=True)

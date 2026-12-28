@@ -424,6 +424,34 @@ class Store:
     def _staged_manifest_name(build_id: str) -> str:
         return 'build-' + build_id + '.json'
 
+    def _rollback_manifest(self, build_id: str, txn_dir: str) -> tuple:
+        """THE one ownership-aware cleanup of a build manifest (P02), used by restoration rollback, publication rollback and
+        crash recovery alike. A manifest is removed only when durable evidence proves the file CURRENTLY at the destination is
+        the one this transaction created: its staged link in `txn_dir` and the destination are the same inode. A pathname, an
+        intent naming it, an in-memory memory of having created something, or the manifest's absence from the catalog prove
+        nothing. Anything else is preserved, reported once as UNEXPLAINED_MANIFEST and left in accounting; it is never removed
+        automatically. Call before the transaction's staging is removed. Returns (outcome, bytes still on disk) with outcome
+        'absent', 'removed', 'preserved' or 'failed'."""
+        final = self._p(L.BUILDS, build_id + '.json')
+        if fsio.kind(final) != 'file':
+            return 'absent', 0
+        if self.catalog is not None and self.catalog.build(build_id) is not None:
+            return 'preserved', fsio.physical_bytes(final)          # a committed manifest is never a rollback candidate
+        if fsio.same_file(final, os.path.join(txn_dir, self._staged_manifest_name(build_id))):
+            n = fsio.physical_bytes(final)
+            try:
+                os.unlink(final)
+                return 'removed', n
+            except OSError as e:
+                self._cleanup_failed('builds', e)
+                return 'failed', n
+        code = f'builds/{build_id}'
+        if not any(p.code == E.UNEXPLAINED_MANIFEST and p.subject == code for p in self._problems):
+            self._problems.append(Problem(E.UNEXPLAINED_MANIFEST, code,
+                                          'a manifest a transaction intended to create is present without proof that the '
+                                          'transaction created it; kept, accounted, never removed automatically'))
+        return 'preserved', fsio.physical_bytes(final)
+
     def _selection_names(self, build_id: str) -> bool:
         return bool(self.selection and build_id in (self.selection.active, self.selection.previous))
 
@@ -439,24 +467,15 @@ class Store:
                 continue
             if (not self._intent_committed(it) and it.kind in ('publish', 'commit') and it.build_id
                     and self.catalog.build(it.build_id) is None and not self._selection_names(it.build_id)):
-                b = self._p(L.BUILDS, it.build_id + '.json')
-                if fsio.kind(b) == 'file' and not fsio.same_file(b, self._p(L.STAGING, it.txn, self._staged_manifest_name(it.build_id))):
-                    # P02: an intent that NAMES a destination is not proof that this transaction created it. Without the
-                    # durable evidence (its own staged link to the same inode) the file is kept, reported and accounted.
-                    self._problems.append(Problem(E.UNEXPLAINED_MANIFEST, f'builds/{it.build_id}',
-                                                  'a manifest a transaction intended to create is present without proof '
-                                                  'that the transaction created it; kept, never removed automatically'))
+                outcome, n = self._rollback_manifest(it.build_id, self._p(L.STAGING, it.txn))
+                if outcome == 'removed':
+                    rep.builds_removed += 1
+                    rep.bytes_freed += n
+                elif outcome == 'preserved':
                     rep.evidence_preserved += 1
-                elif fsio.kind(b) == 'file':
-                    n = fsio.physical_bytes(b)
-                    try:
-                        os.unlink(b)
-                        rep.builds_removed += 1
-                        rep.bytes_freed += n
-                    except OSError as e:
-                        self._cleanup_failed('builds', e)
-                        rep.evidence_preserved += 1
-                        continue                                        # keep the intent: the evidence stays
+                elif outcome == 'failed':
+                    rep.evidence_preserved += 1
+                    continue                                            # keep the intent: the evidence stays
             p = self._p(L.PENDING, it.txn + '.json')
             n = fsio.physical_bytes(p)
             try:
@@ -1001,7 +1020,7 @@ class Store:
             with Admission(self.shared, reqs) as adm:
                 txn, sdir = self._begin()
                 pre: dict = {}                  # what this transaction touched in objects/: {digest: (owner, existed, bytes)}
-                bfile, owned = None, []         # a manifest is removed on failure ONLY if this transaction created it
+                bfile, owned = None, []         # `owned` marks that the create step was reached; removal still needs the evidence
                 try:
                     base = S.Intent(txn, 'commit', before[0], before[1])
                     self._write_intent(base, sdir, 'intent')
@@ -1080,9 +1099,9 @@ class Store:
                         # the manifest becomes ours only when it is created: the intent names it from here on, never before
                         self._write_intent(S.Intent(txn, 'commit', base.base_generation, base.base_seq, digests,
                                                     restored_build['build_id']), sdir, 'intent2')
+                        owned.append(restored_build['build_id'])
                         try:
                             fsio.create_noreplace(bpath, bdata, sdir, self.fault, 'build', 0o444,
-                                                  on_created=lambda: owned.append(bpath),
                                                   keep_as=self._staged_manifest_name(restored_build['build_id']))
                         except FileExistsError:
                             self._write_intent(S.Intent(txn, 'commit', base.base_generation, base.base_seq, digests), sdir, 'intent2')
@@ -1103,14 +1122,13 @@ class Store:
                 except _Uncertain as u:
                     raise self._uncertain_outcome(u, txn, 'library commit', adm, before) from u
                 except Exception as e:                  # PRE-commit only: the try-block ends at the commit point
-                    for created in owned:       # only a manifest THIS transaction created; it was never visible (no catalog names it)
-                        try:
-                            if fsio.kind(created) == 'file':
-                                os.unlink(created)
-                        except OSError:
-                            pass
-                    self._abort(adm, self._split_residue(
-                        adm, self._failed_residue(txn, sdir, [], pre=pre, new_category=category), category, extra_cats))
+                    kept = 0
+                    for bid_ in owned:          # ownership is judged from durable evidence, before staging is removed (P02)
+                        kept += self._rollback_manifest(bid_, sdir)[1]
+                    res = self._failed_residue(txn, sdir, [], pre=pre, new_category=category)
+                    if kept and res is not None:
+                        res['published'] = res.get('published', 0) + kept
+                    self._abort(adm, self._split_residue(adm, res, category, extra_cats))
                     if isinstance(e, OSError):
                         raise self._wrap_oserror(e) from e
                     raise
@@ -1475,9 +1493,9 @@ class Store:
                 self._write_intent(it, sdir, 'intent')
                 adm.recheck(0, reqs[0].peak_bytes)
                 self._write_intent(S.Intent(txn, 'publish', before[0], before[1], digests, bid), sdir, 'intent')
+                owned.append(bid)
                 try:
                     fsio.create_noreplace(self._p(L.BUILDS, bid + '.json'), data, sdir, self.fault, 'build', 0o444,
-                                          on_created=lambda: owned.append(self._p(L.BUILDS, bid + '.json')),
                                           keep_as=self._staged_manifest_name(bid))
                 except FileExistsError:
                     self._write_intent(it, sdir, 'intent')
@@ -1491,16 +1509,13 @@ class Store:
                 b = self._p(L.BUILDS, bid + '.json')
                 extra = {}
                 try:                          # never visible (the catalog does not name it); removed BEFORE its intent
-                    if owned and fsio.kind(b) == 'file':
-                        os.unlink(b)
+                    kept = self._rollback_manifest(bid, sdir)[1] if owned else 0     # evidence first, staging after
+                    if kept:
+                        extra = {'published': kept}
                 except OSError:
                     extra = {'published': fsio.physical_bytes(b)}
-                res = self._failed_residue(txn, sdir, []) if not extra else None
-                if extra:
-                    self._abort(adm, [extra, {'temporary': fsio.physical_bytes(self._p(L.STAGING, txn))
-                                              + fsio.physical_bytes(self._p(L.PENDING, txn + '.json'))}])
-                else:
-                    self._abort(adm, [{}, res])
+                res = self._failed_residue(txn, sdir, [])          # the staging (and its ownership evidence) goes only now
+                self._abort(adm, [extra, res])
                 if isinstance(e, OSError):
                     raise self._wrap_oserror(e) from e
                 raise

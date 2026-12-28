@@ -296,6 +296,32 @@ manual procedure. `tests/test_backup_media_marking.py`.
 **P04 deterministic host observations.** The tool takes its observations of the system, home, working, interpreter and tool volumes
 and of the mount-root check from one injectable object; tests state them explicitly and cover matching and non-matching identities.
 
+### Last round (P01 payload closure, P02 rollback ownership)
+
+**Backup completion.** A backup is not verified until its complete dependency closure has been verified and the completion boundary
+has established durability and the continued presence and identity of the verified archive material. The seal now also covers the
+whole payload tree: `assets/`, every nested directory and every chunk file (kind, device, inode, size, modification and change
+time, expected relative path), read without following links. For a backup the baseline is taken immediately BEFORE the chunk
+verification and compared after the sync and the media re-proof, so a chunk that changed after it was verified cannot be accepted
+by a baseline taken later; for reconciliation the same baseline precedes the full verification. A removed, truncated, replaced
+(even with identical bytes), rewritten or added chunk, or a removed or replaced nested or top directory, is `ARCHIVE_CHANGED`: no
+receipt is verified, no song is backed up, no removal is offered, local material is intact and the interrupted receipt stays
+retryable. Ordinary backup and reconciliation share one function. Cost: one `lstat` per payload entry, no second read of audio.
+Limits: metadata, not content; an in-place rewrite that restores size and modification time still moves the change time, but a
+filesystem with coarse or unreliable change times, or a writer able to forge them, is out of reach; this is the completion
+boundary, not monitoring, and later external deletion or damage is found by the next full validation. Incomplete, uncertain or
+interrupted attempts never establish reclamation authority.
+
+**Transaction ownership.** Automatic cleanup never removes a file whose current identity cannot be established as
+transaction-owned. One helper (`Store._rollback_manifest`) serves restoration rollback, publication rollback and restart recovery,
+and runs before the transaction's staging is removed: the manifest goes only if its staged link and the file now at the destination
+are the same inode. A pathname, a remembered creation, an intent naming the destination or absence from the catalog prove nothing.
+Otherwise the file is preserved, reported by `verify()` as `UNEXPLAINED_MANIFEST`, stays in storage accounting (`published`), keeps
+its identity occupied (`BUILD_EXISTS`), and the committed catalog and selection are untouched; another identity succeeds. No new
+registry, schema or protocol. Limit: a writer that hard-links to the very inode is indistinguishable from the transaction.
+Evidence: automated software verification with real temporary files and inode replacement (`tests/test_store_rollback_ownership.py`,
+`tests/test_backup_completion_boundary.py`) plus the forked-process termination tests; nothing here is hardware evidence.
+
 ## Limits and honest gaps
 
 * Reserved capability metadata and pinned gains are carried in the archive, restored with the build and preserved by the store;

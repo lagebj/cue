@@ -421,3 +421,17 @@ Feature: Setlist export, archival and restoration
     Given a volume selected and confirmed for marking
     When another volume, possibly a playback stick, appears at the same path before the write
     Then the replacement is refused or never written, and cleanup removes only a file the run provably created
+
+  # PR 30, last round: payload closure at the completion boundary and one ownership rule for rollback and recovery.
+
+  @status:implemented @spec:A46 @adr:0031 @adr:0037 @test:tests.test_backup_completion_boundary.PayloadOrdinaryBackup.test_every_payload_change_after_verification_prevents_verified_evidence @test:tests.test_backup_completion_boundary.PayloadOrdinaryBackup.test_the_change_is_caught_at_the_other_completion_boundaries_too @test:tests.test_backup_completion_boundary.PayloadOrdinaryBackup.test_the_unchanged_payload_completes_and_the_archive_validates_in_full @test:tests.test_backup_completion_boundary.PayloadReconciliation.test_every_payload_change_after_the_baseline_prevents_reconciliation_and_stays_retryable @test:tests.test_backup_completion_boundary.PayloadReconciliation.test_a_valid_archive_still_reconciles_and_a_failed_attempt_is_retryable
+  Scenario: A payload chunk changed after verification never becomes verified backup evidence
+    Given a backup or a reconciliation whose archive payload was fully verified
+    When a chunk is removed, truncated, replaced, rewritten in place, or a payload directory is removed or replaced before completion
+    Then no receipt is verified, no song is backed up, no removal is offered, local material is intact and the attempt is retryable
+
+  @status:implemented @spec:A40 @adr:0036 @test:tests.test_store_rollback_ownership.RestorationRollback.test_a_failure_after_creation_removes_the_demonstrably_owned_manifest @test:tests.test_store_rollback_ownership.RestorationRollback.test_a_replaced_manifest_is_preserved_reported_and_accounted @test:tests.test_store_rollback_ownership.RestorationRollback.test_lost_ownership_evidence_means_ambiguous_residue_is_preserved @test:tests.test_store_rollback_ownership.RestorationRollback.test_a_competing_creation_at_the_destination_is_preserved @test:tests.test_store_rollback_ownership.RestorationRollback.test_a_restart_after_the_rollback_keeps_the_residue_preserved_and_accounted @test:tests.test_store_rollback_ownership.RestorationRollback.test_a_valid_alternative_identity_succeeds_and_the_occupied_one_stays_refused @test:tests.test_store_rollback_ownership.PublicationRollback.test_a_failure_before_creation_removes_nothing_unrelated @test:tests.test_store_rollback_ownership.PublicationRollback.test_a_replaced_manifest_is_preserved_reported_and_accounted @test:tests.test_store_rollback_ownership.PublicationRollback.test_a_valid_alternative_identity_succeeds_and_the_occupied_one_stays_refused
+  Scenario: Ordinary rollback removes a manifest only on durable proof of ownership
+    Given a restoration or publication that created a manifest and then failed before the commit point
+    When the file at the destination was replaced, the evidence was lost, or a competitor created it
+    Then the file is preserved, reported as unexplained residue, accounted, and a valid alternative identity succeeds

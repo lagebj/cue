@@ -24,6 +24,12 @@ def identity(src, timing='as-source'):
                         src.reserved, src.timing if timing == 'as-source' else timing)
 
 
+def component(src, timing='as-source', required=None, profile=None):
+    """The component for `src` with ITS OWN song closures and build (what the service passes)."""
+    return RC.export_component(profile or src.profile, src.timing if timing == 'as-source' else timing,
+                               src.required if required is None else required, {x.song_id: set(x.assets) for x in src.songs}, src.build)
+
+
 def from_block(block) -> RC.ExportTiming:
     """A manifest-side reconstruction: the T5 reader will rebuild the records from the format 2 `timing` block like this. Sequence numbers
     are re-assigned (a restore re-assigns them) and the working association is rebuilt from the block."""
@@ -69,12 +75,12 @@ class TimingIndependentTests(Base):
         bid = self.r.publish()
         src = self.source(bid)
         declared = replace(src, required=tuple(sorted(set(src.required) | {CAP.ADAPTIVE_TIMING})))
-        self.assertIsNone(RC.export_component(declared.profile, declared.timing, declared.required))
+        self.assertIsNone(component(declared))
         again = FP.export_identity(declared.profile, EID, declared.scope, declared.setlist_id, declared.songs, declared.library,
                                    declared.build, declared.gains, declared.required, declared.reserved)
         self.assertEqual(identity(declared), again)                                    # no `timing` key at all
         for empty in (RC.ExportTiming({}, (), ()), RC.ExportTiming({'alpha': TR.TimingSong()}, (), ('adaptive_timing',))):
-            self.assertIsNone(RC.export_component('performance', empty, declared.required))
+            self.assertIsNone(component(declared, empty))
 
     def test_timing_support_in_the_store_changes_no_timing_independent_identity(self):
         self.r.observe(0)                                                                    # timing exists, but this build pins none
@@ -93,7 +99,7 @@ class PerformanceIdentityTests(Base):
     def test_the_source_binds_the_pins_of_its_own_build(self):
         src = self.source(self.ba)
         self.assertEqual([p.revision_id for p in src.timing.pins], [self.a.revision_id])
-        comp = RC.export_component('performance', src.timing, src.required)
+        comp = component(src)
         self.assertEqual(comp['pins'], [['alpha', self.a.revision_id, self.a.revision_digest, self.a.profile_digest]])
         self.assertEqual(sorted(comp['songs']['alpha']['profiles'][0]), ['index', 'profile_digest', 'revision_digest', 'revision_id',
                                                                          'song_id', 'state', 'supersedes'])
@@ -101,7 +107,11 @@ class PerformanceIdentityTests(Base):
     def test_different_exact_build_pins_produce_different_identities(self):
         src = self.source(self.ba)
         other = self.source(self.bb)
-        self.assertNotEqual(identity(src), identity(replace(src, timing=other.timing)))
+        self.assertNotEqual(component(src), component(other))
+        self.assertNotEqual(identity(src), identity(other))
+        # swapping only the timing onto another build's source is not a source at all: the documents are not in its closure
+        with self.assertRaises(ServiceError):
+            identity(replace(src, timing=other.timing))
 
     def test_a_pinned_identity_differs_from_a_timing_independent_one(self):
         src = self.source(self.ba)
@@ -116,9 +126,9 @@ class PerformanceIdentityTests(Base):
         self.assertEqual(identity(self.source(self.ba)), before)               # rebuilt from the store: exactly its own pins
 
     def test_retiring_a_pinned_revision_changes_the_reconstruction_state_but_not_the_pin(self):
-        before = RC.export_component('performance', self.source(self.ba).timing, self.source(self.ba).required)
+        before = component(self.source(self.ba))
         self.r.store.retire('alpha', self.a.revision_id, mode='rehearsal', authorised=True, idle=True, expected_generation=self.r.gen)
-        after = RC.export_component('performance', self.source(self.ba).timing, self.source(self.ba).required)
+        after = component(self.source(self.ba))
         self.assertEqual(before['pins'], after['pins'])
         self.assertNotEqual(before['songs'], after['songs'])                    # the export's reconstruction state records the revision state
 
@@ -126,7 +136,7 @@ class PerformanceIdentityTests(Base):
         src = self.source(self.ba)
         block = TB.block(src.timing.songs, [tuple(p[:3]) for p in src.timing.pins])
         manifest = from_block(block)
-        self.assertEqual(RC.export_component('performance', manifest, src.required), RC.export_component('performance', src.timing, src.required))
+        self.assertEqual(component(src, manifest), component(src))
         self.assertEqual(identity(src), identity(src, timing=replace(manifest, stated=src.timing.stated)))
         self.assertEqual(RC.song_components('performance', manifest, 'alpha'), RC.song_components('performance', src.timing, 'alpha'))
 
@@ -143,7 +153,7 @@ class PerformanceIdentityTests(Base):
         bid = self.r.publish(self.r.pin(again))
         one, two = self.source(self.ba), self.source(bid)
         self.assertEqual(sorted(one.timing.songs['alpha'].digests()), sorted(two.timing.songs['alpha'].digests()))
-        self.assertNotEqual(RC.export_component('performance', one.timing, one.required), RC.export_component('performance', two.timing, two.required))
+        self.assertNotEqual(component(one), component(two))
         self.assertNotEqual(identity(one), identity(replace(one, timing=two.timing)))
 
     def test_stated_and_derived_capabilities_stay_distinguishable(self):
@@ -151,7 +161,7 @@ class PerformanceIdentityTests(Base):
         required = tuple(src.required)
         derived_only = replace(src.timing, stated=tuple(c for c in src.timing.stated if c != CAP.ADAPTIVE_TIMING))
         stated_too = replace(src.timing, stated=tuple(sorted(set(src.timing.stated) | {CAP.ADAPTIVE_TIMING})))
-        one, two = (RC.export_component('performance', t, required) for t in (derived_only, stated_too))
+        one, two = (component(src, t) for t in (derived_only, stated_too))
         self.assertNotEqual(one, two)                                          # the SAME effective requirement, different provenance
         self.assertEqual(one['capabilities']['derived'].count(CAP.ADAPTIVE_TIMING), 1)
         self.assertNotIn(CAP.ADAPTIVE_TIMING, two['capabilities']['derived'])
@@ -174,7 +184,7 @@ class FullIdentityTests(Base):
         return self.source(self.bid, 'full')
 
     def test_a_full_export_binds_the_complete_timing_reconstruction_state(self):
-        comp = RC.export_component('full', self.full().timing, self.full().required)
+        comp = component(self.full())
         state = comp['songs']['alpha']
         self.assertEqual([len(state[k]) for k in ('profiles', 'candidates', 'observations')], [1, 1, 1])
         self.assertIn('alpha', state['working'] if state['working'] and 'alpha' in state['working'] else {'alpha': 1})
@@ -206,8 +216,7 @@ class InconsistentFactsTests(Base):
 
     def refused(self, timing=None, required=None, profile='performance'):
         with self.assertRaises(RC.TimingIdentityError):
-            RC.export_component(profile, timing if timing is not None else self.src.timing,
-                                required if required is not None else self.src.required)
+            component(self.src, timing if timing is not None else 'as-source', required, profile)
 
     def test_a_pin_without_its_record_fails_conservatively(self):
         self.refused(replace(self.src.timing, songs={}))

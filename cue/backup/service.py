@@ -407,7 +407,7 @@ class BackupService:
         """The ONE call of `export_identity` for an intended source and for a verified manifest alike, so both sides interpret timing
         through `reconstruction` and nothing else. Contradictory timing facts refuse the export: no identity, no evidence."""
         try:
-            comp = RC.export_component(profile, timing, required)
+            comp = RC.export_component(profile, timing, required, {x.song_id: set(x.assets) for x in songs}, build)
         except RC.TimingIdentityError as e:
             raise ServiceError(SELECTION_INVALID, 'the timing facts of this export are inconsistent; no complete backup is possible',
                                {'reason': E.TIMING_IDENTITY_INCONSISTENT, 'why': str(e)}) from e

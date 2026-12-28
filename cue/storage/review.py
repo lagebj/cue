@@ -225,7 +225,7 @@ def backup_summary(inv: I.Inventory, receipt_id: str) -> dict | None:
     closure = {d for _, s in cands for d in s.assets if d in inv.assets}
     other_covered = set()
     for _, s in cands:
-        other_covered |= I.coverage(inv, s)['covered'] - this_digests
+        other_covered |= I.coverage(inv, s)['covered_any'] - this_digests
     prot, joint, outside = set(), set(), set()
     for d in closure:
         hs = set(holders.get(d, ()))
@@ -252,7 +252,7 @@ def backup_summary(inv: I.Inventory, receipt_id: str) -> dict | None:
                         'individually_reclaimable_not_covered_bytes': fg['unbacked'],
                         'shared_with_other_eligible_bytes': fg['shared'], 'protected_bytes': fg['protected'],
                         'not_covered_roles': sorted({role for d, role in s.assets.items() if d not in this}),
-                        'also_covered_by_another_verified_backup': bool(cov['covered'] - this)})
+                        'also_covered_by_another_verified_backup': bool(cov['covered_any'] - this)})
             note = []
             if fg['unbacked']:
                 note.append(f'Removing this song also removes {fg["unbacked"]} bytes this backup does not contain'

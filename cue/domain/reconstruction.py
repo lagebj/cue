@@ -112,6 +112,21 @@ def song_records(song_id: str, ts) -> dict:
         'working': {'candidate_id': ts.current, 'cues': dict(ts.working)} if ts.current is not None else None}
 
 
+def editable_obligations(ts, scope) -> frozenset:
+    """The digests of the song's EDITABLE timing obligations: retained observations, candidates (and through them the working association)
+    and every approved or retired revision that is NOT in the playback scope `scope` (the pins). A pinned revision is a playback
+    obligation, not an additional editable one, however a Full archive would also carry it. Selection is by LOGICAL identity
+    (`revision_id`), not by bytes: an unpinned logical revision whose documents equal a pinned one's is its own obligation."""
+    if ts is None:
+        return frozenset()
+    pinned = {p.revision_id for p in pins_of(scope)}
+    out = {o.digest for o in ts.observations} | {c.digest for c in ts.candidates}
+    for r in ts.revisions:
+        if r.revision_id not in pinned:
+            out |= {r.revision_digest, r.profile_digest}
+    return frozenset(out)
+
+
 def _state(ts, song_id: str) -> dict:
     """The song's records for IDENTITY: the canonical records minus the incidental sequence numbers (a catalog generation counter that a
     restore re-assigns); the order they define is kept by the lists."""
@@ -153,22 +168,70 @@ def song_components(profile: str, t: ExportTiming | None, song_id: str) -> tuple
     return play, full_component(song_id, ts, mine)
 
 
-def export_component(profile: str, t: ExportTiming | None, required) -> dict | None:
+def _validate_records(songs: dict, scope: dict) -> None:
+    """Records only for songs of the export, no duplicate or ambiguous logical record, one logical revision under one song."""
+    seen_rev = {}
+    for sid, ts in songs.items():
+        if sid not in scope:
+            raise TimingIdentityError(f'timing records name a song outside the export scope: {sid}')
+        for what, ids in (('revision', [r.revision_id for r in ts.revisions]), ('candidate', [c.candidate_id for c in ts.candidates]),
+                          ('candidate document', [c.digest for c in ts.candidates]), ('observation', [o.digest for o in ts.observations]),
+                          ('observation run', [o.run_id for o in ts.observations])):
+            if len(set(ids)) != len(ids):
+                raise TimingIdentityError(f'a {what} is recorded more than once for song {sid}')
+        for r in ts.revisions:
+            if seen_rev.setdefault(r.revision_id, sid) != sid:
+                raise TimingIdentityError('one logical revision is recorded under two songs')
+
+
+def _validate_pins(pins: tuple, scope: dict, build) -> None:
+    """A pin belongs to a song of the export AND to the published build the export is of (one pin per song)."""
+    if not pins:
+        return
+    if build is None:
+        raise TimingIdentityError('pins exist without a published build')
+    in_build = {e[0] for e in build.entries}
+    per_song = {}
+    for p in pins:
+        if p.song_id not in scope or p.song_id not in in_build:
+            raise TimingIdentityError(f'a pin names a song that is not in the exported build: {p.song_id}')
+        per_song[p.song_id] = per_song.get(p.song_id, 0) + 1
+    if any(n > 1 for n in per_song.values()):
+        raise TimingIdentityError('a published build pins one revision per song')
+
+
+def export_component(profile: str, t: ExportTiming | None, required, closures=None, build=None) -> dict | None:
     """The timing component of `export_identity`, or None for a timing-independent export. `required` is the export's effective required
-    capability set. Raises `TimingIdentityError` for facts that contradict one another."""
+    capability set; `closures` is {song_id: set of digests} the ACTUAL dependency closure of every exported song (the song list of the
+    source, or of the verified manifest, and nothing else); `build` is the exported build identity (entries) or None.
+
+    Completeness is part of the contract (PR 38 F01): every timing record belongs to an exported song; every pin belongs to the exported
+    build; every document a record names (both documents of every pinned or carried revision, every observation and candidate of a Full
+    export) is in the closure of ITS OWN song (presence in another song's closure is not a dependency); nothing is duplicated or
+    ambiguous. Anything else raises `TimingIdentityError`: no identity exists for such a source, and a manifest-side reconstruction with
+    the same defect never reconciles, whatever the intent says: agreement between two incomplete representations is not completeness."""
     if t is None:
         return None
     songs = {sid: ts for sid, ts in sorted(t.songs.items()) if ts is not None and not ts.empty}
     pins = pins_of(t.pins)
     if not songs and not pins:
         return None                                   # no actual timing content: an opaque legacy declaration establishes none
+    if closures is None:
+        raise TimingIdentityError('the dependency closure of the export is not known')
+    scope = {sid: set(c) for sid, c in closures.items()}
     required, stated = set(required or ()), set(t.stated or ())
     if CAP.ADAPTIVE_TIMING not in required:
         raise TimingIdentityError('an export that carries timing does not require the adaptive_timing capability')
     if not stated <= required:
         raise TimingIdentityError('a stated capability is not among the required capabilities')
+    _validate_records(songs, scope)
+    _validate_pins(pins, scope, build)
     for p in pins:
         check_pins(songs.get(p.song_id), (p,))
+    for sid, ts in songs.items():
+        missing = set(ts.digests()) - scope[sid]
+        if missing:
+            raise TimingIdentityError(f'timing documents of song {sid} are not in its dependency closure')
     if profile == 'performance':
         by = {}
         for p in pins:

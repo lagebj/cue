@@ -138,6 +138,7 @@ def inventory_from_snapshot(snap: Snapshot) -> I.Inventory | None:
             return None                                          # contradictory timing facts: nothing is offered as reclaimable
         play_t = {key(d) for p in scope for d in (p.revision_digest, p.profile_digest)}
         all_t = {key(d) for d in ts.digests()} if ts is not None else set()
+        edit_t = {key(d) for d in RC.editable_obligations(ts, scope)}         # logical editable obligations (not every retained document)
         assets = {d: I.PLAYBACK for d in play | play_t} | {d: I.EDITABLE for d in (edit | all_t) - play - play_t}
         raw = {d[7:] for d in assets}
         # created or approved material (a draft, or content the appliance itself holds as created) is never silently
@@ -147,7 +148,7 @@ def inventory_from_snapshot(snap: Snapshot) -> I.Inventory | None:
         pfp, efp = FP.song_fingerprints(lib, s.song_id, timing)
         songs.append(I.SongEntry(s.song_id, s.label or s.song_id, len(s.revisions), assets, made, s.draft is not None,
                                  bool(raw & pinned), bool(raw & held_by_txn), False, pfp, efp, extra,
-                                 bool(ts is not None and not ts.empty), frozenset(all_t)))
+                                 bool(ts is not None and not ts.empty), frozenset(edit_t), frozenset(play_t)))
     sls = []
     # every published build is a retained performance whose songs are those it pinned, regardless of what the editable
     # setlists say now: active and previous with their role, every other one as another retained performance

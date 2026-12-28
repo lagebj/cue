@@ -179,6 +179,8 @@ An owner **product direction** of 2026-12-27, recorded as requirements, and the 
 
 **ADR 0043 T4 authorisation (owner, 2026-12-28; PR 37 merged as 1a74586).** The owner authorised **T4 only** by assignment: timing-aware backup coverage, structural fingerprints, export reconstruction identity and the PR 37 integrity-reporting carry-forward (a confirmed finding is never downgraded by a later inconclusive verification). No ADR changes status; T5, T6, deployment and any activation of adaptive timing in Performance are not authorised. D-T3-1 to D-T3-4 remain **proposed**, not confirmed by this assignment. Open owner questions are recorded in the ADR 0043 "T4 implementation record" (Full-export playback scope; stated provenance of a non-build export).
 
+**ADR 0043 T4 remediation (PR 38, findings F01 to F04).** Dependency completeness of the reconstruction identity, preservation of confirmed damage in structural recovery, correct editable-obligation semantics and snapshot immutability; no architecture changed. Recommended by the independent review and **not confirmed by the owner** (all remain proposed): D-T4-1 (explicit playback coverage scope for Full exports, separate from build pins), D-T4-2 (capability provenance of non-build exports), and the acceptance of D-T3-1 to D-T3-4. See the ADR 0043 "T4 remediation record".
+
 ## Items not carried by an ADR
 
 | Item | Why | Where |

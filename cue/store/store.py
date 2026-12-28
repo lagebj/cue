@@ -587,8 +587,8 @@ class Store(TimingOps, TimingPins):
                     self._bad_digests[d] = E.OBJECT_MISSING
                 elif d in self.catalog.objects and found[d] != self.catalog.objects[d].size:
                     self._bad_digests[d] = E.OBJECT_SIZE
-                elif self._bad_digests.get(d) in (E.OBJECT_MISSING, E.OBJECT_SIZE):
-                    self._bad_digests.pop(d)        # present and the right size again; only a hash re-proves it
+                # present and the right size: NOT evidence of integrity. A confirmed finding (missing, wrong size, wrong digest, invalid
+                # document) is resolved only by an authoritative observation of the content (`_observe`, `verify`), never by a listing (T4 F02)
             codes += [self._bad_digests[d] for d in rec.digests
                       if self._bad_digests.get(d, E.OBJECT_UNREADABLE) != E.OBJECT_UNREADABLE]
             if codes:
@@ -712,7 +712,7 @@ class Store(TimingOps, TimingPins):
                     hit = self._support[rec.build_id] = (rec.manifest_sha256, playback_support(pb.build, pb.required),
                                                          tuple(e.song_id for e in pb.build.entries),
                                                          (CAP.unsupported(pb.required), len(pb.pins)),
-                                                         ({e.song_id: e.revision.revision_id for e in pb.build.entries}, tuple(pb.pins))
+                                                         (MappingProxyType({e.song_id: e.revision.revision_id for e in pb.build.entries}), tuple(pb.pins))
                                                          if pb.pins else None)
                 support[rec.build_id], songs_of[rec.build_id], capab[rec.build_id] = hit[1], hit[2], hit[3]
                 if hit[4] is not None:

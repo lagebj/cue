@@ -36,13 +36,17 @@ class DependencyInventoryTests(Base):
             self.assertEqual(e.assets[self.r.key(d)], I.EDITABLE, d)
         self.assertEqual(e.assets[self.r.key(pinned.revision_digest)], I.PLAYBACK)
 
-    def test_every_retained_timing_record_is_a_logical_editable_obligation_even_when_it_is_also_playback(self):
+    def test_a_pinned_revision_is_a_playback_obligation_and_not_an_extra_editable_one(self):
         rec = self.r.approved('alpha', 0)
         self.r.publish(self.r.pin(rec))
         e = self.r.entry()
-        self.assertEqual(e.assets[self.r.key(rec.revision_digest)], I.PLAYBACK)            # the physical classification: playback wins
-        self.assertIn(self.r.key(rec.revision_digest), e.editable_digests)                  # the logical obligation is kept
+        self.assertEqual(e.assets[self.r.key(rec.revision_digest)], I.PLAYBACK)
+        self.assertIn(self.r.key(rec.revision_digest), e.playback_timing)
+        self.assertNotIn(self.r.key(rec.revision_digest), e.editable_digests)               # PR 38 F03: only actual editable state is editable
         self.assertTrue(e.has_timing)
+        # the complete reconstruction state (the full fingerprint) still covers it
+        self.assertIsNotNone(RC.full_component('alpha', self.r.store.catalog.timing.song('alpha'), RC.scope_pins(
+            [({'alpha': self.r.revision_id()}, self.r.pb(self.r.store.catalog.builds[-1].build_id).pins)], 'alpha', self.r.revision_id())))
 
     def test_shared_bytes_do_not_erase_distinct_logical_obligations(self):
         """Returning to an earlier revision creates a NEW logical revision over the SAME documents."""

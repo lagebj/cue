@@ -31,6 +31,21 @@ Writing order: new live and rollback-copy temporaries, each fully written and sy
 
 After `CONFIG_RECOVERY_REQUIRED` every further stage, apply and rollback is refused with the same code and nothing falls back to defaults; `ConfigService.reconcile()` (the maintainer's explicit step, not a controller operation) or a new service instance after a restart clears it once the live file reads and validates. The recovery flag is in memory only.
 
+## Optional creative storage (ADR 0044): a separate file
+
+`/etc/cue/config.yaml` is **unchanged**: it gains no storage setting, and a `storage:` key there is still an unknown property (the deployed runtime and the V1 guardrails stay as they are). Creative storage is configured in its own optional file, like `display.yaml`; **absent file = single-SSD installation**:
+
+```yaml
+# /etc/cue/storage.yaml (optional; read only by the collector-side storage code, never by the playback path)
+creative:
+  directory: /srv/cue/creative               # normalised absolute path; must not overlap the cache or setlist source
+  filesystem_uuid: 3f1c2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f   # required unless shared: true; the expected ext4 UUID, never a device name
+  reserve_bytes: 10737418240                 # optional, at least 1 GiB; initial default 10 GiB (ADR 0044 I2)
+  shared: false                              # true: an explicit single-filesystem configuration (one ledger, one reserve); a stable setting, never a fallback
+```
+
+Unknown keys are errors; no block-device name or capacity can be expressed. The deployed runtime (`a37908f`) does not read this file, and nothing in the playback path will: a missing or invalid file never affects playback. An independent creative path whose filesystem is absent or different makes creative storage unavailable, never primary storage; `shared: true` is the only way to put the creative domain on the performance filesystem. Provisioned on the appliance only by an owner action ([APPLIANCE-STORAGE](APPLIANCE-STORAGE.md) section 7).
+
 ## Assumptions and limits
 
 - The file is written by this service only. An external writer racing a transaction is **not** coordinated: a change between the read and the replace is possible. Revisions detect a change that happened before the read.

@@ -525,7 +525,7 @@ Feature: Setlist export, archival and restoration
     When the evidence is reconciled
     Then each case is refused, no verified receipt, no backup coverage and no reclamation authority is established
 
-  @status:planned @spec:A117 @adr:0043 @adr:0037
+  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_export_identity_timing.TimingIndependentTests.test_a_timing_independent_identity_is_the_v43_identity_byte_for_byte @test:tests.test_export_identity_timing.TimingIndependentTests.test_an_opaque_legacy_adaptive_timing_declaration_establishes_no_timing_content @test:tests.test_export_identity_timing.TimingIndependentTests.test_timing_support_in_the_store_changes_no_timing_independent_identity @test:tests.test_backup_timing_coverage.FingerprintTests.test_a_song_without_timing_keeps_its_fingerprints_byte_for_byte @test:tests.test_backup_timing_coverage.CoverageTests.test_a_valid_legacy_playback_receipt_keeps_its_meaning_for_unchanged_playback_material @test:tests.test_backup_timing_coverage.CoverageTests.test_a_legacy_full_receipt_never_becomes_full_timing_aware_coverage
   Scenario: Timing-independent exports keep the V4.3 fingerprint and reconstruction identity
     Given verified format 1 receipts and a timing-independent export from a format 2 store
     When fingerprints, identities and coverage are evaluated

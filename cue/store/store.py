@@ -96,6 +96,7 @@ class Snapshot:
     evidence_seq: int = 0
     timing: object = None          # TR.TimingCatalog once timing is enabled (format 2), else None
     build_capabilities: object = field(default_factory=lambda: MappingProxyType({}))   # build_id -> (unsupported required capabilities, pinned timing revisions)
+    build_timing: object = field(default_factory=lambda: MappingProxyType({}))   # build_id -> ({song_id: song revision_id}, pins) for builds that PIN timing (T4)
 
 
 @dataclass
@@ -700,7 +701,7 @@ class Store(TimingOps, TimingPins):
     def _publish_snapshot(self) -> None:
         cat, sel = self.catalog, self.selection
         roots = MappingProxyType(derive_roots(cat, sel, self._intents)) if cat else MappingProxyType({})
-        support, songs_of, capab = {}, {}, {}
+        support, songs_of, capab, timing_of = {}, {}, {}, {}
         if cat is not None:
             for rec in cat.builds:
                 hit = self._support.get(rec.build_id)
@@ -710,8 +711,12 @@ class Store(TimingOps, TimingPins):
                         continue
                     hit = self._support[rec.build_id] = (rec.manifest_sha256, playback_support(pb.build, pb.required),
                                                          tuple(e.song_id for e in pb.build.entries),
-                                                         (CAP.unsupported(pb.required), len(pb.pins)))
+                                                         (CAP.unsupported(pb.required), len(pb.pins)),
+                                                         ({e.song_id: e.revision.revision_id for e in pb.build.entries}, tuple(pb.pins))
+                                                         if pb.pins else None)
                 support[rec.build_id], songs_of[rec.build_id], capab[rec.build_id] = hit[1], hit[2], hit[3]
+                if hit[4] is not None:
+                    timing_of[rec.build_id] = hit[4]
         evseq, rcpts, rest, tombs = self._evidence_view()
         self._snapshot = Snapshot(
             self.store_id, self.state, (cat.generation if cat else 0) + (sel.seq if sel else 0) + evseq,
@@ -721,7 +726,8 @@ class Store(TimingOps, TimingPins):
             tuple(i.txn for i in self._intents), tuple(self._problems), roots, MappingProxyType(support),
             MappingProxyType(songs_of),
             MappingProxyType({rec.build_id: self.readiness(rec.build_id) for rec in (cat.builds if cat else ())}),
-            self._uncertain is not None, rcpts, rest, tombs, evseq, cat.timing if cat else None, MappingProxyType(capab))
+            self._uncertain is not None, rcpts, rest, tombs, evseq, cat.timing if cat else None, MappingProxyType(capab),
+            MappingProxyType(timing_of))
 
     # -- readable published builds ---------------------------------------------------------------------------------
     def _load_build(self, build_id: str):
@@ -1884,6 +1890,15 @@ class Store(TimingOps, TimingPins):
             obs, self._pending_obs = self._pending_obs, {}
             self._note_damage(obs)
 
+    def _record_finding(self, digest: str, code: str) -> None:
+        """Record ONE finding about a content identity. A CONFIRMED code (missing, wrong size, wrong digest, invalid document) is replaced only
+        by another conclusive observation. A verification that could not be performed (`OBJECT_UNREADABLE`) establishes nothing, so it never
+        erases a finding that was already established (V4T T4, PR 37 carry-forward): it is recorded only for content nothing is known about.
+        A conclusive clean result is `_bad_digests.pop` (the callers that verified), never this method."""
+        if code == E.OBJECT_UNREADABLE and self._bad_digests.get(digest, E.OBJECT_UNREADABLE) != E.OBJECT_UNREADABLE:
+            return
+        self._bad_digests[digest] = code
+
     def _note_manifest_damage(self, build_id: str, code: str) -> None:
         """A damaged manifest is a fact about that build only."""
         if self.catalog is None or self.catalog.build(build_id) is None:
@@ -1899,7 +1914,8 @@ class Store(TimingOps, TimingPins):
         """Record an integrity observation about content identities and propagate it to EVERY published build that
         depends on them: their preparation is withdrawn and they are reported damaged, whichever build was being
         inspected when the damage was found. A repair never restores preparation: only a fresh `prepare` does."""
-        self._bad_digests.update(bad)
+        for d, code in bad.items():
+            self._record_finding(d, code)
         for rec in self.catalog.builds:
             hit = {self._bad_digests[d] for d in rec.digests if d in self._bad_digests}
             if hit:
@@ -2413,7 +2429,12 @@ class Store(TimingOps, TimingPins):
                 code = self.objects.verify(d, info.size)
                 if code:
                     bad_objects[d] = code
-            self._bad_digests = dict(bad_objects)       # a full hash pass is the authoritative integrity observation
+            for d in bad_objects:                       # a full hash pass is the authoritative observation, but an object it could NOT read
+                if bad_objects[d] == E.OBJECT_UNREADABLE:     # proves nothing: a finding already confirmed is kept, never downgraded
+                    prior = self._bad_digests.get(d)
+                    if prior is not None and prior != E.OBJECT_UNREADABLE:
+                        bad_objects[d] = prior
+            self._bad_digests = dict(bad_objects)       # every object it did verify (clean or confirmed bad) replaces the older finding
             self._problems = [p for p in self._problems if p.code != E.TIMING_DOCUMENT_INVALID]
             self._timing_problems({d: i.size for d, i in self.catalog.objects.items() if d not in bad_objects},
                                   {d: bad_objects.get(d) for d in self.catalog.objects})      # the hash pass above is THE observation: nothing is hashed twice

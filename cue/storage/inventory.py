@@ -52,7 +52,11 @@ class SongEntry:
     playback_fp: str = ''               # structural identity of what a performance export reconstructs (F02); '' = unknown
     editable_fp: str = ''               # structural identity of what a full-project export reconstructs
     has_editable: bool = False          # a draft or earlier revisions exist beyond the latest published revision
-    has_timing: bool = False            # V4T T2: retained timing knowledge that NO format 1 backup reconstructs (ADR 0043 section 11)
+    has_timing: bool = False            # V4T: the song holds retained timing records (observations, candidates or revisions)
+    # V4T T4: the digests a FULL export must carry for the song's timing, as LOGICAL obligations. `assets` classifies each physical object
+    # once (PLAYBACK wins when an object is also editable); this keeps the separate editable obligation even then, because two logical
+    # revisions may share identical document bytes and equal bytes are not equal state (ADR 0043 section 1).
+    editable_digests: frozenset = frozenset()
 
 
 @dataclass(frozen=True)
@@ -173,7 +177,8 @@ def coverage(inv: Inventory, song: SongEntry) -> dict:
     exported, as before V4.3; the durable store always supplies them."""
     structural = bool(song.playback_fp)
     play_digests = {d for d, role in song.assets.items() if role == PLAYBACK}
-    needs_editable = song.has_editable or any(role == EDITABLE for role in song.assets.values())
+    needs_editable = song.has_editable or any(role == EDITABLE for role in song.assets.values()) or bool(song.editable_digests)
+    full_digests = set(song.assets) | set(song.editable_digests)
     changed = False
     best = None                                          # (rank, receipt_id, covered digests, playback_ok, editable_ok)
     for r in inv.receipts:
@@ -192,7 +197,7 @@ def coverage(inv: Inventory, song: SongEntry) -> dict:
                 continue
             play_ok = play_digests <= set(r.closure)
             edit_ok = (r.profile == 'full' and fp[1] is not None and fp[1] == song.editable_fp
-                       and set(song.assets) <= set(r.closure))
+                       and full_digests <= set(r.closure))
         else:
             play_ok = play_digests <= got
             edit_ok = set(song.assets) <= got
@@ -214,10 +219,12 @@ TIMING = 'timing'
 
 
 def _unbacked(play_ok: bool, edit_ok: bool, needs_editable: bool, has_timing: bool = False) -> tuple:
-    """Roles no verified backup reconstructs. Timing knowledge is never reconstructed by a format 1 receipt, however recent: a song that
-    holds any is never reported fully backed up, and so never offered as reclaimable, until a timing-aware backup exists (T4/T5)."""
+    """Roles no verified backup reconstructs. The structural fingerprints now carry the timing component (V4T T4), so a receipt that does
+    not bind the song's timing state simply does not match and cannot establish `play_ok` or `edit_ok`; the TIMING role names that the
+    song's timing knowledge, playback or editable, is not wholly reconstructed by the best receipt. A song that holds timing is never
+    reported fully backed up without a verified receipt that binds its timing state AND carries its documents."""
     return tuple(r for r, missing in ((EDITABLE, needs_editable and not edit_ok), (PLAYBACK, not play_ok),
-                                      (TIMING, has_timing)) if missing)
+                                      (TIMING, has_timing and not (edit_ok and play_ok))) if missing)
 
 
 def song_states(inv: Inventory, song: SongEntry) -> tuple:

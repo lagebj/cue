@@ -15,6 +15,7 @@ reconstruct lineage, ordering and the ONE current working candidate (D6); every 
 canonical. A Full archive of songs carries no `pins` (a pin belongs to a published build, T3). The documents the block names are
 ordinary archive assets (their digests are in the song dependency lists and the asset table), never embedded in the block."""
 from ..domain import capabilities as CAP
+from ..domain import reconstruction as RC
 from ..store import timing_records as TR
 
 KEYS = ('profiles', 'candidates', 'observations', 'working', 'pins')
@@ -22,21 +23,16 @@ CAPABILITY = CAP.ADAPTIVE_TIMING        # an archive carrying a timing block req
 
 
 def block(songs: dict, pins=()) -> dict:
-    """The block for `songs` ({song_id: TimingSong}); `pins` is [(song_id, revision_id, revision_digest)] (a Performance archive)."""
+    """The block for `songs` ({song_id: TimingSong}); `pins` is [(song_id, revision_id, revision_digest)] (a Performance archive). The
+    per-song content is `domain.reconstruction.song_records`, the one canonical representation the identities also use."""
     out = {k: [] for k in KEYS}
     out['working'] = {}
     for sid in sorted(songs):
-        ts = songs[sid]
-        for r in sorted(ts.revisions, key=lambda r: r.index):
-            out['profiles'].append({'song_id': sid, 'revision_id': r.revision_id, 'index': r.index, 'revision_digest': r.revision_digest,
-                                    'profile_digest': r.profile_digest, 'state': r.state, 'supersedes': r.supersedes})
-        for c in sorted(ts.candidates, key=lambda c: c.seq):
-            out['candidates'].append({'song_id': sid, 'candidate_id': c.candidate_id, 'digest': c.digest, 'based_on': c.based_on,
-                                      'seq': c.seq})
-        for o in sorted(ts.observations, key=lambda o: o.seq):
-            out['observations'].append({'song_id': sid, 'digest': o.digest, 'run_id': o.run_id, 'seq': o.seq})
-        if ts.current is not None:
-            out['working'][sid] = {'candidate_id': ts.current, 'cues': dict(ts.working)}
+        rec = RC.song_records(sid, songs[sid])
+        for k in ('profiles', 'candidates', 'observations'):
+            out[k] += rec[k]
+        if rec['working'] is not None:
+            out['working'][sid] = rec['working']
     out['pins'] = [{'song_id': s, 'revision_id': r, 'revision_digest': d} for s, r, d in sorted(pins)]
     return out
 

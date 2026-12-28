@@ -11,6 +11,7 @@ pins them, exactly as the format 2 `timing` block (`archive.timing_block`) names
 from ..domain.model import Library
 from ..store import schema as SS
 from . import schema as A
+from ..domain import reconstruction as RC
 from . import writer as W
 
 GAIN_FIELDS = SS._GAIN_KEYS
@@ -67,5 +68,9 @@ def source_from_build(lib: Library, pb, profile: str, *, sizes=None, objects=Non
                         'true_peak_ceiling_dbtp': pb.policy.true_peak_ceiling_dbtp},
                        tuple((e.song_id, e.revision.revision_id) for e in pb.build.entries))
     required = tuple(sorted(set(A.required_capabilities(sub)) | set(pb.required)))
+    # the export binds the timing of ITS build: the build's own pins and the records `timing` supplies, never a working profile, a newer
+    # approved revision or the pins of another retained build (T4). A build that pins timing always carries an ExportTiming, so a caller
+    # that supplied no records is detected by the identity as inconsistent rather than silently timing-independent.
+    export_timing = RC.ExportTiming(dict(timing or {}), RC.pins_of(pb.pins), tuple(pb.stated)) if (timing or pb.pins) else None
     return W.ExportSource(profile, 'setlist', pb.setlist_id, sub, tuple(out), sizes, opener, gains, {}, dict(pb.reserved or {}), required,
-                          version, info, tuple(pb.stated))
+                          version, info, tuple(pb.stated), export_timing)

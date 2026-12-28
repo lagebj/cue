@@ -1,0 +1,183 @@
+"""The ONE canonical interpretation of timing state for structural fingerprints and export reconstruction identity (V4T T4; ADR 0043
+section 8). Pure: no I/O, no clock, no filesystem, no hashing of documents, no store access. T4 establishes the identity MACHINERY; the
+format 2 archive writer, reader and restore that will feed `ExportTiming` from a verified manifest are T5.
+
+Why one module. The intended export source, the verified manifest of an archive and the song as the store holds it NOW are three views
+of the same facts. They must reach the same component from the same logical state, so every one of them calls the functions here and
+nothing else interprets timing for identity. The representation is the existing canonical archive format 2 `timing` block (`archive.timing_block`, built from `song_records` here), normalised only by removing what is incidental: the catalog sequence numbers (`seq`, a generation counter that a
+restore re-assigns) are replaced by the list order they define, which every list already has.
+
+Four component kinds, each ABSENT (never `null`, never empty) when its timing dependencies do not exist, so a song or an export without
+timing keeps its V4.3 value byte for byte:
+
+* `playback_component(pins)`: the pinned `(revision_id, revision_digest)` set. The revision digest already commits to the profile
+  document, the association and the structure context. Independent of every observation, candidate and working association, and
+  independent of whether a pinned revision is later retired (a retirement changes catalog state, not the immutable pinned meaning).
+* `full_component(song_id, records, pins)`: the playback scope (the pins, with their profile digests) AND the complete retained timing state of
+  the song: every revision (index, state, supersession, both digests), candidate, observation and the working association.
+* `export_component(...)`: what a whole export binds: the exact pins of the exported build (never the song's current working profile,
+  the latest approved revision or the aggregate of other builds' pins), the records the export carries, and the STATED and DERIVED
+  capability names as separate facts, so two exports with equal effective requirements but different provenance are different.
+
+Equal document bytes never imply equal logical state: identities here are `revision_id`s and records, and a document digest is only an
+attribute of one. A pin that does not match the records it claims, a performance export that carries editable material, a timing-aware
+export that does not require `adaptive_timing`, or stated names that are not required, are INCONSISTENT: `TimingIdentityError` is raised
+and no identity is produced, so the caller fails conservatively instead of recording evidence for a state that does not exist."""
+from dataclasses import dataclass
+
+from . import capabilities as CAP
+
+
+class TimingIdentityError(ValueError):
+    """The timing facts are missing or contradict one another; no identity can be derived from them."""
+
+
+class Pin(tuple):
+    """One published timing pin: `(song_id, revision_id, revision_digest, profile_digest)`. A plain, ordered, hashable tuple so that sets,
+    sorting and equality are the canonical ones; the field names are read-only views."""
+    __slots__ = ()
+
+    def __new__(cls, song_id, revision_id, revision_digest, profile_digest):
+        return tuple.__new__(cls, (song_id, revision_id, revision_digest, profile_digest))
+
+    song_id = property(lambda self: self[0])
+    revision_id = property(lambda self: self[1])
+    revision_digest = property(lambda self: self[2])
+    profile_digest = property(lambda self: self[3])
+
+    def _replace(self, **changes):
+        names = ('song_id', 'revision_id', 'revision_digest', 'profile_digest')
+        return Pin(*(changes.get(n, v) for n, v in zip(names, self)))
+
+
+@dataclass(frozen=True)
+class ExportTiming:
+    """The timing facts of ONE export, however they were obtained (from the store for the intended source; from the verified format 2
+    manifest in T5). `songs`: {song_id: TimingSong} the export carries (a Performance export: ONLY the pinned approved revisions; a
+    Full export: the complete retained state of its songs). `pins`: the exported build's pins (empty for an export of songs).
+    `stated`: the capability names explicitly stated or inherited as provenance (the rest of `required` is derived)."""
+    songs: dict
+    pins: tuple = ()
+    stated: tuple = ()
+
+
+def pins_of(pinned) -> tuple:
+    """Canonical, de-duplicated, sorted pins from any iterable of objects with the four pin fields (or 4-tuples)."""
+    out = set()
+    for p in pinned:
+        out.add(p if isinstance(p, Pin) else Pin(*(p if isinstance(p, tuple) else (p.song_id, p.revision_id, p.revision_digest,
+                                                                                  p.profile_digest))))
+    return tuple(sorted(out))
+
+
+def scope_pins(builds, song_id: str, latest_revision_id: str) -> tuple:
+    """The playback scope of a song: the union of the pins of EVERY retained build whose entry for the song is the song's LATEST revision.
+    `builds`: iterable of (entries, pins) where `entries` is {song_id: song_revision_id}. A build of an older song revision contributes
+    nothing here (it keeps protecting its own dependencies through its own retention roots). Two pins that name one logical revision with
+    different digests are a contradiction."""
+    found = {}
+    for entries, pins in builds:
+        if entries.get(song_id) != latest_revision_id:
+            continue
+        for p in pins_of(pins):
+            if p.song_id != song_id:
+                continue
+            prior = found.setdefault(p.revision_id, p)
+            if prior != p:
+                raise TimingIdentityError(f'a logical revision is pinned with two different identities: {p.revision_id}')
+    return tuple(sorted(found.values()))
+
+
+def check_pins(ts, pins) -> None:
+    """Every pin must be a retained approved or retired revision record of the song with exactly the pinned digests."""
+    for p in pins:
+        rec = ts.revision(p.revision_id) if ts is not None else None
+        if rec is None or rec.revision_digest != p.revision_digest or rec.profile_digest != p.profile_digest:
+            raise TimingIdentityError(f'a pin does not match a retained revision record: {p.revision_id}')
+
+
+def song_records(song_id: str, ts) -> dict:
+    """THE canonical representation of one song's retained timing records (the per-song content of the archive format 2 `timing` block;
+    `cue.archive.timing_block.block` is built from this function, so the archive and the identities cannot interpret timing differently):
+    `profiles`, `candidates` and `observations` (each ordered by its commit sequence, which each record still carries as `seq`) and
+    `working` (the one current candidate's association, or None). Duck-typed over the store's `TimingSong` record (this module imports nothing from the store)."""
+    return {
+        'profiles': [{'song_id': song_id, 'revision_id': r.revision_id, 'index': r.index, 'revision_digest': r.revision_digest,
+                      'profile_digest': r.profile_digest, 'state': r.state, 'supersedes': r.supersedes}
+                     for r in sorted(ts.revisions, key=lambda r: r.index)],
+        'candidates': [{'song_id': song_id, 'candidate_id': c.candidate_id, 'digest': c.digest, 'based_on': c.based_on, 'seq': c.seq}
+                       for c in sorted(ts.candidates, key=lambda c: c.seq)],
+        'observations': [{'song_id': song_id, 'digest': o.digest, 'run_id': o.run_id, 'seq': o.seq}
+                         for o in sorted(ts.observations, key=lambda o: o.seq)],
+        'working': {'candidate_id': ts.current, 'cues': dict(ts.working)} if ts.current is not None else None}
+
+
+def _state(ts, song_id: str) -> dict:
+    """The song's records for IDENTITY: the canonical records minus the incidental sequence numbers (a catalog generation counter that a
+    restore re-assigns); the order they define is kept by the lists."""
+    rec = song_records(song_id, ts)
+    for k in ('candidates', 'observations'):
+        rec[k] = [{f: v for f, v in e.items() if f != 'seq'} for e in rec[k]]
+    return rec
+
+
+def _pin_docs(pins, with_profile: bool) -> list:
+    return [[p.revision_id, p.revision_digest, p.profile_digest] if with_profile else [p.revision_id, p.revision_digest] for p in pins]
+
+
+def playback_component(pins) -> dict | None:
+    pins = pins_of(pins)
+    return {'pins': _pin_docs(pins, False)} if pins else None
+
+
+def full_component(song_id: str, ts, pins) -> dict | None:
+    """None unless the song holds any timing record or the scope has any pin."""
+    pins = pins_of(pins)
+    if (ts is None or ts.empty) and not pins:
+        return None
+    if pins:
+        check_pins(ts, pins)
+    return {'scope': _pin_docs(pins, True), 'state': None if ts is None or ts.empty else _state(ts, song_id)}
+
+
+def song_components(profile: str, t: ExportTiming | None, song_id: str) -> tuple:
+    """(playback, full) timing components of ONE song as an export `t` reconstructs it: absent for a song the export carries no timing
+    for. A Performance export carries the pins of its build and nothing else."""
+    if t is None:
+        return None, None
+    ts = t.songs.get(song_id)
+    mine = tuple(p for p in pins_of(t.pins) if p.song_id == song_id)
+    play = playback_component(mine)
+    if (ts is None or ts.empty) and not mine:
+        return None, None
+    return play, full_component(song_id, ts, mine)
+
+
+def export_component(profile: str, t: ExportTiming | None, required) -> dict | None:
+    """The timing component of `export_identity`, or None for a timing-independent export. `required` is the export's effective required
+    capability set. Raises `TimingIdentityError` for facts that contradict one another."""
+    if t is None:
+        return None
+    songs = {sid: ts for sid, ts in sorted(t.songs.items()) if ts is not None and not ts.empty}
+    pins = pins_of(t.pins)
+    if not songs and not pins:
+        return None                                   # no actual timing content: an opaque legacy declaration establishes none
+    required, stated = set(required or ()), set(t.stated or ())
+    if CAP.ADAPTIVE_TIMING not in required:
+        raise TimingIdentityError('an export that carries timing does not require the adaptive_timing capability')
+    if not stated <= required:
+        raise TimingIdentityError('a stated capability is not among the required capabilities')
+    for p in pins:
+        check_pins(songs.get(p.song_id), (p,))
+    if profile == 'performance':
+        by = {}
+        for p in pins:
+            by.setdefault(p.song_id, set()).add(p.revision_id)
+        if not pins or set(by) != set(songs):
+            raise TimingIdentityError('a performance export carries timing records only for the songs it pins')
+        for sid, ts in songs.items():
+            if ts.candidates or ts.observations or ts.working or ts.current or {r.revision_id for r in ts.revisions} != by[sid]:
+                raise TimingIdentityError('a performance export carries exactly its pinned revisions and no working material')
+    return {'pins': [list(p) for p in pins],
+            'songs': {sid: _state(ts, sid) for sid, ts in songs.items()},
+            'capabilities': {'stated': sorted(stated), 'derived': sorted(required - stated)}}

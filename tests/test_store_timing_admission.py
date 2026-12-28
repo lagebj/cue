@@ -212,11 +212,17 @@ class DefensiveBackupGuardTests(Base):
         inv = SV.inventory_from_snapshot(snap)
         song = next(s for s in inv.songs if s.song_id == SONG)
         self.assertTrue(song.has_timing)
-        full = I.Receipt('r1', {SONG: song.revision}, 'full', 'verified', frozenset(song.assets), 'USB', 1, None,
-                         {SONG: (song.playback_fp, song.editable_fp)})
+        # A LEGACY receipt binds the fingerprints a format 1 export computes: no timing component (V4T T4 made the song's own fingerprints
+        # carry one, so the song's current fingerprints are no longer what a legacy receipt holds). Its closure may even name every
+        # object the song retains; it is still not coverage of timing state it never bound.
+        from cue.domain import fingerprint as FP
+        legacy_fps = FP.song_fingerprints(self.r.store.catalog.library, SONG)
+        full = I.Receipt('r1', {SONG: song.revision}, 'full', 'verified', frozenset(song.assets) | song.editable_digests, 'USB', 1, None,
+                         {SONG: legacy_fps})
         cov = I.coverage(replace(inv, receipts=(full,)), song)
         self.assertNotEqual(cov['state'], I.BACKED_UP)
         self.assertIn(I.TIMING, cov['unbacked_roles'])
+        self.assertIn(I.EDITABLE, cov['unbacked_roles'])
 
     def test_a_song_without_timing_keeps_its_coverage_exactly(self):
         r = TimingRig(enable=True, songs=('alpha', 'beta'))

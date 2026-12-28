@@ -200,14 +200,17 @@ class OwnerDecisionRecordTests(unittest.TestCase):
         self.assertIn('T1 to T6 each need successful T0 evidence', road)
         self.assertRegex(road, r'T0 \(\*\*authorised on merge')
         self.assertNotRegex(road, r'(?i)T[3-6] (?:is|are) authorised')
-        # Staged authorisation after the merge of PR 33 and PR 34: T0 complete, T1 merged, T2 merged, T3 (only) explicitly authorised after the merge of PR 35, T4 to T6 not.
+        # Staged authorisation after the merge of PR 37: T0 complete, T1 to T3 merged, T4 (only) explicitly authorised, T5 and T6 not.
         self.assertIn('T2 is explicitly authorised by the owner', road)
-        self.assertIn('T3 (immutable timing pins and performance readiness) is explicitly authorised', road)
-        self.assertRegex(road, r'T4 to T6 are unauthorised and not started')
+        self.assertIn('T3 (immutable timing pins and performance readiness) is merged (PR 37, 1a74586)', road)
+        self.assertIn('T4 (backup coverage, structural fingerprints and export reconstruction identity; pure machinery only) is explicitly authorised', road)
+        self.assertRegex(road, r'T5 and T6 are unauthorised and not started')
         adr = g.adrs(ROOT)[0][ADR]['text']
         self.assertIn('T4 to T6 remain unauthorised', adr)
         self.assertRegex(text('docs', 'V2-DECISIONS.md'), r'authorised \*\*T1 only\*\*')
         self.assertRegex(text('docs', 'V2-DECISIONS.md'), r'authorised \*\*T2 only\*\*')
+        self.assertRegex(text('docs', 'V2-DECISIONS.md'), r'authorised \*\*T4 only\*\*')
+        self.assertIn('T5 (archive format 2 writer, reader, verification, restore), T6 (retention and management presentation), any deployment', adr)
 
     def test_the_corrected_findings_leave_no_contradictory_wording(self):
         adr = g.adrs(ROOT)[0][ADR]['text']

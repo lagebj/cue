@@ -41,6 +41,7 @@ TIMING_INVALID = 'TIMING_INVALID'             # a timing document or association
 TIMING_STALE = 'TIMING_STALE'                 # the candidate, association, structure or review is not the one the operator reviewed
 TIMING_UNKNOWN = 'TIMING_UNKNOWN'             # the named song, candidate, observation or revision is not retained
 TIMING_REFUSED = 'TIMING_REFUSED'             # another explicit precondition (authorisation, state, duplicate, transition) is not met
+TIMING_IDENTITY_INCONSISTENT = 'TIMING_IDENTITY_INCONSISTENT'   # the timing facts of an export contradict one another or are missing (T4): no identity is derived
 TIMING_BACKUP_UNSUPPORTED = 'TIMING_BACKUP_UNSUPPORTED'   # timing-bearing material cannot yet be backed up completely (T2 staging guard)
 TIMING_DOCUMENT_INVALID = 'TIMING_DOCUMENT_INVALID'   # a retained timing object is missing its kind, schema, canonical form or identity: retention fails closed
 TIMING_PIN_INVALID = 'TIMING_PIN_INVALID'     # a requested or retained published timing pin is not an exact, eligible, verified approved revision (detail.reason is the stable code)

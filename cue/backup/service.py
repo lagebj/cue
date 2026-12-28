@@ -25,6 +25,7 @@ from typing import Callable
 from ..archive import reader as R
 from ..archive import performance as PF
 from ..archive import schema as A
+from ..domain import reconstruction as RC
 from ..archive import viability as VB
 from ..archive import writer as W
 from ..archive.schema import ArchiveError
@@ -387,13 +388,30 @@ class BackupService:
             raise ServiceError(PLAN_STALE, 'the published build changed before the export began')
 
     @staticmethod
-    def _fingerprints(lib, profile, ids) -> list:
-        """What the archive will reconstruct, fingerprinted from the library the export was derived from (F02)."""
+    def _fingerprints(lib, profile, ids, timing=None) -> list:
+        """What the archive will reconstruct, fingerprinted from the library the export was derived from (F02). `timing` is the export's
+        `ExportTiming` (None for an export without actual timing content: the V4.3 fingerprints exactly)."""
         out = []
         for i in ids:
-            play, full = FP.song_fingerprints(lib, i)
+            try:
+                comps = RC.song_components(profile, timing, i)
+            except RC.TimingIdentityError as e:
+                raise ServiceError(SELECTION_INVALID, 'the timing facts of this export are inconsistent; no complete backup is possible',
+                                   {'reason': E.TIMING_IDENTITY_INCONSISTENT, 'why': str(e)}) from e
+            play, full = FP.song_fingerprints(lib, i, comps)
             out.append((i, play, full if profile == 'full' else None))
         return out
+
+    @staticmethod
+    def _identity(profile, export_id, scope, setlist_id, songs, library, build, gains, required, reserved, timing=None) -> str:
+        """The ONE call of `export_identity` for an intended source and for a verified manifest alike, so both sides interpret timing
+        through `reconstruction` and nothing else. Contradictory timing facts refuse the export: no identity, no evidence."""
+        try:
+            comp = RC.export_component(profile, timing, required)
+        except RC.TimingIdentityError as e:
+            raise ServiceError(SELECTION_INVALID, 'the timing facts of this export are inconsistent; no complete backup is possible',
+                               {'reason': E.TIMING_IDENTITY_INCONSISTENT, 'why': str(e)}) from e
+        return FP.export_identity(profile, export_id, scope, setlist_id, songs, library, build, gains, required, reserved, comp)
 
     def _store_opener(self, digest: str):
         path = self.store.objects.path(digest)
@@ -538,9 +556,9 @@ class BackupService:
                     profile=profile, scope=scope, setlist_id=setlist_id,
                     songs=[(s.song_id, s.revision_index, s.revision_id) for s in src.songs], closure=src.closure(),
                     export_id=export_id, media_id=target.media_id, media_label=target.label, clock=clock,
-                    fingerprints=self._fingerprints(src.library, profile, [s.song_id for s in src.songs]),
-                    identity=FP.export_identity(profile, export_id, src.scope, src.setlist_id, src.songs, src.library, src.build,
-                                                src.gains, src.required, src.reserved),
+                    fingerprints=self._fingerprints(src.library, profile, [s.song_id for s in src.songs], src.timing),
+                    identity=self._identity(profile, export_id, src.scope, src.setlist_id, src.songs, src.library, src.build,
+                                            src.gains, src.required, src.reserved, src.timing),
                     expected_generation=snap.generation, expected_selection=snap.selection_seq,
                     build_id=None if pb is None else pb.build_id)
             except StoreError as e:
@@ -705,7 +723,9 @@ class BackupService:
             target.release()
 
     @staticmethod
-    def _matches_attempt(r, m: A.Manifest) -> bool:
+    def _matches_attempt(r, m: A.Manifest, timing=None) -> bool:
+        """`timing`: the `ExportTiming` the verified manifest reconstructs. A format 1 manifest carries none (None); the format 2 reader of T5
+        supplies it. A timing-aware attempt is therefore never matched by a manifest that cannot show its timing."""
         if m.profile != r.profile or {(s.song_id, s.revision_index, s.revision_id) for s in m.songs} != set(r.songs):
             return False
         if sorted({d for s in m.songs for d in s.assets}) != list(r.closure):
@@ -716,13 +736,20 @@ class BackupService:
             return False
         if m.export_id != r.export_id or r.identity is None:
             return False                  # a receipt without a complete semantic identity is never inferred recoverable
-        if r.identity != FP.export_identity(m.profile, m.export_id, m.scope, m.setlist_id, m.songs, m.library, m.build,
-                                            m.gains, m.required, m.reserved):
-            return False                  # same audio and structure, different arrangement or approved semantics
+        try:
+            theirs = BackupService._identity(m.profile, m.export_id, m.scope, m.setlist_id, m.songs, m.library, m.build, m.gains,
+                                             m.required, m.reserved, timing)
+        except ServiceError:
+            return False                  # contradictory timing facts in the manifest: never inferred recoverable
+        if r.identity != theirs:
+            return False                  # same audio and structure, different arrangement, approved semantics or timing state
         want = {i: (p, e) for i, p, e in r.fingerprints}
-        for s in m.songs:
-            play, full = FP.song_fingerprints(m.library, s.song_id)
-            if want.get(s.song_id) != (play, full if m.profile == 'full' else None):
+        try:
+            got = BackupService._fingerprints(m.library, m.profile, [s.song_id for s in m.songs], timing)
+        except ServiceError:
+            return False
+        for (sid, play, full) in got:
+            if want.get(sid) != (play, full):
                 return False
         return True
 

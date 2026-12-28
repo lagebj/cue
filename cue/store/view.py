@@ -6,6 +6,7 @@ A device sees songs, setlists, builds and states; never paths, digests, manifest
 honestly: what exists (inspection) and what does not (publish, activate and rollback have no controller operation yet;
 export, restore and archival are V4.3)."""
 from ..domain import fingerprint as FP
+from ..domain import reconstruction as RC
 from ..storage import inventory as I
 from . import errors as E
 from .store import Snapshot
@@ -122,19 +123,31 @@ def inventory_from_snapshot(snap: Snapshot) -> I.Inventory | None:
     pinned = {d for d in snap.pins}
     held_by_txn = {d for d, roots in snap.roots.items() if any(r.startswith('pending:') for r in roots)}
     songs = []
+    pinned_builds = tuple(snap.build_timing.values())            # (entries, pins) of every retained build that pins timing (authoritative; no I/O)
     for s in lib.songs:
         play = {key(by_id[l.asset_id].digest.value) for r in s.revisions for c in r.cues for l in c.layers}
         edit = {key(by_id[l.asset_id].digest.value) for c in (s.draft.cues if s.draft else ()) for l in c.layers} - play
-        assets = {d: I.PLAYBACK for d in play} | {d: I.EDITABLE for d in edit}
+        # V4T T4: the song's timing dependencies. The playback scope is the union of the pins of every retained build that includes the
+        # song's LATEST revision (a build of an older revision does not redefine the current scope); every retained timing record is an
+        # editable obligation. A physical object is classified once, PLAYBACK first; the editable obligation stays logically separate.
+        ts = snap.timing.song(s.song_id) if snap.timing is not None else None
+        try:
+            scope = RC.scope_pins(pinned_builds, s.song_id, s.revisions[-1].revision_id) if s.revisions else ()
+            timing = (RC.playback_component(scope), RC.full_component(s.song_id, ts, scope))
+        except RC.TimingIdentityError:
+            return None                                          # contradictory timing facts: nothing is offered as reclaimable
+        play_t = {key(d) for p in scope for d in (p.revision_digest, p.profile_digest)}
+        all_t = {key(d) for d in ts.digests()} if ts is not None else set()
+        assets = {d: I.PLAYBACK for d in play | play_t} | {d: I.EDITABLE for d in (edit | all_t) - play - play_t}
         raw = {d[7:] for d in assets}
         # created or approved material (a draft, or content the appliance itself holds as created) is never silently
         # re-obtainable from a USB import, so removing it unbacked needs the separate acknowledgement (ADR 0020)
         extra = FP.has_editable_material(lib, s.song_id)
-        made = extra or any(snap.objects[d].category == 'created' for d in raw if d in snap.objects)
-        pfp, efp = FP.song_fingerprints(lib, s.song_id)
+        made = extra or bool(all_t) or any(snap.objects[d].category == 'created' for d in raw if d in snap.objects)
+        pfp, efp = FP.song_fingerprints(lib, s.song_id, timing)
         songs.append(I.SongEntry(s.song_id, s.label or s.song_id, len(s.revisions), assets, made, s.draft is not None,
                                  bool(raw & pinned), bool(raw & held_by_txn), False, pfp, efp, extra,
-                                 bool(snap.timing is not None and not snap.timing.song(s.song_id).empty)))
+                                 bool(ts is not None and not ts.empty), frozenset(all_t)))
     sls = []
     # every published build is a retained performance whose songs are those it pinned, regardless of what the editable
     # setlists say now: active and previous with their role, every other one as another retained performance

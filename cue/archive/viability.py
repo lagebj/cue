@@ -22,6 +22,8 @@ How each quantity is measured (every figure is EXACT for the selection it descri
   label (64), the archive name (128) and failure and partial names (64, 128) of the receipt; the clock word is the longest of the three;
   counters use `MAX_COUNTER` (2^53 - 1, the largest integer a JSON reader keeps exactly) and the exported byte count its format maximum.
   Values that ARE known (labels, ids, asset names, capability provenance, reserved metadata) are the real ones, measured as serialised.
+  The prospective FORMAT 2 manifest also carries `capabilities.stated` (the stated or inherited names, as in a published build): exact when
+  the source knows it, otherwise the proven upper bound `required` (`stated ⊆ required`; a subset's serialised list is never longer).
   A scope that cannot be measured at all (an unknown size, an invalid structure) is `NotEvaluable`: the caller refuses.
 
 Logical asset identities and content digests are different things and are counted separately: `assets` is the number of DISTINCT
@@ -37,13 +39,14 @@ from ..store import fsio
 from ..store import layout as L
 from ..store import schema as S
 from ..store import timing_records as TR
+from . import performance as PF
 from . import schema as A
 from . import timing_block as TB
 from . import writer as W
 
 DIMENSIONS = ('digests', 'assets', 'songs', 'manifest', 'evidence', 'intent', 'chunks', 'chunk_size', 'asset_bytes', 'payload_bytes',
               'gains', 'required_capabilities', 'reserved_bytes', 'creative_bytes')
-SONGS_PER_PLAN = 64                    # one export plan (the backup service's selection bound)
+SONGS_PER_PLAN = 64                    # THE operational song limit of one export plan and of an indivisible Performance (the format's own maximum is SONGS_PER_ARCHIVE)
 SONGS_PER_ARCHIVE = min(A.MAX_SONGS, EV.MAX_SONGS)
 CHUNK_SIZE = A.CHUNK_SIZE              # THE chunk size (ADR 0043 D2): admission, planning and the writer share this one contract
 LIMITS = {'digests': min(A.MAX_ASSETS, EV.MAX_CLOSURE), 'assets': A.MAX_ASSETS, 'songs': SONGS_PER_ARCHIVE,
@@ -173,6 +176,11 @@ def measure_source(src: W.ExportSource, timing_songs: dict | None = None, pins=(
         if timing_songs:
             doc['format'] = 2
             doc['timing'] = TB.block(timing_songs, pins)
+            # the prospective format 2 capability section carries the SAME provenance field as a published build (`stated`, ADR 0043 T3 F02;
+            # the T5 writer must emit it). EXACT when the source knows it; otherwise `required`, which is a proven upper bound because the
+            # invariant `stated ⊆ required` holds for every admissible build and the serialised size of a sorted list of names is monotone in
+            # the set (a subset is never longer): the measurement never under-estimates.
+            doc['capabilities']['stated'] = sorted(src.stated if src.stated is not None else required)
         manifest = _json_len(doc) + sum(chunk_list_bytes(n, chunk_size) for n in sizes.values())
         songs = list(src.songs)
         label, name = _wide(64), _wide(128)
@@ -212,12 +220,37 @@ def measure(library: Library, song_ids, sizes, timing: TR.TimingCatalog | None, 
             out.append(A.SongOut(s.song_id, s.label or s.song_id, s.revisions[-1].revision_id, len(s.revisions),
                                  tuple(sorted(audio | tds))))
         caps = tuple(sorted(set(A.required_capabilities(sub)) | set(required)))
-        src = W.ExportSource('full', 'songs', None, sub, tuple(out), dict(sizes), None, {}, {}, dict(reserved or {}), caps, '1')
+        src = W.ExportSource('full', 'songs', None, sub, tuple(out), dict(sizes), None, {}, {}, dict(reserved or {}), caps, '1', None,
+                             tuple(sorted(set(required))))      # a song archive has no pins: what it states is exactly the inherited provenance
     except NotEvaluable:
         raise
     except Exception as e:
         raise NotEvaluable(f'the scope cannot be measured: {e.__class__.__name__}') from e
     return measure_source(src, held or None, (), chunk_size=chunk_size, store_id=store_id)
+
+
+def measure_performance(library: Library, pb, sizes, timing: TR.TimingCatalog | None, *, chunk_size: int = CHUNK_SIZE,
+                        store_id: str = _ID) -> Measure:
+    """The `performance`-profile export of ONE immutable published build (V4T T3; ADR 0043 11.2, decision D5): built by the SAME
+    construction the backup service writes from (`archive.performance`), from the build itself and nothing else. `pb` may be a build that
+    does not exist yet (the PROJECTED build): its pinned song revisions, selected asset records, pinned gains and policy, capability
+    requirements and reserved metadata, and, for a timing pin, exactly the pinned approved revisions (their two documents as assets and the
+    canonical `timing` block with the pins). Observations, candidates, working associations and unpinned revisions are never part of it, and
+    the latest editable song revisions are never consulted. `sizes` must hold every digest of the closure: an unknown size is NotEvaluable."""
+    try:
+        held, pins = {}, []
+        for p in pb.pins:
+            rec = timing.song(p.song_id).revision(p.revision_id) if timing is not None else None
+            if rec is None or (rec.revision_digest, rec.profile_digest) != (p.revision_digest, p.profile_digest):
+                raise NotEvaluable('a pinned revision is not retained as pinned')
+            held[p.song_id] = TR.TimingSong(revisions=(rec,))
+            pins.append((p.song_id, p.revision_id, p.revision_digest))
+        src = PF.source_from_build(library, pb, 'performance', sizes=dict(sizes), timing=held or None)
+    except NotEvaluable:
+        raise
+    except Exception as e:
+        raise NotEvaluable(f'the scope cannot be measured: {e.__class__.__name__}') from e
+    return measure_source(src, held or None, pins, chunk_size=chunk_size, store_id=store_id)
 
 
 @dataclass(frozen=True)

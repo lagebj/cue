@@ -23,6 +23,7 @@ from dataclasses import replace
 from typing import Callable
 
 from ..archive import reader as R
+from ..archive import performance as PF
 from ..archive import schema as A
 from ..archive import viability as VB
 from ..archive import writer as W
@@ -61,7 +62,7 @@ ADMISSION_REFUSED, NOT_IDLE, REVISION_CONFLICT, ASSET_REFERENCED = (
 MAX_PLANS = 8
 _GAIN_FIELDS = SS._GAIN_KEYS
 BUILD_REQUIRED = 'NO_PUBLISHED_BUILD'
-MAX_SONGS_PER_EXPORT = 64
+MAX_SONGS_PER_EXPORT = VB.SONGS_PER_PLAN     # ONE operational limit (cue/archive/viability.py); never an independent copy
 
 
 class ServiceError(Exception):
@@ -303,11 +304,15 @@ class BackupService:
         return lib, scope, ids
 
     @staticmethod
-    def _guard_timing(snap, src: W.ExportSource) -> None:
+    def _guard_timing(snap, src: W.ExportSource, pb=None) -> None:
         """Staged delivery (V4T T2, before T4/T5), bound to the ACTUAL resolved export source and not to the mutable setlist: a format 1
         archive cannot carry timing knowledge, so a Full export of any song that holds it is refused, whatever selected it (a song list,
         a setlist, the active build or an older published one). A playback-only (performance) export of the same material remains
         available and is never presented as complete. Applied at planning, at confirmation and again before the first write."""
+        if pb is not None and pb.pins:       # T3: a performance that pins timing is an indivisible export this release cannot write completely
+            raise ServiceError(SELECTION_INVALID, 'a complete backup of a performance that pins timing knowledge is not available yet; '
+                               'it is never exported without its timing dependencies', {'reason': E.TIMING_BACKUP_UNSUPPORTED,
+                                                                                         'build_id': pb.build_id})
         tc = getattr(snap, 'timing', None)
         if src.profile != 'full' or tc is None:
             return
@@ -369,48 +374,12 @@ class BackupService:
                               opener or self._store_opener, {}, {}, {}, A.required_capabilities(sub), self.version)
 
     def _build_source_from_build(self, snap, profile, pb, sizes, opener) -> W.ExportSource:
-        lib, snapshot = snap.library, pb.snapshot
-        if snapshot is None or len(snapshot.setlists) != 1:
-            raise ServiceError(SELECTION_INVALID, 'the published build cannot be exported faithfully')
-        sl = snapshot.setlists[0]
-        pinned = {e.song_id: e.revision for e in pb.build.entries}
-        songs = []
-        for sid in dict.fromkeys(sl.songs):
-            if profile == 'full':
-                try:
-                    cur = lib.song(sid)
-                except KeyError:
-                    raise ServiceError(SELECTION_INVALID, 'a song of the published build is no longer retained') from None
-                songs.append(cur)
-            else:
-                songs.append(snapshot.song(sid))
-        need = {l.asset_id for s in songs for r in s.revisions for c in r.cues for l in c.layers}
-        need |= {l.asset_id for s in songs if s.draft for c in s.draft.cues for l in c.layers}
-        by_id = {a.asset_id: a for a in lib.assets}
-        by_id.update({a.asset_id: a for a in snapshot.assets})
-        sub = Library(tuple(by_id[a] for a in sorted(need)), tuple(songs), (sl,))
-        out = []
-        for s in songs:
-            now = lib.song(s.song_id) if profile == 'performance' else s
-            rid = pinned[s.song_id].revision_id
-            idx = next((n for n, r in enumerate(now.revisions, 1) if r.revision_id == rid), None)
-            if idx is None:
-                raise ServiceError(SELECTION_INVALID, 'a pinned revision is no longer retained')
-            out.append(A.SongOut(s.song_id, s.label or s.song_id, s.revisions[-1].revision_id,
-                                 idx if profile == 'performance' else len(s.revisions),
-                                 A.song_closure(sub, s.song_id, profile)))
-        closure = {d for so in out for d in so.assets}
-        if sizes is None:
-            sizes = {d: snap.objects[d].size for d in closure if d in snap.objects}
-        gains = {aid: {k: getattr(g, k) for k in _GAIN_FIELDS} for aid, g in pb.gains.items()}
-        info = A.BuildInfo(pb.build_id, pb.setlist_id, pb.library_generation,
-                           {'enabled': pb.policy.enabled, 'revision': pb.policy.revision,
-                            'target_lufs': pb.policy.target_lufs,
-                            'true_peak_ceiling_dbtp': pb.policy.true_peak_ceiling_dbtp},
-                           tuple((e.song_id, e.revision.revision_id) for e in pb.build.entries))
-        required = tuple(sorted(set(A.required_capabilities(sub)) | set(pb.required)))
-        return W.ExportSource(profile, 'setlist', pb.setlist_id, sub, tuple(out), sizes, opener or self._store_opener,
-                              gains, {}, dict(pb.reserved or {}), required, self.version, info)
+        """The ONE construction (`archive.performance`), shared with publication admission."""
+        try:
+            return PF.source_from_build(snap.library, pb, profile, sizes=sizes, objects=snap.objects,
+                                        opener=opener or self._store_opener, version=self.version)
+        except PF.SourceError as e:
+            raise ServiceError(SELECTION_INVALID, e.message) from None
 
     def _same_build(self, plan, pb) -> None:
         """The source stays bound to the immutable build the operator reviewed from planning through execution (F03)."""
@@ -465,7 +434,7 @@ class BackupService:
             raise ServiceError(BUILD_REQUIRED, 'a performance backup is of a published build and this setlist has none')
         d = self._target_facts(media_id)
         src = self.build_source(snap, profile, scope, ids, setlist_id, pb=pb)
-        self._guard_timing(snap, src)
+        self._guard_timing(snap, src, pb)
         missing = [x for x in src.closure() if x not in src.sizes]
         if missing:
             raise ServiceError(SELECTION_INVALID, 'the selection names content the library does not hold')
@@ -560,7 +529,7 @@ class BackupService:
             if pb is not None:
                 self._same_build(plan, pb)
             src = self.build_source(snap, profile, scope, ids, setlist_id, pb=pb)
-            self._guard_timing(snap, src)
+            self._guard_timing(snap, src, pb)
             when, clock = self.clock()
             export_id = L.new_id()
             self.fault('backup.before_attempt')
@@ -572,7 +541,8 @@ class BackupService:
                     fingerprints=self._fingerprints(src.library, profile, [s.song_id for s in src.songs]),
                     identity=FP.export_identity(profile, export_id, src.scope, src.setlist_id, src.songs, src.library, src.build,
                                                 src.gains, src.required, src.reserved),
-                    expected_generation=snap.generation, expected_selection=snap.selection_seq)
+                    expected_generation=snap.generation, expected_selection=snap.selection_seq,
+                    build_id=None if pb is None else pb.build_id)
             except StoreError as e:
                 raise ServiceError(*_store_code(e)) from e
             if pb is not None:                  # retention is acquired: the SAME immutable build, by its recorded identity

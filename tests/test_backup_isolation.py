@@ -7,7 +7,7 @@ import unittest
 
 PKG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'cue')
 FAMILY = ('archive', 'backup', 'media')
-# The durable store may use the ONE pure backup-viability evaluator (ADR 0043 section 11.9, T2); no other module outside the family may import it.
+# The durable store may use the ONE pure backup-viability evaluator (ADR 0043 section 11.9, T2 and T3); no other module outside the family may import it.
 ALLOWED_STORE_EDGE = {'cue.archive', 'cue.archive.viability'}
 FORBIDDEN_BY_FAMILY = ('cue.app', 'cue.playback', 'cue.audio', 'cue.hid', 'cue.cache', 'cue.importer', 'cue.display', 'cue.usb',
                        'cue.terminal', 'cue.config', 'cue.status', 'cue.controller', 'cue.modes', 'cue.state')
@@ -46,8 +46,8 @@ class IsolationTests(unittest.TestCase):
             if rel.split(os.sep)[0] in FAMILY:
                 continue
             names = imports(p)
-            if rel == os.path.join('store', 'timing_ops.py'):
-                names -= ALLOWED_STORE_EDGE         # V4T T2: the ONE documented edge (the shared viability evaluator; see ADR 0043)
+            if rel in (os.path.join('store', 'timing_ops.py'), os.path.join('store', 'timing_pins.py')):
+                names -= ALLOWED_STORE_EDGE         # V4T T2/T3: the ONE documented edge (the shared viability evaluator; see ADR 0043)
             if any(n.split('.')[:2] in (['cue', f] for f in FAMILY) for n in names):
                 offenders.append(rel)
         self.assertEqual(offenders, [])

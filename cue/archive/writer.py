@@ -52,6 +52,7 @@ class ExportSource:
     required: tuple = ()
     version: str = '1'
     build: object = None                # schema.BuildInfo of the published build exported (F03), or None
+    stated: tuple | None = None         # prospective format 2 only (T5): the names STATED or INHERITED (`capabilities.stated`); None = not known
 
     def closure(self) -> tuple:
         return tuple(sorted({d for s in self.songs for d in s.assets}))

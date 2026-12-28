@@ -621,3 +621,11 @@ Feature: Setlist export, archival and restoration
     Given an immutable selection at, one below and one above each exact format limit including the manifest bound
     When it is judged by projected-state admission, publication admission, export planning, the writer and restore verification
     Then all five reach the same verdict from the actual format 2 representation, actual chunk counts and sizes and the independent logical record limits, and no best-fit estimate certifies an exact limit
+
+  # ---- V4T T3 staged delivery: a structurally viable future export is not evidence that this release implements it ----
+
+  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_backup_timing_pin_guard.PinnedPerformanceTests.test_a_performance_export_of_the_pinned_build_is_refused_whether_named_active_or_newest @test:tests.test_backup_timing_pin_guard.PinnedPerformanceTests.test_a_full_export_of_the_pinned_build_is_refused_too @test:tests.test_backup_timing_pin_guard.PinnedPerformanceTests.test_the_store_itself_refuses_an_attempt_for_a_build_that_pins_timing @test:tests.test_backup_timing_pin_guard.PinnedPerformanceTests.test_a_refusal_fabricates_no_receipt_and_creates_no_reclamation_authority @test:tests.test_backup_timing_pin_guard.TimingIndependentUnchangedTests.test_a_timing_independent_performance_backup_of_a_named_plain_build_is_the_v43_format_1_archive
+  Scenario: A performance that pins timing is never exported as a format 1 archive until archive format 2 exists
+    Given a published build that pins an approved timing revision and a release that writes only archive format 1
+    When a Performance or Full backup of that build is planned, confirmed, started or attempted directly at the store
+    Then it is refused at every stage before any write, no plan becomes executable by omitting the pins, no receipt, archive, partial archive or reclamation authority results, and timing-independent backups and restores are unchanged

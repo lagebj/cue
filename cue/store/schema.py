@@ -15,7 +15,7 @@ from ..domain.model import (Asset, Build, ContentDigest, Library, Setlist, Song,
 from . import errors as E
 from . import fsio
 from . import timing_records as TR
-from .layout import CATALOG_FORMAT_TIMING, FORMAT, RESERVED_KINDS, TIMING_CATEGORY, is_category, is_sha, is_uuid
+from .layout import BUILD_FORMAT_TIMING, CATALOG_FORMAT_TIMING, FORMAT, RESERVED_KINDS, TIMING_CATEGORY, is_category, is_sha, is_uuid
 
 MIGRATIONS: dict = {}       # {from_format: callable} - empty: no durable V2 format other than 1 has ever existed
 GAIN_STATES = ('disabled', 'applied', 'unity', 'bypassed')   # the playable states of cue.normalization
@@ -283,6 +283,29 @@ class PinnedPolicy:
 
 
 @dataclass(frozen=True)
+class PinnedRevision:
+    """One published timing dependency (ADR 0043 section 6): the exact approved logical revision a song of the build depends on. The
+    identity is the existing pin `{song_id, revision_id, revision_digest}`; `profile_digest` completes the immutable closure (the revision
+    document commits to the profile, and the catalog's retention digests of this build name both documents without reading either)."""
+    song_id: str
+    revision_id: str
+    revision_digest: str
+    profile_digest: str
+
+    def as_document(self) -> dict:
+        return {'song_id': self.song_id, 'revision_id': self.revision_id, 'revision_digest': self.revision_digest,
+                'profile_digest': self.profile_digest}
+
+
+_PIN_KEYS = ('song_id', 'revision_id', 'revision_digest', 'profile_digest')
+
+
+def pin_digests(pins) -> set:
+    """The two immutable documents of every pin: retention dependencies of the build that names them."""
+    return {d for p in pins for d in (p.revision_digest, p.profile_digest)}
+
+
+@dataclass(frozen=True)
 class PublishedBuild:
     build_id: str
     setlist_id: str
@@ -296,6 +319,8 @@ class PublishedBuild:
     snapshot: object = None            # the self-contained Library the build was written with (labels, setlist as published)
     required: tuple = ('legacy_cue',)  # playback capabilities it needs; a stated capability is never dropped (F03)
     reserved: object = None            # reserved capability metadata, opaque, preserved; Mapping[str, json]
+    pins: tuple = ()                   # PinnedRevision, sorted by song; non-empty only in a format 2 build (T3); `required` then names adaptive_timing
+    stated: tuple = ()                 # format 2 only: the names STATED or INHERITED as provenance (as opposed to derived from content or pins)
 
     def gain_for(self, asset_id: str) -> PinnedGain:
         return self.gains[asset_id]
@@ -334,21 +359,25 @@ def gain_problems(g: PinnedGain, policy: PinnedPolicy) -> list:
 def encode_build(pb: PublishedBuild, store_id: str, library: Library) -> bytes:
     """`library` is the snapshot (only the pinned revisions, the closure assets, the setlist) the build was resolved
     from; the domain manifest dumper proves the build is reconstructible from it."""
-    return fsio.dumps({
-        'format': FORMAT, 'kind': 'build', 'store_id': store_id, 'build_id': pb.build_id, 'setlist_id': pb.setlist_id,
+    doc = {
+        'format': BUILD_FORMAT_TIMING if pb.pins else FORMAT, 'kind': 'build', 'store_id': store_id, 'build_id': pb.build_id, 'setlist_id': pb.setlist_id,
         'library_generation': pb.library_generation,
         'manifest': M.dump_manifest(library, (pb.build,)),
         'objects': {d: n for d, n in sorted(pb.objects.items())},
         'policy': {'enabled': pb.policy.enabled, 'revision': pb.policy.revision, 'target_lufs': pb.policy.target_lufs,
                    'true_peak_ceiling_dbtp': pb.policy.true_peak_ceiling_dbtp},
         'gains': {a: {k: getattr(g, k) for k in _GAIN_KEYS} for a, g in sorted(pb.gains.items())},
-        'capabilities': {'required': list(pb.required), 'reserved': dict(pb.reserved or {})}})
+        'capabilities': {'required': list(pb.required), 'reserved': dict(pb.reserved or {})}}
+    if pb.pins:                                    # lowest compatible format: a build without a pin is byte-identical to format 1
+        doc['capabilities']['stated'] = list(pb.stated)      # why a name is required: derived from content or pins, or stated or inherited
+        doc['timing'] = {'pins': [p.as_document() for p in pb.pins]}
+    return fsio.dumps(doc)
 
 
 def decode_build(doc: dict, store_id: str, build_id: str) -> PublishedBuild:
-    check_format(doc, 'a published build')
+    fmt = check_format(doc, 'a published build', BUILD_FORMAT_TIMING)
     _exact(doc, ('format', 'kind', 'store_id', 'build_id', 'setlist_id', 'library_generation', 'manifest', 'objects',
-                 'policy', 'gains', 'capabilities'), 'a published build')
+                 'policy', 'gains', 'capabilities') + (('timing',) if fmt == BUILD_FORMAT_TIMING else ()), 'a published build')
     if (doc['kind'] != 'build' or doc['store_id'] != store_id or doc['build_id'] != build_id
             or not _natural(doc['library_generation'])):
         raise _corrupt('the published build identity is invalid')
@@ -384,13 +413,41 @@ def decode_build(doc: dict, store_id: str, build_id: str) -> PublishedBuild:
     if (not isinstance(objs, dict) or set(objs) != want or not all(_natural(n) for n in objs.values())):
         raise _corrupt('the object list does not match the build closure')
     cap = doc['capabilities']
-    _exact(cap, ('required', 'reserved'), 'the build capabilities')
-    derived = CAP.required_for_revisions(e.revision for e in build.entries)
-    if not CAP.valid_capabilities(cap['required'], cap['reserved']) or not set(derived) - {'legacy_cue'} <= set(cap['required']):
+    _exact(cap, ('required', 'reserved') + (('stated',) if fmt == BUILD_FORMAT_TIMING else ()), 'the build capabilities')
+    pins = _decode_pins(doc['timing'], build) if fmt == BUILD_FORMAT_TIMING else ()
+    derived = set(CAP.required_for_revisions(e.revision for e in build.entries)) | set(CAP.required_for_pins(pins))
+    if not CAP.valid_capabilities(cap['required'], cap['reserved']) or not derived - {'legacy_cue'} <= set(cap['required']):
         raise _corrupt('the build capabilities are invalid or state less than the content needs')
+    stated = ()
+    if fmt == BUILD_FORMAT_TIMING:        # the two reasons for a requirement are both kept, and they must account for it exactly
+        stated = cap['stated']
+        if (not isinstance(stated, list) or not CAP.valid_names(stated, 0)
+                or set(cap['required']) != set(stated) | derived):
+            raise _corrupt('the stated capability provenance is invalid or does not account for the required capabilities')
+        stated = tuple(stated)
     return PublishedBuild(build_id, doc['setlist_id'], build, MappingProxyType(gains), policy,
                           MappingProxyType(dict(objs)), doc['library_generation'], '', 0, loaded.library,
-                          tuple(cap['required']), MappingProxyType(dict(cap['reserved'])))
+                          tuple(cap['required']), MappingProxyType(dict(cap['reserved'])), pins, stated)
+
+
+def _decode_pins(t, build: Build) -> tuple:
+    """The `timing` block of a format 2 build, strictly: exactly `pins`, at least one, one per song of the build, in song order, every
+    identity well formed. A format 2 build without a pin, an unknown key or a pin of a song the build does not hold is corruption."""
+    _exact(t, ('pins',), 'the build timing block')
+    raw = t['pins']
+    if not isinstance(raw, list) or not raw:
+        raise _corrupt('a format 2 build carries at least one timing pin')
+    songs = {e.song_id for e in build.entries}
+    out = []
+    for p in raw:
+        _exact(p, _PIN_KEYS, 'a timing pin')
+        if (not isinstance(p['song_id'], str) or bad_id(p['song_id']) or p['song_id'] not in songs or not is_uuid(p['revision_id'])
+                or not is_sha(p['revision_digest']) or not is_sha(p['profile_digest']) or p['revision_digest'] == p['profile_digest']):
+            raise _corrupt('a timing pin is invalid or names a song the build does not hold')
+        out.append(PinnedRevision(p['song_id'], p['revision_id'], p['revision_digest'], p['profile_digest']))
+    if [p.song_id for p in out] != sorted({p.song_id for p in out}):
+        raise _corrupt('timing pins are duplicated or not in canonical song order')
+    return tuple(out)
 
 
 def snapshot_library(library: Library, build: Build) -> Library:

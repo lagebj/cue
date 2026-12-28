@@ -14,10 +14,11 @@ module; it may add the pins a published build supplies (T3) but may not change t
 reconstruct lineage, ordering and the ONE current working candidate (D6); every list is ordered by (song, seq/index) so the bytes are
 canonical. A Full archive of songs carries no `pins` (a pin belongs to a published build, T3). The documents the block names are
 ordinary archive assets (their digests are in the song dependency lists and the asset table), never embedded in the block."""
+from ..domain import capabilities as CAP
 from ..store import timing_records as TR
 
 KEYS = ('profiles', 'candidates', 'observations', 'working', 'pins')
-CAPABILITY = 'adaptive_timing'          # an archive carrying a timing block requires it (never added to PLAYBACK_CAPABILITIES)
+CAPABILITY = CAP.ADAPTIVE_TIMING        # an archive carrying a timing block requires it (never added to PLAYBACK_CAPABILITIES)
 
 
 def block(songs: dict, pins=()) -> dict:

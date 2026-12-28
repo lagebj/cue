@@ -130,7 +130,7 @@ class TimingPersistenceScenarioTests(unittest.TestCase):
             self.assertIn(topic, names, topic)
 
     def test_accepted_contract_scenarios_cover_separation_immutability_pinning_and_roots(self):
-        planned = [s for s in scenarios() if s.tagged('@status:') == ['planned'] and '0040' in s.tagged('@adr:')]
+        planned = [s for s in scenarios() if s.tagged('@status:') in (['planned'], ['implemented']) and '0040' in s.tagged('@adr:')]   # T3 implemented some
         names = ' '.join(s.name.lower() for s in planned)
         for topic in ('separate', 'approval creates an immutable', 'pins the new revision', 'retention roots',
                       'performance persists', 'cancelled or interrupted'):
@@ -200,11 +200,12 @@ class OwnerDecisionRecordTests(unittest.TestCase):
         self.assertIn('T1 to T6 each need successful T0 evidence', road)
         self.assertRegex(road, r'T0 \(\*\*authorised on merge')
         self.assertNotRegex(road, r'(?i)T[3-6] (?:is|are) authorised')
-        # Staged authorisation after the merge of PR 33 and PR 34: T0 complete, T1 merged, T2 (only) explicitly authorised, T3 to T6 not.
+        # Staged authorisation after the merge of PR 33 and PR 34: T0 complete, T1 merged, T2 merged, T3 (only) explicitly authorised after the merge of PR 35, T4 to T6 not.
         self.assertIn('T2 is explicitly authorised by the owner', road)
-        self.assertRegex(road, r'T3 to T6 are unauthorised and not started')
+        self.assertIn('T3 (immutable timing pins and performance readiness) is explicitly authorised', road)
+        self.assertRegex(road, r'T4 to T6 are unauthorised and not started')
         adr = g.adrs(ROOT)[0][ADR]['text']
-        self.assertIn('T3 to T6 remain unauthorised', adr)
+        self.assertIn('T4 to T6 remain unauthorised', adr)
         self.assertRegex(text('docs', 'V2-DECISIONS.md'), r'authorised \*\*T1 only\*\*')
         self.assertRegex(text('docs', 'V2-DECISIONS.md'), r'authorised \*\*T2 only\*\*')
 

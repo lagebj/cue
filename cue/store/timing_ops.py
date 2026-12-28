@@ -117,7 +117,7 @@ class TimingOps:
         except T.TimingError as e:
             raise StoreError(E.INTEGRITY_FAILED, 'a retained timing document is damaged or of the wrong kind', {'reason': e.code}) from e
 
-    def _timing_findings(self, found: dict) -> list:
+    def _timing_findings(self, found: dict, known: dict | None = None) -> list:
         """The CURRENT integrity observation of every retained timing root (ADR 0043 D4/F04), as (subject, why) findings; empty means every
         retained timing document and every relationship the catalog records is understood. Nothing is cached, repaired, reinterpreted or
         removed: the documents are re-read and re-verified from the bytes each time, because collection safety rests on THIS reading.
@@ -211,6 +211,10 @@ class TimingOps:
                         seen = T.UNKNOWN_SONG_REVISION
                 if seen is not None:
                     out.append((r.revision_digest[:16], seen))
+        for rec in self.catalog.builds:        # every retained build's published timing dependency, against the build's OWN song revision (T3)
+            pb, _ = self._load_build(rec.build_id)
+            if pb is not None and pb.pins:
+                out.extend(self._pin_findings(pb, None, {d: None for d in found} if known is None else known))   # never hashes or records here
         return out
 
     def _check_working(self, song, assoc, passages) -> dict:
@@ -241,6 +245,14 @@ class TimingOps:
     # ------------------------------------------------------------------------------------------------------------
     # the one commit
     # ------------------------------------------------------------------------------------------------------------
+    @staticmethod
+    def _admit_timing_catalog(size: int) -> None:
+        """The ONE timing admission ceiling (8 MiB engineering target, 16 MiB admission, 32 MiB readable): every timing-dependent commit,
+        a publication that pins timing included, is judged against the ACTUAL encoded projected catalog. Refused before anything is written."""
+        if size > T.CATALOG_ADMISSION_CEILING_BYTES:
+            raise _bound(TR.CATALOG_ADMISSION_CEILING, 'the catalog would pass its timing admission ceiling', bytes=size,
+                         limit=T.CATALOG_ADMISSION_CEILING_BYTES)
+
     def _commit_timing(self, kind: str, new_cat: S.Catalog, docs: dict, *, check_timing: bool = True, song_id: str | None = None) -> S.Catalog:
         """Commit `new_cat` (generation + 1, its object records already updated) and the new documents `docs` {digest: bytes}.
         Everything is decided BEFORE the commit point: bounds, the catalog admission ceiling, readability, storage admission of the
@@ -251,9 +263,8 @@ class TimingOps:
         if check_timing and new_cat.timing is not None:
             if (c := TR.bounds_problem(new_cat.timing)) is not None:
                 raise _bound(c)
-        if len(data) > T.CATALOG_ADMISSION_CEILING_BYTES and kind != 'commit':
-            raise _bound(TR.CATALOG_ADMISSION_CEILING, 'the catalog would pass its timing admission ceiling', bytes=len(data),
-                         limit=T.CATALOG_ADMISSION_CEILING_BYTES)
+        if kind != 'commit':
+            self._admit_timing_catalog(len(data))
         self._check_readable(data, S.decode_catalog, self.store_id)
         if song_id is not None:
             self._check_viability(cat, new_cat, song_id)
@@ -278,11 +289,7 @@ class TimingOps:
         before = (cat.generation, self.selection.seq if self.selection else 0)
         digests = tuple(sorted(docs))
         with Admission(self.shared, [Request(L.TIMING_CATEGORY, fin, peak, 'temporary')]) as adm:
-            try:
-                txn, sdir = self._begin()
-            except OSError as e:                          # the staging directory could not be made: unknown residue stays accounted
-                self._abort(adm, None)
-                raise self._wrap_oserror(e) from e
+            txn, sdir = self._begin_in(adm)
             pre: dict = {}
             try:
                 self._write_intent(S.Intent(txn, kind, before[0], before[1]), sdir, 'intent')

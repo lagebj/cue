@@ -44,6 +44,7 @@ def library_view(snap: Snapshot, capabilities: dict | None = None) -> dict:
     for rec in snap.builds:
         ok, why = snap.playback.get(rec.build_id, (False, ('UNKNOWN',)))
         state, reasons = snap.readiness.get(rec.build_id, ('damaged', ('UNKNOWN',)))
+        missing, pinned = snap.build_capabilities.get(rec.build_id, ((), 0))
         builds.append({'build_id': rec.build_id, 'setlist_id': rec.setlist_id, 'label': _build_label(snap, rec),
                        'library_generation': rec.library_generation, 'active': rec.build_id == snap.active,
                        'previous': rec.build_id == snap.previous,
@@ -52,7 +53,10 @@ def library_view(snap: Snapshot, capabilities: dict | None = None) -> dict:
                        'playback_supported': ok, 'playback_unavailable_because': list(why),
                        'integrity': 'damaged' if state == 'damaged' else 'intact_or_unverified',
                        'prepared': state == 'prepared', 'playback_ready': ok and state == 'prepared',
-                       'not_ready_because': list(reasons)})
+                       'not_ready_because': list(reasons),
+                       # which required capabilities this release lacks (named, never implied) and how many approved timing revisions the build
+                       # pins (T3): a pinned build is verifiable and retained, and still not playable until adaptive timing is implemented
+                       'missing_capabilities': list(missing), 'timing_pins': pinned})
 
     def selected(bid):
         rec = next((b for b in snap.builds if b.build_id == bid), None)

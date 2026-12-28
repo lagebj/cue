@@ -1,8 +1,11 @@
 """V4T T3 test infrastructure: a real temporary store with two songs (`alpha`, `beta`), timing enabled, a setlist of both and the helpers to
 approve a revision, publish with explicit timing pins and compare the byte-level state. Real files and fsync; none of it is appliance evidence."""
+import contextlib
 import os
+from unittest import mock
 
 from cue import normalization as N
+from cue.domain import capabilities as CAP
 from cue.domain import timing as T
 from cue.loudness import Kind, Measurement
 from cue.domain.model import Setlist
@@ -10,6 +13,14 @@ from tests.storerig import rd
 from tests.timingstorerig import TimingRig
 
 POL = N.NormalizationPolicy(True, -18.0, -2.0)
+
+
+@contextlib.contextmanager
+def timing_supported():
+    """A strictly scoped SYNTHETIC capability configuration for tests that need a pinned build to be selectable (fault injection of a
+    selection that is otherwise valid). Production never enables it; the real constant is untouched outside the block."""
+    with mock.patch.object(CAP, 'PLAYBACK_CAPABILITIES', frozenset(CAP.PLAYBACK_CAPABILITIES | {CAP.ADAPTIVE_TIMING})):
+        yield
 
 
 def tree(root) -> dict:

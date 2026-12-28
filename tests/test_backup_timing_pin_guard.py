@@ -9,7 +9,7 @@ from cue.backup.service import PLAN_STALE, SELECTION_INVALID, ServiceError
 from cue.store import errors as E
 from cue.store.errors import StoreError
 from tests.backuprig import Lifecycle
-from tests.pinrig import PinRig
+from tests.pinrig import PinRig, timing_supported
 
 
 class Base(unittest.TestCase):
@@ -46,7 +46,8 @@ class PinnedPerformanceTests(Base):
         e = self.refused(lambda: self.plan('performance', setlist_id='both', build_id=self.pinned))
         self.assertEqual(e.detail['build_id'], self.pinned)
         self.refused(lambda: self.plan('performance', setlist_id='both'))                        # the newest published build is the pinned one
-        self.st.activate(self.pinned, idle=True)
+        with timing_supported():
+            self.st.activate(self.pinned, idle=True)
         self.refused(lambda: self.plan('performance', setlist_id='both'))                        # the active one is the pinned one
         self.nothing_produced()
 

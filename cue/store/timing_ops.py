@@ -245,6 +245,14 @@ class TimingOps:
     # ------------------------------------------------------------------------------------------------------------
     # the one commit
     # ------------------------------------------------------------------------------------------------------------
+    @staticmethod
+    def _admit_timing_catalog(size: int) -> None:
+        """The ONE timing admission ceiling (8 MiB engineering target, 16 MiB admission, 32 MiB readable): every timing-dependent commit,
+        a publication that pins timing included, is judged against the ACTUAL encoded projected catalog. Refused before anything is written."""
+        if size > T.CATALOG_ADMISSION_CEILING_BYTES:
+            raise _bound(TR.CATALOG_ADMISSION_CEILING, 'the catalog would pass its timing admission ceiling', bytes=size,
+                         limit=T.CATALOG_ADMISSION_CEILING_BYTES)
+
     def _commit_timing(self, kind: str, new_cat: S.Catalog, docs: dict, *, check_timing: bool = True, song_id: str | None = None) -> S.Catalog:
         """Commit `new_cat` (generation + 1, its object records already updated) and the new documents `docs` {digest: bytes}.
         Everything is decided BEFORE the commit point: bounds, the catalog admission ceiling, readability, storage admission of the
@@ -255,9 +263,8 @@ class TimingOps:
         if check_timing and new_cat.timing is not None:
             if (c := TR.bounds_problem(new_cat.timing)) is not None:
                 raise _bound(c)
-        if len(data) > T.CATALOG_ADMISSION_CEILING_BYTES and kind != 'commit':
-            raise _bound(TR.CATALOG_ADMISSION_CEILING, 'the catalog would pass its timing admission ceiling', bytes=len(data),
-                         limit=T.CATALOG_ADMISSION_CEILING_BYTES)
+        if kind != 'commit':
+            self._admit_timing_catalog(len(data))
         self._check_readable(data, S.decode_catalog, self.store_id)
         if song_id is not None:
             self._check_viability(cat, new_cat, song_id)

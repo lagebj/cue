@@ -1,6 +1,7 @@
 """V4T T3: published timing pins. Production store interfaces on a real temporary store: explicit exact per-song choice, strict build format 2,
 the complete verification chain, derived capability honesty and unchanged activation, rollback and readiness. Software and
 temporary-filesystem evidence only; nothing here is appliance, hardware or concert evidence."""
+import dataclasses
 import json
 import os
 import shutil
@@ -15,7 +16,7 @@ from cue.store import schema as S
 from cue.store import view
 from cue.store.errors import StoreError
 from tests import v43rig as V
-from tests.pinrig import PinRig, tree
+from tests.pinrig import PinRig, timing_supported, tree
 from tests.storerig import rd, sha
 
 
@@ -293,16 +294,66 @@ class CapabilityHonestyTests(Base):
         self.assertEqual((self.st.selection.active, self.st.selection.previous), (None, None))
         self.assertEqual(self.st.snapshot().pending, ())
 
-    def test_activation_verifies_the_chain_reports_the_gap_and_playback_is_refused(self):
-        res = self.st.activate(self.bid, idle=True)
-        self.assertEqual((res['playback_supported'], res['playback_ready'], res['missing_capabilities'], res['audio_started']),
-                         (False, False, ['adaptive_timing'], False))
-        with self.assertRaises(StoreError) as c:
-            self.st.playback_plan()
-        self.assertEqual(c.exception.code, E.PLAYBACK_UNSUPPORTED)                    # never free-running playback instead
+    def selection_bytes(self):
+        return (self.st.selection.active, self.st.selection.previous, self.st.selection.seq,
+                open(os.path.join(self.r.root, 'selection.json'), 'rb').read())
 
-    def test_a_restart_selects_prepares_and_plays_nothing(self):
-        self.st.activate(self.bid, idle=True)
+    def test_D_T3_1_activating_a_build_that_genuinely_needs_an_unsupported_capability_is_refused_and_a_working_selection_is_preserved(self):
+        plain = self.r.publish()
+        self.st.activate(plain, idle=True)
+        before, state = self.selection_bytes(), self.r.state()
+        with self.assertRaises(StoreError) as c:
+            self.st.activate(self.bid, idle=True)
+        self.assertEqual((c.exception.code, c.exception.detail['reason'], c.exception.detail['missing_capabilities']),
+                         (E.ACTIVATION_REFUSED, 'CAPABILITY_UNSUPPORTED', ['adaptive_timing']))
+        self.assertEqual(self.selection_bytes(), before)
+        self.assertEqual(self.r.state(), state, 'the refusal reaches no commit boundary: no staging, intent or generation')
+        self.assertEqual(self.st.readiness(plain)[0], 'prepared')                      # the working performance stays ready
+        self.st.playback_plan()                                                         # and still plays
+
+    def test_D_T3_1_rollback_to_an_unsupported_timing_build_is_refused_with_the_selection_unchanged(self):
+        with timing_supported():
+            self.st.activate(self.bid, idle=True)                                        # a historical selection from a release that supported it
+        plain = self.r.publish()
+        self.st.activate(plain, idle=True)
+        before, state = self.selection_bytes(), self.r.state()
+        with self.assertRaises(StoreError) as c:
+            self.st.rollback(idle=True)
+        self.assertEqual((c.exception.code, c.exception.detail['reason']), (E.ACTIVATION_REFUSED, 'CAPABILITY_UNSUPPORTED'))
+        self.assertEqual(self.selection_bytes(), before)
+        self.assertEqual(self.r.state(), state)
+
+    def test_structural_preparation_stays_available_and_is_not_operational_support(self):
+        res = self.st.prepare(self.bid)
+        self.assertEqual((res['prepared'], res['playback_supported'], res['missing_capabilities']), (True, False, ['adaptive_timing']))
+        self.assertEqual(self.st.readiness(self.bid)[0], 'prepared')
+        self.assertEqual((self.st.selection.active, self.st.selection.seq), (None, 0))   # inspecting or preparing never makes it active
+        self.assertEqual(self.st.verify(), [])
+        row = [b for b in view.library_view(self.st.snapshot())['builds'] if b['build_id'] == self.bid][0]
+        self.assertEqual((row['missing_capabilities'], row['playback_supported'], row['playback_ready']), (['adaptive_timing'], False, False))
+        with self.assertRaises(StoreError) as c:
+            self.st.playback_plan(self.bid)
+        self.assertEqual(c.exception.code, E.PLAYBACK_UNSUPPORTED)                      # never free-running playback instead
+
+    def test_the_legacy_opaque_unsupported_capability_keeps_its_report_only_activation(self):
+        self.st.commit_library(edit=lambda lib, new: lib.with_setlist(Setlist('beta-only', 'B', ('beta',))), expected_generation=self.r.gen)
+        pb = self.st.published_build(self.r.publish(setlist='beta-only'))
+        opaque = self.st.restore_build('beta-only', [(e.song_id, e.revision.revision_id) for e in pb.build.entries],
+                              {a: {k: getattr(g, k) for k in S._GAIN_KEYS} for a, g in pb.gains.items()}, dataclasses.asdict(pb.policy),
+                              required=('adaptive_timing',), reserved=None)
+        res = self.st.activate(opaque, idle=True)
+        self.assertEqual((res['playback_supported'], res['missing_capabilities'], res['audio_started']), (False, ['adaptive_timing'], False))
+
+    def test_supported_timing_independent_selection_and_rollback_work_normally(self):
+        a, b = self.r.publish(), self.r.publish()
+        self.st.activate(a, idle=True)
+        self.st.activate(b, idle=True)
+        res = self.st.rollback(idle=True)
+        self.assertEqual((res['active'], res['previous'], res['playback_supported']), (a, b, True))
+
+    def test_a_restart_with_a_historically_selected_unsupported_build_prepares_and_plays_nothing(self):
+        with timing_supported():
+            self.st.activate(self.bid, idle=True)
         st = self.r.reopen()
         self.assertEqual(st.selection.active, self.bid)
         self.assertEqual(st.readiness(self.bid)[0], 'unverified')
@@ -322,7 +373,8 @@ class CapabilityHonestyTests(Base):
         self.assertEqual(self.st.readiness(self.bid)[0], 'damaged')
 
     def test_rollback_to_a_build_whose_pin_no_longer_verifies_is_refused_and_preserves_the_selection(self):
-        self.st.activate(self.bid, idle=True)
+        with timing_supported():
+            self.st.activate(self.bid, idle=True)
         plain = self.r.publish()
         self.st.activate(plain, idle=True)
         sel = (self.st.selection.active, self.st.selection.previous, self.st.selection.seq)

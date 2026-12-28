@@ -320,6 +320,7 @@ class PublishedBuild:
     required: tuple = ('legacy_cue',)  # playback capabilities it needs; a stated capability is never dropped (F03)
     reserved: object = None            # reserved capability metadata, opaque, preserved; Mapping[str, json]
     pins: tuple = ()                   # PinnedRevision, sorted by song; non-empty only in a format 2 build (T3); `required` then names adaptive_timing
+    stated: tuple = ()                 # format 2 only: the names STATED or INHERITED as provenance (as opposed to derived from content or pins)
 
     def gain_for(self, asset_id: str) -> PinnedGain:
         return self.gains[asset_id]
@@ -368,6 +369,7 @@ def encode_build(pb: PublishedBuild, store_id: str, library: Library) -> bytes:
         'gains': {a: {k: getattr(g, k) for k in _GAIN_KEYS} for a, g in sorted(pb.gains.items())},
         'capabilities': {'required': list(pb.required), 'reserved': dict(pb.reserved or {})}}
     if pb.pins:                                    # lowest compatible format: a build without a pin is byte-identical to format 1
+        doc['capabilities']['stated'] = list(pb.stated)      # why a name is required: derived from content or pins, or stated or inherited
         doc['timing'] = {'pins': [p.as_document() for p in pb.pins]}
     return fsio.dumps(doc)
 
@@ -411,14 +413,22 @@ def decode_build(doc: dict, store_id: str, build_id: str) -> PublishedBuild:
     if (not isinstance(objs, dict) or set(objs) != want or not all(_natural(n) for n in objs.values())):
         raise _corrupt('the object list does not match the build closure')
     cap = doc['capabilities']
-    _exact(cap, ('required', 'reserved'), 'the build capabilities')
+    _exact(cap, ('required', 'reserved') + (('stated',) if fmt == BUILD_FORMAT_TIMING else ()), 'the build capabilities')
     pins = _decode_pins(doc['timing'], build) if fmt == BUILD_FORMAT_TIMING else ()
     derived = set(CAP.required_for_revisions(e.revision for e in build.entries)) | set(CAP.required_for_pins(pins))
     if not CAP.valid_capabilities(cap['required'], cap['reserved']) or not derived - {'legacy_cue'} <= set(cap['required']):
         raise _corrupt('the build capabilities are invalid or state less than the content needs')
+    stated = ()
+    if fmt == BUILD_FORMAT_TIMING:        # the two reasons for a requirement are both kept, and they must account for it exactly
+        stated = cap['stated']
+        if (not isinstance(stated, list) or len(stated) > CAP.MAX_REQUIRED or stated != sorted(set(stated))
+                or not all(isinstance(c, str) and CAP.NAME.fullmatch(c) for c in stated)
+                or set(cap['required']) != set(stated) | derived):
+            raise _corrupt('the stated capability provenance is invalid or does not account for the required capabilities')
+        stated = tuple(stated)
     return PublishedBuild(build_id, doc['setlist_id'], build, MappingProxyType(gains), policy,
                           MappingProxyType(dict(objs)), doc['library_generation'], '', 0, loaded.library,
-                          tuple(cap['required']), MappingProxyType(dict(cap['reserved'])), pins)
+                          tuple(cap['required']), MappingProxyType(dict(cap['reserved'])), pins, stated)
 
 
 def _decode_pins(t, build: Build) -> tuple:

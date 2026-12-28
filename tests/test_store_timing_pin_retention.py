@@ -98,7 +98,7 @@ class SurvivalTests(Base):
         self.assertTrue(all(self.on_disk(d) for d in self.docs()))
         self.assertTrue(all(d in self.st.catalog.objects for d in self.docs()))
         self.assertEqual(self.st.verify(), [])
-        self.assertEqual(self.st.activate(self.bid, idle=True)['prepared'], True)
+        self.assertEqual(self.st.prepare(self.bid)['prepared'], True)
 
     def test_the_documents_survive_when_no_timing_record_names_them_any_more_only_the_build_does(self):
         """The catalog's logical records are the authority of the pin; the build's retention digests keep the bytes regardless."""

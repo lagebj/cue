@@ -41,6 +41,14 @@ def required_for_pins(pins) -> tuple:
     return (ADAPTIVE_TIMING,) if pins else ()
 
 
+def provenance(required, pins, stated) -> tuple:
+    """What a published build contributes to the capability PROVENANCE of its songs (what every later publication of any of them inherits).
+    A requirement the build states or inherits is provenance. A requirement that exists ONLY because of this build's own timing pins is a
+    property of this build's dependency and is not: it is not carried to timing-independent publications of the same songs. `stated` is the
+    persisted set of explicitly stated or inherited names (format 2); a build without pins has no derived-only requirement."""
+    return tuple(c for c in required if not (pins and c == ADAPTIVE_TIMING and c not in stated))
+
+
 def required_for_library(library) -> tuple:
     return required_for_revisions(r for s in library.songs for r in s.revisions)
 

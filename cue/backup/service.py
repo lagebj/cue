@@ -62,7 +62,7 @@ ADMISSION_REFUSED, NOT_IDLE, REVISION_CONFLICT, ASSET_REFERENCED = (
 MAX_PLANS = 8
 _GAIN_FIELDS = SS._GAIN_KEYS
 BUILD_REQUIRED = 'NO_PUBLISHED_BUILD'
-MAX_SONGS_PER_EXPORT = 64
+MAX_SONGS_PER_EXPORT = VB.SONGS_PER_PLAN     # ONE operational limit (cue/archive/viability.py); never an independent copy
 
 
 class ServiceError(Exception):

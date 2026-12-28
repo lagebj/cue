@@ -11,7 +11,7 @@ from cue.store import errors as E
 from cue.store import fsio
 from cue.store.errors import StoreError
 from cue.store.store import Store
-from tests.pinrig import POL, PinRig
+from tests.pinrig import POL, PinRig, timing_supported
 from tests.storerig import Hook, Recorder, die_at, enospc_at, rd, run_child, shared_for
 
 
@@ -28,16 +28,26 @@ class Scenario:
         if op == 'activate':
             self.r.store.activate(self.plain, idle=True)
         if op == 'rollback':
-            self.r.store.activate(self.pinned, idle=True)
+            with timing_supported():           # a historical selection (D-T3-1: this release would refuse it); the synthetic configuration is scoped
+                self.r.store.activate(self.pinned, idle=True)
             self.r.store.activate(self.plain, idle=True)
         self.base = self.r.store.snapshot()
         self.base_cat = rd(os.path.join(self.r.root, 'catalog.json'))
         self.base_sel = rd(os.path.join(self.r.root, 'selection.json'))
         self.base_builds = sorted(os.listdir(os.path.join(self.r.root, 'builds')))
-        self.op = {'publish': self.do_publish, 'activate': lambda st: st.activate(self.pinned, idle=True),
-                   'rollback': lambda st: st.rollback(idle=True)}[op]
+        self.op = {'publish': self.do_publish, 'activate': self.do_select(lambda st: st.activate(self.pinned, idle=True)),
+                   'rollback': self.do_select(lambda st: st.rollback(idle=True))}[op]
         self.name = op
         self.r.store.close()
+
+    @staticmethod
+    def do_select(fn):
+        """A selection that would otherwise be valid: only under the strictly scoped SYNTHETIC capability configuration, so the commit
+        boundaries are exercised. Production never supports adaptive timing; the refusal itself is tested separately."""
+        def run(st):
+            with timing_supported():
+                return fn(st)
+        return run
 
     def do_publish(self, st):
         return st.publish_build('both', policy=POL, decisions=self.decisions, timing=[self.pin])
@@ -145,6 +155,26 @@ class DeathAtEveryBoundaryTests(Invariants):
                     self.assertEqual(rd(os.path.join(sc.r.root, 'catalog.json')), sc.base_cat, b)         # a selection never touches the catalog
                 finally:
                     sc.cleanup()
+
+
+class UnsupportedRefusalTests(unittest.TestCase):
+    def test_the_production_refusal_reaches_no_selection_commit_boundary_and_changes_no_byte(self):
+        for name in ('activate', 'rollback'):
+            sc = Scenario(name)
+            try:
+                st = sc.r.reopen()
+                rec = Recorder()
+                st.fault = rec
+                st.objects.fault = rec
+                with self.assertRaises(StoreError) as c:
+                    (lambda s: s.activate(sc.pinned, idle=True) if name == 'activate' else s.rollback(idle=True))(st)   # NO synthetic support
+                self.assertEqual(c.exception.detail['reason'], 'CAPABILITY_UNSUPPORTED')
+                self.assertFalse([b for b in rec.boundaries() if 'selection' in str(b) or 'staging' in str(b) or 'intent' in str(b)])
+                self.assertEqual(rd(os.path.join(sc.r.root, 'selection.json')), sc.base_sel)
+                self.assertEqual(rd(os.path.join(sc.r.root, 'catalog.json')), sc.base_cat)
+                self.assertEqual(os.listdir(os.path.join(sc.r.root, 'pending')), [])
+            finally:
+                sc.cleanup()
 
 
 class InjectedFailureTests(Invariants):

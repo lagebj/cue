@@ -53,6 +53,35 @@ class TimingPins:
                                profile_lookup=lambda d: self._pin_bytes(cat, d, T.PROFILE) if d == pin.profile_digest else None,
                                library=library, song_revision_id=song_revision_id)
 
+    def _observe_pin_documents(self, pb) -> bool:
+        """Verify the CONTENT of both documents of every pin of `pb` through the store's one integrity observation (`_observe`: read, hash,
+        size) and, when the bytes are intact, that each is a valid canonical document of its kind. Whatever is learned belongs to the content
+        identity and is propagated by the caller's `_flush_observations` to EVERY retained build that names the digest (shared documents are
+        stored once, so one discovery concerns all of them). Returns True when verification could not be performed (not damage). It reads
+        only at preparation, activation and verification, never in a playback path, and the bytes of an intact document are decoded once."""
+        unavailable = False
+        for p in pb.pins:
+            for digest, kind in ((p.revision_digest, T.REVISION), (p.profile_digest, T.PROFILE)):
+                info = self.catalog.objects.get(digest)
+                if info is None or info.category != L.TIMING_CATEGORY:
+                    continue                      # not a content failure: the chain check reports a missing record as this build's own
+                code = self._observe(digest, info.size)
+                if code is None:
+                    data = self._pin_bytes(self.catalog, digest, kind)
+                    try:
+                        if data is None:
+                            raise T.TimingError(T.DOCUMENT_MISSING, 'document', 'unreadable')
+                        T.decode_document(data, expected_kind=kind)
+                    except T.TimingError as e:
+                        if data is not None:
+                            self._pending_obs[digest] = E.TIMING_DOCUMENT_INVALID
+                            continue
+                        self._pending_obs[digest] = E.OBJECT_UNREADABLE
+                        code = E.OBJECT_UNREADABLE
+                if code == E.OBJECT_UNREADABLE:
+                    unavailable = True
+        return unavailable
+
     def _pin_findings(self, pb) -> list:
         """(subject, why) for every pin of a retained build that does not verify NOW (re-read from the bytes; never remembered)."""
         out = []
@@ -129,10 +158,10 @@ class TimingPins:
         except V.NotEvaluable as e:
             raise StoreError(E.BACKUP_NOT_VIABLE, 'the backup viability of this performance cannot be established; no build was created',
                              {'scope': 'performance', 'build_id': pb.build_id, 'reasons': [['*', 'NOT_EVALUABLE']], 'why': str(e)}) from e
-        verdict = V.judge(None, measure)
+        verdict = V.judge(None, measure, songs_limit=V.SONGS_PER_PLAN)          # the operational limit planning enforces (F01), not the format's
         if not verdict.ok:
             raise self._refuse_not_viable('performance', verdict, build_id=pb.build_id, measure=measure.as_dict(),
-                                          limits=dict(V.LIMITS))
+                                          limits=dict(V.LIMITS, songs=V.SONGS_PER_PLAN))
 
     # -- reads -------------------------------------------------------------------------------------------------------
     def revision_pins(self) -> dict:

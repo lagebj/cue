@@ -44,7 +44,7 @@ from . import writer as W
 
 DIMENSIONS = ('digests', 'assets', 'songs', 'manifest', 'evidence', 'intent', 'chunks', 'chunk_size', 'asset_bytes', 'payload_bytes',
               'gains', 'required_capabilities', 'reserved_bytes', 'creative_bytes')
-SONGS_PER_PLAN = 64                    # one export plan (the backup service's selection bound)
+SONGS_PER_PLAN = 64                    # THE operational song limit of one export plan and of an indivisible Performance (the format's own maximum is SONGS_PER_ARCHIVE)
 SONGS_PER_ARCHIVE = min(A.MAX_SONGS, EV.MAX_SONGS)
 CHUNK_SIZE = A.CHUNK_SIZE              # THE chunk size (ADR 0043 D2): admission, planning and the writer share this one contract
 LIMITS = {'digests': min(A.MAX_ASSETS, EV.MAX_CLOSURE), 'assets': A.MAX_ASSETS, 'songs': SONGS_PER_ARCHIVE,

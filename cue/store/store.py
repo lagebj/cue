@@ -746,7 +746,7 @@ class Store(TimingOps, TimingPins):
             return None, Problem(E.BUILD_CORRUPT, build_id, 'a format 2 build exists in a store that never enabled timing')
         return S.PublishedBuild(pb.build_id, pb.setlist_id, pb.build, pb.gains, pb.policy, pb.objects,
                                 pb.library_generation, rec.manifest_sha256, rec.manifest_bytes, pb.snapshot, pb.required,
-                                pb.reserved, pb.pins), None
+                                pb.reserved, pb.pins, pb.stated), None
 
     def published_build(self, build_id: str) -> S.PublishedBuild:
         with self._mutex:
@@ -1554,8 +1554,9 @@ class Store(TimingOps, TimingPins):
             if not ids & {e.song_id for e in pb.build.entries}:
                 continue
             # a build that pins timing REQUIRES adaptive_timing because of its own dependency; that is not provenance of the songs, so a
-            # later timing-independent publication of the same songs does not inherit it (a stated, opaque requirement always does)
-            names.update(n for n in CAP.unsupported(pb.required) if not (pb.pins and n == CAP.ADAPTIVE_TIMING))
+            # later timing-independent publication of the same songs does not inherit it. A requirement it STATES or inherits is provenance
+            # even when its pins derive the same name: the persisted `stated` set decides, nothing is reconstructed
+            names.update(CAP.unsupported(CAP.provenance(pb.required, pb.pins, pb.stated)))
             if pb.reserved:
                 sources.append((rec.build_id, dict(pb.reserved)))
         if projected is not None and ids & set(projected[1]):
@@ -1607,11 +1608,11 @@ class Store(TimingOps, TimingPins):
         caps = tuple(sorted(set(CAP.required_for_revisions(e.revision for e in build.entries)) | set(required) | set(inherit)
                             | set(CAP.required_for_pins(pins))))
         stated = set(required) | set(inherit)
-        provenance = tuple(c for c in caps if not (pins and c == CAP.ADAPTIVE_TIMING and c not in stated))   # derived from THIS build's pins, not song provenance
+        provenance = CAP.provenance(caps, pins, stated)        # the very function later inspection uses: admission judges what the build will carry
         merged = self._merge_reserved([('retained builds', inherited_reserved), ('this publication', dict(reserved or {}))])
         pb = S.PublishedBuild(bid, setlist_id, build, MappingProxyType(gains), pol,
                               MappingProxyType({d: cat.objects[d].size for d in audio}), cat.generation + 1,
-                              '', 0, snap_lib, caps, MappingProxyType(merged), pins)
+                              '', 0, snap_lib, caps, MappingProxyType(merged), pins, tuple(sorted(stated)) if pins else ())
         if pins:
             self._guard_performance(cat, pb)          # scope 2 (T3): the immutable performance as ONE recoverable export; before the build exists
         self._guard_build_for_timing(cat, cat, bid, build, provenance, merged)       # scope 1 (T2 F15): each timing-bearing song's Full scope
@@ -1620,6 +1621,8 @@ class Store(TimingOps, TimingPins):
         new_cat = S.Catalog(cat.store_id, cat.generation + 1, cat.library, cat.objects, cat.builds + (rec,),
                             cat.pins, cat.extensions, cat.timing)
         cdata = S.encode_catalog(new_cat)
+        if pins:
+            self._admit_timing_catalog(len(cdata))      # F04: the timing admission ceiling, on the actual projected catalog, before anything is written
         self._check_readable(data, S.decode_build, self.store_id, bid)
         self._check_readable(cdata, S.decode_catalog, self.store_id)
         old_cat = len(S.encode_catalog(cat))
@@ -1755,7 +1758,12 @@ class Store(TimingOps, TimingPins):
                     present[a.asset_id] = ContentDigest('sha256', fsio.sha256_path(self.objects.path(d))[0])
                 except (OSError, StoreError):
                     pass
+        unavailable = self._observe_pin_documents(pb) if pb.pins else False        # shared timing documents: the same observation, same propagation
         self._flush_observations()                  # every build sharing this content is affected, not only this one
+        if unavailable:                             # not established damage: a verification that could not be performed
+            self._prepared.pop(build_id, None)
+            raise StoreError(E.ACTIVATION_REFUSED, 'the build cannot be selected: a pinned timing document could not be verified',
+                             {'reason': E.OBJECT_UNREADABLE})
         ready = selected_build_readiness(pb.build, present)
         if not ready.ready:
             raise StoreError(E.ACTIVATION_REFUSED, f'the build cannot be selected: {ready.reason}',
@@ -1767,6 +1775,16 @@ class Store(TimingOps, TimingPins):
             raise StoreError(E.ACTIVATION_REFUSED, 'the build cannot be selected: its pinned timing dependency does not verify',
                              {'reason': E.TIMING_PIN_INVALID, 'findings': [[a, b] for a, b in findings[:8]]})
         return pb
+
+    @staticmethod
+    def _refuse_unsupported_timing(pb) -> None:
+        """D-T3-1: a performance that GENUINELY depends on timing the engine cannot provide is never selected: replacing a working
+        performance with one the store already knows it cannot play helps nobody. Raised after structural verification and before any write.
+        A build whose unsupported requirement is merely stated (the legacy V4.3 opaque contract) keeps its report-only meaning."""
+        missing = CAP.unsupported(CAP.required_for_pins(pb.pins))
+        if missing:
+            raise StoreError(E.ACTIVATION_REFUSED, 'the build cannot be selected: it depends on a capability this release does not provide',
+                             {'reason': 'CAPABILITY_UNSUPPORTED', 'missing_capabilities': list(missing), 'build_id': pb.build_id})
 
     def _commit_selection(self, kind: str, new: S.Selection, build_id: str, digests, idle) -> None:
         sel = self.selection
@@ -1810,6 +1828,7 @@ class Store(TimingOps, TimingPins):
             if sel.active == bid:
                 raise StoreError(E.ALREADY_ACTIVE, 'this build is already the active performance')
             pb = self._validate_for_selection(bid)
+            self._refuse_unsupported_timing(pb)
             self._mark_prepared(pb)
             new = S.Selection(self.store_id, sel.seq + 1, bid, sel.active)
             self._commit_selection('activate', new, bid, [a.digest.value for a in pb.build.assets], idle)
@@ -1828,6 +1847,7 @@ class Store(TimingOps, TimingPins):
             if not sel.previous:
                 raise StoreError(E.NO_PREVIOUS, 'there is no previous performance to return to')
             pb = self._validate_for_selection(sel.previous)
+            self._refuse_unsupported_timing(pb)
             self._mark_prepared(pb)
             new = S.Selection(self.store_id, sel.seq + 1, sel.previous, sel.active)
             self._commit_selection('rollback', new, sel.previous, [a.digest.value for a in pb.build.assets], idle)

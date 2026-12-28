@@ -55,7 +55,10 @@ class AccumulationTests(Base):
             st.commit_library(sources=[self.r.source(60 + k)], expected_generation=self.r.gen)
             self.assertEqual(st._intent_raw, {}, f'library commit {k}')
         for k in range(4):
-            b = self.r.publish(self.r.pin(rec)) if k % 2 else self.r.publish()
+            if k % 2:
+                self.r.publish(self.r.pin(rec))                         # a pinned build is published but never selectable in this release
+                self.assertEqual(st._intent_raw, {}, f'pinned publication {k}')
+            b = self.r.publish()
             self.assertEqual(st._intent_raw, {}, f'publication {k}')
             st.activate(b, idle=True)
             self.assertEqual(st._intent_raw, {}, f'activation {k}')

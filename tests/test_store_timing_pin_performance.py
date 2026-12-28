@@ -135,18 +135,18 @@ class ProductionLimitTests(Base):
             return replace(lib, songs=lib.songs + songs).with_setlist(Setlist(setlist, setlist, ('alpha',) + tuple(s.song_id for s in songs)))
         self.st.commit_library(edit=edit, expected_generation=self.r.gen)
 
-    def test_exactly_1024_songs_publish_and_1025_are_refused_although_every_song_is_individually_viable(self):
-        self.add_songs(1023, 'at-limit')
+    def test_exactly_64_songs_publish_and_65_are_refused_although_every_song_is_individually_viable(self):
+        """F01: the operational limit of an indivisible Performance export is the backup plan's own (64); the archive's 1024 is the format's."""
+        self.add_songs(V.SONGS_PER_PLAN - 1, 'at-limit')
         bid = self.r.publish(self.r.pin(self.rec), setlist='at-limit')
-        self.assertEqual(self.measure(bid).songs, A.MAX_SONGS)
+        self.assertEqual(self.measure(bid).songs, V.SONGS_PER_PLAN)
         self.assertEqual(self.st.published_build(bid).pins[0].song_id, 'alpha')
-        # one more song: every song's own Full scope is viable, the combined performance is not
         aid = self.st.catalog.library.assets[0].asset_id
         self.st.commit_library(edit=lambda lib, new: replace(lib, songs=lib.songs + (one_cue_song('extra', 'extra', aid),)).with_setlist(
             Setlist('over', 'over', tuple(self.st.catalog.library.setlist('at-limit').songs) + ('extra',))), expected_generation=self.r.gen)
         d = self.refused(lambda: self.r.publish(self.r.pin(self.rec), setlist='over'))
         self.assertEqual(d['reasons'], [['songs', 'NEWLY_UNRECOVERABLE']])
-        self.assertEqual((d['measure']['songs'], d['limits']['songs']), (A.MAX_SONGS + 1, A.MAX_SONGS))
+        self.assertEqual((d['measure']['songs'], d['limits']['songs']), (V.SONGS_PER_PLAN + 1, V.SONGS_PER_PLAN))
         self.assertEqual(d['before'], [])
         self.assertEqual(d['after'], ['songs'])
         self.assertNotIn('split', str(d).lower())                                   # never proposes splitting a published performance
@@ -156,8 +156,29 @@ class ProductionLimitTests(Base):
         legacy = self.r.publish(setlist='over')
         self.assertEqual(self.st.published_build(legacy).pins, ())
 
+    def test_publication_and_backup_planning_apply_the_same_operational_song_limit(self):
+        from cue.backup import service as SV
+        self.assertIs(SV.MAX_SONGS_PER_EXPORT, V.SONGS_PER_PLAN)
+        self.assertEqual(V.SONGS_PER_PLAN, 64)
+        self.assertEqual(V.LIMITS['songs'], A.MAX_SONGS)                           # the format's absolute maximum is unchanged
+        self.add_songs(V.SONGS_PER_PLAN, 'over')
+        self.refused(lambda: self.r.publish(self.r.pin(self.rec), setlist='over'))
+        # the same measure judged by the planning rule says exactly the same
+        legacy = self.r.publish(setlist='over')
+        m = self.measure(legacy)
+        self.assertEqual(m.violations(SV.MAX_SONGS_PER_EXPORT), ('songs',))
+        self.assertEqual(m.violations(), ())                                       # at the format limit alone it would have been admitted
+
+    def test_the_binding_limit_in_the_refusal_is_the_operational_one_and_other_dimensions_stay_at_theirs(self):
+        self.add_songs(V.SONGS_PER_PLAN, 'over')
+        d = self.refused(lambda: self.r.publish(self.r.pin(self.rec), setlist='over'))
+        self.assertEqual(d['limits']['songs'], 64)
+        self.assertEqual(d['limits']['assets'], A.MAX_ASSETS)
+        self.assertEqual(d['limits']['gains'], A.MAX_GAINS)
+        self.assertEqual(V.LIMITS['songs'], A.MAX_SONGS)
+
     def test_a_pinned_build_of_another_setlist_is_not_blocked_by_an_oversized_legacy_one(self):
-        self.add_songs(1024, 'over')
+        self.add_songs(V.SONGS_PER_PLAN + 1, 'over')
         self.r.publish(setlist='over')                                              # legacy oversized content exists and is preserved
         bid = self.r.publish(self.r.pin(self.rec))                                  # the independent, valid operation succeeds
         self.assertEqual(len(self.st.published_build(bid).pins), 1)
@@ -213,15 +234,13 @@ class AssetRecordLimitTests(unittest.TestCase):
 
         def edit(lib, new):
             songs, k = [], 0
-            for s in range(1023):
-                cnt = 8 if s < 1022 else 14
-                songs.append(song_of(f's{s:04d}', [new[k + j].asset_id for j in range(cnt)]))
-                k += cnt
+            for s in range(V.SONGS_PER_PLAN - 1):                                  # 63 songs of 130 records + alpha's 2 = 8192 in 64 songs
+                songs.append(song_of(f's{s:04d}', [new[k + j].asset_id for j in range(130)]))
+                k += 130
             songs.append(song_of('spare', [new[k].asset_id]))
-            used = k
-            assert used + 1 == n
+            assert k + 1 == n
             lib = replace(lib, songs=lib.songs + tuple(songs))
-            at = ('alpha',) + tuple(s.song_id for s in songs[:1023])               # 1024 songs, 8192 asset records
+            at = ('alpha',) + tuple(s.song_id for s in songs[:V.SONGS_PER_PLAN - 1])      # 64 songs, 8192 asset records
             return lib.with_setlist(Setlist('at', 'at', at)).with_setlist(Setlist('over', 'over', at + ('spare',)))
         r.store.commit_library(sources=srcs, edit=edit, expected_generation=r.gen)
 
@@ -231,14 +250,14 @@ class AssetRecordLimitTests(unittest.TestCase):
 
     def test_8192_distinct_asset_records_sharing_content_publish_and_8193_are_refused_with_every_violated_dimension(self):
         r, st = self.r, self.r.store
-        # the build with 1024 songs and exactly 8192 distinct records (and 8192 pinned gains): within every limit; the audio is ONE object
+        # the build with 64 songs (the operational limit) and exactly 8192 distinct records (and 8192 pinned gains): within every limit; the audio is ONE object
         b = r.publish(r.pin(self.rec), setlist='at')
         pb = st.published_build(b)
         m = V.measure_performance(st.catalog.library, pb, {d: o.size for d, o in st.catalog.objects.items()}, st.catalog.timing)
-        self.assertEqual((m.assets, m.gains, m.songs), (A.MAX_ASSETS, A.MAX_ASSETS, A.MAX_SONGS))
+        self.assertEqual((m.assets, m.gains, m.songs), (A.MAX_ASSETS, A.MAX_ASSETS, V.SONGS_PER_PLAN))
         self.assertEqual(m.violations(), ())
         self.assertLess(m.audio_digests, 5)                                         # physical deduplication: not 8192 audio files
-        # a 1025th distinct record (and a 1025th song) in one performance: two dimensions violated at once, both reported
+        # an 8193rd distinct record (and a 65th song) in one performance: two dimensions violated at once, both reported
         with self.assertRaises(StoreError) as c:
             r.publish(r.pin(self.rec), setlist='over')
         d = c.exception.detail

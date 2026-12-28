@@ -8,7 +8,7 @@ from dataclasses import replace
 from cue.domain.model import Cue, Layer, Setlist, SongRevision
 from cue.store import errors as E
 from cue.store.errors import StoreError
-from tests.pinrig import PinRig, tree
+from tests.pinrig import PinRig, timing_supported, tree
 from tests.storerig import rd
 
 
@@ -44,7 +44,8 @@ class IdentityAndImmutabilityTests(Base):
     def test_approving_another_revision_changes_no_byte_of_an_existing_build_and_a_new_build_pins_the_new_one(self):
         raw, rec = self.r.build_bytes(self.bid1), self.st.catalog.build(self.bid1)
         digest, nbytes = rec.manifest_sha256, rec.manifest_bytes
-        self.st.activate(self.bid1, idle=True)
+        with timing_supported():                                  # a historical selection: this release would refuse it (D-T3-1)
+            self.st.activate(self.bid1, idle=True)
         sel = self.st.selection
         audio = self.audio_objects()
         rec2 = self.r.approved('alpha', 1)
@@ -78,7 +79,7 @@ class IdentityAndImmutabilityTests(Base):
         self.assertEqual(self.r.build_bytes(self.bid1), raw)
         self.assertEqual(st.verify(), [])
         self.assertEqual([p.revision_id for p in st.published_build(self.bid1).pins], [self.rec1.revision_id])
-        self.assertEqual(st.activate(self.bid1, idle=True)['missing_capabilities'], ['adaptive_timing'])      # still verifies after all of it
+        self.assertEqual(st.prepare(self.bid1)['missing_capabilities'], ['adaptive_timing'])      # still verifies after all of it
 
     def test_returning_to_earlier_knowledge_is_a_new_logical_identity_with_the_same_documents_stored_once(self):
         rec2 = self.r.approved('alpha', 1)
@@ -128,7 +129,7 @@ class IdentityAndImmutabilityTests(Base):
         st = self.r.reopen()
         self.assertEqual(st.verify(), [])
         self.assertEqual(st.published_build(self.bid1).build.entries[0].revision.revision_id, 'r1')
-        self.assertEqual(st.activate(self.bid1, idle=True)['prepared'], True)            # the historical meaning is verified against r1, not the latest
+        self.assertEqual(st.prepare(self.bid1)['prepared'], True)            # the historical meaning is verified against r1, not the latest
 
     def test_identical_audio_is_stored_once_whatever_the_number_of_builds_and_pins(self):
         audio = self.audio_objects()

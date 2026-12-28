@@ -127,6 +127,65 @@ class RollbackCases:
         self.assert_committed_intact(data)
         self.assertEqual(self.store.verify()[0].code, E.UNEXPLAINED_MANIFEST)
 
+    # accounting (last round): what was removed is not retained residue
+    def usage(self):
+        return {k: v for k, v in self.l.r.shared.ledger.usage().items() if v}
+
+    def test_a_successful_rollback_returns_usage_to_its_original_value_without_a_restart(self):
+        before = self.usage()
+        self.arm('build.renamed', lambda d: None)
+        self.run_failing()
+        self.assertFalse(os.path.exists(self.mpath(NEW)))
+        self.assertEqual(self.usage(), before)
+        live = self.usage()
+        self.store = self.l.r.reopen()
+        self.assertEqual(self.usage(), live)                          # the ledger already matched what is on disk
+
+    def test_repeated_failed_operations_accumulate_no_phantom_usage(self):
+        data = rd(self.mpath(self.bid))
+        before = self.usage()
+        for i in range(4):
+            with self.subTest(attempt=i):
+                self.arm('build.renamed', lambda d: None)
+                self.run_failing()
+                self.assertEqual(self.usage(), before)
+                self.assertEqual(os.listdir(os.path.join(self.root, 'staging')), [])
+                self.assertEqual(os.listdir(os.path.join(self.root, 'pending')), [])
+                self.assertFalse(os.path.exists(self.mpath(NEW)))
+                self.assert_committed_intact(data)
+
+    def test_preserved_material_is_accounted_exactly_once_and_restart_does_not_change_it(self):
+        before = self.usage()
+        self.arm('build.renamed', self.replace_with_other)
+        self.run_failing()
+        grown = {k: self.usage().get(k, 0) - before.get(k, 0) for k in self.usage()}
+        self.assertEqual({k: v for k, v in grown.items() if v},
+                         {'published': os.stat(self.mpath(NEW)).st_blocks * 512} if os.stat(self.mpath(NEW)).st_blocks
+                         else {})                                      # once: the file's physical bytes, nothing else
+        live = self.usage()
+        self.store = self.l.r.reopen()
+        self.assertEqual(self.usage(), live)
+        self.assertEqual(rd(self.mpath(NEW)), OTHER)
+
+    def test_a_manifest_that_cannot_be_removed_stays_accounted_and_visible(self):
+        before = self.usage()
+        real = os.unlink
+
+        def refuse(path, *a, **k):
+            if str(path).endswith(NEW + '.json') and '/builds/' in str(path):
+                raise OSError(errno.EIO, 'cannot remove')
+            return real(path, *a, **k)
+        self.arm('build.renamed', lambda d: None)
+        from unittest import mock
+        with mock.patch('os.unlink', refuse):
+            self.run_failing()
+        self.assertTrue(os.path.exists(self.mpath(NEW)))
+        self.assertGreaterEqual(self.usage().get('published', 0), before.get('published', 0))
+        if os.stat(self.mpath(NEW)).st_blocks:
+            self.assertGreater(self.usage().get('published', 0), before.get('published', 0))
+        self.store = self.l.r.reopen()
+        self.assertIn((E.UNEXPLAINED_MANIFEST, 'builds/' + NEW), self.codes())
+
 
 class RestorationRollback(RollbackCases, Fixture):
     def run_txn(self, bid):

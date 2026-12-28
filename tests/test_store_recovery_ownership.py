@@ -142,6 +142,14 @@ class RestorationRecoveryTests(Recovery):
             if os.path.exists(self.mpath(NEW)) and boundary == 'build.begin':
                 os.unlink(self.mpath(NEW))
 
+    def test_recovery_still_reports_the_bytes_it_genuinely_reclaimed(self):
+        self.crash('build.renamed', spec_for(self.store, self.bid, NEW))
+        rep = self.store.report
+        self.assertFalse(os.path.exists(self.mpath(NEW)))
+        self.assertGreaterEqual(rep.builds_removed, 1)
+        self.assertGreaterEqual(rep.bytes_freed, 0)
+        self.assertEqual(rep.evidence_preserved, 0)
+
 
 class PublicationRecoveryTests(Recovery):
     def test_publication_preserves_a_competing_file_after_a_crash(self):

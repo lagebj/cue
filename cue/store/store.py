@@ -424,14 +424,21 @@ class Store:
     def _staged_manifest_name(build_id: str) -> str:
         return 'build-' + build_id + '.json'
 
+    @staticmethod
+    def _retained(outcome: str, nbytes: int) -> int:
+        """Bytes of a rollback_manifest result that REMAIN on disk and so stay accounted: only for 'preserved' and 'failed'.
+        'removed' and 'absent' leave nothing, whatever size was reported."""
+        return nbytes if outcome in ('preserved', 'failed') else 0
+
     def _rollback_manifest(self, build_id: str, txn_dir: str) -> tuple:
         """THE one ownership-aware cleanup of a build manifest (P02), used by restoration rollback, publication rollback and
         crash recovery alike. A manifest is removed only when durable evidence proves the file CURRENTLY at the destination is
         the one this transaction created: its staged link in `txn_dir` and the destination are the same inode. A pathname, an
         intent naming it, an in-memory memory of having created something, or the manifest's absence from the catalog prove
         nothing. Anything else is preserved, reported once as UNEXPLAINED_MANIFEST and left in accounting; it is never removed
-        automatically. Call before the transaction's staging is removed. Returns (outcome, bytes still on disk) with outcome
-        'absent', 'removed', 'preserved' or 'failed'."""
+        automatically. Call before the transaction's staging is removed. Returns (outcome, bytes): for 'preserved' and
+        'failed' the bytes still on disk (retained residue); for 'removed' the bytes reclaimed (crash recovery reports them); for
+        'absent' zero. Callers account residue only through `_retained`."""
         final = self._p(L.BUILDS, build_id + '.json')
         if fsio.kind(final) != 'file':
             return 'absent', 0
@@ -1124,7 +1131,7 @@ class Store:
                 except Exception as e:                  # PRE-commit only: the try-block ends at the commit point
                     kept = 0
                     for bid_ in owned:          # ownership is judged from durable evidence, before staging is removed (P02)
-                        kept += self._rollback_manifest(bid_, sdir)[1]
+                        kept += self._retained(*self._rollback_manifest(bid_, sdir))
                     res = self._failed_residue(txn, sdir, [], pre=pre, new_category=category)
                     if kept and res is not None:
                         res['published'] = res.get('published', 0) + kept
@@ -1509,7 +1516,7 @@ class Store:
                 b = self._p(L.BUILDS, bid + '.json')
                 extra = {}
                 try:                          # never visible (the catalog does not name it); removed BEFORE its intent
-                    kept = self._rollback_manifest(bid, sdir)[1] if owned else 0     # evidence first, staging after
+                    kept = self._retained(*self._rollback_manifest(bid, sdir)) if owned else 0     # evidence first, staging after
                     if kept:
                         extra = {'published': kept}
                 except OSError:

@@ -22,19 +22,25 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIXTURES = os.path.join(ROOT, 'tests', 'fixtures', 'timing')
 
 GOLDEN_DIGESTS = {
-    'observation.json': '46a138b2ab0c97684aa3ddd95a82a364b9ec4c07ad06e91ed1624f2699582e3a',
-    'candidate.json': 'bef32be33884d7ec1958b0fc2c79a54309bf5c7dca807cae7ab5c8ef989f06ae',
-    'profile.json': '77e1553b6e011ffd4a5cbc2cb5d11ecae8e8bd6651e6b7ba878d6a22fe0f6f2f',
-    'revision.json': '74d9c3b921637fc9087b0ae7f8f5f2e077869abe8430e2b1f2e6e235ee1a531c',
+    'observation.json': 'a5463a22cdc0fe94510c794f69d2d4e95d49290842a8a5bb6b43b1117f8d2843',
+    'candidate.json': 'b80cc2e1d03f89cb1aab693724336200cb7514e55a7026a207264d343ca065b4',
+    'profile.json': '0dc7c0df1c1bd07442acae28a329acf078056208055baf592df47b827ac69497',
+    'revision.json': 'a03a5e2fd0d3cd264ea1272fa661910568157f9e17513c2ac68c65295a4107e0',
 }
 GOLDEN_KINDS = {'observation.json': T.OBSERVATION, 'candidate.json': T.CANDIDATE, 'profile.json': T.PROFILE, 'revision.json': T.REVISION}
 V43_FINGERPRINTS = ('deb3d0b1b816db684e0b97baa8c0b7b60d69e3f547b4a28c25c2d3fcea2114ab',
                     '266e1eaf3ac1ce88cb1983f3faf6131485709522422b2c25b063543f1c2dfffa')   # song_fingerprints(R.library(), 'alpha'), V4.3
+GOLDEN_PASSAGE_ONLY = {   # specific passages p1 and p2 without the whole-song passage p0
+    'observation-passage-only.json': '93585d8be9a6cb1a630498f2439cec4caeb3f3c469bfa63dd9fe89aca9420a02',
+    'candidate-passage-only.json': '2be1a508d48a28821760e4dbf49fe8a2fb37bc42d89fc6bc31ffc9ce8294c0b1',
+    'profile-passage-only.json': '22295f458052c918474b42abc48af26be17804e9c74aab44cea6bb31cfbbbe5c',
+    'revision-passage-only.json': 'ee9cc7f4b3d95273bf6aedbd30657d84b07b5cf4a944f130903602d862f9c8b5',
+}
 GOLDEN_STRUCTURE = 'b54d441e271beb3b35fa4dd2c2d9985f008e7130c1070da96f2f1cf3d8780bb8'
 GOLDEN_SATURATED = {   # the maximum documents of R.saturated_documents(): every limit, 64 escaped characters in each text field
-    T.OBSERVATION: '9d69022e05a1c781d69a34f9aa9ad74affbc643d19617db440e10172182d55bb',
-    T.CANDIDATE: '3623b069de480b6db3e293be8aa59c6676572463d39ee5a168528255ee2fcb60',
-    T.PROFILE: '3203fce2b95ebc4792b5eb2990c04bb62f482df4f8332f48988f9d9ed70ba69d',
+    T.OBSERVATION: '99de76780ead8acd58235f37ec46094aa5146d019aece381afc12fd0f030c394',
+    T.CANDIDATE: '669d16997b84b964fa1e96dacdb42c28c65c4b98899673328db74ef32b1929a5',
+    T.PROFILE: '156ee7598061e97298ac80ebc60ec06cff11c1325ab80d5782261a2e3416ffe2',
     T.REVISION: 'a5336b5169c3a4bddc69ba372e5314cee650bf444fb269b4d2ef78ec844aeb55',
 }
 
@@ -72,12 +78,12 @@ class CanonicalSerialisationTests(unittest.TestCase):
     def test_special_characters_escape_deterministically_and_round_trip(self):
         for text in ('plain', 'say "hi"', 'back\\slash', '"\\"\\"', '{"a":[1,2]}', ' inner  spaces ok'.strip(), '~!@#$%^&*()_+-=[]{}|;:,.<>/?'):
             a = T.Algorithm(text, 'v1')
-            doc = R.profile(provenance=T.ApprovedProvenance(a, 1, 1, ()))
+            doc = R.profile(provenance=T.ApprovedProvenance(a, 1, 1, R.evidence(1, 0, 0), ()))
             data = T.encode_document(doc)
             self.assertEqual(T.decode_document(data), doc)
             self.assertTrue(data.isascii())
             self.assertEqual(data, T.encode_document(T.decode_document(data)))          # encode(decode(x)) == x
-        data = T.encode_document(R.profile(provenance=T.ApprovedProvenance(T.Algorithm('a"b\\c', 'v'), 1, 1, ())))
+        data = T.encode_document(R.profile(provenance=T.ApprovedProvenance(T.Algorithm('a"b\\c', 'v'), 1, 1, R.evidence(1, 0, 0), ())))
         self.assertIn(b'"name":"a\\"b\\\\c"', data)
         # a valid document uses no escape other than backslash-quote and backslash-backslash
         for kind, d in R.saturated_documents().items():
@@ -133,6 +139,21 @@ class GoldenVectorTests(unittest.TestCase):
         for kind, d in R.all_documents().items():
             name = next(n for n, k in GOLDEN_KINDS.items() if k == kind)
             self.assertEqual(T.encode_document(d), read(name), name)
+
+    def test_the_passage_only_vectors_are_golden_too_and_hold_no_whole_song_passage(self):
+        built = R.passage_only_documents()
+        for kind, name in (('timing-observation', 'observation-passage-only.json'), ('timing-candidate', 'candidate-passage-only.json'),
+                           ('timing-profile', 'profile-passage-only.json'), ('timing-revision', 'revision-passage-only.json')):
+            with self.subTest(vector=name):
+                data = read(name)
+                self.assertEqual(hashlib.sha256(data).hexdigest(), GOLDEN_PASSAGE_ONLY[name])
+                doc = T.decode_document(data, expected_kind=kind)
+                self.assertEqual(T.encode_document(doc), data)
+                self.assertEqual(doc, built[kind])
+                self.assertNotIn(b'"p0"', data)
+        self.assertEqual(json.loads(read('MANIFEST.json'))['passage_only'][
+            'revision-passage-only.json']['sha256'], GOLDEN_PASSAGE_ONLY['revision-passage-only.json'])
+        self.assertEqual(T.decode_document(read('revision-passage-only.json')).profile, GOLDEN_PASSAGE_ONLY['profile-passage-only.json'])
 
     def test_the_structure_vector(self):
         data = read('structure.json')
@@ -236,7 +257,7 @@ class StructureIdentityTests(unittest.TestCase):
         seen = {self.base.digest}
         changes = {
             'cue reorder': lambda cs: (cs[1], cs[0]),
-            'cue added': lambda cs: cs + (replace(cs[0], cue_id='c9'),),
+            'cue added': lambda cs: cs + (replace(cs[0], cue_id='c9', layers=(replace(cs[0].layers[0], layer_id='l9'),)),),
             'cue removed': lambda cs: cs[:1],
             'termination': lambda cs: (replace(cs[0], termination=Termination.LEGACY), cs[1]),
             'layer order': lambda cs: (cs[0], replace(cs[1], layers=tuple(reversed(cs[1].layers)))),
@@ -267,7 +288,7 @@ class StructureIdentityTests(unittest.TestCase):
         self.assertEqual(self.digest(self.lib, 'alpha', 'r2').cue_count, 3)
         refused(self, T.UNKNOWN_SONG_REVISION, T.song_revision_structure, self.lib, 'alpha', 'r3')
         refused(self, T.UNKNOWN_SONG_REVISION, T.song_revision_structure, self.lib, 'alpha', 'latest')
-        refused(self, T.UNKNOWN_SONG_REVISION, T.song_revision_structure, self.lib, 'alpha', '')
+        refused(self, T.INVALID_IDENTITY, T.song_revision_structure, self.lib, 'alpha', '')
         refused(self, T.UNKNOWN_SONG, T.song_revision_structure, self.lib, 'nope', 'r1')
         refused(self, T.UNKNOWN_SONG_REVISION, T.song_revision_structure, self.lib, 'beta', 'r1')       # a revision of another song
         draft = replace(self.lib, songs=tuple(replace(s, draft=Draft('r2', s.revisions[-1].cues)) if s.song_id == 'alpha' else s
@@ -335,26 +356,30 @@ class ApprovedMeaningTests(unittest.TestCase):
         self.assertNotEqual(T.encode_document(r1), T.encode_document(r2))
         store = {self.pdigest: T.encode_document(self.profile)}        # the profile bytes exist once
         for r in (r1, r2):
-            T.verify_approved_revision(revision_bytes=T.encode_document(r), expected_revision_digest=T.document_digest(r),
-                                       profile_lookup=store.get, library=self.lib, song_id='alpha', song_revision_id='r1')
+            T.verify_approved_meaning(revision_bytes=T.encode_document(r), expected_revision_digest=T.document_digest(r),
+                                      profile_lookup=store.get, library=self.lib, song_id='alpha', song_revision_id='r1')
 
     def test_distinct_logical_revisions_may_share_identical_document_bytes(self):
         data = T.encode_document(self.revision())
         digest = T.content_digest(data)
-        first = T.LogicalRevision(R.REVISION_ID, digest, self.pdigest)
-        second = T.LogicalRevision(R.OTHER_REVISION_ID, digest, self.pdigest)       # "return to an earlier revision"
+        first = T.LogicalRevision('alpha', R.REVISION_ID, digest, self.pdigest)
+        second = T.LogicalRevision('alpha', R.OTHER_REVISION_ID, digest, self.pdigest)       # "return to an earlier revision"
         self.assertNotEqual(first, second)
         self.assertEqual((first.revision_digest, first.profile_digest), (second.revision_digest, second.profile_digest))
+        results = []
         for lr in (first, second):
-            T.verify_approved_revision(revision_bytes=data, expected_revision_digest=digest, profile_lookup=self.lookup(),
-                                       library=self.lib, song_id='alpha', song_revision_id='r1', logical=lr)
+            pin = T.PublishedTimingPin('alpha', lr.revision_id, digest)
+            results.append(T.verify_published_pin(pin=pin, logical=lr, revision_bytes=data, profile_lookup=self.lookup(),
+                                                  library=self.lib, song_revision_id='r1'))
+        self.assertEqual(results[0].meaning, results[1].meaning)                           # one meaning ...
+        self.assertNotEqual(results[0].pin.revision_id, results[1].pin.revision_id)        # ... two logical identities
         self.assertNotIn(first.revision_id.replace('-', ''), digest)                  # an id is never a digest, nor derived from one
 
     def test_approved_associations_cannot_be_changed_while_keeping_the_previous_meaning_digest(self):
         original = self.revision()
         old_digest = T.document_digest(original)
         tampered = T.encode_document(self.revision(associations=R.associations(ordinals=(None, 1, 0))))
-        refused(self, T.DIGEST_MISMATCH, T.verify_approved_revision, revision_bytes=tampered, expected_revision_digest=old_digest,
+        refused(self, T.DIGEST_MISMATCH, T.verify_approved_meaning, revision_bytes=tampered, expected_revision_digest=old_digest,
                 profile_lookup=self.lookup(), library=self.lib, song_id='alpha', song_revision_id='r1')
 
     def lookup(self, extra=None):
@@ -378,7 +403,7 @@ class VerificationTests(unittest.TestCase):
         kw = dict(revision_bytes=self.rbytes, expected_revision_digest=self.rdigest, profile_lookup={self.pdigest: self.pbytes}.get,
                   library=self.lib, song_id='alpha', song_revision_id='r1')
         kw.update(over)
-        return T.verify_approved_revision(**kw)
+        return T.verify_approved_meaning(**kw)
 
     def refuse(self, code, **over):
         return refused(self, code, self.verify, **over)
@@ -395,10 +420,12 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual((v.revision_digest, v.profile_digest, v.structure.cue_count), (self.rdigest, self.pdigest, 2))
         self.assertTrue(self.profile.provenance.sources)                # informational digests exist and resolve to nothing
 
-    def test_success_with_consistent_logical_revision_and_pin(self):
-        lr = T.LogicalRevision(R.REVISION_ID, self.rdigest, self.pdigest)
-        pin = T.PublishedTimingPin('alpha', R.REVISION_ID, self.rdigest)
-        self.verify(logical=lr, pin=pin, expected_profile_digest=self.pdigest)
+    def test_document_only_verification_needs_no_pin_catalog_or_publication_record(self):
+        import inspect
+        params = set(inspect.signature(T.verify_approved_meaning).parameters)
+        self.assertFalse(params & {'pin', 'logical', 'logical_revision', 'revision_id'}, params)    # no optional pin: misuse is hard
+        self.assertIsInstance(self.verify(expected_profile_digest=self.pdigest), T.VerifiedApprovedMeaning)
+        self.assertFalse(hasattr(self.verify(), 'pin'))              # a meaning result is never mistakable for a verified pin
 
     def test_missing_documents(self):
         self.refuse(T.DOCUMENT_MISSING, revision_bytes=None)
@@ -473,19 +500,10 @@ class VerificationTests(unittest.TestCase):
 
     def test_identity_mismatches(self):
         self.refuse(T.IDENTITY_MISMATCH, expected_profile_digest=R.sha(5))
-        self.refuse(T.IDENTITY_MISMATCH, logical=T.LogicalRevision(R.REVISION_ID, R.sha(5), self.pdigest))
-        self.refuse(T.IDENTITY_MISMATCH, logical=T.LogicalRevision(R.REVISION_ID, self.rdigest, R.sha(5)))
-        self.refuse(T.IDENTITY_MISMATCH, pin=T.PublishedTimingPin('beta', R.REVISION_ID, self.rdigest))
-        self.refuse(T.IDENTITY_MISMATCH, pin=T.PublishedTimingPin('alpha', R.REVISION_ID, R.sha(5)))
-        self.refuse(T.IDENTITY_MISMATCH, pin=T.PublishedTimingPin('alpha', R.REVISION_ID, self.pdigest))        # a profile digest is not a pin
-        self.refuse(T.IDENTITY_MISMATCH, logical=T.LogicalRevision(R.REVISION_ID, self.rdigest, self.pdigest),
-                    pin=T.PublishedTimingPin('alpha', R.OTHER_REVISION_ID, self.rdigest))
-        self.refuse(T.INVALID_TYPE, logical='x')
-        self.refuse(T.INVALID_TYPE, pin='x')
 
     def test_there_is_no_partial_result(self):
-        """Every failure raises; the only value ever returned is a VerifiedApprovedRevision of the complete meaning."""
-        self.assertIsInstance(self.verify(), T.VerifiedApprovedRevision)
+        """Every failure raises; the only value ever returned is a VerifiedApprovedMeaning of the complete meaning."""
+        self.assertIsInstance(self.verify(), T.VerifiedApprovedMeaning)
         for over in ({'expected_revision_digest': R.sha(7)}, {'song_revision_id': 'r2'}, {'profile_lookup': lambda d: None}):
             with self.assertRaises(T.TimingError):
                 self.verify(**over)
@@ -494,6 +512,218 @@ class VerificationTests(unittest.TestCase):
         before = (self.lib, self.rev, self.profile)
         self.verify()
         self.assertEqual((self.lib, self.rev, self.profile), before)
+
+
+class PublishedPinVerificationTests(unittest.TestCase):
+    """F01: a published pin is verified only against its authoritative logical revision record and song association."""
+
+    def setUp(self):
+        self.lib = R.library()
+        self.profile = R.profile()
+        self.pbytes = T.encode_document(self.profile)
+        self.pdigest = T.content_digest(self.pbytes)
+        st = T.song_revision_structure(self.lib, 'alpha', 'r1')
+        self.rbytes = T.encode_document(R.revision(self.pdigest, st.digest, st.cue_count))
+        self.rdigest = T.content_digest(self.rbytes)
+        self.logical = T.LogicalRevision('alpha', R.REVISION_ID, self.rdigest, self.pdigest)
+        self.pin = T.PublishedTimingPin('alpha', R.REVISION_ID, self.rdigest)
+
+    def verify(self, **over):
+        kw = dict(pin=self.pin, logical=self.logical, revision_bytes=self.rbytes, profile_lookup={self.pdigest: self.pbytes}.get,
+                  library=self.lib, song_revision_id='r1')
+        kw.update(over)
+        return T.verify_published_pin(**kw)
+
+    def refuse(self, code, **over):
+        return refused(self, code, self.verify, **over)
+
+    def test_a_pin_verifies_with_its_authoritative_logical_revision_record(self):
+        v = self.verify()
+        self.assertIsInstance(v, T.VerifiedPublishedPin)
+        self.assertEqual((v.pin, v.logical), (self.pin, self.logical))
+        self.assertIsInstance(v.meaning, T.VerifiedApprovedMeaning)
+        self.assertEqual((v.meaning.revision_digest, v.meaning.profile_digest, v.meaning.structure.cue_count), (self.rdigest, self.pdigest, 2))
+
+    def test_a_pin_without_its_logical_record_is_refused_as_incomplete(self):
+        e = self.refuse(T.PIN_INCOMPLETE, logical=None)
+        self.assertEqual(e.path, 'logical')
+        self.refuse(T.INVALID_TYPE, logical='x')
+        self.refuse(T.INVALID_TYPE, logical=self.pin)
+        self.refuse(T.INVALID_TYPE, pin=None)
+        self.refuse(T.INVALID_TYPE, pin=self.logical)
+
+    def test_the_reviewers_reproduction_two_logical_uuids_with_identical_digests(self):
+        """The independent review verified a pin with a different logical UUID and NO logical record. Neither may now succeed."""
+        other_pin = T.PublishedTimingPin('alpha', R.OTHER_REVISION_ID, self.rdigest)
+        self.refuse(T.PIN_INCOMPLETE, pin=other_pin, logical=None)
+        self.refuse(T.REVISION_ID_MISMATCH, pin=other_pin)                       # the record is of the OTHER logical revision
+        other_logical = T.LogicalRevision('alpha', R.OTHER_REVISION_ID, self.rdigest, self.pdigest)
+        self.refuse(T.REVISION_ID_MISMATCH, logical=other_logical)               # a record that does not belong to the pin
+        self.assertIsInstance(self.verify(pin=other_pin, logical=other_logical), T.VerifiedPublishedPin)   # each only with its own record
+
+    def test_a_logical_revision_of_another_song_never_verifies_even_for_identical_structure(self):
+        twin = replace(self.lib, songs=self.lib.songs + (Song('twin', 'Twin', self.lib.song('alpha').revisions),))
+        assert T.song_revision_structure(twin, 'twin', 'r1') == T.song_revision_structure(twin, 'alpha', 'r1')
+        # the record of alpha, presented with a pin of twin
+        self.refuse(T.SONG_ASSOCIATION_MISMATCH, library=twin, pin=T.PublishedTimingPin('twin', R.REVISION_ID, self.rdigest))
+        # a record that claims twin, with a pin of alpha
+        self.refuse(T.SONG_ASSOCIATION_MISMATCH, library=twin, logical=T.LogicalRevision('twin', R.REVISION_ID, self.rdigest, self.pdigest))
+        # two songs of identical structure cannot exchange logical identities; each verifies only its own
+        twin_logical = T.LogicalRevision('twin', R.OTHER_REVISION_ID, self.rdigest, self.pdigest)
+        twin_pin = T.PublishedTimingPin('twin', R.OTHER_REVISION_ID, self.rdigest)
+        self.verify(library=twin, pin=twin_pin, logical=twin_logical)
+        self.verify(library=twin)
+        self.refuse(T.SONG_ASSOCIATION_MISMATCH, library=twin, pin=T.PublishedTimingPin('twin', R.OTHER_REVISION_ID, self.rdigest),
+                    logical=self.logical)
+        self.refuse(T.SONG_ASSOCIATION_MISMATCH, library=twin, pin=self.pin, logical=twin_logical)
+
+    def test_the_pin_song_must_exist_and_the_song_revision_is_the_exact_requested_one(self):
+        self.refuse(T.UNKNOWN_SONG, pin=T.PublishedTimingPin('ghost', R.REVISION_ID, self.rdigest),
+                    logical=T.LogicalRevision('ghost', R.REVISION_ID, self.rdigest, self.pdigest))
+        self.refuse(T.UNKNOWN_SONG_REVISION, song_revision_id='r9')
+        self.refuse(T.STRUCTURE_MISMATCH, song_revision_id='r2')
+
+    def test_incorrect_revision_or_profile_digests_are_refused(self):
+        self.refuse(T.DIGEST_MISMATCH, pin=T.PublishedTimingPin('alpha', R.REVISION_ID, R.sha(5)))                # pin vs record
+        self.refuse(T.DIGEST_MISMATCH, logical=T.LogicalRevision('alpha', R.REVISION_ID, R.sha(5), self.pdigest))  # record vs pin
+        wrong = T.LogicalRevision('alpha', R.REVISION_ID, R.sha(5), self.pdigest)
+        self.refuse(T.DIGEST_MISMATCH, pin=T.PublishedTimingPin('alpha', R.REVISION_ID, R.sha(5)), logical=wrong)   # bytes hash elsewhere
+        self.refuse(T.IDENTITY_MISMATCH, logical=T.LogicalRevision('alpha', R.REVISION_ID, self.rdigest, R.sha(5)))  # profile named by record
+        self.refuse(T.DIGEST_MISMATCH, revision_bytes=self.rbytes + b'\n')
+        self.refuse(T.DIGEST_MISMATCH, profile_lookup={self.pdigest: self.pbytes + b' '}.get)
+        self.refuse(T.DOCUMENT_MISSING, profile_lookup=lambda d: None)
+        self.refuse(T.DOCUMENT_MISSING, revision_bytes=None)
+        self.refuse(T.DIGEST_MISMATCH, pin=T.PublishedTimingPin('alpha', R.REVISION_ID, self.pdigest),
+                    logical=T.LogicalRevision('alpha', R.REVISION_ID, self.pdigest, self.pdigest))                 # a profile digest is not a pin
+
+    def test_restore_style_remapping_is_supported_with_a_remapped_local_record(self):
+        lr = T.LogicalRevision('x-alpha-copy', R.OTHER_REVISION_ID, self.rdigest, self.pdigest)          # new local identities, same bytes
+        v = self.verify(library=R.remapped(), pin=T.PublishedTimingPin('x-alpha-copy', R.OTHER_REVISION_ID, self.rdigest), logical=lr,
+                        song_revision_id='x-r1')
+        self.assertEqual(v.meaning.revision_digest, self.rdigest)
+
+    def test_distinct_logical_revisions_sharing_document_bytes_remain_distinct(self):
+        a, b = self.logical, T.LogicalRevision('alpha', R.OTHER_REVISION_ID, self.rdigest, self.pdigest)
+        va = self.verify()
+        vb = self.verify(pin=T.PublishedTimingPin('alpha', R.OTHER_REVISION_ID, self.rdigest), logical=b)
+        self.assertEqual(va.meaning, vb.meaning)
+        self.assertNotEqual((va.pin, va.logical), (vb.pin, vb.logical))
+        self.assertNotEqual(a.revision_id, b.revision_id)
+
+    def test_the_logical_record_carries_its_song_but_no_document_does(self):
+        with self.assertRaises(TypeError):
+            T.LogicalRevision(R.REVISION_ID, self.rdigest, self.pdigest)
+        refused(self, T.INVALID_IDENTITY, T.LogicalRevision, '', R.REVISION_ID, self.rdigest, self.pdigest)
+        refused(self, T.INVALID_UUID, T.LogicalRevision, 'alpha', self.rdigest[:36], self.rdigest, self.pdigest)
+        for blob in (self.rbytes, self.pbytes, T.encode_document(R.observation()), T.encode_document(R.candidate())):
+            for local in (b'alpha', b'song_id', R.REVISION_ID.encode()):
+                self.assertNotIn(local, blob)
+
+    def test_there_is_no_function_that_reports_a_pin_verified_from_documents_alone(self):
+        self.assertFalse(hasattr(T, 'verify_approved_revision'))
+        self.assertIsNot(T.VerifiedApprovedMeaning, T.VerifiedPublishedPin)
+        self.assertNotIn('pin', {f for f in T.VerifiedApprovedMeaning.__dataclass_fields__})
+
+
+class StrictStructureResolutionTests(unittest.TestCase):
+    """F02: the selected revision and the assets it references resolve to exactly one record each, or the request is refused."""
+
+    def setUp(self):
+        self.lib = R.library()
+
+    def resolve(self, lib, song='alpha', rev='r1'):
+        return T.song_revision_structure(lib, song, rev)
+
+    def test_the_reviewers_reproduction_duplicate_assets_with_different_content(self):
+        dup = replace(self.lib.asset('asset-1'), digest=type(self.lib.assets[0].digest)('sha256', R.sha(901)))
+        for order in (self.lib.assets + (dup,), (dup,) + self.lib.assets):                # both possible input orders
+            lib = replace(self.lib, assets=order)
+            self.assertTrue(any(v.code == 'DUPLICATE_ID' for v in lib.validate()))        # the domain model already calls it invalid
+            refused(self, T.AMBIGUOUS_IDENTITY, self.resolve, lib)
+
+    def test_a_duplicate_referenced_asset_is_refused_even_when_both_records_agree(self):
+        lib = replace(self.lib, assets=self.lib.assets + (self.lib.asset('asset-1'),))
+        refused(self, T.AMBIGUOUS_IDENTITY, self.resolve, lib)
+
+    def test_a_duplicate_unreferenced_asset_does_not_influence_the_selected_structure(self):
+        spare = replace(self.lib.asset('asset-4'), digest=type(self.lib.assets[0].digest)('sha256', R.sha(902)))
+        lib = replace(self.lib, assets=self.lib.assets + (spare,))
+        self.assertEqual(self.resolve(lib), self.resolve(self.lib))                       # alpha r1 never references asset-4
+        refused(self, T.AMBIGUOUS_IDENTITY, self.resolve, lib, 'alpha', 'r2')             # alpha r2 does
+
+    def test_duplicate_selected_song_identity_is_refused_in_both_orders(self):
+        twin = replace(self.lib.song('alpha'), revisions=(replace(self.lib.song('alpha').revisions[0], cues=self.lib.song('alpha').revisions[0].cues[:1]),
+                                                           self.lib.song('alpha').revisions[1]))
+        for songs in (self.lib.songs + (twin,), (twin,) + self.lib.songs):
+            refused(self, T.AMBIGUOUS_IDENTITY, self.resolve, replace(self.lib, songs=songs))
+        self.assertEqual(self.resolve(replace(self.lib, songs=self.lib.songs + (twin,)), 'beta', 'b1').cue_count, 1)   # others unaffected
+
+    def test_duplicate_selected_revision_identity_is_refused_in_both_orders(self):
+        alpha = self.lib.song('alpha')
+        shorter = replace(alpha.revisions[0], cues=alpha.revisions[0].cues[:1])
+        for revs in (alpha.revisions + (shorter,), (shorter,) + alpha.revisions):
+            lib = replace(self.lib, songs=tuple(replace(s, revisions=revs) if s.song_id == 'alpha' else s for s in self.lib.songs))
+            refused(self, T.AMBIGUOUS_IDENTITY, self.resolve, lib, 'alpha', 'r1')
+            self.assertEqual(self.resolve(lib, 'alpha', 'r2').cue_count, 3)                  # a revision that is not duplicated resolves
+
+    def test_the_same_revision_identity_in_two_different_songs_is_not_ambiguous(self):
+        shared = replace(self.lib, songs=tuple(replace(s, revisions=(replace(s.revisions[0], revision_id='r1'),) + s.revisions[1:])
+                                               if s.song_id == 'beta' else s for s in self.lib.songs))
+        self.assertEqual(self.resolve(shared, 'alpha', 'r1'), self.resolve(self.lib, 'alpha', 'r1'))
+        self.assertEqual(self.resolve(shared, 'beta', 'r1').cue_count, 1)
+
+    def test_a_malformed_cue_layer_termination_extent_or_bus_is_refused(self):
+        c1, c2 = self.lib.song('alpha').revision('r1').cues
+
+        def with_cues(cues):
+            return R.with_song_revision(self.lib, 'alpha', 'r1', lambda r: replace(r, cues=cues))
+        bad = {
+            'cue not a Cue': (c1, 'x'),
+            'layer not a Layer': (c1, replace(c2, layers=('x',))),
+            'termination not enum': (replace(c1, termination='finite'), c2),
+            'finite cue with an indefinite layer': (replace(c1, layers=(replace(c1.layers[0], extent=Extent.INDEFINITE),)), c2),
+            'operator ended without indefinite layer': (replace(c1, termination=Termination.OPERATOR_ENDED), c2),
+            'legacy with two layers': (replace(c2, termination=Termination.LEGACY), c1),
+            'extent not enum': (replace(c1, layers=(replace(c1.layers[0], extent='finite'),)), c2),
+            'empty bus': (replace(c1, layers=(replace(c1.layers[0], bus=''),)), c2),
+            'bus not text': (replace(c1, layers=(replace(c1.layers[0], bus=3),)), c2),
+            'duplicate cue id': (c1, replace(c2, cue_id=c1.cue_id)),
+            'invalid layer id': (replace(c1, layers=(replace(c1.layers[0], layer_id=''),)), c2),
+        }
+        for label, cues in bad.items():
+            with self.subTest(label):
+                refused(self, T.INVALID_STRUCTURE, self.resolve, with_cues(cues))
+
+    def test_missing_and_malformed_content_references(self):
+        refused(self, T.MISSING_ASSET, self.resolve, replace(self.lib, assets=self.lib.assets[1:]))
+        lib = R.with_song_revision(self.lib, 'alpha', 'r1', lambda r: replace(r, cues=(replace(r.cues[0], layers=(replace(r.cues[0].layers[0], asset_id=''),)), r.cues[1])))
+        refused(self, T.INVALID_STRUCTURE, self.resolve, lib)
+        for bad in ('sha256:' + 'a' * 64, None, 5):
+            lib = replace(self.lib, assets=tuple(replace(a, digest=bad) if a.asset_id == 'asset-1' else a for a in self.lib.assets))
+            refused(self, T.INVALID_CONTENT_REFERENCE, self.resolve, lib)
+
+    def test_invalid_requested_identities_and_malformed_libraries_are_refused(self):
+        for bad in ('', None, 5, 'has space', 'a' * 129):
+            refused(self, T.INVALID_IDENTITY, self.resolve, self.lib, bad, 'r1')
+            refused(self, T.INVALID_IDENTITY, self.resolve, self.lib, 'alpha', bad)
+
+    def test_valid_unrelated_library_changes_do_not_influence_the_identity(self):
+        base = self.resolve(self.lib)
+        changed = R.with_song_revision(self.lib, 'beta', 'b1', lambda r: replace(r, cues=()))               # even an invalid unrelated revision
+        unrelated_assets = replace(self.lib, assets=self.lib.assets + (replace(self.lib.asset('asset-1'), asset_id='zz', label='other'),))
+        extra_song = replace(self.lib, songs=self.lib.songs + (Song('zzz', 'Z', ()),))
+        for lib in (changed, unrelated_assets, extra_song, replace(self.lib, songs=tuple(reversed(self.lib.songs)))):
+            self.assertEqual(self.resolve(lib), base)
+
+    def test_restore_style_remapping_and_exact_revision_selection_still_hold(self):
+        self.assertEqual(self.resolve(R.remapped(), 'x-alpha-copy', 'x-r1'), self.resolve(self.lib))
+        self.assertNotEqual(self.resolve(self.lib, 'alpha', 'r1'), self.resolve(self.lib, 'alpha', 'r2'))
+        refused(self, T.UNKNOWN_SONG_REVISION, self.resolve, self.lib, 'alpha', 'r3')
+
+    def test_the_model_is_reused_not_duplicated(self):
+        import inspect
+        src = inspect.getsource(T.song_revision_structure)
+        self.assertIn('Library._cue_violations', src)
 
 
 class IsolationTests(unittest.TestCase):

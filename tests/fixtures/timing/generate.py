@@ -17,6 +17,8 @@ from cue.domain import timing as T            # noqa: E402
 from tests import timingrig as R              # noqa: E402
 
 FILES = {T.OBSERVATION: 'observation.json', T.CANDIDATE: 'candidate.json', T.PROFILE: 'profile.json', T.REVISION: 'revision.json'}
+PASSAGE_ONLY = {T.OBSERVATION: 'observation-passage-only.json', T.CANDIDATE: 'candidate-passage-only.json',
+                T.PROFILE: 'profile-passage-only.json', T.REVISION: 'revision-passage-only.json'}
 
 
 def vectors():
@@ -26,10 +28,14 @@ def vectors():
     desc = T.canonical_json(T.structure_description(lib.song('alpha').revision('r1'), {a.asset_id: a.digest for a in lib.assets}))
     files = {FILES[k]: T.encode_document(d) for k, d in docs.items()}
     files['structure.json'] = desc
+    only = {PASSAGE_ONLY[k]: T.encode_document(d) for k, d in R.passage_only_documents().items()}
+    files.update(only)
     manifest = {'schema': 1, 'documents': {FILES[k]: {'kind': k, 'bytes': len(files[FILES[k]]), 'sha256': T.content_digest(files[FILES[k]])}
                                            for k in T.KINDS},
                 'structure': {'file': 'structure.json', 'version': T.STRUCTURE_IDENTITY_VERSION, 'bytes': len(desc),
                               'sha256': structure.digest, 'cue_count': structure.cue_count}}
+    manifest['passage_only'] = {PASSAGE_ONLY[k]: {'kind': k, 'bytes': len(only[PASSAGE_ONLY[k]]), 'sha256': T.content_digest(only[PASSAGE_ONLY[k]])}
+                                for k in T.KINDS}
     files['MANIFEST.json'] = (json.dumps(manifest, sort_keys=True, indent=1) + '\n').encode()
     return files
 

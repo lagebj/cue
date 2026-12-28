@@ -31,7 +31,7 @@ import json
 import re
 from dataclasses import dataclass
 
-from cue.domain.model import ID_PATTERN, ContentDigest, Cue, Extent, Layer, Library, SongRevision, Termination
+from cue.domain.model import ID_PATTERN, Asset, ContentDigest, Cue, Extent, Layer, Library, Song, SongRevision, Termination
 
 # ---------------------------------------------------------------------------------------------------------------------------------
 # Versions, kinds and closed vocabularies
@@ -111,7 +111,7 @@ INVALID_TEMPO_ORDER = 'INVALID_TEMPO_ORDER'
 INVALID_OPENING_PRIOR = 'INVALID_OPENING_PRIOR'
 INVALID_PASSAGE_KEY = 'INVALID_PASSAGE_KEY'
 DUPLICATE_PASSAGE_KEY = 'DUPLICATE_PASSAGE_KEY'
-MISSING_SONG_PASSAGE = 'MISSING_SONG_PASSAGE'          # no whole-song passage p0
+MISSING_PASSAGES = 'MISSING_PASSAGES'                  # a document holds at least one passage (the whole-song p0 is optional)
 DANGLING_TRANSITION_TARGET = 'DANGLING_TRANSITION_TARGET'
 INVALID_TRANSITION = 'INVALID_TRANSITION'
 INVALID_ASSOCIATION = 'INVALID_ASSOCIATION'            # key set, duplicate, p0 rule or profile correspondence
@@ -130,14 +130,20 @@ DOCUMENT_MISSING = 'DOCUMENT_MISSING'
 DIGEST_MISMATCH = 'DIGEST_MISMATCH'
 STRUCTURE_MISMATCH = 'STRUCTURE_MISMATCH'
 IDENTITY_MISMATCH = 'IDENTITY_MISMATCH'
+AMBIGUOUS_IDENTITY = 'AMBIGUOUS_IDENTITY'              # the library names a selected or referenced identity more than once: never first or last
+# Published pin verification
+PIN_INCOMPLETE = 'PIN_INCOMPLETE'                      # a pin without its authoritative logical revision record
+SONG_ASSOCIATION_MISMATCH = 'SONG_ASSOCIATION_MISMATCH'  # pin, logical record and expected song do not name one song
+REVISION_ID_MISMATCH = 'REVISION_ID_MISMATCH'          # the pin and the logical record name different logical revisions
 
 REFUSAL_CODES = (INVALID_JSON, INVALID_UTF8, DUPLICATE_KEY, NESTING_TOO_DEEP, NOT_CANONICAL, UNKNOWN_KIND, WRONG_KIND,
                  UNSUPPORTED_SCHEMA, UNKNOWN_FIELD, MISSING_FIELD, INVALID_OBJECT, INVALID_TYPE, INVALID_ENUM, INVALID_UUID,
                  INVALID_DIGEST, INVALID_DATE, OUT_OF_RANGE, INVALID_TEMPO_ORDER, INVALID_OPENING_PRIOR, INVALID_PASSAGE_KEY,
-                 DUPLICATE_PASSAGE_KEY, MISSING_SONG_PASSAGE, DANGLING_TRANSITION_TARGET, INVALID_TRANSITION, INVALID_ASSOCIATION,
+                 DUPLICATE_PASSAGE_KEY, MISSING_PASSAGES, DANGLING_TRANSITION_TARGET, INVALID_TRANSITION, INVALID_ASSOCIATION,
                  INVALID_ORDINAL, STRUCTURAL_LIMIT, BYTE_LIMIT, INVALID_PROVENANCE, UNKNOWN_SONG, UNKNOWN_SONG_REVISION,
                  MISSING_ASSET, INVALID_CONTENT_REFERENCE, INVALID_STRUCTURE, INVALID_IDENTITY, DOCUMENT_MISSING, DIGEST_MISMATCH,
-                 STRUCTURE_MISMATCH, IDENTITY_MISMATCH)
+                 STRUCTURE_MISMATCH, IDENTITY_MISMATCH, AMBIGUOUS_IDENTITY, PIN_INCOMPLETE, SONG_ASSOCIATION_MISMATCH,
+                 REVISION_ID_MISMATCH)
 
 
 class TimingError(ValueError):
@@ -342,7 +348,7 @@ class EvidenceQuality:
 
 @dataclass(frozen=True)
 class PassageTiming:
-    """The timing summary of one passage. `key` is document-local (p0 is the whole song, p1 to p39 other passages); it names no
+    """The timing summary of one passage. `key` is document-local (p0 is the optional whole song, p1 to p39 other passages); it names no
     cue, song or layer. Collections are in canonical order: transitions by (target number, kind), uncertainty ascending."""
     key: str
     opening: OpeningPrior
@@ -388,20 +394,19 @@ class PassageTiming:
 
 
 def _passages(v):
-    """The passage set of one document: 1 to 40 passages, p0 first and present, unique and ascending, every transition target a
-    passage of this same document. The whole-song passage (p0) is the song-level timing; p1 to p39 are cue-associated at approval."""
+    """The passage set of one document: 1 to 40 passages, unique and ascending, every transition target a passage of this same
+    document. p0 is the reserved whole-song passage and is OPTIONAL: a document may hold only specific passages. Nothing is ever
+    synthesised: no p0 is added, and no passage-specific tempo becomes song-level knowledge."""
     ps = _seq(v, 'passages', MAX_PASSAGES)
     _members(ps, PassageTiming, 'passages')
     if not ps:
-        _fail(MISSING_SONG_PASSAGE, 'passages', 'the whole-song passage p0 is required')
+        _fail(MISSING_PASSAGES, 'passages', 'at least one passage is required')
     keys = [p.key for p in ps]
     if len(set(keys)) != len(keys):
         _fail(DUPLICATE_PASSAGE_KEY, 'passages', 'passage keys are unique')
     nums = [_knum(k) for k in keys]
     if nums != sorted(nums):
         _fail(NOT_CANONICAL, 'passages', 'passages are in ascending key order')
-    if keys[0] != 'p0':
-        _fail(MISSING_SONG_PASSAGE, 'passages', 'the whole-song passage p0 is required')
     present = set(keys)
     for i, p in enumerate(ps):
         for j, t in enumerate(p.transitions):
@@ -437,6 +442,54 @@ def _sources(v, path='sources'):
 
 
 @dataclass(frozen=True)
+class EvidenceSpan:
+    """A compact, self-contained summary of WHEN the supporting rehearsal evidence was observed, so that provenance never depends on
+    retrieving observations that retention may have removed. It describes the evidence, not the current clock and not when the
+    document was edited; it is never an identity or an order of transactions.
+
+    `reliable`, `unreliable` and `unavailable` count the observations by the clock state at the end of their run (they sum to the
+    document's observation_count). `earliest` and `latest` are the earliest and latest run end among the RELIABLE observations only
+    (UTC, the archive's convention); both are None exactly when `reliable` is 0. An unreliable or unavailable clock contributes no
+    date, so nothing is manufactured. The span is aggregate: it says nothing about when any single passage was last observed."""
+    reliable: int
+    unreliable: int
+    unavailable: int
+    earliest: str | None
+    latest: str | None
+
+    def __post_init__(self):
+        for f in ('reliable', 'unreliable', 'unavailable'):
+            _int(getattr(self, f), COUNT, f)
+        if self.reliable == 0:
+            if self.earliest is not None or self.latest is not None:
+                _fail(INVALID_DATE, 'earliest', 'no reliable observation, so no date')
+        else:
+            for f in ('earliest', 'latest'):
+                if getattr(self, f) is None:
+                    _fail(INVALID_DATE, f, 'a reliable observation carries a date')
+                _date(getattr(self, f), f)
+            if self.earliest > self.latest:
+                _fail(INVALID_DATE, 'earliest', 'the earliest date is not after the latest')
+            if self.reliable == 1 and self.earliest != self.latest:
+                _fail(INVALID_DATE, 'latest', 'one reliable observation has one date')
+
+    @property
+    def observations(self) -> int:
+        return self.reliable + self.unreliable + self.unavailable
+
+    def as_document(self):
+        return {'reliable': self.reliable, 'unreliable': self.unreliable, 'unavailable': self.unavailable,
+                'earliest': self.earliest, 'latest': self.latest}
+
+
+def _evidence(span, observation_count):
+    if not isinstance(span, EvidenceSpan):
+        _fail(INVALID_TYPE, 'evidence', 'an EvidenceSpan is required')
+    if span.observations != observation_count:
+        _fail(INVALID_PROVENANCE, 'evidence', 'the clock counts sum to the observation count')
+
+
+@dataclass(frozen=True)
 class CandidateLineage:
     """Where candidate knowledge came from. `based_on` is the digest of the approved REVISION document it evolved from, or None;
     `sources` are informational observation digests that need not resolve (observations are bounded and may be condensed)."""
@@ -444,6 +497,7 @@ class CandidateLineage:
     algorithm: Algorithm
     observation_count: int
     usable_ppt: int
+    evidence: EvidenceSpan
     sources: tuple
 
     def __post_init__(self):
@@ -453,11 +507,12 @@ class CandidateLineage:
             _fail(INVALID_TYPE, 'algorithm', 'an Algorithm is required')
         _int(self.observation_count, COUNT, 'observation_count')
         _int(self.usable_ppt, PPT, 'usable_ppt')
+        _evidence(self.evidence, self.observation_count)
         _set(self, sources=_sources(self.sources))
 
     def as_document(self):
         return {'based_on': self.based_on, 'algorithm': self.algorithm.as_document(), 'observation_count': self.observation_count,
-                'usable_ppt': self.usable_ppt, 'sources': list(self.sources)}
+                'usable_ppt': self.usable_ppt, 'evidence': self.evidence.as_document(), 'sources': list(self.sources)}
 
 
 @dataclass(frozen=True)
@@ -467,6 +522,7 @@ class ApprovedProvenance:
     algorithm: Algorithm
     observation_count: int
     usable_ppt: int
+    evidence: EvidenceSpan
     sources: tuple
 
     def __post_init__(self):
@@ -474,11 +530,12 @@ class ApprovedProvenance:
             _fail(INVALID_TYPE, 'algorithm', 'an Algorithm is required')
         _int(self.observation_count, COUNT, 'observation_count')
         _int(self.usable_ppt, PPT, 'usable_ppt')
+        _evidence(self.evidence, self.observation_count)
         _set(self, sources=_sources(self.sources))
 
     def as_document(self):
         return {'algorithm': self.algorithm.as_document(), 'observation_count': self.observation_count,
-                'usable_ppt': self.usable_ppt, 'sources': list(self.sources)}
+                'usable_ppt': self.usable_ppt, 'evidence': self.evidence.as_document(), 'sources': list(self.sources)}
 
 
 @dataclass(frozen=True)
@@ -493,6 +550,102 @@ class RevisionProvenance:
 
     def as_document(self):
         return {'algorithm': self.algorithm.as_document(), 'observation_count': self.observation_count}
+
+
+@dataclass(frozen=True)
+class PassageAssociation:
+    """A document-local passage key and the ZERO-BASED ordinal of a cue in the exact song revision's ordered cue list; None only
+    for the whole-song passage p0, which a document holds only when it holds whole-song knowledge. No cue identity, no landmark (the richer landmark model belongs to V7T)."""
+    key: str
+    cue_ordinal: int | None
+
+    def __post_init__(self):
+        _key(self.key, 'key')
+        if self.cue_ordinal is not None:
+            if type(self.cue_ordinal) is not int:
+                _fail(INVALID_TYPE, 'cue_ordinal', 'an integer or null is required')
+            if not 0 <= self.cue_ordinal < CUE_COUNT[1]:
+                _fail(INVALID_ORDINAL, 'cue_ordinal', f'0 to {CUE_COUNT[1] - 1}')
+
+    def as_document(self):
+        return {'key': self.key, 'cue_ordinal': self.cue_ordinal}
+
+
+@dataclass(frozen=True)
+class RevisionContext:
+    """The exact song structure the associations were approved against: its portable structure digest and its cue count."""
+    structure: str
+    cue_count: int
+
+    def __post_init__(self):
+        _sha(self.structure, 'structure')
+        _int(self.cue_count, CUE_COUNT, 'cue_count')
+
+    def as_document(self):
+        return {'structure': self.structure, 'cue_count': self.cue_count}
+
+
+def _associations(v, cue_count, path='associations'):
+    """Passage associations of one document: 1 to 40, unique and ascending, p0 (when present) associated with null and every other
+    passage with a zero-based cue ordinal below `cue_count`."""
+    a = _seq(v, path, MAX_ASSOCIATIONS)
+    _members(a, PassageAssociation, path)
+    if not a:
+        _fail(INVALID_ASSOCIATION, path, 'at least one passage is associated')
+    keys = [x.key for x in a]
+    if len(set(keys)) != len(keys):
+        _fail(INVALID_ASSOCIATION, path, 'every passage key is associated once')
+    if [_knum(k) for k in keys] != sorted(_knum(k) for k in keys):
+        _fail(NOT_CANONICAL, path, 'associations are in ascending key order')
+    for i, x in enumerate(a):
+        if (x.key == 'p0') != (x.cue_ordinal is None):
+            _fail(INVALID_ASSOCIATION, f'{path}[{i}]', 'p0 (when present) is associated with null and every other passage with a cue ordinal')
+        if x.cue_ordinal is not None and x.cue_ordinal >= cue_count:
+            _fail(INVALID_ORDINAL, f'{path}[{i}].cue_ordinal', 'the ordinal is below the declared cue count')
+    return a
+
+
+@dataclass(frozen=True)
+class PassageContext:
+    """The musical context of one passage of one document: the exact song structure and where in it. Two passages are the same
+    musical passage only if their contexts are equal; equal document-local keys prove nothing."""
+    structure: str
+    cue_count: int
+    cue_ordinal: int | None       # None: the whole song
+
+
+@dataclass(frozen=True)
+class ObservationAttribution:
+    """Immutable, portable attribution of an observation: the exact song structure that was observed (portable structure digest and
+    cue count) and what each document-local passage key meant in it (whole song, or a zero-based cue ordinal). It carries no local
+    song, cue or asset identity: the local song association belongs to the catalog record of a later work package. It is part of
+    the observation's bytes, so it can never be reinterpreted after a song edit, a restore or a local identity remapping."""
+    context: RevisionContext
+    associations: tuple
+
+    def __post_init__(self):
+        if not isinstance(self.context, RevisionContext):
+            _fail(INVALID_TYPE, 'context', 'a RevisionContext is required')
+        _set(self, associations=_associations(self.associations, self.context.cue_count))
+
+    @property
+    def keys(self) -> tuple:
+        return tuple(a.key for a in self.associations)
+
+    @property
+    def scope(self) -> str:
+        """'whole_song' when the observation holds whole-song (p0) knowledge, otherwise 'passages' (specific passages only)."""
+        return 'whole_song' if 'p0' in self.keys else 'passages'
+
+    def context_of(self, key: str) -> PassageContext:
+        for a in self.associations:
+            if a.key == key:
+                return PassageContext(self.context.structure, self.context.cue_count, a.cue_ordinal)
+        _fail(INVALID_PASSAGE_KEY, 'key', f'{key!r} is not a passage of this observation')
+
+    def as_document(self):
+        return {'structure': self.context.structure, 'cue_count': self.context.cue_count,
+                'associations': [a.as_document() for a in self.associations]}
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------
@@ -555,17 +708,27 @@ class TimingObservation:
     run: ObservationRun
     source: ReferenceSource
     estimator: Algorithm          # provenance only: what produced this document, never what Cue loads or runs
+    attribution: ObservationAttribution
     passages: tuple
 
     def __post_init__(self):
         for f, cls in (('run', ObservationRun), ('source', ReferenceSource), ('estimator', Algorithm)):
             if not isinstance(getattr(self, f), cls):
                 _fail(INVALID_TYPE, f, f'a {cls.__name__} is required')
-        _set(self, passages=_passages(self.passages))
+        if not isinstance(self.attribution, ObservationAttribution):
+            _fail(INVALID_TYPE, 'attribution', 'an ObservationAttribution is required')
+        ps = _passages(self.passages)
+        if tuple(p.key for p in ps) != self.attribution.keys:
+            _fail(INVALID_ASSOCIATION, 'attribution.associations', 'the attribution covers exactly the passages of the observation')
+        _set(self, passages=ps)
+
+    def passage_context(self, key: str) -> PassageContext:
+        return self.attribution.context_of(key)
 
     def as_document(self):
         return {'schema': SUPPORTED_SCHEMA, 'kind': OBSERVATION, 'run': self.run.as_document(), 'source': self.source.as_document(),
-                'estimator': self.estimator.as_document(), 'passages': [p.as_document() for p in self.passages]}
+                'estimator': self.estimator.as_document(), 'attribution': self.attribution.as_document(),
+                'passages': [p.as_document() for p in self.passages]}
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------
@@ -613,39 +776,6 @@ class ApprovedProfile:
 # D. Immutable approved revision document (approved MEANING) and the identities around it
 # ---------------------------------------------------------------------------------------------------------------------------------
 @dataclass(frozen=True)
-class PassageAssociation:
-    """A document-local passage key and the ZERO-BASED ordinal of a cue in the exact song revision's ordered cue list; None only
-    for the whole-song passage p0. No cue identity, no landmark (the richer landmark model belongs to V7T)."""
-    key: str
-    cue_ordinal: int | None
-
-    def __post_init__(self):
-        _key(self.key, 'key')
-        if self.cue_ordinal is not None:
-            if type(self.cue_ordinal) is not int:
-                _fail(INVALID_TYPE, 'cue_ordinal', 'an integer or null is required')
-            if not 0 <= self.cue_ordinal < CUE_COUNT[1]:
-                _fail(INVALID_ORDINAL, 'cue_ordinal', f'0 to {CUE_COUNT[1] - 1}')
-
-    def as_document(self):
-        return {'key': self.key, 'cue_ordinal': self.cue_ordinal}
-
-
-@dataclass(frozen=True)
-class RevisionContext:
-    """The exact song structure the associations were approved against: its portable structure digest and its cue count."""
-    structure: str
-    cue_count: int
-
-    def __post_init__(self):
-        _sha(self.structure, 'structure')
-        _int(self.cue_count, CUE_COUNT, 'cue_count')
-
-    def as_document(self):
-        return {'structure': self.structure, 'cue_count': self.cue_count}
-
-
-@dataclass(frozen=True)
 class ApprovedRevisionDocument:
     """Approved meaning: which profile document (`profile`, its SHA-256), about which song structure (`context`), with which
     passage associations. Changing any of them is a different document, so a different approved meaning identity. Equal profile
@@ -662,39 +792,12 @@ class ApprovedRevisionDocument:
             _fail(INVALID_TYPE, 'context', 'a RevisionContext is required')
         if not isinstance(self.provenance, RevisionProvenance):
             _fail(INVALID_TYPE, 'provenance', 'a RevisionProvenance is required')
-        a = _seq(self.associations, 'associations', MAX_ASSOCIATIONS)
-        _members(a, PassageAssociation, 'associations')
-        keys = [x.key for x in a]
-        if len(set(keys)) != len(keys):
-            _fail(INVALID_ASSOCIATION, 'associations', 'every passage key is associated once')
-        if [_knum(k) for k in keys] != sorted(_knum(k) for k in keys):
-            _fail(NOT_CANONICAL, 'associations', 'associations are in ascending key order')
-        if not a or a[0].key != 'p0':
-            _fail(INVALID_ASSOCIATION, 'associations', 'the whole-song passage p0 is associated (with null)')
-        for i, x in enumerate(a):
-            if (x.key == 'p0') != (x.cue_ordinal is None):
-                _fail(INVALID_ASSOCIATION, f'associations[{i}]', 'p0 is associated with null and every other passage with a cue ordinal')
-            if x.cue_ordinal is not None and x.cue_ordinal >= self.context.cue_count:
-                _fail(INVALID_ORDINAL, f'associations[{i}].cue_ordinal', 'the ordinal is below the declared cue count')
+        a = _associations(self.associations, self.context.cue_count)
         _set(self, associations=a)
 
     def as_document(self):
         return {'schema': SUPPORTED_SCHEMA, 'kind': REVISION, 'profile': self.profile, 'context': self.context.as_document(),
                 'associations': [a.as_document() for a in self.associations], 'provenance': self.provenance.as_document()}
-
-
-@dataclass(frozen=True)
-class LogicalRevision:
-    """Logical approved revision identity: a stable UUIDv4 and the digests of its two documents. The UUID is never derived from,
-    and never compared as, a content digest: two logical revisions may share identical document bytes and stay two revisions."""
-    revision_id: str
-    revision_digest: str
-    profile_digest: str
-
-    def __post_init__(self):
-        _uuid(self.revision_id, 'revision_id')
-        _sha(self.revision_digest, 'revision_digest')
-        _sha(self.profile_digest, 'profile_digest')
 
 
 @dataclass(frozen=True)
@@ -716,8 +819,9 @@ class PublishedTimingPin:
 
 
 def check_associations(revision: ApprovedRevisionDocument, profile: ApprovedProfile) -> None:
-    """The associations cover exactly the profile's passages: none missing, none extra. No unassociated passage is permitted, so an
-    ambiguous or incomplete mapping is never interpreted as an approved one."""
+    """The associations cover exactly the profile's passages: none missing, none extra. p0 is associated if and only if the profile
+    holds p0 (an association never creates whole-song knowledge), and every other passage has a valid cue ordinal. No unassociated
+    passage is permitted, so an incomplete or ambiguous mapping is never interpreted as an approved one."""
     if not isinstance(revision, ApprovedRevisionDocument) or not isinstance(profile, ApprovedProfile):
         _fail(INVALID_TYPE, '', 'an approved revision and an approved profile are required')
     have = tuple(a.key for a in revision.associations)
@@ -885,6 +989,16 @@ def _b_algorithm(v, path):
     return _at(path, lambda: Algorithm(**_exact(v, ('name', 'version'), '')))
 
 
+def _b_assoc(v, path='associations'):
+    if len(_list(v, path)) > MAX_ASSOCIATIONS:
+        _fail(STRUCTURAL_LIMIT, path, f'at most {MAX_ASSOCIATIONS} entries')
+    return _each(v, path, lambda x: PassageAssociation(**_exact(x, ('key', 'cue_ordinal'), '')))
+
+
+def _b_evidence(v):
+    return _at('evidence', lambda: EvidenceSpan(**_exact(v, ('reliable', 'unreliable', 'unavailable', 'earliest', 'latest'), '')))
+
+
 def _b_sources(v):
     if len(_list(v, 'sources')) > MAX_SOURCE_DIGESTS:
         _fail(STRUCTURAL_LIMIT, 'sources', f'at most {MAX_SOURCE_DIGESTS} entries')
@@ -896,33 +1010,34 @@ def _build(d):
     only checks object shape, so that expected malformed input is a TimingError and never a KeyError or TypeError."""
     kind = d['kind']
     if kind == OBSERVATION:
-        _exact(d, ('schema', 'kind', 'run', 'source', 'estimator', 'passages'), '')
+        _exact(d, ('schema', 'kind', 'run', 'source', 'estimator', 'attribution', 'passages'), '')
         run = _at('run', lambda: _exact(d['run'], ('run_id', 'duration_ms', 'ended'), ''))
         ended = _at('run.ended', lambda: _exact(run['ended'], ('clock', 'date'), ''))
         src = _at('source', lambda: _exact(d['source'], ('mode', 'reference_class'), ''))
+        at = _at('attribution', lambda: _exact(d['attribution'], ('structure', 'cue_count', 'associations'), ''))
+        attribution = _at('attribution', lambda: ObservationAttribution(
+            _at('context', lambda: RevisionContext(at['structure'], at['cue_count'])), _b_assoc(at['associations'], 'associations')))
         return TimingObservation(
             run=_at('run', lambda: ObservationRun(run['run_id'], run['duration_ms'], _at('ended', lambda: RunEnd(**ended)))),
             source=_at('source', lambda: ReferenceSource(**src)), estimator=_b_algorithm(d['estimator'], 'estimator'),
-            passages=_b_passages(d['passages']))
+            attribution=attribution, passages=_b_passages(d['passages']))
     if kind == CANDIDATE:
         _exact(d, ('schema', 'kind', 'lineage', 'passages'), '')
-        ln = _at('lineage', lambda: _exact(d['lineage'], ('based_on', 'algorithm', 'observation_count', 'usable_ppt', 'sources'), ''))
+        ln = _at('lineage', lambda: _exact(d['lineage'], ('based_on', 'algorithm', 'observation_count', 'usable_ppt', 'evidence', 'sources'), ''))
         lineage = _at('lineage', lambda: CandidateLineage(
-            ln['based_on'], _b_algorithm(ln['algorithm'], 'algorithm'), ln['observation_count'], ln['usable_ppt'],
+            ln['based_on'], _b_algorithm(ln['algorithm'], 'algorithm'), ln['observation_count'], ln['usable_ppt'], _b_evidence(ln['evidence']),
             _at('sources', lambda: _b_sources(ln['sources']))))
         return CandidateProfile(lineage=lineage, passages=_b_passages(d['passages']))
     if kind == PROFILE:
         _exact(d, ('schema', 'kind', 'provenance', 'passages'), '')
-        pv = _at('provenance', lambda: _exact(d['provenance'], ('algorithm', 'observation_count', 'usable_ppt', 'sources'), ''))
+        pv = _at('provenance', lambda: _exact(d['provenance'], ('algorithm', 'observation_count', 'usable_ppt', 'evidence', 'sources'), ''))
         prov = _at('provenance', lambda: ApprovedProvenance(
-            _b_algorithm(pv['algorithm'], 'algorithm'), pv['observation_count'], pv['usable_ppt'], _at('sources', lambda: _b_sources(pv['sources']))))
+            _b_algorithm(pv['algorithm'], 'algorithm'), pv['observation_count'], pv['usable_ppt'], _b_evidence(pv['evidence']), _at('sources', lambda: _b_sources(pv['sources']))))
         return ApprovedProfile(provenance=prov, passages=_b_passages(d['passages']))
     _exact(d, ('schema', 'kind', 'profile', 'context', 'associations', 'provenance'), '')
     cx = _at('context', lambda: _exact(d['context'], ('structure', 'cue_count'), ''))
     pv = _at('provenance', lambda: _exact(d['provenance'], ('algorithm', 'observation_count'), ''))
-    if len(_list(d['associations'], 'associations')) > MAX_ASSOCIATIONS:
-        _fail(STRUCTURAL_LIMIT, 'associations', f'at most {MAX_ASSOCIATIONS} entries')
-    assoc = _each(d['associations'], 'associations', lambda x: PassageAssociation(**_exact(x, ('key', 'cue_ordinal'), '')))
+    assoc = _b_assoc(d['associations'])
     return ApprovedRevisionDocument(
         profile=d['profile'], context=_at('context', lambda: RevisionContext(**cx)), associations=assoc,
         provenance=_at('provenance', lambda: RevisionProvenance(_b_algorithm(pv['algorithm'], 'algorithm'), pv['observation_count'])))
@@ -1006,13 +1121,13 @@ def structure_description(revision: SongRevision, asset_digests) -> dict:
             where = f'cues[{i}].layers[{j}]'
             if not (isinstance(layer, Layer) and isinstance(layer.extent, Extent)):
                 _fail(INVALID_STRUCTURE, where, 'a layer with an extent is required')
-            cd = asset_digests.get(layer.asset_id)
-            if cd is None:
+            if layer.asset_id not in asset_digests:
                 _fail(MISSING_ASSET, where, 'the layer names an asset the library does not hold')
+            cd = asset_digests[layer.asset_id]
             if not (isinstance(cd, ContentDigest) and cd.is_valid() and cd.algorithm == 'sha256'):
                 _fail(INVALID_CONTENT_REFERENCE, where, 'a SHA-256 content digest is required')
-            if type(layer.bus) is not str:
-                _fail(INVALID_STRUCTURE, where, 'a layer bus is text')
+            if type(layer.bus) is not str or not layer.bus:
+                _fail(INVALID_STRUCTURE, where, 'a layer has a logical bus name')
             layers.append({'content': cd.value, 'bus': layer.bus, 'extent': layer.extent.value})
         cues.append({'termination': cue.termination.value, 'layers': layers})
     return {'kind': 'cue-timing-structure', 'version': STRUCTURE_IDENTITY_VERSION, 'cues': cues}
@@ -1024,45 +1139,117 @@ def portable_structure_digest(revision: SongRevision, asset_digests) -> Portable
     return PortableStructure(hashlib.sha256(canonical_json(desc)).hexdigest(), len(desc['cues']))
 
 
+_VIOLATION_CODES = {'DANGLING_ASSET': MISSING_ASSET}
+
+
 def song_revision_structure(library: Library, song_id: str, song_revision_id: str) -> PortableStructure:
-    """The portable structure of exactly this published revision of this song. A missing song or revision is a refusal: the latest
-    revision is never substituted, and a draft is never a song revision."""
+    """The portable structure of exactly this published revision of this song, resolved strictly. A missing song or revision is a
+    refusal (the latest revision is never substituted, a draft is never a song revision), and an identity the library names more
+    than once is a refusal (AMBIGUOUS_IDENTITY): no record is ever chosen as the first or the last match. Only the selected revision
+    and the assets its layers reference are examined, by the domain model's own cue validation, so unrelated library content cannot
+    change the result and no second validator exists."""
     if not isinstance(library, Library):
         _fail(INVALID_TYPE, '', 'a Library is required')
-    song = next((s for s in library.songs if s.song_id == song_id), None)
-    if song is None:
+    if not (type(song_id) is str and ID_PATTERN.fullmatch(song_id)):
+        _fail(INVALID_IDENTITY, 'song_id', 'a valid song identity is required')
+    if not (type(song_revision_id) is str and ID_PATTERN.fullmatch(song_revision_id)):
+        _fail(INVALID_IDENTITY, 'song_revision_id', 'a valid song revision identity is required')
+    if not (isinstance(library.songs, tuple) and isinstance(library.assets, tuple)):
+        _fail(INVALID_STRUCTURE, '', 'a library holds sequences of songs and assets')
+    songs = [s for s in library.songs if isinstance(s, Song) and s.song_id == song_id]
+    if not songs:
         _fail(UNKNOWN_SONG, 'song_id', 'the library holds no such song')
-    rev = next((r for r in song.revisions if r.revision_id == song_revision_id), None)
-    if rev is None:
+    if len(songs) > 1:
+        _fail(AMBIGUOUS_IDENTITY, 'song_id', 'the library names this song more than once')
+    if not isinstance(songs[0].revisions, tuple):
+        _fail(INVALID_STRUCTURE, 'revisions', 'a song holds a sequence of revisions')
+    revs = [r for r in songs[0].revisions if isinstance(r, SongRevision) and r.revision_id == song_revision_id]
+    if not revs:
         _fail(UNKNOWN_SONG_REVISION, 'song_revision_id', 'the song has no such published revision')
-    return portable_structure_digest(rev, {a.asset_id: a.digest for a in library.assets})
+    if len(revs) > 1:
+        _fail(AMBIGUOUS_IDENTITY, 'song_revision_id', 'the song names this revision more than once')
+    rev = revs[0]
+    records = [a for a in library.assets if isinstance(a, Asset)]
+    problems = Library._cue_violations(rev.cues, 'revision', {a.asset_id for a in records}, {}, song_id, True)
+    if problems:
+        v = problems[0]
+        _fail(_VIOLATION_CODES.get(v.code, INVALID_STRUCTURE), v.path, f'{v.code}: {v.message}')
+    digests = {}
+    for aid in sorted({l.asset_id for c in rev.cues for l in c.layers}):
+        held = [a for a in records if a.asset_id == aid]
+        if len(held) != 1:
+            _fail(AMBIGUOUS_IDENTITY if held else MISSING_ASSET, 'assets', f'asset {aid!r}: {len(held)} records, exactly one is required')
+        digests[aid] = held[0].digest
+    return portable_structure_digest(rev, digests)
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------
-# Approved revision verification (pure; the caller supplies every document and the exact song revision)
+# Verification (pure; the caller supplies every document and the exact song revision)
+#
+# Two distinct entry points, two distinct result types, no optional pin parameter:
+#   verify_approved_meaning  the portable approved MEANING: revision document, profile, associations, song structure. Needs no
+#                            catalog or publication record, and says nothing about any published dependency.
+#   verify_published_pin     a PUBLISHED dependency: everything above plus the authoritative logical revision record, its song
+#                            association and the pin. Requires that record; a pin alone is PIN_INCOMPLETE.
 # ---------------------------------------------------------------------------------------------------------------------------------
 @dataclass(frozen=True)
-class VerifiedApprovedRevision:
-    """Returned only when the COMPLETE approved meaning verified. There is no partial result. It establishes document and
-    structural consistency; it does not establish playback readiness, capability support or hardware qualification."""
+class LogicalRevision:
+    """The authoritative LOCAL record of a logical approved revision: the song it belongs to, its stable UUIDv4 and the digests of its
+    two documents. It lives in the catalog, never in a portable document. The UUID is never derived from, and never compared as, a
+    content digest: two logical revisions may share identical document bytes and stay two revisions."""
+    song_id: str
+    revision_id: str
+    revision_digest: str
+    profile_digest: str
+
+    def __post_init__(self):
+        if not (type(self.song_id) is str and ID_PATTERN.fullmatch(self.song_id)):
+            _fail(INVALID_IDENTITY, 'song_id', 'a valid song identity is required')
+        _uuid(self.revision_id, 'revision_id')
+        _sha(self.revision_digest, 'revision_digest')
+        _sha(self.profile_digest, 'profile_digest')
+
+
+@dataclass(frozen=True)
+class VerifiedApprovedMeaning:
+    """Returned only when the COMPLETE portable approved meaning verified. It establishes document and structural consistency; it
+    does NOT establish that any pin is valid, nor playback readiness, capability support or hardware qualification. Whole-song
+    knowledge exists only if the profile holds p0: `whole_song` is None otherwise and never falls back to a specific passage."""
     revision: ApprovedRevisionDocument
     profile: ApprovedProfile
     revision_digest: str
     profile_digest: str
     structure: PortableStructure
 
+    @property
+    def whole_song(self) -> PassageTiming | None:
+        return next((p for p in self.profile.passages if p.key == 'p0'), None)
 
-def verify_approved_revision(*, revision_bytes, expected_revision_digest: str, profile_lookup, library: Library,
-                             song_id: str, song_revision_id: str, expected_profile_digest: str | None = None,
-                             logical: LogicalRevision | None = None, pin: PublishedTimingPin | None = None
-                             ) -> VerifiedApprovedRevision:
-    """Verify an approved revision against the exact song revision it is used with. Raises TimingError on the first failure; reads,
-    repairs and reinterprets nothing, and never needs an observation, a candidate or an informational source digest to resolve.
+    def passages_for_cue(self, cue_ordinal: int) -> tuple:
+        """Every passage associated with this cue. More than one is an AMBIGUOUS selection that a consumer must fail closed on (or
+        resolve by an explicit, qualified selection strategy); none means no passage knowledge for this cue. Never falls back to
+        whole-song knowledge."""
+        keys = [a.key for a in self.revision.associations if a.cue_ordinal == cue_ordinal]
+        return tuple(p for p in self.profile.passages if p.key in keys)
 
-    `profile_lookup(digest)` returns the bytes of the document with that digest, or None; the caller owns where documents live.
+
+@dataclass(frozen=True)
+class VerifiedPublishedPin:
+    """Returned only when a published dependency verified completely: the pin, its authoritative logical revision record and the
+    verified meaning. Document and dependency consistency only; never playback readiness or hardware qualification."""
+    pin: PublishedTimingPin
+    logical: LogicalRevision
+    meaning: VerifiedApprovedMeaning
+
+
+def verify_approved_meaning(*, revision_bytes, expected_revision_digest: str, profile_lookup, library: Library, song_id: str,
+                            song_revision_id: str, expected_profile_digest: str | None = None) -> VerifiedApprovedMeaning:
+    """Verify the portable approved meaning against the exact song revision it is used with. Raises TimingError on the first
+    failure; reads, repairs and reinterprets nothing, and never needs an observation, a candidate or an informational source digest
+    to resolve. `profile_lookup(digest)` returns the bytes of the document with that digest, or None.
     Failure classes: DOCUMENT_MISSING, WRONG_KIND, UNSUPPORTED_SCHEMA, DIGEST_MISMATCH, INVALID_ASSOCIATION / INVALID_ORDINAL,
-    STRUCTURE_MISMATCH, IDENTITY_MISMATCH (plus the refusal of an invalid document, and UNKNOWN_SONG / UNKNOWN_SONG_REVISION /
-    MISSING_ASSET / INVALID_CONTENT_REFERENCE for the song context)."""
+    STRUCTURE_MISMATCH, IDENTITY_MISMATCH, the refusal of an invalid document, and UNKNOWN_SONG / UNKNOWN_SONG_REVISION /
+    AMBIGUOUS_IDENTITY / MISSING_ASSET / INVALID_CONTENT_REFERENCE / INVALID_STRUCTURE for the song context."""
     _sha(expected_revision_digest, 'expected_revision_digest')
     if expected_profile_digest is not None:
         _sha(expected_profile_digest, 'expected_profile_digest')
@@ -1078,22 +1265,36 @@ def verify_approved_revision(*, revision_bytes, expected_revision_digest: str, p
         _fail(DOCUMENT_MISSING, 'profile', 'the approved profile document is missing')
     verify_content_digest(profile_bytes, profile_digest)                                  # 4. its digest
     profile = decode_document(profile_bytes, expected_kind=PROFILE)                       # 5. kind, schema, bounds
-    check_associations(revision, profile)                                                 # 6, 7. keys and ordinals (ordinals vs cue_count
-    structure = song_revision_structure(library, song_id, song_revision_id)               #       were checked at decode); the actual song
+    check_associations(revision, profile)                                                 # 6. exact passage coverage, p0 rule
+    structure = song_revision_structure(library, song_id, song_revision_id)               # 7. the exact song revision, strictly
     if revision.context.cue_count != structure.cue_count:                                 # 8. declared cue count
         _fail(STRUCTURE_MISMATCH, 'context.cue_count', 'the declared cue count differs from the song revision')
     if revision.context.structure != structure.digest:                                    # 9. portable structure
         _fail(STRUCTURE_MISMATCH, 'context.structure', 'approving the same knowledge against a changed song is a NEW approval')
-    if logical is not None:                                                               # 10. supplied identity metadata
-        if not isinstance(logical, LogicalRevision):
-            _fail(INVALID_TYPE, 'logical', 'a LogicalRevision is required')
-        if logical.revision_digest != expected_revision_digest or logical.profile_digest != profile_digest:
-            _fail(IDENTITY_MISMATCH, 'logical', 'the logical revision names other documents')
-    if pin is not None:
-        if not isinstance(pin, PublishedTimingPin):
-            _fail(INVALID_TYPE, 'pin', 'a PublishedTimingPin is required')
-        if pin.song_id != song_id or pin.revision_digest != expected_revision_digest:
-            _fail(IDENTITY_MISMATCH, 'pin', 'the pin names another song or another revision document')
-        if logical is not None and pin.revision_id != logical.revision_id:
-            _fail(IDENTITY_MISMATCH, 'pin.revision_id', 'the pin and the logical revision differ')
-    return VerifiedApprovedRevision(revision, profile, expected_revision_digest, profile_digest, structure)
+    return VerifiedApprovedMeaning(revision, profile, expected_revision_digest, profile_digest, structure)
+
+
+def verify_published_pin(*, pin: PublishedTimingPin, logical: LogicalRevision | None, revision_bytes, profile_lookup,
+                         library: Library, song_revision_id: str) -> VerifiedPublishedPin:
+    """Verify a PUBLISHED timing dependency completely. The expected song is the pin's own song, and it must be the song of the
+    authoritative `logical` record: a logical revision of another song never verifies, even for an identical structure. The pin's
+    and the record's revision UUID, revision digest and profile digest must agree, and the documents are then verified as the
+    portable meaning against `song_revision_id` of that song. A missing record is PIN_INCOMPLETE, never a partial success.
+    Failure classes (stable): PIN_INCOMPLETE, SONG_ASSOCIATION_MISMATCH, REVISION_ID_MISMATCH, DIGEST_MISMATCH, IDENTITY_MISMATCH,
+    plus every class of `verify_approved_meaning`."""
+    if not isinstance(pin, PublishedTimingPin):
+        _fail(INVALID_TYPE, 'pin', 'a PublishedTimingPin is required')
+    if logical is None:
+        _fail(PIN_INCOMPLETE, 'logical', 'a pin is verified only against its authoritative logical revision record')
+    if not isinstance(logical, LogicalRevision):
+        _fail(INVALID_TYPE, 'logical', 'a LogicalRevision is required')
+    if logical.song_id != pin.song_id:
+        _fail(SONG_ASSOCIATION_MISMATCH, 'logical.song_id', 'the logical revision belongs to another song than the pin')
+    if logical.revision_id != pin.revision_id:
+        _fail(REVISION_ID_MISMATCH, 'pin.revision_id', 'the pin and the logical revision name different logical revisions')
+    if logical.revision_digest != pin.revision_digest:
+        _fail(DIGEST_MISMATCH, 'pin.revision_digest', 'the pin and the logical revision name different revision documents')
+    meaning = verify_approved_meaning(revision_bytes=revision_bytes, expected_revision_digest=logical.revision_digest,
+                                      profile_lookup=profile_lookup, library=library, song_id=pin.song_id,
+                                      song_revision_id=song_revision_id, expected_profile_digest=logical.profile_digest)
+    return VerifiedPublishedPin(pin, logical, meaning)

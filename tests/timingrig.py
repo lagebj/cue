@@ -38,22 +38,39 @@ def passages(n=3):
     return tuple(passage(i) for i in range(n))
 
 
+STRUCTURE = sha(7)
+
+
+def evidence(reliable=4, unreliable=0, unavailable=0, earliest='2026-12-01T18:00:00Z', latest='2026-12-28T20:15:30Z'):
+    if reliable == 0:
+        earliest = latest = None
+    elif reliable == 1:
+        latest = earliest
+    return T.EvidenceSpan(reliable, unreliable, unavailable, earliest, latest)
+
+
+def attribution(keys=('p0', 'p1', 'p2'), ordinals=(None, 0, 1), structure=STRUCTURE, cue_count=2):
+    return T.ObservationAttribution(T.RevisionContext(structure, cue_count),
+                                    tuple(T.PassageAssociation(k, o) for k, o in zip(keys, ordinals)))
+
+
 def observation(**over):
     base = dict(run=T.ObservationRun(RUN_ID, 214_500, T.RunEnd('reliable', '2026-12-28T20:15:30Z')),
                 source=T.ReferenceSource('reference_only', 'kick_and_snare'), estimator=algorithm('onset-fixture', '0.1'),
-                passages=passages())
+                attribution=attribution(), passages=passages())
     base.update(over)
     return T.TimingObservation(**base)
 
 
 def candidate(**over):
-    base = dict(lineage=T.CandidateLineage(None, algorithm('merge-fixture', '0.2'), 4, 880, (sha(1), sha(2))), passages=passages())
+    base = dict(lineage=T.CandidateLineage(None, algorithm('merge-fixture', '0.2'), 4, 880, evidence(), (sha(1), sha(2))), passages=passages())
     base.update(over)
     return T.CandidateProfile(**base)
 
 
 def profile(**over):
-    base = dict(provenance=T.ApprovedProvenance(algorithm('merge-fixture', '0.2'), 6, 910, (sha(3),)), passages=passages())
+    base = dict(provenance=T.ApprovedProvenance(algorithm('merge-fixture', '0.2'), 6, 910,
+                                         evidence(4, 1, 1), (sha(3),)), passages=passages())
     base.update(over)
     return T.ApprovedProfile(**base)
 
@@ -67,6 +84,17 @@ def revision(profile_digest, structure, cue_count, **over):
                 provenance=T.RevisionProvenance(algorithm('merge-fixture', '0.2'), 6))
     base.update(over)
     return T.ApprovedRevisionDocument(**base)
+
+
+def passage_only(keys=('p3',)):
+    """Passages without the whole-song passage: specific knowledge only. Transitions only between keys that are present."""
+    out = []
+    for k in keys:
+        i = int(k[1:])
+        others = [x for x in keys if x != k]
+        trs = (T.Transition(others[0], 'continues', 500),) if others else ()
+        out.append(passage(i, key=k, transitions=trs))
+    return tuple(out)
 
 
 # -- a real domain library -----------------------------------------------------------------------------------------------------------
@@ -126,8 +154,19 @@ def raw(doc_dict) -> bytes:
 
 def all_documents():
     prof = profile()
-    return {T.OBSERVATION: observation(), T.CANDIDATE: candidate(), T.PROFILE: prof,
-            T.REVISION: revision(T.document_digest(prof), T.song_revision_structure(library(), 'alpha', 'r1').digest, 2)}
+    st = T.song_revision_structure(library(), 'alpha', 'r1')
+    return {T.OBSERVATION: observation(attribution=attribution(structure=st.digest, cue_count=st.cue_count)), T.CANDIDATE: candidate(),
+            T.PROFILE: prof, T.REVISION: revision(T.document_digest(prof), st.digest, st.cue_count)}
+
+
+def passage_only_documents():
+    """The same four kinds for specific passages WITHOUT the whole-song passage: p1 and p2 of the exact alpha r1 structure."""
+    ps = passage_only(('p1', 'p2'))
+    st = T.song_revision_structure(library(), 'alpha', 'r1')
+    prof = profile(passages=ps)
+    return {T.OBSERVATION: observation(attribution=attribution(('p1', 'p2'), (0, 1), st.digest, st.cue_count), passages=ps),
+            T.CANDIDATE: candidate(passages=ps), T.PROFILE: prof,
+            T.REVISION: revision(T.document_digest(prof), st.digest, st.cue_count, associations=associations(('p1', 'p2'), (0, 1)))}
 
 
 def paths(node, prefix=()):
@@ -163,18 +202,24 @@ def saturated_passages():
     return tuple(out)
 
 
+def saturated_attribution():
+    return T.ObservationAttribution(T.RevisionContext(sha(3), 4096), tuple(T.PassageAssociation('p0', None) if i == 0 else
+                                                                           T.PassageAssociation(f'p{i}', 4095) for i in range(40)))
+
+
 def saturated_documents():
     """Maximum documents under the FINAL schema: every list at its limit, every integer at its maximum, 64 character provenance
     text made entirely of characters that need JSON escaping (the longest possible ASCII-escaped form)."""
     alg = T.Algorithm('"' * 64, '\\' * 64)
     ps = saturated_passages()
     srcs = tuple(sorted(sha(1000 + i) for i in range(T.MAX_SOURCE_DIGESTS)))
+    sat_span = T.EvidenceSpan(10**6 - 2, 1, 1, '0001-01-01T00:00:00Z', '9999-12-31T23:59:59Z')
     assoc = (T.PassageAssociation('p0', None),) + tuple(T.PassageAssociation(f'p{i}', 4095) for i in range(1, 40))
     return {
         T.OBSERVATION: T.TimingObservation(T.ObservationRun('ffffffff-ffff-4fff-bfff-ffffffffffff', 86_400_000,
                                                             T.RunEnd('reliable', '9999-12-31T23:59:59Z')),
-                                           T.ReferenceSource('reference_with_playback', 'kick_and_snare'), alg, ps),
-        T.CANDIDATE: T.CandidateProfile(T.CandidateLineage(sha(1), alg, 10**6, 1000, srcs), ps),
-        T.PROFILE: T.ApprovedProfile(T.ApprovedProvenance(alg, 10**6, 1000, srcs), ps),
+                                           T.ReferenceSource('reference_with_playback', 'kick_and_snare'), alg, saturated_attribution(), ps),
+        T.CANDIDATE: T.CandidateProfile(T.CandidateLineage(sha(1), alg, 10**6, 1000, sat_span, srcs), ps),
+        T.PROFILE: T.ApprovedProfile(T.ApprovedProvenance(alg, 10**6, 1000, sat_span, srcs), ps),
         T.REVISION: T.ApprovedRevisionDocument(sha(2), T.RevisionContext(sha(3), 4096), assoc, T.RevisionProvenance(alg, 10**6)),
     }

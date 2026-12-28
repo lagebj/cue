@@ -1,24 +1,46 @@
 {
  "documents": {
   "candidate.json": {
-   "bytes": 1441,
+   "bytes": 1564,
    "kind": "timing-candidate",
-   "sha256": "bef32be33884d7ec1958b0fc2c79a54309bf5c7dca807cae7ab5c8ef989f06ae"
+   "sha256": "b80cc2e1d03f89cb1aab693724336200cb7514e55a7026a207264d343ca065b4"
   },
   "observation.json": {
-   "bytes": 1436,
+   "bytes": 1652,
    "kind": "timing-observation",
-   "sha256": "46a138b2ab0c97684aa3ddd95a82a364b9ec4c07ad06e91ed1624f2699582e3a"
+   "sha256": "a5463a22cdc0fe94510c794f69d2d4e95d49290842a8a5bb6b43b1117f8d2843"
   },
   "profile.json": {
-   "bytes": 1359,
+   "bytes": 1482,
    "kind": "timing-profile",
-   "sha256": "77e1553b6e011ffd4a5cbc2cb5d11ecae8e8bd6651e6b7ba878d6a22fe0f6f2f"
+   "sha256": "0dc7c0df1c1bd07442acae28a329acf078056208055baf592df47b827ac69497"
   },
   "revision.json": {
    "bytes": 416,
    "kind": "timing-revision",
-   "sha256": "74d9c3b921637fc9087b0ae7f8f5f2e077869abe8430e2b1f2e6e235ee1a531c"
+   "sha256": "a03a5e2fd0d3cd264ea1272fa661910568157f9e17513c2ac68c65295a4107e0"
+  }
+ },
+ "passage_only": {
+  "candidate-passage-only.json": {
+   "bytes": 1233,
+   "kind": "timing-candidate",
+   "sha256": "2be1a508d48a28821760e4dbf49fe8a2fb37bc42d89fc6bc31ffc9ce8294c0b1"
+  },
+  "observation-passage-only.json": {
+   "bytes": 1289,
+   "kind": "timing-observation",
+   "sha256": "93585d8be9a6cb1a630498f2439cec4caeb3f3c469bfa63dd9fe89aca9420a02"
+  },
+  "profile-passage-only.json": {
+   "bytes": 1151,
+   "kind": "timing-profile",
+   "sha256": "22295f458052c918474b42abc48af26be17804e9c74aab44cea6bb31cfbbbe5c"
+  },
+  "revision-passage-only.json": {
+   "bytes": 384,
+   "kind": "timing-revision",
+   "sha256": "ee9cc7f4b3d95273bf6aedbd30657d84b07b5cf4a944f130903602d862f9c8b5"
   }
  },
  "schema": 1,

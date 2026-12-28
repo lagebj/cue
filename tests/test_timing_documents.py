@@ -50,7 +50,7 @@ class EntityTests(unittest.TestCase):
         ps.pop(0)
         self.assertEqual(prof.passage_keys, ('p0', 'p1', 'p2'))
         srcs = [R.sha(1)]
-        c = T.CandidateLineage(None, R.algorithm(), 1, 1, srcs)
+        c = T.CandidateLineage(None, R.algorithm(), 1, 1, R.evidence(1, 0, 0), srcs)
         srcs.append('x')
         self.assertEqual(c.sources, (R.sha(1),))
 
@@ -114,22 +114,27 @@ class EntityTests(unittest.TestCase):
         self.assertEqual(gap.passage_keys, ('p0', 'p7'))
 
     def test_a_logical_revision_uuid_is_never_a_digest(self):
-        T.LogicalRevision(R.REVISION_ID, R.sha(1), R.sha(2))
+        T.LogicalRevision('alpha', R.REVISION_ID, R.sha(1), R.sha(2))
         with self.assertRaises(T.TimingError) as cm:
-            T.LogicalRevision(R.sha(1)[:36], R.sha(1), R.sha(2))
+            T.LogicalRevision('alpha', R.sha(1)[:36], R.sha(1), R.sha(2))
         self.assertEqual(cm.exception.code, T.INVALID_UUID)
-        a, b = T.LogicalRevision(R.REVISION_ID, R.sha(1), R.sha(2)), T.LogicalRevision(R.OTHER_REVISION_ID, R.sha(1), R.sha(2))
+        a = T.LogicalRevision('alpha', R.REVISION_ID, R.sha(1), R.sha(2))
+        b = T.LogicalRevision('alpha', R.OTHER_REVISION_ID, R.sha(1), R.sha(2))
         self.assertNotEqual(a, b)                          # identical document digests, two logical revisions
 
     def test_no_entity_field_can_hold_phase_anchor_position_live_state_device_local_identity_or_audio(self):
         forbidden = ('phase', 'anchor', 'sample', 'position', 'live', 'tracking', 'device', 'port', 'channel', 'cue_id', 'layer',
                      'asset', 'song_id', 'path', 'audio', 'wav', 'recording', 'beat_time', 'downbeat', 'store')
-        classes = [c for c in vars(T).values() if dataclasses.is_dataclass(c) and c.__module__ == T.__name__ and c is not T.PublishedTimingPin]
+        classes = [c for c in vars(T).values() if dataclasses.is_dataclass(c) and c.__module__ == T.__name__
+                   and c not in (T.PublishedTimingPin, T.LogicalRevision)]       # the two LOCAL records, never embedded in a document
         for cls in classes:
             for f in dataclasses.fields(cls):
                 for word in forbidden:
                     self.assertNotIn(word, f.name, f'{cls.__name__}.{f.name}')
         self.assertEqual({f.name for f in dataclasses.fields(T.PublishedTimingPin)}, {'song_id', 'revision_id', 'revision_digest'})
+        self.assertEqual({f.name for f in dataclasses.fields(T.LogicalRevision)}, {'song_id', 'revision_id', 'revision_digest', 'profile_digest'})
+        for kind, d in docs().items():            # and no document carries a local song identity or a logical revision id
+            self.assertNotIn('song_id', T.encode_document(d).decode())
 
     def test_retention_policy_constants_are_the_confirmed_limits_and_derive_consistently(self):
         self.assertEqual((T.MAX_OBSERVATIONS_PER_SONG, T.MAX_CANDIDATES_PER_SONG, T.MAX_REVISIONS_PER_SONG), (12, 3, 16))
@@ -210,7 +215,11 @@ class RangeTests(unittest.TestCase):
                     if value is None:
                         continue
                     with self.subTest(kind=kind, path=path, value=value):
-                        data = R.raw(R.set_at(base, path, value))
+                        doc = R.set_at(base, path, value)
+                        if path[-1] == 'observation_count' and kind != T.REVISION:   # the evidence span must keep summing to it
+                            doc = R.set_at(doc, (path[0], 'evidence'), {'reliable': 0, 'unreliable': 0, 'unavailable': value,
+                                                                         'earliest': None, 'latest': None})
+                        data = R.raw(doc)
                         if ok:
                             self.assertEqual(T.decode_document(data).kind, kind)
                         else:
@@ -281,11 +290,16 @@ class PassageSetTests(unittest.TestCase):
             self.build(R.passage(0), R.passage(3, transitions=()), R.passage(2, transitions=()))
         self.assertEqual(cm.exception.code, T.NOT_CANONICAL)
 
-    def test_the_whole_song_passage_p0_is_required_first_and_takes_no_part_in_transitions(self):
-        for ps in ((), (R.passage(1, transitions=()),)):
-            with self.assertRaises(T.TimingError) as cm:
-                self.build(*ps)
-            self.assertEqual(cm.exception.code, T.MISSING_SONG_PASSAGE)
+    def test_the_whole_song_passage_p0_is_optional_but_at_least_one_passage_is_required(self):
+        with self.assertRaises(T.TimingError) as cm:
+            self.build()
+        self.assertEqual(cm.exception.code, T.MISSING_PASSAGES)
+        for keys in (('p0',), ('p1',), ('p39',), ('p3', 'p7'), ('p0', 'p3')):
+            ps = self.build(*(R.passage(int(k[1:]), transitions=(), uncertainty=()) for k in keys))
+            self.assertEqual(ps.passage_keys, keys)                         # nothing synthesised: no p0 is added, none is dropped
+        self.assertNotIn('p0', self.build(R.passage(2, transitions=(), uncertainty=())).passage_keys)
+
+    def test_p0_takes_no_part_in_transitions(self):
         with self.assertRaises(T.TimingError) as cm:
             R.passage(0, transitions=(T.Transition('p1', 'continues', 1),))
         self.assertEqual(cm.exception.code, T.INVALID_TRANSITION)
@@ -330,7 +344,7 @@ class StructuralBoundTests(unittest.TestCase):
         cases = {
             'transitions': (lambda n: R.passage(30, transitions=tuple(T.Transition(f'p{i}', 'continues', 1) for i in range(1, n + 1))), 4),
             'uncertainty': (lambda n: R.passage(1, uncertainty=tuple(T.UNCERTAINTY_CODES[:1]) * n if n > 3 else T.UNCERTAINTY_CODES[:n]), 3),
-            'sources': (lambda n: T.ApprovedProvenance(R.algorithm(), 1, 1, tuple(sorted(R.sha(i) for i in range(n)))), 64),
+            'sources': (lambda n: T.ApprovedProvenance(R.algorithm(), 1, 1, R.evidence(1, 0, 0), tuple(sorted(R.sha(i) for i in range(n)))), 64),
         }
         for name, (make, limit) in cases.items():
             with self.subTest(list=name):
@@ -381,7 +395,7 @@ class StructuralBoundTests(unittest.TestCase):
             self.assertIn(b'\\"' * 64, data)
             self.assertIn(b'\\\\' * 64, data)
         # Regression pin of the T0 saturation finding under the FINAL schema (documentation quotes these numbers).
-        self.assertEqual(sizes, {T.OBSERVATION: 25_462, T.CANDIDATE: 29_679, T.PROFILE: 29_602, T.REVISION: 1_885})
+        self.assertEqual(sizes, {T.OBSERVATION: 26_901, T.CANDIDATE: 29_807, T.PROFILE: 29_730, T.REVISION: 1_885})
 
     def test_with_the_final_schema_no_structurally_valid_document_can_exceed_its_byte_bound(self):
         """The accepted bounds are consistent with the final fields: the saturated documents leave room. The byte bound is therefore
@@ -510,7 +524,7 @@ class HostileInputTests(unittest.TestCase):
         for bad in ({}, 5, 'x', None, [[]], [None]):
             for fld in ('passages',):
                 refused(self, mutated(T.PROFILE, (fld,), bad), self.code(mutated(T.PROFILE, (fld,), bad)))
-        text_with_brackets = R.profile(provenance=T.ApprovedProvenance(T.Algorithm('[[[[[[[[[[[[[[[', '{{{{{{{{{{{{{{{{'), 1, 1, ()))
+        text_with_brackets = R.profile(provenance=T.ApprovedProvenance(T.Algorithm('[[[[[[[[[[[[[[[', '{{{{{{{{{{{{{{{{'), 1, 1, R.evidence(1, 0, 0), ()))
         self.assertEqual(T.decode_document(T.encode_document(text_with_brackets)), text_with_brackets)   # brackets in strings are text
 
     def test_unknown_kind_unsupported_and_malformed_schema(self):
@@ -582,7 +596,7 @@ class HostileInputTests(unittest.TestCase):
         T.Algorithm('x' * 64, 'a b c')
         for good in ('say "hi"', 'back\\slash', "it's", '<script>', '{"k":1}', 'a/b:c', '~!@#$%^&*()'):
             a = T.Algorithm(good, good)
-            p = R.profile(provenance=T.ApprovedProvenance(a, 1, 1, ()))
+            p = R.profile(provenance=T.ApprovedProvenance(a, 1, 1, R.evidence(1, 0, 0), ()))
             self.assertEqual(T.decode_document(T.encode_document(p)), p)
 
     def test_invalid_uuid_and_digest_syntax(self):
@@ -648,12 +662,13 @@ class AssociationTests(unittest.TestCase):
         self.assertEqual([a.key for a in r.associations], ['p0', 'p1', 'p2'])
         self.assertIsNone(r.associations[0].cue_ordinal)
         self.rev([T.PassageAssociation('p0', None)])                      # a song-level-only approval
+        self.rev([T.PassageAssociation('p1', 0)])                         # a passage-only approval: p0 is optional
+        self.rev([T.PassageAssociation('p3', 2), T.PassageAssociation('p9', 0)])
         self.rev([T.PassageAssociation('p0', None), T.PassageAssociation('p1', 2), T.PassageAssociation('p2', 2)])   # two passages, one cue
 
     def test_invalid_incomplete_or_ambiguous_associations(self):
         P0 = T.PassageAssociation('p0', None)
         cases = {
-            'missing p0': ([T.PassageAssociation('p1', 0)], T.INVALID_ASSOCIATION),
             'empty': ([], T.INVALID_ASSOCIATION),
             'p0 with an ordinal': ([T.PassageAssociation('p0', 0)], T.INVALID_ASSOCIATION),
             'other passage with null': ([P0, T.PassageAssociation('p1', None)], T.INVALID_ASSOCIATION),

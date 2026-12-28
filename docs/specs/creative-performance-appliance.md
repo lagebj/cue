@@ -1697,6 +1697,8 @@ Immutable build manifests; a verified asset dependency closure; protection of th
 
 **Before any actual timing profile data is persisted (sub-wave V4T, not V4.3).** Persistence format 1 must not be silently mutated. Introducing timing data is an explicit implementation and compatibility decision (format identification, how older releases refuse or preserve it per ADR 0036, the archive manifest version and the "every release restores every earlier version" rule of ADR 0037) that needs its own review and the owner's approval, and **no actual timing profile data may be persisted before that format is decided and reviewed**. This change selects no schema.
 
+**Recommendation under review (Proposed ADR 0043, owner decision pending).** [ADR 0043](../adr/0043-timing-profile-persistence-and-archive-compatibility.md) recommends the concrete format and compatibility strategy this section requires: timing documents as content-addressed objects, and a catalog, build, intent and archive written at the lowest format that can express their content (format 2 only when timing data exists or is pinned, so format 1 and every library without timing data are unchanged), pins by identity and digest, derived retention roots, bounded observations, backup coverage through the existing dependency closure, and explicit refusal by older releases. It is a proposal: nothing is accepted, implemented or persisted, and A117 and A118 stay planned.
+
 ## 12. Configuration, security and diagnostics
 
 - Retain YAML as human-readable appliance configuration. Introduce schema/version migration, typed ranges and validation with backward-compatible defaults. UI presents understandable settings rather than raw YAML editor.

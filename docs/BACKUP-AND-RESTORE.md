@@ -1,6 +1,6 @@
 # Backup, restoration and storage reclamation (V4.3)
 
-Status: **software implemented and simulation-tested; no hardware evidence.** Everything below is exercised with real
+Status: **software complete and merged (PR 30); simulation-tested; no hardware evidence.** Everything below is exercised with real
 temporary store and archive files, a simulated removable-media layer, a mock privileged helper and a simulated controller.
 Real removable media, USB removal, a clean second appliance, power loss and the ZenPad screens are **NOT RUN**
 ([V2-QUALIFICATION](V2-QUALIFICATION.md), A21, A22, A42, A46). Decisions: [ADR 0031](adr/0031-setlist-export-archival-and-restoration.md)

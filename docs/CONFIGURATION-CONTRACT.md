@@ -31,6 +31,21 @@ Writing order: new live and rollback-copy temporaries, each fully written and sy
 
 After `CONFIG_RECOVERY_REQUIRED` every further stage, apply and rollback is refused with the same code and nothing falls back to defaults; `ConfigService.reconcile()` (the maintainer's explicit step, not a controller operation) or a new service instance after a restart clears it once the live file reads and validates. The recovery flag is in memory only.
 
+## Optional creative storage (ADR 0044): a separate file
+
+`/etc/cue/config.yaml` is **unchanged**: it gains no storage setting, and a `storage:` key there is still an unknown property (the deployed runtime and the V1 guardrails stay as they are). Creative storage is configured in its own optional file, like `display.yaml`; **absent file = single-SSD installation**:
+
+```yaml
+# /etc/cue/storage.yaml (optional; read only by the collector-side storage code, never by the playback path)
+creative:
+  directory: /srv/cue/creative               # normalised absolute path; must not overlap the cache or setlist source
+  filesystem_uuid: 3f1c2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f   # required unless shared: true; the expected ext4 UUID, never a device name
+  reserve_bytes: 10737418240                 # optional, at least 1 GiB; proposed default 10 GiB
+  shared: false                              # true: deliberately the same filesystem as performance (one ledger, one reserve)
+```
+
+Unknown keys are errors; no block-device name or capacity can be expressed. The deployed runtime does not yet act on this file.
+
 ## Assumptions and limits
 
 - The file is written by this service only. An external writer racing a transaction is **not** coordinated: a change between the read and the replace is possible. Revisions detect a change that happened before the read.

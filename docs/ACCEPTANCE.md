@@ -744,3 +744,14 @@ Software evidence only: simulated filesystem readings, simulated inventory and r
 | V4-1 | ADR 0037 (archive) accepted by the owner | **DONE 2026-12-26 (owner, PR 27 review); implementation is V4.3, media NOT RUN** |
 | V4-2 | ADR 0036 (persistence) accepted by the owner | **DONE 2026-12-26 (owner, PR 27 second review); schema and implementation are V4.2; SSD/power loss NOT RUN** |
 
+## Dual-SSD storage domains (2026-12-28; ADR 0044)
+
+Evidence is kept apart. **Simulated (software):** fake probes and filesystem readings only; **real hardware:** the read-only investigation below; **not run:** everything else.
+
+| Row | Check | Status |
+|---|---|---|
+| A128 | Domains independent, per-filesystem admission and thresholds, absence, substitution, failure, same-filesystem, retention ownership, internal-SSD exclusion | software tests pass (`tests/test_storage_domains.py`, simulated only; no hardware evidence) |
+| A129 | Secondary SSD provisioning, UUID mount, absent-disk boot, permissions, capacity measurement, Cue operation, USB discovery, playback, HID, trim | **NOT RUN** unless a dated record below says otherwise |
+| Read-only investigation | Block topology of the OptiPlex on 2026-12-28 (unprivileged; no sudo available) | **Done (real hardware):** primary LITEON LCS-128M6S 128 GB SATA SSD, measured 119.2 GiB (EFI 976 MiB, root ext4 112.1 GiB, swap 6.2 GiB); second LITEON LCS-256L9S-11 256 GB SATA SSD, measured 238.5 GiB, solid-state, TRIM-capable, not mounted, not held, DOS table with one LVM2 physical-volume partition (contents not inspected: no privileged access); Cue deployed at commit a37908f, `cue.service` active with no restarts; `fstrim.timer` enabled. Serial numbers are intentionally not recorded in Git. |
+| Provisioning applied | Destructive provisioning of the second SSD | see [APPLIANCE-STORAGE](APPLIANCE-STORAGE.md) section 5 for the dated record |
+| Power loss and ENOSPC on the new filesystem | | **NOT RUN** |

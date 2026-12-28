@@ -604,6 +604,82 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     When power is removed and the disk is filled at each step
     Then the store reopens at the old or the new committed state with no partial timing data and no loss of an approved revision
 
+
+  # ---- Dual-SSD storage domains (ADR 0044; owner decisions D01 to D10, 2026-12-28). Implemented scenarios are SIMULATED (fake probes and readings) and
+  # ---- say so; the appliance scenarios are hardware and NOT RUN until a dated acceptance record exists; promotion and cross-filesystem persistence are planned.
+
+  @status:implemented @spec:A128 @adr:0044 @adr:0020 @test:tests.test_storage_domains.SingleSsdTests.test_a_single_ssd_installation_has_no_creative_domain_and_is_unchanged @test:tests.test_storage_domains.SingleSsdTests.test_the_performance_reserve_and_policy_are_the_existing_ones @test:tests.test_storage_domains.SettingsTests.test_a_missing_or_empty_file_means_a_single_ssd_installation @test:tests.test_storage_domains.SettingsTests.test_the_deployed_runtime_configuration_gains_no_storage_setting_and_old_files_still_load
+  Scenario: An existing single-SSD installation is unchanged and has no creative domain (simulated)
+    Given no /etc/cue/storage.yaml
+    When storage is summarised and work is admitted
+    Then performance storage behaves exactly as before, creative storage is not configured rather than empty, and creative requests refuse with a stable code
+
+  @status:implemented @spec:A128 @adr:0044 @adr:0020 @test:tests.test_storage_domains.BothDomainsTests.test_both_domains_are_available_and_measured_independently @test:tests.test_storage_domains.BothDomainsTests.test_there_is_no_combined_percentage_anywhere @test:tests.test_storage_domains.BothDomainsTests.test_independent_thresholds_85_and_95 @test:tests.test_storage_domains.BothDomainsTests.test_the_creative_reserve_is_independent_and_criticality_is_reserve_first @test:tests.test_storage_domains.DefaultsTests.test_default_creative_reserve_is_ten_gib_and_other_ceilings_are_unchanged
+  Scenario: Both storage domains are measured, warned and reserved independently (simulated)
+    Given performance and creative filesystems of different capacity and use
+    When health is evaluated
+    Then each has its own capacity, reserve, 85 and 95 percent thresholds with reserve-first criticality, no combined percentage exists, and no accepted ceiling is relaxed
+
+  @status:implemented @spec:A128 @adr:0044 @adr:0020 @test:tests.test_storage_domains.BothDomainsTests.test_free_space_in_one_domain_never_satisfies_the_other @test:tests.test_storage_domains.BothDomainsTests.test_categories_belong_to_their_domain @test:tests.test_storage_domains.BothDomainsTests.test_reservations_are_independent_per_filesystem @test:tests.test_storage_domains.BothDomainsTests.test_admit_many_reserves_every_filesystem_or_none @test:tests.test_storage_domains.BothDomainsTests.test_performance_storage_full_does_not_affect_creative_admission_or_state @test:tests.test_storage_domains.DefaultsTests.test_every_default_category_has_exactly_one_home_except_temporary
+  Scenario: A request is admitted against the filesystem its allocations land on (simulated)
+    Given one nearly full domain and one with free space
+    When work is admitted, and a cross-domain operation reserves both
+    Then free space in one domain never satisfies the other, categories are refused outside their domain, a cross-domain reservation takes every filesystem or none, and published and created material is performance-only
+
+  @status:implemented @spec:A128 @adr:0044 @test:tests.test_storage_domains.AbsenceAndSafetyTests.test_absent_at_startup_is_unavailable_not_zero_and_never_measured_from_the_primary_filesystem @test:tests.test_storage_domains.AbsenceAndSafetyTests.test_missing_directory_is_absent @test:tests.test_storage_domains.IsolationTests.test_nothing_on_the_playback_path_imports_the_storage_domains @test:tests.test_storage_domains.IsolationTests.test_the_module_does_no_writes
+  Scenario: Performance operates normally when creative storage is absent at startup (simulated)
+    Given a configured creative directory whose filesystem is not mounted
+    When storage is collected
+    Then creative storage is unavailable rather than zero percent used, the primary filesystem is never read as creative capacity, performance admission is unaffected and nothing on the playback path depends on the module
+
+  @status:implemented @spec:A128 @adr:0044 @test:tests.test_storage_domains.AbsenceAndSafetyTests.test_unavailable_during_operation_removes_the_reading_and_refuses_creative_work_only @test:tests.test_storage_domains.AbsenceAndSafetyTests.test_stale_or_failed_measurements_are_unknown_never_healthy
+  Scenario: Creative storage lost or unmeasurable during operation degrades only creative work (simulated)
+    Given creative storage that was available
+    When it becomes unmounted, or its measurement fails or goes stale
+    Then its reading is removed, creative admission refuses, the state is unknown rather than healthy, performance is unaffected and a returning disk is recognised again
+
+  @status:implemented @spec:A128 @adr:0044 @test:tests.test_storage_domains.AbsenceAndSafetyTests.test_a_substituted_filesystem_is_refused @test:tests.test_storage_domains.AbsenceAndSafetyTests.test_unknowable_identity_and_non_mount_are_unsafe @test:tests.test_storage_domains.AbsenceAndSafetyTests.test_case_of_the_uuid_does_not_matter @test:tests.test_storage_domains.SettingsTests.test_invalid_sections_are_refused @test:tests.test_storage_domains.SettingsTests.test_the_creative_directory_must_not_overlap_other_directories
+  Scenario: An unexpected, unidentified or substituted filesystem at the creative path is refused (simulated)
+    Given a different filesystem, an unknowable identity, or a plain directory at the creative path
+    When the domain is assessed
+    Then it is unsafe, never measured or written, and configuration accepts only a validated filesystem UUID and no device name or capacity
+
+  @status:implemented @spec:A128 @adr:0044 @adr:0020 @test:tests.test_storage_domains.SameFilesystemTests.test_two_paths_on_one_filesystem_share_one_ledger_and_one_reserve @test:tests.test_storage_domains.SameFilesystemTests.test_not_shared_unless_configured
+  Scenario: Two configured paths on one filesystem are one pool of capacity and reservations (simulated)
+    Given a creative path deliberately on the same filesystem as performance
+    When work is admitted in both
+    Then one reading, one reserve and one reservation table serve both and capacity is never counted twice
+
+  @status:implemented @spec:A128 @adr:0044 @adr:0036 @test:tests.test_storage_domains.RetentionOwnershipTests.test_existing_ownership_of_every_category_is_unchanged_and_nothing_is_ever_deleted_here
+  Scenario: Retention ownership of every category is unchanged and storage domains never delete (simulated)
+    Given the existing categories and the new domain layer
+    When ownership and operations are inspected
+    Then appliance-managed and operator-managed categories are exactly as accepted and no musical material is removed by domain logic
+
+  @status:implemented @spec:A128 @adr:0044 @test:tests.test_storage_domains.InternalSsdExclusionTests.test_a_sata_ssd_labelled_cue_creative_is_never_an_import_source @test:tests.test_storage_domains.InternalSsdExclusionTests.test_internal_disks_are_refused_by_media_preparation @test:tests.test_storage_domains.InternalSsdExclusionTests.test_an_unmounted_internal_ssd_with_an_lvm_signature_is_also_refused
+  Scenario: Neither internal SSD can be an import source, export target or preparation target (simulated)
+    Given an internal SATA SSD carrying a creative filesystem or an old LVM signature
+    When removable-media discovery and preparation eligibility are evaluated
+    Then it is never a setlist source and every preparation is refused with internal-disk and system-protection reasons
+
+  @status:implemented @spec:A129 @adr:0044 @test:tests.test_storage_domains.ProvisioningScriptTests.test_it_is_valid_shell_and_checks_only_by_default @test:tests.test_storage_domains.ProvisioningScriptTests.test_it_refuses_without_a_positive_identity_and_before_any_change @test:tests.test_storage_domains.ProvisioningScriptTests.test_the_safety_guards_precede_every_destructive_command @test:tests.test_storage_domains.ProvisioningScriptTests.test_the_mount_configuration_is_safe_when_the_disk_is_absent @test:tests.test_storage_domains.ProvisioningScriptTests.test_it_never_touches_the_primary_disk_or_cue_service_state
+  Scenario: Provisioning is fail-closed, identity-based and never touches the primary disk or Cue (static checks of the tooling only)
+    Given the provisioning script
+    When it is run without a full positive identity, and its text is inspected
+    Then it refuses before any change, every guard precedes every destructive command, the mount is UUID-based with nofail and bounded timeouts, and no serial, block-device name or service restart is embedded
+
+  @status:hardware @spec:A129 @adr:0044
+  Scenario: The secondary SSD is provisioned, mounted by UUID and writable by the Cue user, and Cue stays operational (NOT RUN)
+    Given the OptiPlex with the 256 GB SSD identified by serial and model
+    When the provisioning script is applied by an authorised maintainer and the appliance is rebooted with and without the disk
+    Then the new ext4 filesystem mounts at /srv/cue/creative by UUID, the unprivileged Cue service writes there, the mount point is immutable while unmounted, boot is normal in both cases without emergency mode, USB discovery, audio playback and HID control are unchanged, and trim runs
+
+  @status:planned @spec:A129 @adr:0044
+  Scenario: Creative material is promoted into performance storage with verified, resumable, non-destructive steps
+    Given unpublished creative material on creative storage and approved for publication
+    When it is promoted into performance storage
+    Then both filesystems are reserved first, staging stays on the destination, content is verified by digest, one destination commit follows, an interrupted promotion resumes or discards destination staging with the source intact, publication stays separate and the source is never removed because a copy succeeded
+
   # ---- PR 31 remediation: F01 transition, F02 associations, F04 combined limits, operator feedback (all planned) ----
 
   @status:planned @spec:A117 @adr:0043 @adr:0036

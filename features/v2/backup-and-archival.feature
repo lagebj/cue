@@ -530,3 +530,94 @@ Feature: Setlist export, archival and restoration
     Given verified format 1 receipts and a timing-independent export from a format 2 store
     When fingerprints, identities and coverage are evaluated
     Then they equal the V4.3 values, existing receipts stay valid for what they covered and no legacy receipt acquires timing coverage it never established
+
+  # ---- T0 remediation of review F01 (PR 32, 2026-12-28): backup viability, closure-aware grouping, complete published performances ----
+  # Owner decisions D1 to D4 approved; the confirmed bounds and the viability invariant are in ADR 0043 sections 7 and 11. Allocation to work packages:
+  # T2 admission (invariant for observations, candidates, approvals, revision changes), T3 publication refusal, T5 planning, grouping, writer and restore,
+  # T6 operator-facing messages. All planned; none is implemented and none has a test. Closure arithmetic: docs/INVESTIGATIONS-V4T-T0.md section 8.
+
+  @status:planned @spec:A117 @adr:0043 @adr:0037
+  Scenario: Backup viability is judged on the actual unique closure and every archive limit, never on the digest count alone
+    Given a selection whose unique closure is within 8192 digests but whose song references, cues or shared digests make the manifest exceed its bound
+    When the export is planned
+    Then it is refused at planning with the violated limit named, nothing is written and no receipt, coverage or reclamation authority results
+
+  @status:planned @spec:A117 @adr:0043 @adr:0037
+  Scenario: A closure of exactly 8192 unique digests is exportable and 8193 is refused at planning
+    Given two selections whose unique audio and timing digests total 8192 and 8193
+    When both are planned
+    Then the first is executable and the second is refused before the writer starts, and the plan never reports an executable selection that the writer will refuse
+
+  @status:planned @spec:A117 @adr:0043 @adr:0037
+  Scenario: A single song that cannot fit one complete Full archive is named and never silently reduced
+    Given a song whose audio and retained timing documents total more than the archive closure limit
+    When a Full backup of it is planned
+    Then the refusal names the song and the limit, offers no one-song group, omits no timing document or approved material, and states the safe next steps without requesting deletion
+
+  @status:planned @spec:A117 @adr:0043 @adr:0037
+  Scenario: A Full setlist backup that needs several song groups is planned from the actual closures
+    Given a setlist of songs of very different sizes sharing audio objects and timing documents
+    When a Full backup of the setlist is planned
+    Then the songs are grouped in the operator's order by their actual unique closures, every archive is complete for its songs and within every limit, no song is omitted or repeated, and the result is never presented as one backup of the setlist
+
+  @status:planned @spec:A117 @adr:0043 @adr:0037
+  Scenario: Grouping by an average closure size is never used
+    Given songs where a few are much larger than the average
+    When groups are formed
+    Then no group exceeds a limit because of the average, and a song that is individually oversized is reported and excluded from every group
+
+  @status:planned @spec:A117 @adr:0043 @adr:0031
+  Scenario: Song-scoped archives are never presented as a complete backup of a published performance
+    Given a published build whose Performance closure exceeds the archive limits
+    When backup status and the reclamation review are read
+    Then no receipt covers the build, the song archives are labelled as song backups only, setlist order, pinned timing revisions, gains and capabilities are not claimed, and removal of the build's material is not offered
+
+  @status:planned @spec:A117 @adr:0043 @adr:0031
+  Scenario: Grouped backups never combine incomplete receipts or weaken capability provenance
+    Given several archives that each cover different songs of one setlist
+    When coverage is evaluated
+    Then each song is judged only on a verified receipt that names its exact pinned revisions and timing documents, receipts are never merged to manufacture complete coverage, and required and reserved capabilities are carried exactly as in V4.3
+
+  @status:planned @spec:A117 @adr:0043 @adr:0037
+  Scenario: A legacy published build already beyond the archive limits is refused a backup with guidance
+    Given a legacy format 1 published build that is already beyond the archive limits
+    When a backup is attempted
+    Then it is refused with guidance, the build and its material stay preserved and inspectable, nothing is altered, and the same refusal text never calls any partial backup complete
+
+  @status:planned @spec:A117 @adr:0043 @adr:0037
+  Scenario: Destination allocation overhead is accounted conservatively and insufficient space is a safe refusal
+    Given a destination whose allocation unit is unknown or larger than the files and fewer free bytes than the allocated requirement
+    When an export is planned
+    Then the requirement is computed from each file rounded up to the allocation unit or a documented conservative default, the plan is refused with the shortfall, nothing is written, and an archive without its completion marker never provides coverage or reclamation authority
+
+  @status:hardware @spec:A117 @spec:A42 @spec:A46 @adr:0043
+  Scenario: Allocation overhead of thousands of small timing documents on real FAT32 and exFAT media (NOT RUN)
+    Given real removable media formatted FAT32 and exFAT with default allocation units and an export holding thousands of small timing documents
+    When the export is written, verified and restored
+    Then the measured allocation overhead is recorded in ACCEPTANCE and the conservative default of ADR 0043 is confirmed or corrected
+
+  # ---- T0 final remediation (PR 32, review F01a and F01b): logical asset records, constraint-specific refusals, one evaluator. Planned; none implemented ----
+
+  @status:planned @spec:A117 @adr:0043 @adr:0037
+  Scenario: Logical asset records are a limit independent of unique content digests
+    Given several distinct asset identities that name one content digest, so that the unique digests fit and the logical asset records exceed the archive limit
+    When the export is planned, written and restored
+    Then planning refuses it with the record limit named before anything is written, no identity is collapsed because content matches, and the writer and the restore validator agree with the plan
+
+  @status:planned @spec:A117 @adr:0043 @adr:0037
+  Scenario: Every refusal names the constraint that actually binds
+    Given selections that exceed, in turn, the recording count, the audio entry count, the project structure bound, several limits at once, and the free space on the destination
+    When each backup is planned
+    Then each refusal names its own binding constraint or all of them in musical and project terms without digests, manifests or internal identities, keeps the exact value and limit as diagnostics, and never reports a limit that is not binding
+
+  @status:planned @spec:A117 @adr:0043 @adr:0031
+  Scenario: Splittable setlists, oversized songs and indivisible performances are kept apart
+    Given a setlist that fits only in groups, a setlist containing a song that does not fit alone, and a published performance that does not fit one archive
+    When backups are planned
+    Then the first yields valid groups, the second names the song and offers no group for it and still groups the others, the third is refused as indivisible, and none is ever called a complete backup of what it does not contain
+
+  @status:planned @spec:A117 @adr:0043 @adr:0037
+  Scenario: Planning, admission, writing and restore use one viability evaluator and cannot disagree
+    Given an immutable selection at, one below and one above each exact format limit including the manifest bound
+    When it is judged by projected-state admission, publication admission, export planning, the writer and restore verification
+    Then all five reach the same verdict from the actual format 2 representation, actual chunk counts and sizes and the independent logical record limits, and no best-fit estimate certifies an exact limit

@@ -595,3 +595,29 @@ Feature: Setlist export, archival and restoration
     Given real removable media formatted FAT32 and exFAT with default allocation units and an export holding thousands of small timing documents
     When the export is written, verified and restored
     Then the measured allocation overhead is recorded in ACCEPTANCE and the conservative default of ADR 0043 is confirmed or corrected
+
+  # ---- T0 final remediation (PR 32, review F01a and F01b): logical asset records, constraint-specific refusals, one evaluator. Planned; none implemented ----
+
+  @status:planned @spec:A117 @adr:0043 @adr:0037
+  Scenario: Logical asset records are a limit independent of unique content digests
+    Given several distinct asset identities that name one content digest, so that the unique digests fit and the logical asset records exceed the archive limit
+    When the export is planned, written and restored
+    Then planning refuses it with the record limit named before anything is written, no identity is collapsed because content matches, and the writer and the restore validator agree with the plan
+
+  @status:planned @spec:A117 @adr:0043 @adr:0037
+  Scenario: Every refusal names the constraint that actually binds
+    Given selections that exceed, in turn, the recording count, the audio entry count, the project structure bound, several limits at once, and the free space on the destination
+    When each backup is planned
+    Then each refusal names its own binding constraint or all of them in musical and project terms without digests, manifests or internal identities, keeps the exact value and limit as diagnostics, and never reports a limit that is not binding
+
+  @status:planned @spec:A117 @adr:0043 @adr:0031
+  Scenario: Splittable setlists, oversized songs and indivisible performances are kept apart
+    Given a setlist that fits only in groups, a setlist containing a song that does not fit alone, and a published performance that does not fit one archive
+    When backups are planned
+    Then the first yields valid groups, the second names the song and offers no group for it and still groups the others, the third is refused as indivisible, and none is ever called a complete backup of what it does not contain
+
+  @status:planned @spec:A117 @adr:0043 @adr:0037
+  Scenario: Planning, admission, writing and restore use one viability evaluator and cannot disagree
+    Given an immutable selection at, one below and one above each exact format limit including the manifest bound
+    When it is judged by projected-state admission, publication admission, export planning, the writer and restore verification
+    Then all five reach the same verdict from the actual format 2 representation, actual chunk counts and sizes and the independent logical record limits, and no best-fit estimate certifies an exact limit

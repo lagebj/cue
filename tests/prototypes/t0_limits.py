@@ -651,8 +651,10 @@ def run(quick: bool = False) -> dict:
     res['viability'] = {'boundary_workloads': VB.boundary_workloads(), 'manifest_model': VB.MANIFEST_MODEL,
                         'confirmed_bounds_closure': [VB.recommended_bounds_closure(a) for a in (16, 80, 126, 127, 150)],
                         'destination_allocation_model': {str(g): VB.destination_requirement([4500] * 4032, g) for g in (4096, 32 << 10, 128 << 10)},
-                        'real_writer_manifest_check': [{k: v for k, v in {**VB.real_archive(*a, reuse=ru), 'scopes': None}.items() if k != 'scopes'}
-                                                       for a, ru in (((16, 8, 64), 1), ((32, 8, 64), 1), ((32, 8, 256), 1), ((10, 20, 50), 4))]}
+                        'real_writer_manifest_check': [{k: v for k, v in {**VB.real_archive(a[0], a[1], a[2], reuse=ru, dup=dup), 'scopes': None}.items()
+                                                        if k != 'scopes'}
+                                                       for a, ru, dup in (((16, 8, 64), 1, 1), ((32, 8, 64), 1, 1), ((32, 8, 256), 1, 1),
+                                                                          ((10, 20, 50), 4, 1), ((8, 8, 32), 1, 2), ((16, 8, 32), 2, 3), ((10, 12, 20), 1, 5))]}
     import resource
     res['process_peak_rss_kib'] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     res['elapsed_seconds'] = round(time.time() - t0, 1)

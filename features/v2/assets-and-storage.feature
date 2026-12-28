@@ -637,10 +637,10 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     Then no build, active or previous selection or retention change results and the refusal names the limit and the safe alternatives
 
   @status:planned @spec:A117 @adr:0043 @adr:0036
-  Scenario: Pre-existing oversized legacy content is preserved and inspectable and never made worse
-    Given a format 1 song or published build already beyond the archive limits
-    When a timing-enabled operation would enlarge it, and when one that reduces it or leaves it alone is performed
-    Then the enlarging operation is refused, the others succeed, the content is never altered, removed or hidden, and no global admission restriction applies to unrelated content
+  Scenario: Pre-existing oversized legacy content is preserved and inspectable and never made worse in any dimension
+    Given a format 1 song or published build already beyond an archive limit, whether in digests, logical asset records, manifest size or another dimension
+    When an operation leaves it alone, reduces a violation without worsening another, restores its viability, enlarges an existing violation, or introduces a different violation while reducing the first
+    Then the first three succeed, the last two are refused before commit with the worsened dimension named, the content is never altered, removed or hidden, and no oversized content blocks an unrelated operation on viable content
 
   @status:planned @spec:A117 @adr:0043 @adr:0040
   Scenario: Approved revisions are never removed, condensed or replaced automatically

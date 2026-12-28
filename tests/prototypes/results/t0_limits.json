@@ -9,7 +9,7 @@
    "manifest_bytes_per_asset": 654.7,
    "payload_bytes": 935730,
    "refused": null,
-   "seconds": 0.135
+   "seconds": 0.119
   },
   {
    "archive_allocated_bytes_4k": 4870144,
@@ -20,7 +20,7 @@
    "manifest_bytes_per_asset": 653.7,
    "payload_bytes": 3741514,
    "refused": null,
-   "seconds": 0.48
+   "seconds": 0.445
   },
   {
    "archive_allocated_bytes_4k": 19464192,
@@ -31,7 +31,7 @@
    "manifest_bytes_per_asset": 654.1,
    "payload_bytes": 14967371,
    "refused": null,
-   "seconds": 1.829
+   "seconds": 1.716
   },
   {
    "archive_allocated_bytes_4k": 38920192,
@@ -42,7 +42,7 @@
    "manifest_bytes_per_asset": 654.2,
    "payload_bytes": 29935419,
    "refused": null,
-   "seconds": 3.486
+   "seconds": 3.581
   },
   {
    "assets": 8200,
@@ -53,181 +53,181 @@
   "1000 songs, 12/3/16": {
    "bytes": 13997599,
    "commit_write_fsync_rename_dirsync": {
-    "max_ms": 12.186,
+    "max_ms": 13.786,
     "n": 7,
-    "p50_ms": 10.675,
-    "p95_ms": 12.186
+    "p50_ms": 9.167,
+    "p95_ms": 13.786
    },
    "format1_part_production_decode": {
-    "max_ms": 27.977,
+    "max_ms": 27.379,
     "n": 3,
-    "p50_ms": 27.809,
-    "p95_ms": 27.977
+    "p50_ms": 26.943,
+    "p95_ms": 27.379
    },
    "of_limit": 0.4172,
    "parse": {
-    "max_ms": 66.712,
+    "max_ms": 67.764,
     "n": 7,
-    "p50_ms": 50.414,
-    "p95_ms": 66.712
+    "p50_ms": 49.409,
+    "p95_ms": 67.764
    },
    "parse_peak_python_bytes": 61688311,
    "serialise": {
-    "max_ms": 58.266,
+    "max_ms": 56.511,
     "n": 7,
-    "p50_ms": 54.176,
-    "p95_ms": 58.266
+    "p50_ms": 55.214,
+    "p95_ms": 56.511
    },
    "timing_records": 31000,
    "timing_section_validate": {
-    "max_ms": 12.235,
+    "max_ms": 11.97,
     "n": 5,
-    "p50_ms": 11.089,
-    "p95_ms": 12.235
+    "p50_ms": 10.485,
+    "p95_ms": 11.97
    }
   },
   "24 songs, 16/3/6": {
    "bytes": 235847,
    "commit_write_fsync_rename_dirsync": {
-    "max_ms": 2.166,
+    "max_ms": 3.365,
     "n": 7,
-    "p50_ms": 1.01,
-    "p95_ms": 2.166
+    "p50_ms": 0.891,
+    "p95_ms": 3.365
    },
    "format1_part_production_decode": {
-    "max_ms": 0.72,
+    "max_ms": 0.704,
     "n": 3,
-    "p50_ms": 0.701,
-    "p95_ms": 0.72
+    "p50_ms": 0.672,
+    "p95_ms": 0.704
    },
    "of_limit": 0.007,
    "parse": {
-    "max_ms": 0.786,
+    "max_ms": 0.72,
     "n": 7,
-    "p50_ms": 0.768,
-    "p95_ms": 0.786
+    "p50_ms": 0.706,
+    "p95_ms": 0.72
    },
    "parse_peak_python_bytes": 1058783,
    "serialise": {
-    "max_ms": 0.748,
+    "max_ms": 0.709,
     "n": 7,
-    "p50_ms": 0.715,
-    "p95_ms": 0.748
+    "p50_ms": 0.661,
+    "p95_ms": 0.709
    },
    "timing_records": 600,
    "timing_section_validate": {
-    "max_ms": 0.277,
+    "max_ms": 0.231,
     "n": 5,
-    "p50_ms": 0.217,
-    "p95_ms": 0.277
+    "p50_ms": 0.203,
+    "p95_ms": 0.231
    }
   },
   "500 songs, 12/3/16": {
    "bytes": 6999599,
    "commit_write_fsync_rename_dirsync": {
-    "max_ms": 7.377,
+    "max_ms": 7.515,
     "n": 7,
-    "p50_ms": 5.398,
-    "p95_ms": 7.377
+    "p50_ms": 5.663,
+    "p95_ms": 7.515
    },
    "format1_part_production_decode": {
-    "max_ms": 14.197,
+    "max_ms": 14.866,
     "n": 3,
-    "p50_ms": 13.571,
-    "p95_ms": 14.197
+    "p50_ms": 13.987,
+    "p95_ms": 14.866
    },
    "of_limit": 0.2086,
    "parse": {
-    "max_ms": 45.458,
+    "max_ms": 26.166,
     "n": 7,
-    "p50_ms": 24.744,
-    "p95_ms": 45.458
+    "p50_ms": 23.264,
+    "p95_ms": 26.166
    },
    "parse_peak_python_bytes": 30900331,
    "serialise": {
-    "max_ms": 29.856,
+    "max_ms": 25.136,
     "n": 7,
-    "p50_ms": 26.266,
-    "p95_ms": 29.856
+    "p50_ms": 22.791,
+    "p95_ms": 25.136
    },
    "timing_records": 15500,
    "timing_section_validate": {
-    "max_ms": 5.656,
+    "max_ms": 5.559,
     "n": 5,
-    "p50_ms": 5.225,
-    "p95_ms": 5.656
+    "p50_ms": 5.173,
+    "p95_ms": 5.559
    }
   },
   "512 songs, 12/3/16": {
    "bytes": 7167551,
    "commit_write_fsync_rename_dirsync": {
-    "max_ms": 6.528,
+    "max_ms": 9.689,
     "n": 7,
-    "p50_ms": 5.067,
-    "p95_ms": 6.528
+    "p50_ms": 4.915,
+    "p95_ms": 9.689
    },
    "format1_part_production_decode": {
-    "max_ms": 13.824,
+    "max_ms": 13.962,
     "n": 3,
-    "p50_ms": 13.644,
-    "p95_ms": 13.824
+    "p50_ms": 13.684,
+    "p95_ms": 13.962
    },
    "of_limit": 0.2136,
    "parse": {
-    "max_ms": 28.483,
+    "max_ms": 26.335,
     "n": 7,
-    "p50_ms": 23.676,
-    "p95_ms": 28.483
+    "p50_ms": 23.978,
+    "p95_ms": 26.335
    },
    "parse_peak_python_bytes": 31591743,
    "serialise": {
-    "max_ms": 27.002,
+    "max_ms": 26.914,
     "n": 7,
-    "p50_ms": 25.511,
-    "p95_ms": 27.002
+    "p50_ms": 25.196,
+    "p95_ms": 26.914
    },
    "timing_records": 15872,
    "timing_section_validate": {
-    "max_ms": 5.57,
+    "max_ms": 5.841,
     "n": 5,
-    "p50_ms": 5.251,
-    "p95_ms": 5.57
+    "p50_ms": 5.199,
+    "p95_ms": 5.841
    }
   },
   "64 songs, 32/4/64": {
    "bytes": 2799767,
    "commit_write_fsync_rename_dirsync": {
-    "max_ms": 7.379,
+    "max_ms": 6.115,
     "n": 7,
-    "p50_ms": 3.66,
-    "p95_ms": 7.379
+    "p50_ms": 2.627,
+    "p95_ms": 6.115
    },
    "format1_part_production_decode": {
-    "max_ms": 1.907,
+    "max_ms": 1.759,
     "n": 3,
-    "p50_ms": 1.842,
-    "p95_ms": 1.907
+    "p50_ms": 1.688,
+    "p95_ms": 1.759
    },
    "of_limit": 0.0834,
    "parse": {
-    "max_ms": 13.452,
+    "max_ms": 8.798,
     "n": 7,
-    "p50_ms": 9.239,
-    "p95_ms": 13.452
+    "p50_ms": 7.944,
+    "p95_ms": 8.798
    },
    "parse_peak_python_bytes": 11685455,
    "serialise": {
-    "max_ms": 11.79,
+    "max_ms": 9.148,
     "n": 7,
-    "p50_ms": 9.635,
-    "p95_ms": 11.79
+    "p50_ms": 8.371,
+    "p95_ms": 9.148
    },
    "timing_records": 6400,
    "timing_section_validate": {
-    "max_ms": 2.766,
+    "max_ms": 2.096,
     "n": 5,
-    "p50_ms": 2.312,
-    "p95_ms": 2.766
+    "p50_ms": 1.931,
+    "p95_ms": 2.096
    }
   }
  },
@@ -294,7 +294,7 @@
    "256": 8303
   }
  },
- "elapsed_seconds": 47.4,
+ "elapsed_seconds": 47.3,
  "environment": {
   "cores": 10,
   "cpu": null,
@@ -868,16 +868,16 @@
   "quick": false,
   "repetitions": "p50/p95/max over n runs per figure (n shown)"
  },
- "process_peak_rss_kib": 254336,
+ "process_peak_rss_kib": 254436,
  "receipt_cost": [
   {
    "bytes": 15289,
    "closure": 64,
    "encode": {
-    "max_ms": 0.066,
+    "max_ms": 0.065,
     "n": 5,
-    "p50_ms": 0.043,
-    "p95_ms": 0.066
+    "p50_ms": 0.046,
+    "p95_ms": 0.065
    },
    "of_limit": 0.0073,
    "worst_case_retained_bytes": 7827968
@@ -886,10 +886,10 @@
    "bytes": 79609,
    "closure": 1024,
    "encode": {
-    "max_ms": 0.103,
+    "max_ms": 0.132,
     "n": 5,
-    "p50_ms": 0.097,
-    "p95_ms": 0.103
+    "p50_ms": 0.114,
+    "p95_ms": 0.132
    },
    "of_limit": 0.038,
    "worst_case_retained_bytes": 40759808
@@ -898,10 +898,10 @@
    "bytes": 559865,
    "closure": 8192,
    "encode": {
-    "max_ms": 0.601,
+    "max_ms": 0.615,
     "n": 5,
-    "p50_ms": 0.589,
-    "p95_ms": 0.601
+    "p50_ms": 0.57,
+    "p95_ms": 0.615
    },
    "of_limit": 0.267,
    "worst_case_retained_bytes": 286650880
@@ -4385,10 +4385,10 @@
    "assets": 120,
    "catalog_bytes": 57510,
    "open_and_recover": {
-    "max_ms": 3.162,
+    "max_ms": 3.397,
     "n": 3,
-    "p50_ms": 3.054,
-    "p95_ms": 3.162
+    "p50_ms": 2.741,
+    "p95_ms": 3.397
    },
    "songs": 24
   },
@@ -4396,10 +4396,10 @@
    "assets": 1250,
    "catalog_bytes": 598502,
    "open_and_recover": {
-    "max_ms": 28.581,
+    "max_ms": 28.79,
     "n": 3,
-    "p50_ms": 28.484,
-    "p95_ms": 28.581
+    "p50_ms": 28.453,
+    "p95_ms": 28.79
    },
    "songs": 250
   },
@@ -4407,10 +4407,10 @@
    "assets": 5000,
    "catalog_bytes": 2397002,
    "open_and_recover": {
-    "max_ms": 125.316,
+    "max_ms": 126.053,
     "n": 3,
-    "p50_ms": 120.826,
-    "p95_ms": 125.316
+    "p50_ms": 123.503,
+    "p95_ms": 126.053
    },
    "songs": 1000
   }
@@ -4424,7 +4424,7 @@
    },
    "assets": 128,
    "backup_ok": true,
-   "backup_seconds": 0.16,
+   "backup_seconds": 0.17,
    "cues_per_song": 16,
    "manifest_bytes": 115247,
    "plan": {
@@ -4435,7 +4435,7 @@
    },
    "plan_seconds": 0.0,
    "restore_ok": true,
-   "restore_seconds": 0.09,
+   "restore_seconds": 0.1,
    "restore_store_bytes": {
     "baseline": 12288,
     "final": 598016,
@@ -4444,7 +4444,7 @@
     "samples": 27
    },
    "restored_assets": 128,
-   "seed_seconds": 0.07,
+   "seed_seconds": 0.08,
    "songs": 8
   },
   {
@@ -4455,7 +4455,7 @@
    },
    "assets": 1024,
    "backup_ok": true,
-   "backup_seconds": 1.2,
+   "backup_seconds": 1.26,
    "cues_per_song": 32,
    "manifest_bytes": 913907,
    "plan": {
@@ -4466,7 +4466,7 @@
    },
    "plan_seconds": 0.002,
    "restore_ok": true,
-   "restore_seconds": 1.16,
+   "restore_seconds": 1.18,
    "restore_store_bytes": {
     "baseline": 12288,
     "final": 4685824,
@@ -4475,7 +4475,7 @@
     "samples": 206
    },
    "restored_assets": 1024,
-   "seed_seconds": 0.73,
+   "seed_seconds": 0.75,
    "songs": 32
   },
   {
@@ -4486,7 +4486,7 @@
    },
    "assets": 4096,
    "backup_ok": true,
-   "backup_seconds": 4.68,
+   "backup_seconds": 4.16,
    "cues_per_song": 64,
    "manifest_bytes": 3647027,
    "plan": {
@@ -4497,7 +4497,7 @@
    },
    "plan_seconds": 0.016,
    "restore_ok": true,
-   "restore_seconds": 10.19,
+   "restore_seconds": 10.44,
    "restore_store_bytes": {
     "baseline": 12288,
     "final": 18694144,
@@ -4506,7 +4506,7 @@
     "samples": 820
    },
    "restored_assets": 4096,
-   "seed_seconds": 7.08,
+   "seed_seconds": 6.96,
    "songs": 64
   }
  ],
@@ -4594,6 +4594,7 @@
     "unique_digests": 8430,
     "viable": false,
     "violated": [
+     "asset_records",
      "digests"
     ]
    },
@@ -4636,13 +4637,13 @@
     "case": "E4 legacy song already beyond the limit (8,300 audio)",
     "expected_viable": false,
     "manifest_bytes_model": 3881126,
-    "manifest_shared_8000_bytes": 37436455,
     "note": "already unexportable today; preserved and inspectable, never altered",
     "references": 8300,
     "songs": 1,
     "unique_digests": 8300,
     "viable": false,
     "violated": [
+     "asset_records",
      "digests"
     ]
    },
@@ -4676,13 +4677,25 @@
     "case": "F3 receipt/intent: 8,192 digests",
     "expected_viable": true,
     "manifest_bytes_model": 3830648,
-    "manifest_note": "manifest 3,830,648 B",
     "note": "receipt 559 KB (27 % of 2 MiB), intent 549 KB (52 % of the 1 MiB read cap): not binding",
     "references": 8192,
     "songs": 1,
     "unique_digests": 8192,
     "viable": true,
     "violated": []
+   },
+   {
+    "case": "F4 4,000 digests named by 9,000 distinct asset records (digests fit)",
+    "expected_viable": false,
+    "manifest_bytes_model": 2646349,
+    "note": "the existing validator also limits LOGICAL asset records to 8192: refused although the unique digests fit (confirmed with the real writer at a reduced limit)",
+    "references": 4000,
+    "songs": 1,
+    "unique_digests": 4000,
+    "viable": false,
+    "violated": [
+     "asset_records"
+    ]
    }
   ],
   "confirmed_bounds_closure": [
@@ -4759,6 +4772,7 @@
    "base": 449.46,
    "cue": 145.21,
    "extra_chunk": 105.07,
+   "record": 155.0,
    "ref": 66.57,
    "song": 178.63,
    "unique": 400.82
@@ -4766,9 +4780,15 @@
   "real_writer_manifest_check": [
    {
     "chunks": 64,
-    "manifest_bytes": 56063,
+    "cues": 128,
+    "manifest_bytes": 56575,
     "model": {
+     "asset_records": 64,
      "checks": {
+      "asset_records": [
+       64,
+       8192
+      ],
       "chunks": [
        64,
        100000
@@ -4802,14 +4822,23 @@
      "viable": true,
      "violated": []
     },
+    "records": 64,
+    "references": 128,
     "refused": null,
+    "songs": 16,
     "unique": 64
    },
    {
     "chunks": 64,
-    "manifest_bytes": 86015,
+    "cues": 256,
+    "manifest_bytes": 86783,
     "model": {
+     "asset_records": 64,
      "checks": {
+      "asset_records": [
+       64,
+       8192
+      ],
       "chunks": [
        64,
        100000
@@ -4843,14 +4872,23 @@
      "viable": true,
      "violated": []
     },
+    "records": 64,
+    "references": 256,
     "refused": null,
+    "songs": 32,
     "unique": 64
    },
    {
     "chunks": 256,
-    "manifest_bytes": 162971,
+    "cues": 256,
+    "manifest_bytes": 164507,
     "model": {
+     "asset_records": 256,
      "checks": {
+      "asset_records": [
+       256,
+       8192
+      ],
       "chunks": [
        256,
        100000
@@ -4884,14 +4922,23 @@
      "viable": true,
      "violated": []
     },
+    "records": 256,
+    "references": 256,
     "refused": null,
+    "songs": 32,
     "unique": 256
    },
    {
     "chunks": 25,
-    "manifest_bytes": 44616,
+    "cues": 200,
+    "manifest_bytes": 45116,
     "model": {
+     "asset_records": 25,
      "checks": {
+      "asset_records": [
+       25,
+       8192
+      ],
       "chunks": [
        25,
        100000
@@ -4925,8 +4972,161 @@
      "viable": true,
      "violated": []
     },
+    "records": 25,
+    "references": 50,
     "refused": null,
+    "songs": 10,
     "unique": 25
+   },
+   {
+    "chunks": 32,
+    "cues": 64,
+    "manifest_bytes": 31033,
+    "model": {
+     "asset_records": 64,
+     "checks": {
+      "asset_records": [
+       64,
+       8192
+      ],
+      "chunks": [
+       32,
+       100000
+      ],
+      "digests": [
+       32,
+       8192
+      ],
+      "intent_bytes": [
+       4176,
+       1048576
+      ],
+      "manifest_bytes": [
+       31088,
+       16777216
+      ],
+      "receipt_bytes": [
+       5376,
+       2097152
+      ],
+      "songs": [
+       8,
+       64
+      ]
+     },
+     "manifest_bytes": 31088,
+     "receipt_bytes": 5376,
+     "references": 32,
+     "songs": 8,
+     "unique_digests": 32,
+     "viable": true,
+     "violated": []
+    },
+    "records": 64,
+    "references": 32,
+    "refused": null,
+    "songs": 8,
+    "unique": 32
+   },
+   {
+    "chunks": 24,
+    "cues": 128,
+    "manifest_bytes": 37457,
+    "model": {
+     "asset_records": 48,
+     "checks": {
+      "asset_records": [
+       48,
+       8192
+      ],
+      "chunks": [
+       24,
+       100000
+      ],
+      "digests": [
+       24,
+       8192
+      ],
+      "intent_bytes": [
+       3632,
+       1048576
+      ],
+      "manifest_bytes": [
+       37364,
+       16777216
+      ],
+      "receipt_bytes": [
+       8032,
+       2097152
+      ],
+      "songs": [
+       16,
+       64
+      ]
+     },
+     "manifest_bytes": 37364,
+     "receipt_bytes": 8032,
+     "references": 32,
+     "songs": 16,
+     "unique_digests": 24,
+     "viable": true,
+     "violated": []
+    },
+    "records": 48,
+    "references": 32,
+    "refused": null,
+    "songs": 16,
+    "unique": 24
+   },
+   {
+    "chunks": 20,
+    "cues": 120,
+    "manifest_bytes": 41685,
+    "model": {
+     "asset_records": 100,
+     "checks": {
+      "asset_records": [
+       100,
+       8192
+      ],
+      "chunks": [
+       20,
+       100000
+      ],
+      "digests": [
+       20,
+       8192
+      ],
+      "intent_bytes": [
+       3360,
+       1048576
+      ],
+      "manifest_bytes": [
+       42207,
+       16777216
+      ],
+      "receipt_bytes": [
+       5360,
+       2097152
+      ],
+      "songs": [
+       10,
+       64
+      ]
+     },
+     "manifest_bytes": 42207,
+     "receipt_bytes": 5360,
+     "references": 32,
+     "songs": 10,
+     "unique_digests": 20,
+     "viable": true,
+     "violated": []
+    },
+    "records": 100,
+    "references": 32,
+    "refused": null,
+    "songs": 10,
+    "unique": 20
    }
   ]
  }

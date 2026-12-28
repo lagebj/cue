@@ -447,14 +447,24 @@ def check_physical(sysm, ident, stage):
     return now
 
 
-def check_stage_safety(sysm, ident, stage, allowed_partitions):
-    """The safety facts that must still hold immediately before a destructive stage, with the disk's own expected state: only
-    partitions in `allowed_partitions` exist, none is mounted, swap or held, and no CUE-CREATIVE filesystem has appeared."""
+def check_stage_safety(sysm, ident, stage, expected_partitions):
+    """The safety facts that must still hold immediately before a destructive stage, with the disk's own expected state: EXACTLY
+    the partitions in `expected_partitions` (device numbers) exist under the authorised disk, each resolves to it as its only
+    physical backing, none is mounted, swap or held, and no CUE-CREATIVE filesystem has appeared. A missing, extra or unresolvable
+    partition refuses. Returns the current partition records, from which a destructive target must be taken."""
     now = check_physical(sysm, ident, stage)
     devs = sysm.block_devices()
     mine = [d for d in devs if d.get('pkname') == _kname(devs, ident.majmin) and d.get('type') == 'part']
-    unexpected = sorted(p['majmin'] for p in mine if p['majmin'] not in allowed_partitions)
-    _need(not unexpected, 'TARGET_CHANGED', f'before {stage}: unexpected partitions {unexpected} appeared on the target')
+    found = sorted(p['majmin'] for p in mine)
+    _need(found == sorted(expected_partitions), 'TARGET_CHANGED',
+          f'before {stage}: the partitions of the target are {found}, expected exactly {sorted(expected_partitions)}')
+    for p in mine:
+        _need(p.get('path') and p.get('majmin'), 'TARGET_CHANGED', f'before {stage}: a partition has no device path or number')
+        try:
+            backing = sysm.whole_disks_of(p['majmin'])
+        except OSError as e:
+            raise Refusal('TARGET_CHANGED', f'before {stage}: cannot establish the disk behind partition {p["majmin"]}: {e}')
+        _need(backing == {ident.majmin}, 'TARGET_CHANGED', f'before {stage}: partition {p["majmin"]} is not backed by the authorised disk')
     devnums = {ident.majmin, *(p['majmin'] for p in mine)}
     _need(not [m for m in sysm.mountinfo() if m['majmin'] in devnums], 'TARGET_MOUNTED', f'before {stage}: the target (or a partition) is mounted')
     swaps = sysm.swap_devices()
@@ -464,7 +474,7 @@ def check_stage_safety(sysm, ident, stage, allowed_partitions):
     for d in devs:
         _need((d.get('label') or '').casefold() != LABEL.casefold(),
               'EXISTING_CREATIVE', f'before {stage}: a {LABEL} filesystem exists: it is never overwritten')
-    return now
+    return mine
 
 
 def _kname(devs, majmin):
@@ -727,16 +737,17 @@ class Provisioner:
         s.wipefs(plan.disk_path)
         s.settle()
         self.complete('signatures_removed', 'signatures removed')
-        check_stage_safety(s, ident, 'partition-table creation', allowed_partitions=())
+        check_stage_safety(s, ident, 'partition-table creation', expected_partitions=())
         self.enter('partitioning')
         s.partition(plan.disk_path)
         s.settle()
         part = self.find_new_partition(ident)
         self.complete('partitioned', 'partition table and partition created')
-        check_stage_safety(s, ident, 'filesystem creation', allowed_partitions=(part['majmin'],))
+        current, = check_stage_safety(s, ident, 'filesystem creation', expected_partitions=(part['majmin'],))
+        _need(current['path'] == part['path'], 'TARGET_CHANGED', 'before filesystem creation: the partition device path changed')
         self.fs_uuid = plan.fs_uuid
         self.enter('filesystem_incomplete')
-        s.mkfs(part['path'], LABEL, plan.fs_uuid)
+        s.mkfs(current['path'], LABEL, plan.fs_uuid)         # the destination is the partition just validated, never an earlier path
         s.settle()
         self.verify_new_filesystem(plan, part['majmin'])
         self.complete('formatted', 'filesystem created and verified')

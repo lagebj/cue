@@ -731,6 +731,82 @@ class PhysicalIdentityAtEveryDestructiveStage(unittest.TestCase):
         self.assertEqual([a[0] for n, a in f.calls if n == 'mkfs'], ['/dev/sdb1'])
 
 
+class PartitionIdentityImmediatelyBeforeMkfs(unittest.TestCase):
+    """F08: mkfs runs only against a partition positively re-established as the intended partition of the authorised disk."""
+
+    def after_discovery(self, mutate):
+        """Run the REAL partition discovery, then change the world: the earliest point at which the old code would still go on."""
+        f = Fake()
+        real = PV.Provisioner.find_new_partition
+
+        def find(self_, ident):
+            found = real(self_, ident)
+            mutate(f)
+            return found
+        original = PV.Provisioner.find_new_partition
+        PV.Provisioner.find_new_partition = find
+        self.addCleanup(setattr, PV.Provisioner, 'find_new_partition', original)
+        rc, out = run(f, apply=True)
+        return f, rc, out
+
+    def refused(self, mutate, code='TARGET_CHANGED'):
+        f, rc, out = self.after_discovery(mutate)
+        self.assertEqual(rc, 2, out)
+        self.assertIn(f'[{code}]', out)
+        self.assertEqual(f.destructive(), ['wipefs', 'partition'], out)          # mkfs never called
+        self.assertNotIn('mkfs', f.names())
+        self.assertIn('partition table and partition created', out)
+        self.assertNotIn('filesystem created and verified', out)
+        self.assertNotIn('Re-run with --repair', out)
+        self.assertNotIn('done:', out)
+        return out
+
+    def test_the_reviewer_reproduction_the_partition_association_changes_right_after_discovery(self):
+        out = self.refused(lambda f: f.backing.__setitem__('8:17', {'8:32'}))
+        self.assertIn('is not backed by the authorised disk', out)
+
+    def test_the_expected_partition_disappears_after_discovery(self):
+        self.refused(lambda f: setattr(f, 'devs', [d for d in f.devs if d['majmin'] != '8:17']))
+
+    def test_the_expected_partition_is_replaced_by_one_with_another_device_number(self):
+        def swap(f):
+            for d in f.devs:
+                if d['majmin'] == '8:17':
+                    d.update(majmin='8:18')
+            f.backing['8:18'] = {'8:16'}
+        self.refused(swap)
+
+    def test_the_device_path_now_belongs_to_a_different_partition(self):
+        self.refused(lambda f: next(d for d in f.devs if d['majmin'] == '8:17').update(path='/dev/sdz9'))
+
+    def test_the_partition_moves_to_another_disk_in_the_listing(self):
+        self.refused(lambda f: next(d for d in f.devs if d['majmin'] == '8:17').update(pkname='sda'))
+
+    def test_the_partition_backing_cannot_be_established(self):
+        self.refused(lambda f: f.backing.pop('8:17'))
+
+    def test_the_partition_device_identity_is_unknown(self):
+        self.refused(lambda f: next(d for d in f.devs if d['majmin'] == '8:17').update(majmin=None))
+
+    def test_an_additional_partition_appears(self):
+        self.refused(lambda f: f.devs.append(part('sdb2', '8:18', 'sdb')))
+
+    def test_the_partition_becomes_mounted_swap_or_held(self):
+        self.refused(lambda f: f.mounts.append({'majmin': '8:17', 'target': '/mnt/x', 'fstype': 'ext4', 'source': '/dev/sdb1'}), 'TARGET_MOUNTED')
+        self.refused(lambda f: f.swaps.add('8:17'), 'TARGET_SWAP')
+        self.refused(lambda f: f.held.__setitem__('8:17', ['dm-0']), 'TARGET_HELD')
+
+    def test_a_protected_filesystem_appears_on_the_partition(self):
+        self.refused(lambda f: next(d for d in f.devs if d['majmin'] == '8:17').update(fstype='ext4', label=PV.LABEL), 'EXISTING_CREATIVE')
+
+    def test_legitimate_provisioning_calls_mkfs_exactly_once_on_the_validated_partition(self):
+        f, rc, out = self.after_discovery(lambda f: None)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(f.destructive(), ['wipefs', 'partition', 'mkfs'])
+        self.assertEqual([a[0] for n, a in f.calls if n == 'mkfs'], ['/dev/sdb1'])
+        self.assertIn('filesystem created and verified', out)
+
+
 class ExistingFilesystemsAreNeverErased(unittest.TestCase):
     """F05: the no-reformat guarantee holds whatever the layout."""
 

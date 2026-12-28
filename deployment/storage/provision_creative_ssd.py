@@ -425,6 +425,55 @@ def discover_target(sysm, serial, model, size):
     return d, parts, devs, ident
 
 
+def immutable_identity(ident):
+    """What must never change during a provisioning: the physical disk. The partition table and the partitions are EXPECTED to
+    change (that is the operation), so they are deliberately not part of it."""
+    return (ident.serial, ident.model, ident.size, ident.id_path, ident.majmin)
+
+
+def check_physical(sysm, ident, stage):
+    """Re-establish, from the system now, that the disk with the authorised serial is still the SAME physical disk (serial,
+    model, capacity, ATA topology and device number all as at discovery) and that no other disk answers to that serial. A device
+    number or path alone is never accepted as proof. Refuses (TARGET_CHANGED) otherwise; any unknown fact is a refusal."""
+    try:
+        _d, _p, _devs, now = discover_target(sysm, ident.serial, ident.model, ident.size)
+    except Refusal as r:
+        raise Refusal('TARGET_CHANGED', f'before {stage}: the authorised disk can no longer be positively identified ({r.code}: {r.message})')
+    if immutable_identity(now) != immutable_identity(ident):
+        raise Refusal('TARGET_CHANGED', f'before {stage}: the physical identity of the target changed since discovery')
+    holder = [d for d in sysm.block_devices() if d.get('majmin') == ident.majmin and d.get('type') == 'disk']
+    if len(holder) != 1 or holder[0].get('serial') != ident.serial:
+        raise Refusal('TARGET_CHANGED', f'before {stage}: device {ident.majmin} is not the authorised disk')
+    return now
+
+
+def check_stage_safety(sysm, ident, stage, allowed_partitions):
+    """The safety facts that must still hold immediately before a destructive stage, with the disk's own expected state: only
+    partitions in `allowed_partitions` exist, none is mounted, swap or held, and no CUE-CREATIVE filesystem has appeared."""
+    now = check_physical(sysm, ident, stage)
+    devs = sysm.block_devices()
+    mine = [d for d in devs if d.get('pkname') == _kname(devs, ident.majmin) and d.get('type') == 'part']
+    unexpected = sorted(p['majmin'] for p in mine if p['majmin'] not in allowed_partitions)
+    _need(not unexpected, 'TARGET_CHANGED', f'before {stage}: unexpected partitions {unexpected} appeared on the target')
+    devnums = {ident.majmin, *(p['majmin'] for p in mine)}
+    _need(not [m for m in sysm.mountinfo() if m['majmin'] in devnums], 'TARGET_MOUNTED', f'before {stage}: the target (or a partition) is mounted')
+    swaps = sysm.swap_devices()
+    _need(None not in swaps and not (swaps & devnums), 'TARGET_SWAP', f'before {stage}: the target is swap, or swap cannot be established')
+    for mm in sorted(devnums):
+        _need(not sysm.holders(mm), 'TARGET_HELD', f'before {stage}: {mm} is held by another device')
+    for d in devs:
+        _need((d.get('label') or '').casefold() != LABEL.casefold(),
+              'EXISTING_CREATIVE', f'before {stage}: a {LABEL} filesystem exists: it is never overwritten')
+    return now
+
+
+def _kname(devs, majmin):
+    for d in devs:
+        if d.get('majmin') == majmin and d.get('type') == 'disk':
+            return d.get('kname')
+    return None
+
+
 def _fstab_entries(text):
     for n, line in enumerate(text.splitlines(), 1):
         s = line.split('#', 1)[0].strip()
@@ -451,7 +500,7 @@ def validate(sysm, args):
     target_devs = {ident.majmin, *ident.partitions}
 
     # an existing, correctly placed provisioning may be mounted at the creative mount point; nothing else of the target may be mounted
-    existing = [p for p in parts if p.get('label') == LABEL]
+    existing = [p for p in parts if (p.get('label') or '').casefold() == LABEL.casefold()]
     ours = {existing[0]['majmin']} if len(existing) == 1 and existing[0].get('fstype') == 'ext4' else set()
     for m in sysm.mountinfo():
         legit = m['target'] == MOUNT_POINT and m['majmin'] in ours and m['fstype'] == 'ext4'
@@ -476,11 +525,15 @@ def validate(sysm, args):
         _need(disks, 'SYSTEM_UNKNOWN', f'no physical disk resolved for {path}')
         _need(ident.majmin not in disks, 'TARGET_IS_SYSTEM', f'{path} is backed by the target disk')
 
-    # existing labels, existing provisioning
-    labelled = [x for x in devs if x.get('label') == LABEL]
+    # existing labels, existing provisioning: a CUE-CREATIVE filesystem is never erased, whatever its layout
+    _need((d.get('label') or '').casefold() != LABEL.casefold(), 'EXISTING_LAYOUT_UNSUPPORTED',
+          f'a {LABEL} filesystem sits directly on the whole disk: that layout is not provisioned by this tool and is preserved untouched')
+    labelled = [x for x in devs if (x.get('label') or '').casefold() == LABEL.casefold()]
     elsewhere = [x for x in labelled if x.get('kname') != d['kname'] and x.get('pkname') != d['kname']]
     _need(not elsewhere, 'LABEL_ELSEWHERE', f'a filesystem labelled {LABEL} exists on another device')
     _need(len(existing) <= 1, 'LABEL_AMBIGUOUS', f'more than one partition of the target is labelled {LABEL}')
+    _need(not [x for x in labelled if x.get('type') not in ('disk', 'part')], 'EXISTING_LAYOUT_UNSUPPORTED',
+          f'a {LABEL} filesystem exists in an unsupported layout: it is preserved untouched')
 
     # mount point
     mp = sysm.inspect_path(MOUNT_POINT)
@@ -573,6 +626,7 @@ class Provisioner:
     def __init__(self, sysm, args, out=print):
         self.sys, self.args, self.out = sysm, args, out
         self.stage = None
+        self.done = []
         self.touched = False
         self.fs_uuid = None
 
@@ -604,6 +658,7 @@ class Provisioner:
             else:
                 _need(plan.mode == 'existing', 'NOTHING_TO_REPAIR', f'no {LABEL} filesystem exists on the target disk')
                 self.repair(plan)
+            self.out('completed stages: ' + ', '.join(self.done))
             return 0
         except Refusal as r:
             self.out(f'REFUSED [{r.code}]: {r.message}')
@@ -619,12 +674,40 @@ class Provisioner:
             return 1
 
     # -- state after a failure ---------------------------------------------------------------------------------------------
+    # The stage is set to the INCOMPLETE form before a step starts and to the COMPLETE form only when the step (and, for the
+    # filesystem, its verification) has really finished. `done` lists the stages that actually completed.
+    STAGE_TEXT = {
+        None: 'no changes were made',
+        'mount_point_prepared': f'only the empty mount point {MOUNT_POINT} was prepared; the disk was not touched',
+        'wiping': 'signature removal was started and may be incomplete: the disk has NO usable content; it holds no valid filesystem. '
+                  'Safe next action: run this tool in check mode; if it reports a fresh disk, --apply may be run again (it re-verifies the disk)',
+        'signatures_removed': 'the signatures were removed; the disk has no partition table and no filesystem. '
+                              'Safe next action: check mode, then --apply again',
+        'partitioning': 'partitioning was started and may be incomplete; the disk holds NO filesystem. '
+                        'Safe next action: check mode, then --apply again',
+        'partitioned': 'the disk is partitioned but holds NO filesystem yet. Safe next action: check mode, then --apply again',
+        'filesystem_incomplete': 'filesystem creation was started and its result is not verified: NO valid ext4 filesystem is established '
+                                 'and --repair is not available. Safe next action: check mode; if the disk is reported fresh, --apply again, '
+                                 'otherwise inspect the disk by hand',
+        'formatted': f'a valid ext4 filesystem labelled {LABEL} (uuid {{uuid}}) was created and verified on the authorised disk; '
+                     'the mount configuration was not started. Re-run with --repair to finish it (--repair never reformats)',
+        'configuring': f'a valid ext4 filesystem labelled {LABEL} (uuid {{uuid}}) exists but the mount configuration is incomplete: fstab may or may '
+                       'not have been replaced (a backup was written first). Re-run with --repair to finish it (--repair never reformats)',
+        'configured': 'the filesystem is mounted and configured; only the final verification did not complete. '
+                      'Re-run with --repair to repeat the final checks (it never reformats)',
+    }
+    REPAIRABLE = ('formatted', 'configuring', 'configured')
+
+    def enter(self, stage):
+        self.stage = stage
+
+    def complete(self, stage, label):
+        self.stage = stage
+        self.done.append(label)
+
     def state_after_failure(self):
-        return {None: 'nothing was changed',
-                'prepared': f'only the empty mount point {MOUNT_POINT} was prepared; the disk was not touched',
-                'formatted': f'the disk now carries an empty ext4 filesystem labelled {LABEL} (uuid {self.fs_uuid}); fstab was not '
-                             f'replaced unless the step below says so. Re-run with --repair to finish the configuration (it never reformats)',
-                'configured': 'the filesystem is mounted and configured; only the final checks did not complete'}[self.stage]
+        text = self.STAGE_TEXT[self.stage].replace('{uuid}', str(self.fs_uuid))
+        return ('completed stages: ' + (', '.join(self.done) or 'none') + '\n' + text)
 
     # -- apply (fresh) -----------------------------------------------------------------------------------------------------
     def apply_fresh(self, plan):
@@ -636,22 +719,51 @@ class Provisioner:
         check_new_fstab(s, new_text, plan.fs_uuid)
         pid_before = s.service_pid('cue.service')
         self.prepare_mount_point()
-        self.stage = 'prepared'
-        # re-validate the target and every safety fact immediately before the first destructive command
-        self.revalidate(plan)
+        self.complete('mount_point_prepared', 'mount point prepared')
+        # every destructive stage is preceded by a fresh proof that this is still the authorised physical disk
+        self.revalidate(plan)                                          # full validation before the first destructive command
         self.touched = True
+        self.enter('wiping')
         s.wipefs(plan.disk_path)
-        self.stage = 'formatted'
-        self.fs_uuid = plan.fs_uuid
+        s.settle()
+        self.complete('signatures_removed', 'signatures removed')
+        check_stage_safety(s, ident, 'partition-table creation', allowed_partitions=())
+        self.enter('partitioning')
         s.partition(plan.disk_path)
         s.settle()
         part = self.find_new_partition(ident)
+        self.complete('partitioned', 'partition table and partition created')
+        check_stage_safety(s, ident, 'filesystem creation', allowed_partitions=(part['majmin'],))
+        self.fs_uuid = plan.fs_uuid
+        self.enter('filesystem_incomplete')
         s.mkfs(part['path'], LABEL, plan.fs_uuid)
         s.settle()
+        self.verify_new_filesystem(plan, part['majmin'])
+        self.complete('formatted', 'filesystem created and verified')
+        self.enter('configuring')
         self.finish_configuration(plan, part['majmin'], new_text)
+        self.done.append('configuration complete')
         self.final_checks(pid_before)
 
+    def verify_new_filesystem(self, plan, part_majmin):
+        """Only now is the filesystem reported as valid: the same authorised disk, and on it the single new partition carrying
+        exactly the planned ext4 filesystem."""
+        s, ident = self.sys, plan.identity
+        check_physical(s, ident, 'filesystem verification')
+        devs = s.block_devices()
+        kname = _kname(devs, ident.majmin)
+        mine = [d for d in devs if d.get('pkname') == kname and d.get('type') == 'part']
+        _need([p['majmin'] for p in mine] == [part_majmin], 'TARGET_CHANGED', 'the partitions of the authorised disk are not as created')
+        p = mine[0]
+        _need(p.get('fstype') == 'ext4' and (p.get('uuid') or '').lower() == plan.fs_uuid.lower() and p.get('label') == LABEL,
+              'FILESYSTEM_UNVERIFIED', 'the new filesystem is not the planned ext4 filesystem')
+        try:
+            _need(s.whole_disks_of(part_majmin) == {ident.majmin}, 'TARGET_CHANGED', 'the new partition is not on the authorised disk')
+        except OSError as e:
+            raise Refusal('TARGET_CHANGED', f'cannot establish the disk behind the new partition: {e}')
+
     def revalidate(self, plan):
+        check_physical(self.sys, plan.identity, 'the first destructive command')
         again = validate(self.sys, self.args)
         _need(again.mode == plan.mode == 'fresh', 'TARGET_CHANGED', 'the provisioning state changed since discovery')
         _need(again.identity == plan.identity, 'TARGET_CHANGED', 'the target disk identity changed since discovery')
@@ -677,14 +789,21 @@ class Provisioner:
             if len(disk) == 1:
                 parts = [p for p in devs if p.get('pkname') == disk[0]['kname'] and p.get('type') == 'part']
                 if len(parts) == 1 and parts[0].get('path') and parts[0].get('majmin'):
+                    try:
+                        backing = self.sys.whole_disks_of(parts[0]['majmin'])
+                    except OSError as e:
+                        raise Refusal('TARGET_CHANGED', f'cannot establish the disk behind the new partition: {e}')
+                    _need(backing == {ident.majmin}, 'TARGET_CHANGED', 'the new partition is not on the authorised disk')
                     return parts[0]
             self.sys.settle()
+        check_physical(self.sys, ident, 'partition discovery')            # a vanished or replaced disk is a refusal, not a plain failure
         raise Failure('the new partition did not appear (or more than one exists) on the target disk')
 
     # -- shared by apply and repair ------------------------------------------------------------------------------------
     def finish_configuration(self, plan, part_majmin, new_text):
         s = self.sys
         check_new_fstab(s, new_text, plan.fs_uuid)
+        check_physical(s, plan.identity, 'mount configuration')          # immediately before the first configuration change
         if new_text != s.fstab_text():
             self.out(f'fstab backup: {s.backup_fstab()}')
             s.write_fstab(new_text)
@@ -693,7 +812,7 @@ class Provisioner:
             s.mount(MOUNT_POINT)
         self.verify_mount(plan, part_majmin)                           # 6: before ANY ownership or directory change
         s.configure_root(MOUNT_POINT, part_majmin, SERVICE_USER, AREAS)   # 7 (verified by device again, through the descriptor)
-        self.stage = 'configured'
+        self.enter('configured')
 
     def verify_mount(self, plan, part_majmin):
         s, ident = self.sys, plan.identity
@@ -735,7 +854,9 @@ class Provisioner:
         target_devs = {ident.majmin, *ident.partitions}
         pid_before = s.service_pid('cue.service')
         self.fs_uuid = plan.fs_uuid
-        self.stage = 'formatted'
+        self.done.append('existing filesystem found (not modified)')
+        check_physical(s, ident, 'repair')
+        self.enter('configuring')
         if not plan.findings:
             self.out('nothing to repair')
         mp = s.inspect_path(MOUNT_POINT)
@@ -748,6 +869,7 @@ class Provisioner:
         new_text = new_fstab_text(s.fstab_text(), plan.fs_uuid, s.resolve_spec, target_devs)
         self.touched = True
         self.finish_configuration(plan, plan.partition_majmin, new_text)
+        self.done.append('configuration complete')
         self.final_checks(pid_before)
 
 

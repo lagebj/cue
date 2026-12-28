@@ -116,13 +116,17 @@ IDENTITY_MISMATCH = 'IDENTITY_MISMATCH'
 PERFORMANCE_IDENTITY_UNKNOWN = 'PERFORMANCE_IDENTITY_UNKNOWN'
 SHARED_PATH_NOT_ON_PERFORMANCE = 'SHARED_PATH_NOT_ON_PERFORMANCE'
 MEASUREMENT_FAILED = 'MEASUREMENT_FAILED'
+PERFORMANCE_PATH_MISMATCH = 'PERFORMANCE_PATH_MISMATCH'      # the declared path, the authority's path and what its sampler measures are not one filesystem
 
 # additional admission refusals (stable, with policy.REFUSAL_REASONS)
 STORAGE_DOMAIN_UNAVAILABLE = 'STORAGE_DOMAIN_UNAVAILABLE'
 STORAGE_DOMAIN_UNSAFE = 'STORAGE_DOMAIN_UNSAFE'
 CATEGORY_NOT_IN_DOMAIN = 'CATEGORY_NOT_IN_DOMAIN'
 STORAGE_DOMAIN_UNKNOWN = 'STORAGE_DOMAIN_UNKNOWN'
-DOMAIN_REFUSAL_REASONS = (STORAGE_DOMAIN_UNAVAILABLE, STORAGE_DOMAIN_UNSAFE, CATEGORY_NOT_IN_DOMAIN, STORAGE_DOMAIN_UNKNOWN)
+STORAGE_DOMAIN_CHANGED = 'STORAGE_DOMAIN_CHANGED'                  # the domain changed while the request was being admitted: nothing is held
+STORAGE_AUTHORITY_INCONSISTENT = 'STORAGE_AUTHORITY_INCONSISTENT'  # the performance authority contradicts the declared path or filesystem
+DOMAIN_REFUSAL_REASONS = (STORAGE_DOMAIN_UNAVAILABLE, STORAGE_DOMAIN_UNSAFE, CATEGORY_NOT_IN_DOMAIN, STORAGE_DOMAIN_UNKNOWN,
+                          STORAGE_DOMAIN_CHANGED, STORAGE_AUTHORITY_INCONSISTENT)
 
 DEFAULT_CREATIVE_RESERVE = 10 * P.GiB      # proposed (ADR 0044), independently configurable, subject to appliance measurement
 
@@ -260,6 +264,12 @@ class Authority:
     ledger: Ledger
     writers: threading.RLock = field(default_factory=threading.RLock)
 
+    def __post_init__(self):
+        """One coherent authority: its ledger judges with THIS policy against THIS sampler. A mixed-up combination would let an
+        object that looks like one authority contradict itself (a ledger with weaker ceilings than the policy that is declared)."""
+        if self.ledger.sampler is not self.sampler or self.ledger.policy is not self.policy:
+            raise ValueError(f'the {self.name} authority is incoherent: its ledger does not use its policy and sampler')
+
     @classmethod
     def from_shared(cls, shared, name: str = PERFORMANCE) -> 'Authority':
         """Adopt the existing `SharedStorage` of the performance filesystem: no second ledger, sampler or mutex."""
@@ -323,17 +333,38 @@ class MultiAdmission:
 
 
 class StorageDomains:
-    """The routing and judgement layer over the per-filesystem authorities. `refresh()` is the collector entry point."""
+    """The routing and judgement layer over the per-filesystem authorities. `refresh()` is the collector entry point.
 
-    def __init__(self, performance_path: str, policy: P.Policy, probes: Probes, creative: CreativeSpec | None = None,
+    One source of truth for the performance side. When an existing authority is adopted (`performance=`), the registry policy
+    and the path are DERIVED from it (pass `None`), or, if passed, validated strictly against it at construction: the same
+    reserve and, for every category that may reside on the performance filesystem, the very same registered definition
+    (label, ownership, ceiling, item ceiling); any difference is a `ValueError`, never a silent weakening. At the first collector
+    pass the declared path, the authority's path and the filesystem its sampler measures must be one filesystem (compared by
+    device identity, not by string); until that is established, and whenever it stops being true, nothing is admitted in either
+    domain (`STORAGE_AUTHORITY_INCONSISTENT`) and the creative domain is `unsafe`. A creative filesystem that is the same as the
+    one the performance authority measures can never have an authority of its own (it is `absent: NOT_MOUNTED`).
+
+    Admission linearisation. `admit` captures ONE coherent view (domain state with its generation and the consistency verdict),
+    acquires the reservation from the originating ledger, then validates that the captured view is still current; otherwise it
+    releases exactly the reservation it acquired and refuses with `STORAGE_DOMAIN_CHANGED`. The linearisation point is that
+    validation: a reservation is only ever returned for a view that was current immediately after it was acquired, and it
+    records the device and generation of that view. No lock is held across a ledger call (lock order: ledger, then sampler)."""
+
+    def __init__(self, performance_path: str | None, policy: P.Policy | None, probes: Probes, creative: CreativeSpec | None = None,
                  measure: Callable[[str], P.Sample] | None = None, clock: Callable[[], float] = time.monotonic,
                  placement: Mapping[str, Placement] | None = None, performance: Authority | None = None):
         self.probes = probes
         self.creative_spec = creative
-        self._perf_path = performance_path
         self.placement = MappingProxyType({**DEFAULT_PLACEMENT, **(placement or {})})
         self._shared = creative is not None and creative.shared
         self._owns_perf = performance is None
+        if performance is None:
+            if policy is None or performance_path is None:
+                raise ValueError('a performance path and a policy are required unless an existing authority is adopted')
+        else:
+            performance_path = performance_path or performance.path
+            policy = self._validated_policy(policy, performance)
+        self._perf_path = performance_path
         unplaced = sorted(set(policy.categories) - set(self.placement))
         self.unplaced_categories = tuple(unplaced)           # registered but placed nowhere: refused everywhere (conservative)
         if performance is None:
@@ -341,15 +372,9 @@ class StorageDomains:
             pol = P.Policy(policy.reserve_bytes, {k: v for k, v in policy.categories.items() if k in perf_ids})
             sampler = P.Sampler(performance_path, measure, clock)
             performance = Authority(PERFORMANCE, performance_path, pol, sampler, Ledger(pol, sampler))
-        else:
-            need = set(domain_categories(PERFORMANCE, self.placement, True)) & set(policy.categories)
-            if self._shared:
-                need = set(policy.categories) - set(unplaced)
-            missing = sorted(need - set(performance.policy.categories))
-            if missing:
-                raise ValueError(f'the performance authority does not register {missing}')
         self.performance = performance
         self._perf_ident: Identity | None = None
+        self._fault: str | None = None if self._owns_perf else PERFORMANCE_IDENTITY_UNKNOWN   # adopted: unverified until a pass
         self._perf_lock = threading.Lock()
         self.creative: Authority | None = None
         self._tracker: _IdentitySampler | None = None
@@ -362,15 +387,43 @@ class StorageDomains:
                 pol = P.Policy(creative.reserve_bytes, {k: v for k, v in policy.categories.items() if k in ids})
                 self.creative = Authority(CREATIVE, creative.directory, pol, self._tracker, Ledger(pol, self._tracker))
 
-    # -- identity ------------------------------------------------------------------------------------------------------
+    def _validated_policy(self, declared: P.Policy | None, auth: Authority) -> P.Policy:
+        if declared is None:
+            return auth.policy                                  # derived: no second source of truth
+        if declared.reserve_bytes != auth.policy.reserve_bytes:
+            raise ValueError(f'the declared reserve ({declared.reserve_bytes}) contradicts the adopted authority ({auth.policy.reserve_bytes})')
+        need = set(declared.categories) if self._shared else set(domain_categories(PERFORMANCE, self.placement, True)) & set(declared.categories)
+        for cid in sorted(need):
+            have = auth.policy.categories.get(cid)
+            if have != declared.categories[cid]:
+                raise ValueError(f'category "{cid}" is registered differently in the adopted authority ({have}) than declared ({declared.categories[cid]})')
+        return declared
+
+    # -- identity and consistency ------------------------------------------------------------------------------------------
     def _identify_perf(self) -> Identity | None:
+        """The identity of the filesystem the performance authority actually MEASURES."""
         try:
-            ident = self.probes.identify(self._perf_path)
+            ident = self.probes.identify(self.performance.sampler.path)
         except OSError:
             ident = None
         with self._perf_lock:
             self._perf_ident = ident
         return ident
+
+    def _consistency(self, measured: Identity | None) -> str | None:
+        """Collector side. An owned authority measures the declared path by construction. An adopted one must describe the same
+        filesystem as the declared path and as its own path, established by device identity."""
+        if self._owns_perf:
+            return None
+        if measured is None:
+            return PERFORMANCE_IDENTITY_UNKNOWN
+        try:
+            others = [self.probes.identify(p) for p in {self._perf_path, self.performance.path}]
+        except OSError:
+            return PERFORMANCE_IDENTITY_UNKNOWN
+        if any(o.dev != measured.dev for o in others):
+            return PERFORMANCE_PATH_MISMATCH
+        return None
 
     # -- state -----------------------------------------------------------------------------------------------------------
     def authority(self, domain: str) -> Authority | None:
@@ -390,58 +443,80 @@ class StorageDomains:
     def performance_policy(self) -> P.Policy:
         return self.performance.policy
 
-    def state(self, domain: str) -> DomainState:
+    def _view(self, domain: str) -> tuple:
+        """One coherent (state, consistency verdict) pair. Each half is read atomically; a verdict change between the two
+        reads is caught by the admission validation, never trusted."""
+        with self._perf_lock:
+            fault = self._fault
         if domain == PERFORMANCE:
             with self._perf_lock:
                 dev = self._perf_ident.dev if self._perf_ident else None
-            return DomainState(PERFORMANCE, AVAILABLE, None, dev)
-        if domain == CREATIVE:
-            return self._tracker.domain_state() if self._tracker else DomainState(CREATIVE, NOT_CONFIGURED)
-        raise KeyError(domain)
+            st = DomainState(PERFORMANCE, UNSAFE if fault else AVAILABLE, fault, dev)
+        elif domain == CREATIVE:
+            st = self._tracker.domain_state() if self._tracker else DomainState(CREATIVE, NOT_CONFIGURED)
+            if fault and st.state != NOT_CONFIGURED:
+                st = DomainState(CREATIVE, UNSAFE, fault, st.device, st.generation)
+        else:
+            raise KeyError(domain)
+        return st, fault
+
+    def state(self, domain: str) -> DomainState:
+        return self._view(domain)[0]
 
     def refresh(self) -> None:
-        """Collector only (may block): re-measure the performance filesystem if this object owns its authority, then judge
-        and measure the creative filesystem from one open directory and publish state and reading together."""
+        """Collector only (may block): re-measure the performance filesystem if this object owns its authority, then judge the
+        consistency of an adopted one, then judge and measure the creative filesystem from one open directory and publish state
+        and reading together."""
         if self._owns_perf:
             self.performance.sampler.refresh()
-        self._identify_perf()
+        fault = self._consistency(self._identify_perf())
+        with self._perf_lock:
+            self._fault = fault
         if self._tracker is not None:
             self._tracker.refresh()
 
     # -- admission --------------------------------------------------------------------------------------------------
-    def _refusal(self, domain: str, request: Request, retained: bool):
+    def _refusal(self, domain: str, request: Request, retained: bool, view: tuple):
         if domain not in DOMAINS:
             return STORAGE_DOMAIN_UNKNOWN
+        st, fault = view
+        if fault:
+            return STORAGE_AUTHORITY_INCONSISTENT
         for c in {request.category, request.staging_category} - {None}:
             p = self.placement.get(c)
             if p is None or domain not in (p.resides if retained else p.new):
                 return CATEGORY_NOT_IN_DOMAIN
-        if domain == CREATIVE:
-            st = self.state(CREATIVE)
-            if st.state == NOT_CONFIGURED or not st.usable:
-                return STORAGE_DOMAIN_UNSAFE if st.state == UNSAFE else STORAGE_DOMAIN_UNAVAILABLE
+        if domain == CREATIVE and (st.state == NOT_CONFIGURED or not st.usable):
+            return STORAGE_DOMAIN_UNSAFE if st.state == UNSAFE else STORAGE_DOMAIN_UNAVAILABLE
         return None
 
     def admit(self, domain: str, request: Request, retained: bool = False) -> DomainDecision:
         """Admit against the filesystem the allocation will really occur on; free space elsewhere is irrelevant. Never
-        reroutes. `retained=True` states that the allocation maintains material already residing in that domain."""
-        why = self._refusal(domain, request, retained)
+        reroutes. `retained=True` states that the allocation maintains material already residing in that domain. A successful
+        admission is a decision, not permission for a later physical write: a writer revalidates at its write boundaries."""
+        view = self._view(domain) if domain in DOMAINS else None
+        why = self._refusal(domain, request, retained, view) if view else STORAGE_DOMAIN_UNKNOWN
         if why:
-            st = self.state(domain) if domain in DOMAINS else None
             detail = {'domain': domain}
-            if domain == CREATIVE and st is not None:
-                detail.update(state=st.state, cause=st.reason)
+            if view and domain == CREATIVE:
+                detail.update(state=view[0].state, cause=view[0].reason)
             return DomainDecision(False, (why,), detail)
+        st = view[0]
         auth = self.authority(domain)
-        st = self.state(domain)
         d = auth.ledger.admit(request)
         if not d.ok:
             return DomainDecision(False, d.reasons, dict(d.detail))
+        # linearisation point: the view that justified the admission must still be current now that the reservation exists
+        if self._view(domain) != view:
+            auth.ledger.release(d.token, 0)                    # exactly the reservation acquired here; nothing was written
+            now = self._view(domain)[0]
+            return DomainDecision(False, (STORAGE_DOMAIN_CHANGED,), {'domain': domain, 'state': now.state, 'cause': now.reason})
         return DomainDecision(True, (), {}, Reservation(domain, auth.name, st.device, st.generation, d.token, auth.ledger))
 
     def admit_many(self, requests: Mapping[str, Request], retained=()) -> MultiAdmission:
         """All-or-none reservation of every affected filesystem (the future contract of a cross-filesystem operation; nothing
-        here moves data). Fixed order; the first refusal or an exception releases exactly the reservations acquired."""
+        here moves data). Fixed order; the first refusal, a domain that changed while the others were being admitted, or an
+        exception releases exactly the reservations acquired."""
         unknown = [d for d in requests if d not in DOMAINS]
         if unknown:
             return MultiAdmission(False, (STORAGE_DOMAIN_UNKNOWN,))
@@ -457,6 +532,12 @@ class StorageDomains:
                         r.release(0)
                     return MultiAdmission(False, dec.reasons, decisions)
                 got[d] = dec.reservation
+            for d, r in got.items():                           # each domain must still be the one its reservation was admitted for
+                st, fault = self._view(d)
+                if fault or (st.generation, st.device) != (r.generation, r.device) or (d == CREATIVE and not st.usable):
+                    for rr in got.values():
+                        rr.release(0)
+                    return MultiAdmission(False, (STORAGE_DOMAIN_CHANGED,), decisions)
         except BaseException:
             for r in got.values():
                 try:
@@ -469,31 +550,31 @@ class StorageDomains:
     # -- views: never combined ----------------------------------------------------------------------------------------
     def health(self, domain: str) -> P.Health | None:
         """Health of the filesystem behind the domain; None when the domain is unavailable (never zero use)."""
-        if domain == PERFORMANCE:
-            return self.performance.ledger.health()
-        st = self.state(CREATIVE)
-        return self.creative.ledger.health() if st.usable and self.creative else None
+        st = self.state(domain)
+        auth = self.authority(domain)
+        return auth.ledger.health() if st.usable and auth else None
 
     def summary(self) -> dict:
-        """One entry per domain. A missing or unsafe creative domain is `unavailable` with a reason, never 0 % used, and no
-        combined percentage exists. Pending reservations survive unavailability and are reported."""
+        """One entry per domain, built from ONE state snapshot per domain so a concurrent change can never make it raise or
+        mix two states; non-blocking (no probe, no filesystem access). A missing or unsafe domain is `unavailable` with a
+        reason, never 0 % used, and no combined percentage exists. Pending reservations survive unavailability and are reported."""
         out = {}
         for d in DOMAINS:
             st = self.state(d)
-            h = self.health(d)
+            auth = self.authority(d)
             entry = {'domain': d, 'label': LABELS[d], 'availability': st.state, 'reason': st.reason,
                      'categories': list(domain_categories(d, self.placement)), 'blocking': False}
-            auth = self.authority(d)
             if auth is not None:
                 entry['pending_bytes'] = auth.ledger.pending()[0]
                 entry['unresolved'] = auth.ledger.unresolved()
             if st.state == NOT_CONFIGURED:
                 entry['level'] = 'NOT_CONFIGURED'
                 entry['indicator'] = None
-            elif not st.usable:
+            elif not st.usable or auth is None:
                 entry['level'] = 'UNAVAILABLE'
                 entry['indicator'] = None
             else:
+                h = auth.ledger.health()
                 entry['level'] = h.level
                 entry['indicator'] = h.indicator()
                 if st.state == SHARED:

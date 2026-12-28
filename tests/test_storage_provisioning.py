@@ -488,7 +488,7 @@ class CorrectProvisioning(unittest.TestCase):
         f, rc, out = self.apply()
         self.assertEqual(rc, 0, out)
         order = [n for n in f.names() if n not in ('block_devices', 'verify_fstab')]
-        self.assertEqual(order, ['make_mount_point', 'protect_mount_point', 'wipefs', 'partition', 'settle', 'mkfs', 'settle',
+        self.assertEqual(order, ['make_mount_point', 'protect_mount_point', 'wipefs', 'settle', 'partition', 'settle', 'mkfs', 'settle',
                                  'backup_fstab', 'write_fstab', 'daemon_reload', 'mount', 'configure_root', 'service_write_test', 'fstrim'])
 
     def test_every_read_and_check_precedes_the_first_mutation_and_the_target_is_revalidated(self):
@@ -560,8 +560,9 @@ class CorrectProvisioning(unittest.TestCase):
         f.fail_on['mount'] = PV.Failure('mount failed')
         rc, out = run(f, apply=True)
         self.assertEqual(rc, 1, out)
-        self.assertIn('empty ext4 filesystem labelled CUE-CREATIVE', out)
-        self.assertIn('--repair', out)
+        self.assertIn('valid ext4 filesystem labelled CUE-CREATIVE', out)
+        self.assertIn('the mount configuration is incomplete', out)
+        self.assertIn('Re-run with --repair', out)
         self.assertEqual(f.destructive(), ['wipefs', 'partition', 'mkfs'])
         before = len(f.calls)
         rc2, out2 = run(f, repair=True)
@@ -578,7 +579,8 @@ class CorrectProvisioning(unittest.TestCase):
         rc, out = run(f, apply=True)
         self.assertEqual(rc, 1, out)
         self.assertEqual(f.fstab, FSTAB)
-        self.assertIn('empty ext4 filesystem', out)
+        self.assertIn('valid ext4 filesystem', out)
+        self.assertIn('Re-run with --repair', out)
 
     def test_wiping_failure_leaves_fstab_and_primary_alone(self):
         f = Fake()
@@ -586,6 +588,300 @@ class CorrectProvisioning(unittest.TestCase):
         rc, out = run(f, apply=True)
         self.assertEqual(rc, 1, out)
         self.assertEqual((f.fstab, f.destructive()), (FSTAB, ['wipefs']))
+
+
+def at_nth(fake, name, n, action):
+    """Run `action` at the start of the n-th call of `name` (deterministic: no timing involved)."""
+    count = [0]
+
+    def hook():
+        count[0] += 1
+        if count[0] < n:
+            fake.hooks[name] = hook
+        else:
+            action()
+    fake.hooks[name] = hook
+
+
+def replace_physical_disk(fake, move_original_to=None):
+    """The authorised disk is replaced by a different physical disk at the SAME device number and path (serial differs);
+    optionally the original serial reappears elsewhere."""
+    fake.target().update(serial='OTHERSERIAL9999')
+    if move_original_to:
+        fake.devs.append(disk('sdc', move_original_to, SERIAL, SIZE, MODEL, id_path='pci-0000:00:1f.2-ata-4.0'))
+
+
+class PhysicalIdentityAtEveryDestructiveStage(unittest.TestCase):
+    """F05: a device number or path is not proof. Settle calls: 1 after signature removal, 2 after partitioning, 3 after mkfs."""
+
+    def stops(self, f, destructive, done_has, done_lacks=(), code='TARGET_CHANGED'):
+        rc, out = run(f, apply=True)
+        self.assertEqual(rc, 2, out)
+        self.assertIn(f'[{code}]', out)
+        self.assertEqual(f.destructive(), destructive, out)          # NO further destructive call after the change
+        for d in done_has:
+            self.assertIn(d, out)
+        for d in done_lacks:
+            self.assertNotIn(d, out)
+        self.assertNotIn('done:', out)
+        self.assertNotIn('Re-run with --repair', out)
+        self.assertNotIn('storage.yaml', out)
+        return out
+
+    def test_a_change_after_discovery_stops_before_the_first_destructive_command(self):
+        f = Fake()
+        f.hooks['protect_mount_point'] = lambda: replace_physical_disk(f)
+        self.stops(f, [], ['completed stages: mount point prepared'])
+
+    def test_a_change_after_signature_removal_stops_before_partitioning(self):
+        f = Fake()
+        at_nth(f, 'settle', 1, lambda: replace_physical_disk(f))
+        self.stops(f, ['wipefs'], ['signatures removed'], ['partition table and partition created'])
+
+    def test_a_change_after_partitioning_stops_before_mkfs(self):
+        f = Fake()
+        at_nth(f, 'settle', 2, lambda: replace_physical_disk(f))
+        self.stops(f, ['wipefs', 'partition'], ['partition table and partition created'], ['filesystem created'])
+
+    def test_the_reviewer_reproduction_serial_changed_between_partitioning_and_mkfs(self):
+        f = Fake()
+        at_nth(f, 'settle', 2, lambda: replace_physical_disk(f))
+        rc, out = run(f, apply=True)
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn('mkfs', f.names())
+
+    def test_device_number_reuse_by_a_different_disk_is_refused_at_every_stage(self):
+        for n, destructive in ((1, ['wipefs']), (2, ['wipefs', 'partition'])):
+            f = Fake()
+            at_nth(f, 'settle', n, lambda f=f: replace_physical_disk(f, move_original_to='8:32'))
+            self.stops(f, destructive, [])
+
+    def test_the_serial_disappearing_entirely_is_refused(self):
+        f = Fake()
+        at_nth(f, 'settle', 2, lambda: f.devs.remove(f.target()))
+        self.stops(f, ['wipefs', 'partition'], [])
+
+    def test_a_changed_capacity_model_or_topology_is_refused(self):
+        for key, value in (('size', SIZE + 512), ('model', 'OTHER 2.5 SSD'), ('id_path', 'pci-0000:00:1f.2-ata-9.0')):
+            f = Fake()
+            at_nth(f, 'settle', 2, lambda f=f, key=key, value=value: f.target().update({key: value}))
+            rc, out = run(f, apply=True)
+            self.assertEqual(rc, 2, (key, out))
+            self.assertEqual(f.destructive(), ['wipefs', 'partition'], key)
+
+    def test_a_new_partition_that_belongs_to_another_disk_is_refused(self):
+        f = Fake()
+        at_nth(f, 'settle', 2, lambda: f.backing.__setitem__('8:17', {'8:32'}))
+        self.stops(f, ['wipefs', 'partition'], [])
+
+    def test_a_partition_that_changes_disks_after_mkfs_is_never_reported_as_valid(self):
+        f = Fake()
+        at_nth(f, 'settle', 3, lambda: f.backing.__setitem__('8:17', {'8:32'}))
+        rc, out = run(f, apply=True)
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(f.destructive(), ['wipefs', 'partition', 'mkfs'])
+        self.assertNotIn('filesystem created and verified', out)
+        self.assertNotIn('Re-run with --repair', out)
+        self.assertIn('NO valid ext4 filesystem is established', out)
+        self.assertNotIn('backup_fstab', f.names())
+
+    def test_a_partition_appearing_unexpectedly_is_refused(self):
+        f = Fake()
+        at_nth(f, 'settle', 1, lambda: f.devs.append(part('sdb2', '8:18', 'sdb')))
+        self.stops(f, ['wipefs'], [])
+
+    def test_a_filesystem_appearing_on_the_target_is_refused(self):
+        f = Fake()
+        at_nth(f, 'settle', 2, lambda: next(d for d in f.devs if d['majmin'] == '8:17').update(fstype='ext4', label=PV.LABEL.lower()))
+        self.stops(f, ['wipefs', 'partition'], [], code='EXISTING_CREATIVE')
+
+    def test_the_target_becoming_mounted_between_stages_is_refused(self):
+        f = Fake()
+        at_nth(f, 'settle', 2, lambda: f.mounts.append({'majmin': '8:17', 'target': '/mnt/x', 'fstype': 'ext4', 'source': '/dev/sdb1'}))
+        rc, out = run(f, apply=True)
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(f.destructive(), ['wipefs', 'partition'])
+
+    def test_expected_changes_made_by_provisioning_itself_are_accepted(self):
+        """The partition table, the partition number and the filesystem signature all change legitimately."""
+        class Moving(Fake):
+            def partition(self, disk_path):
+                self.rec('partition', disk_path)
+                self.devs.append(part('sdb1', '8:19', 'sdb'))              # a DIFFERENT device number than the old partition
+                self.target().update(pttype='gpt')
+                self.backing['8:19'] = {'8:16'}
+
+            def mkfs(self, part_path, label, fs_uuid):
+                self.rec('mkfs', part_path, label, fs_uuid)
+                next(d for d in self.devs if d['path'] == part_path).update(fstype='ext4', label=label, uuid=fs_uuid)
+        f = Moving()
+        before = f.target()['pttype']
+        rc, out = run(f, apply=True)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(f.destructive(), ['wipefs', 'partition', 'mkfs'])
+        self.assertNotEqual(before, f.target()['pttype'])
+        self.assertIn('completed stages: mount point prepared, signatures removed, partition table and partition created, '
+                      'filesystem created and verified, configuration complete', out)
+
+    def test_every_destructive_call_targets_only_the_authorised_disk(self):
+        f = Fake()
+        rc, out = run(f, apply=True)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual([a[0] for n, a in f.calls if n in ('wipefs', 'partition')], ['/dev/sdb', '/dev/sdb'])
+        self.assertEqual([a[0] for n, a in f.calls if n == 'mkfs'], ['/dev/sdb1'])
+
+
+class ExistingFilesystemsAreNeverErased(unittest.TestCase):
+    """F05: the no-reformat guarantee holds whatever the layout."""
+
+    def preserved(self, f, code=None):
+        for kw in (dict(apply=True), dict(repair=True), dict()):
+            before = len(f.calls)
+            rc, out = run(f, **kw)
+            self.assertEqual([n for n, _ in f.calls[before:] if n in PV.System.DESTRUCTIVE], [], (kw, out))
+            if kw.get('apply'):
+                self.assertEqual(rc, 2, out)
+                if code:
+                    self.assertIn(f'[{code}]', out)
+        self.assertEqual(f.destructive(), [])
+
+    def test_a_filesystem_directly_on_the_whole_disk_is_preserved(self):
+        f = Fake()
+        f.devs = [d for d in f.devs if d.get('pkname') != 'sdb']
+        f.target().update(fstype='ext4', label=PV.LABEL, uuid='11111111-2222-4333-8444-555555555555', pttype=None)
+        self.preserved(f, 'EXISTING_LAYOUT_UNSUPPORTED')
+        self.assertEqual(f.mutations(), [])
+
+    def test_the_label_is_recognised_whatever_its_case(self):
+        f = Fake()
+        f.devs = [d for d in f.devs if d.get('pkname') != 'sdb']
+        f.target().update(fstype='ext4', label=PV.LABEL.lower())
+        self.preserved(f, 'EXISTING_LAYOUT_UNSUPPORTED')
+
+    def test_an_existing_partition_based_filesystem_is_preserved(self):
+        f = Fake()
+        f.provisioned(mounted=False, fstab=False)
+        self.preserved(f, 'ALREADY_PROVISIONED')
+
+    def test_a_labelled_partition_that_is_not_ext4_is_preserved(self):
+        f = Fake()
+        f.devs = [d for d in f.devs if d.get('pkname') != 'sdb'] + [part('sdb1', '8:17', 'sdb', 'xfs', PV.LABEL, 'abcd')]
+        self.preserved(f, 'EXISTING_UNUSABLE')
+        self.assertEqual(f.mutations(), [])
+
+    def test_two_labelled_partitions_are_preserved(self):
+        f = Fake()
+        f.devs = [d for d in f.devs if d.get('pkname') != 'sdb'] + [part('sdb1', '8:17', 'sdb', 'ext4', PV.LABEL, 'a1'),
+                                                                     part('sdb2', '8:18', 'sdb', 'ext4', PV.LABEL, 'a2')]
+        self.preserved(f, 'LABEL_AMBIGUOUS')
+
+    def test_a_labelled_filesystem_in_a_nested_layout_is_preserved(self):
+        f = Fake()
+        f.devs.append({'kname': 'dm-0', 'path': '/dev/dm-0', 'majmin': '254:0', 'type': 'crypt', 'size': 1, 'model': None, 'rota': None,
+                       'rm': None, 'pkname': 'sdb1', 'fstype': 'ext4', 'label': PV.LABEL, 'uuid': 'zz', 'pttype': None})
+        rc, out = run(f, apply=True)
+        self.assertEqual(rc, 2, out)
+        self.assertRegex(out, r'\[(LABEL_ELSEWHERE|EXISTING_LAYOUT_UNSUPPORTED)\]')
+        self.assertEqual(f.mutations(), [])
+
+    def test_a_filesystem_appearing_on_the_whole_disk_after_discovery_stops_everything(self):
+        f = Fake()
+        f.hooks['protect_mount_point'] = lambda: f.target().update(label=PV.LABEL, fstype='ext4')
+        rc, out = run(f, apply=True)
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(f.destructive(), [])
+
+
+class FailureStageReporting(unittest.TestCase):
+    """F05: the report says what actually completed, never claims a valid filesystem early, and offers --repair only when it can work."""
+
+    def test_a_failure_before_any_change_says_so(self):
+        f = Fake()
+        f.fail_on['make_mount_point'] = PV.Failure('read-only filesystem')
+        rc, out = run(f, apply=True)
+        self.assertEqual(rc, 1, out)
+        self.assertIn('completed stages: none', out)
+        self.assertIn('no changes were made', out)
+
+    def test_a_failure_during_signature_removal_is_not_reported_as_formatted(self):
+        f = Fake()
+        f.fail_on['wipefs'] = PV.Failure('busy')
+        rc, out = run(f, apply=True)
+        self.assertEqual(rc, 1, out)
+        self.assertIn('signature removal was started', out)
+        self.assertNotIn('valid ext4', out.replace('NO valid ext4', ''))
+        self.assertNotIn('Re-run with --repair', out)
+
+    def test_a_failure_before_mkfs_is_not_reported_as_formatted(self):
+        for step, text in (('partition', 'partitioning was started and may be incomplete'),):
+            f = Fake()
+            f.fail_on[step] = PV.Failure('parted failed')
+            rc, out = run(f, apply=True)
+            self.assertEqual(rc, 1, out)
+            self.assertIn(text, out)
+            self.assertIn('signatures removed', out)
+            self.assertNotIn('Re-run with --repair', out)
+            self.assertNotIn('filesystem created and verified', out)
+            self.assertEqual(run(f, repair=True)[0], 2)                      # and --repair really has nothing to repair
+            self.assertEqual(f.destructive(), ['wipefs', 'partition'])
+
+    def test_a_failure_during_mkfs_offers_no_invalid_repair_path(self):
+        f = Fake()
+        f.fail_on['mkfs'] = PV.Failure('mkfs failed')
+        rc, out = run(f, apply=True)
+        self.assertEqual(rc, 1, out)
+        self.assertIn('NO valid ext4 filesystem is established', out)
+        self.assertNotIn('Re-run with --repair', out)
+        self.assertNotIn('filesystem created and verified', out)
+        rc2, out2 = run(f, repair=True)
+        self.assertEqual(rc2, 2, out2)
+        self.assertIn('NOTHING_TO_REPAIR', out2)
+        self.assertEqual(f.destructive(), ['wipefs', 'partition', 'mkfs'])
+
+    def test_an_unverifiable_filesystem_after_mkfs_is_not_reported_as_valid(self):
+        class Wrong(Fake):
+            def mkfs(self, part_path, label, fs_uuid):
+                super().mkfs(part_path, label, 'ffffffff-0000-4000-8000-000000000000')
+        f = Wrong()
+        rc, out = run(f, apply=True)
+        self.assertEqual(rc, 2, out)
+        self.assertIn('[FILESYSTEM_UNVERIFIED]', out)
+        self.assertNotIn('Re-run with --repair', out)
+        self.assertNotIn('backup_fstab', f.names())
+
+    def test_a_configuration_failure_after_a_verified_filesystem_stays_repairable(self):
+        for step in ('backup_fstab', 'write_fstab', 'daemon_reload', 'mount', 'configure_root'):
+            f = Fake()
+            f.fail_on[step] = PV.Failure(step + ' failed')
+            rc, out = run(f, apply=True)
+            self.assertEqual(rc, 1, (step, out))
+            self.assertIn('filesystem created and verified', out)
+            self.assertIn('Re-run with --repair', out)
+            before = len(f.calls)
+            rc2, out2 = run(f, repair=True)
+            self.assertEqual(rc2, 0, (step, out2))
+            self.assertEqual([n for n, _ in f.calls[before:] if n in PV.System.DESTRUCTIVE], [])
+
+    def test_a_final_verification_failure_is_reported_as_such(self):
+        f = Fake()
+        f.fail_on['service_write_test'] = PV.Failure('not writable')
+        rc, out = run(f, apply=True)
+        self.assertEqual(rc, 1, out)
+        self.assertIn('only the final verification did not complete', out)
+        self.assertIn('configuration complete', out)
+        self.assertIn('Re-run with --repair', out)
+
+    def test_repair_checks_the_physical_identity_first(self):
+        f = Fake()
+        f.provisioned(mounted=False, fstab=False)
+        at_nth(f, 'verify_fstab', 2, lambda: replace_physical_disk(f))      # after discovery and the repair's own first check
+        rc, out = run(f, repair=True)
+        self.assertEqual(rc, 2, out)
+        self.assertIn('[TARGET_CHANGED]', out)
+        self.assertEqual(f.destructive(), [])
+        self.assertNotIn('backup_fstab', f.names())
+        self.assertNotIn('write_fstab', f.names())
+        self.assertNotIn('configure_root', f.names())
 
 
 class RealAdapterPieces(TempDirCase):

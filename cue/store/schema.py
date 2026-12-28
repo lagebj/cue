@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from .. import normalization as N
+from ..domain import capabilities as CAP
 from ..domain import manifest as M
 from ..domain.model import (Asset, Build, ContentDigest, Library, Setlist, Song, bad_id)
 from . import errors as E
@@ -200,7 +201,7 @@ def decode_selection(doc: dict, store_id: str) -> Selection:
 
 
 # -- transaction intent -------------------------------------------------------------------------------------------
-INTENT_KINDS = ('commit', 'publish', 'activate', 'rollback')
+INTENT_KINDS = ('commit', 'publish', 'activate', 'rollback', 'archive', 'export')
 
 
 @dataclass(frozen=True)
@@ -271,6 +272,9 @@ class PublishedBuild:
     library_generation: int
     manifest_sha256: str = ''
     manifest_bytes: int = 0
+    snapshot: object = None            # the self-contained Library the build was written with (labels, setlist as published)
+    required: tuple = ('legacy_cue',)  # playback capabilities it needs; a stated capability is never dropped (F03)
+    reserved: object = None            # reserved capability metadata, opaque, preserved; Mapping[str, json]
 
     def gain_for(self, asset_id: str) -> PinnedGain:
         return self.gains[asset_id]
@@ -316,13 +320,14 @@ def encode_build(pb: PublishedBuild, store_id: str, library: Library) -> bytes:
         'objects': {d: n for d, n in sorted(pb.objects.items())},
         'policy': {'enabled': pb.policy.enabled, 'revision': pb.policy.revision, 'target_lufs': pb.policy.target_lufs,
                    'true_peak_ceiling_dbtp': pb.policy.true_peak_ceiling_dbtp},
-        'gains': {a: {k: getattr(g, k) for k in _GAIN_KEYS} for a, g in sorted(pb.gains.items())}})
+        'gains': {a: {k: getattr(g, k) for k in _GAIN_KEYS} for a, g in sorted(pb.gains.items())},
+        'capabilities': {'required': list(pb.required), 'reserved': dict(pb.reserved or {})}})
 
 
 def decode_build(doc: dict, store_id: str, build_id: str) -> PublishedBuild:
     check_format(doc, 'a published build')
     _exact(doc, ('format', 'kind', 'store_id', 'build_id', 'setlist_id', 'library_generation', 'manifest', 'objects',
-                 'policy', 'gains'), 'a published build')
+                 'policy', 'gains', 'capabilities'), 'a published build')
     if (doc['kind'] != 'build' or doc['store_id'] != store_id or doc['build_id'] != build_id
             or not _natural(doc['library_generation'])):
         raise _corrupt('the published build identity is invalid')
@@ -357,8 +362,14 @@ def decode_build(doc: dict, store_id: str, build_id: str) -> PublishedBuild:
     want = {a.digest.value for a in build.assets}
     if (not isinstance(objs, dict) or set(objs) != want or not all(_natural(n) for n in objs.values())):
         raise _corrupt('the object list does not match the build closure')
+    cap = doc['capabilities']
+    _exact(cap, ('required', 'reserved'), 'the build capabilities')
+    derived = CAP.required_for_revisions(e.revision for e in build.entries)
+    if not CAP.valid_capabilities(cap['required'], cap['reserved']) or not set(derived) - {'legacy_cue'} <= set(cap['required']):
+        raise _corrupt('the build capabilities are invalid or state less than the content needs')
     return PublishedBuild(build_id, doc['setlist_id'], build, MappingProxyType(gains), policy,
-                          MappingProxyType(dict(objs)), doc['library_generation'])
+                          MappingProxyType(dict(objs)), doc['library_generation'], '', 0, loaded.library,
+                          tuple(cap['required']), MappingProxyType(dict(cap['reserved'])))
 
 
 def snapshot_library(library: Library, build: Build) -> Library:

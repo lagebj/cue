@@ -84,3 +84,7 @@ The owner authorised the detailed V4.2 persistence design within the Accepted ar
 ### Addendum (PR 28 closure review, implementation only)
 
 Format 1 and the accepted intent are unchanged. Integrity observations made by the object layer during reuse, publication or replacement are recorded by the store against the content identity before any repair is attempted, so a failed repair cannot leave known-bad content playable. See [STORAGE](../STORAGE.md) "PR 28 closure".
+
+### Addendum (V4.3, implementation only)
+
+Format 1 is unchanged in its catalog, selection, build and object documents. V4.3 adds, additively: a `receipts/` directory of strict, bounded evidence documents (backup receipts, restore records, archival tombstones; history, never retention roots; a newer document is preserved and never rewritten; the directory is created when missing), the intent kinds `archive` and `export`, and an evidence sequence that joins the single domain revision. Archival is a separate transaction type, never a mode of `commit_library`.

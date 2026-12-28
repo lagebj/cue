@@ -23,6 +23,7 @@ INVALID_IDENTITY = 'INVALID_IDENTITY'
 PLAYBACK_UNSUPPORTED = 'PLAYBACK_UNSUPPORTED'
 SOURCE_UNSAFE = 'SOURCE_UNSAFE'
 BUILD_EXISTS = 'BUILD_EXISTS'
+CAPABILITY_PROVENANCE = 'CAPABILITY_PROVENANCE'   # required-capability provenance is unknown or in conflict: refused, never guessed
 ALREADY_ACTIVE = 'ALREADY_ACTIVE'
 COLLECTION_REFUSED = 'COLLECTION_REFUSED'
 COMMIT_UNCERTAIN = 'COMMIT_UNCERTAIN'         # the commit point may have been passed; durability is not confirmed (detail says what is visible)
@@ -30,6 +31,9 @@ STORE_UNRECONCILED = 'STORE_UNRECONCILED'     # a mutation is refused until an u
 IO_FAILED = 'IO_FAILED'                       # a filesystem operation failed before any commit point: nothing was committed
 DESTRUCTIVE_TRANSITION = 'DESTRUCTIVE_TRANSITION'   # an ordinary library edit would remove or rewrite retained material
 LIMIT_EXCEEDED = 'LIMIT_EXCEEDED'             # a document would exceed a bound or schema rule enforced when the store is read
+EVIDENCE_FAILED = 'EVIDENCE_FAILED'           # backup evidence could not be persisted (V4.3): the external archive, if any, is unaffected
+ARCHIVAL_REFUSED = 'ARCHIVAL_REFUSED'         # an explicit archival would release a retention root (reasons in detail)
+ATTEMPT_UNKNOWN = 'ATTEMPT_UNKNOWN'
 PLAYBACK_NOT_READY = 'PLAYBACK_NOT_READY'     # the build is not prepared (verified in this session) or is damaged
 
 # Integrity problems (Problem.code): reported, never repaired by guessing
@@ -77,5 +81,6 @@ class Problem:
     def as_dict(self):
         return {'code': self.code, 'subject': self.subject, 'message': self.message}
 
+EVIDENCE_UNREADABLE = 'EVIDENCE_UNREADABLE'   # a receipt, restore record or tombstone that cannot be read: history only, never retention
 INTEGRITY_FAILED = 'INTEGRITY_FAILED'         # an object or manifest needed by the operation is missing or damaged
 CLEANUP_FAILED = 'CLEANUP_FAILED'           # residue that could not be removed; stays accounted until it is

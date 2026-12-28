@@ -44,8 +44,10 @@ def _write(fd: int, data, fault, label: str) -> None:
         view = view[n:]
 
 
-def fsync_dir(path: str) -> None:
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW)
+def fsync_dir(path: str, follow: bool = False) -> None:
+    """Synchronise a directory. `follow=True` only for a path that IS a held descriptor (`/proc/self/fd/N`, the anchored
+    root of a removable medium): every other path is opened without following a link."""
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | (0 if follow else NOFOLLOW))
     try:
         os.fsync(fd)
     finally:
@@ -110,6 +112,54 @@ def atomic_replace(final: str, data: bytes, tmp_dir: str, fault=no_fault, label:
         fault(label + '.durable')
     except Exception as e:
         raise CommitUnconfirmed(label, True, e) from e
+
+
+def same_file(a: str, b: str) -> bool:
+    """True only when both names exist as regular files and are the SAME inode on the same device (a hard link)."""
+    try:
+        x, y = os.lstat(a), os.lstat(b)
+    except OSError:
+        return False
+    return stat.S_ISREG(x.st_mode) and stat.S_ISREG(y.st_mode) and (x.st_dev, x.st_ino) == (y.st_dev, y.st_ino)
+
+
+def create_noreplace(final: str, data: bytes, tmp_dir: str, fault=no_fault, label: str = 'file', mode: int = 0o600,
+                     on_created=None, keep_as: str | None = None) -> None:
+    """Create immutable material under its final name WITHOUT ever replacing an existing entry (N03): write a private
+    temporary file, then `link` it into place (the kernel refuses an existing name with `FileExistsError`; nothing of the
+    caller's exists then). `on_created` is called the instant the final name is OURS, before the directory sync, so a caller
+    can record ownership precisely and never delete a file it did not create. A later failure is an ordinary failure of the
+    surrounding operation (the caller removes what it owns); process death passes through untouched.
+
+    `keep_as` makes the ownership DURABLE (P02): the staged file keeps that name in the transaction's own staging directory
+    after the link, so that the final name and the staged name are one inode. A recovery that finds both can prove the final
+    file was created by this transaction; a final name without that proof is somebody else's and is never removed."""
+    tmp = os.path.join(tmp_dir, keep_as or ('.tmp-' + os.urandom(8).hex()))
+    fault(label + '.begin')
+    try:
+        write_file(tmp, data, fault, label, mode)
+        fault(label + '.written')
+        os.link(tmp, final)
+    except BaseException as e:
+        if isinstance(e, Exception):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        raise
+    if on_created is not None:
+        on_created()
+    if keep_as is None:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    else:
+        fsync_dir(tmp_dir)
+    fault(label + '.renamed')
+    fault(label + '.syncing')
+    fsync_dir(os.path.dirname(final))
+    fault(label + '.durable')
 
 
 def replace_noncommit(final: str, data: bytes, tmp_dir: str, fault=no_fault, label: str = 'file', mode: int = 0o600) -> None:
@@ -232,3 +282,46 @@ def remove_tree(path: str) -> None:
         os.rmdir(path)
     else:
         os.unlink(path)
+
+
+# -- primitives for a REMOVABLE medium (F04) -------------------------------------------------------------------------------
+def _libc():
+    import ctypes
+    import ctypes.util
+    return ctypes.CDLL(ctypes.util.find_library('c') or None, use_errno=True)
+
+
+def rename_noreplace(src: str, dst: str) -> bool:
+    """Rename `src` to `dst` so that it can NEVER replace an existing entry (Linux `renameat2(RENAME_NOREPLACE)`): a
+    competing creation of `dst` makes this fail with FileExistsError instead of overwriting. Returns True when the kernel
+    guaranteed it. On a filesystem or libc that cannot do it, falls back to a plain `rename`, which POSIX still refuses
+    for a non-empty directory target (a valid archive is never replaced) and returns False so the caller can say so."""
+    import ctypes
+    AT_FDCWD, RENAME_NOREPLACE = -100, 1
+    try:
+        fn = _libc().renameat2
+    except (AttributeError, OSError):
+        fn = None
+    if fn is not None:
+        fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        if fn(AT_FDCWD, os.fsencode(src), AT_FDCWD, os.fsencode(dst), RENAME_NOREPLACE) == 0:
+            return True
+        err = ctypes.get_errno()
+        if err == errno.EEXIST:
+            raise FileExistsError(err, os.strerror(err), dst)
+        if err not in (errno.EINVAL, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP):
+            raise OSError(err, os.strerror(err), src)
+    if kind(dst) is not None:
+        raise FileExistsError(errno.EEXIST, 'exists', dst)
+    os.rename(src, dst)
+    return False
+
+
+def sync_filesystem(fd: int) -> bool:
+    """Flush EVERYTHING written to the filesystem `fd` lives on (`syncfs(2)`). True only when the kernel reported success;
+    False when it failed or cannot be asked: the caller must then not claim the medium is safe to remove."""
+    try:
+        fn = _libc().syncfs
+        return fn(fd) == 0
+    except (AttributeError, OSError):
+        return False

@@ -9,12 +9,12 @@
 # @adr:NNNN names the governing ADR (any status for planned/hardware/experimental, Accepted for implemented).
 # @spec:<ID> links to docs/specs/creative-performance-appliance.md (acceptance row Axx, requirement SP-/AI-, or section).
 # Planned, proposed, experimental and hardware scenarios are NOT passing tests and must not be described as such.
-# Scenarios tagged implemented cover only the V4.1 evidence and review contracts over simulated inventory; export and restore scenarios are planned and unimplemented; V2 development is authorised (docs/ROADMAP.md, 2026-12-25), which promotes none of them.
+# Scenarios tagged implemented are backed by automated tests over REAL temporary store and archive files, SIMULATED removable media and a SIMULATED controller (V4.1 evidence and review contracts; V4.3 export, restore, archival and the capability integration). Anything physical (@requires-hardware: A42, A46) remains NOT RUN; V2 development is authorised (docs/ROADMAP.md, 2026-12-25), which promotes none of them.
 # ADR 0031 was accepted as a contract on 2026-12-26; the archive architecture is ADR 0037 (Accepted 2026-12-26, unimplemented, V4.3); planned scenarios depend on it, implemented ones do not.
 
 Feature: Setlist export, archival and restoration
 
-  @status:planned @spec:A39 @spec:§11.4 @adr:0031
+  @status:implemented @spec:A39 @spec:§11.4 @adr:0031 @test:tests.test_backup_service.ScenarioTests.test_a_usb_only_setlist_is_exported_without_modifying_the_import_device_and_restores_in_order
   Scenario: Export a USB-only setlist without modifying the original import device
     Given an active setlist imported from a root-only USB stick
     And a separate writable backup device selected and confirmed by the operator
@@ -23,56 +23,56 @@ Feature: Setlist export, archival and restoration
     And the original import stick is byte-for-byte unchanged and was never mounted writable
     And restoring the archive reproduces the same cues in the same order
 
-  @status:planned @spec:A40 @spec:§11.4.2 @adr:0031
+  @status:implemented @spec:A40 @spec:§11.4.2 @adr:0031 @test:tests.test_archive_roundtrip.RoundTripTests.test_composite_structure_bus_routing_and_gains_round_trip
   Scenario: Export a composite setlist of imported and generated stereo audio
     Given a published setlist with imported audio and approved generated stereo assets
     When it is exported
     Then the archive holds the finite approved assets, the cue and layer structure and the deterministic playback instructions
     And an indefinite layer is a finite asset with instructions, not a long rendered recording
 
-  @status:planned @spec:A41 @spec:§11.4.2 @adr:0031
+  @status:implemented @spec:A41 @spec:§11.4.2 @adr:0031 @test:tests.test_archive_roundtrip.RoundTripTests.test_composite_structure_bus_routing_and_gains_round_trip @test:tests.test_archive_roundtrip.RoundTripTests.test_reserved_future_capability_metadata_is_preserved_reported_and_never_interpreted
   Scenario: Buses, loops, timing, gain and stereo placement survive a round trip
     Given a composite cue with independent Bus A and Bus B, offsets, loop regions, crossfades, STOP behaviour, pinned gains and authored placement
     When it is exported and restored
     Then the restored playback instructions and asset digests are identical to the exported revision
     And simulated playback of the restored cue equals simulated playback of the original
 
-  @status:planned @spec:A42 @spec:§11.4.8 @adr:0031 @requires-hardware
+  @status:implemented @spec:A42 @spec:§11.4.8 @adr:0031 @requires-hardware @test:tests.test_backup_service.RestoreTests.test_a_clean_instance_restores_the_whole_setlist_with_its_identities @test:tests.test_backup_service.RestoreTests.test_a_performance_backup_carries_no_editable_draft
   Scenario: A performance backup restores into a clean instance without creative components
     Given a performance backup and a clean compatible Cue instance with no AI, synthesis, rendering, network or original stick
     When it is restored and then activated explicitly while idle
     Then the approved revision plays with the original cue order, buses and stop behaviour
     And no component needed only for creation is required
 
-  @status:planned @spec:A43 @spec:§11.4.8 @adr:0031
+  @status:implemented @spec:A43 @spec:§11.4.8 @adr:0031 @test:tests.test_backup_service.RestoreTests.test_a_full_backup_restores_the_editable_draft_so_creative_editing_can_continue
   Scenario: A full project backup restores and creative editing continues
     Given a full project backup with recipes, retained sources and an editable arrangement
     When it is restored into a clean instance
     Then the operator can author a new revision from the restored arrangement
     And the restored published revision is not altered
 
-  @status:planned @spec:A44 @spec:§11.4.8 @adr:0031
+  @status:implemented @spec:A44 @spec:§11.4.8 @adr:0031 @test:tests.test_backup_service.RestoreTests.test_a_song_selection_restores_only_those_songs_and_no_setlist
   Scenario: A single song is exported and restored into another setlist
     Given a song exported on its own
     When it is restored and added to a different setlist
     Then its identity, cues and playback semantics are preserved
     And no unrelated song is restored or modified
 
-  @status:planned @spec:A45 @spec:§11.4.4 @adr:0031
+  @status:implemented @spec:A45 @spec:§11.4.4 @adr:0031 @test:tests.test_backup_service.BackupTests.test_an_insufficient_medium_is_refused_before_writing @test:tests.test_archive_roundtrip.AdmissionTests.test_insufficient_medium_capacity_is_refused_before_a_byte_is_written
   Scenario: Export is refused when the target capacity is insufficient
     Given a selected backup device whose free space cannot hold the asset closure and overhead
     When the operator confirms an export
     Then it is refused before anything is written
     And the required and available bytes are shown
 
-  @status:planned @spec:A46 @spec:§11.4.4 @adr:0031 @requires-hardware
+  @status:implemented @spec:A46 @spec:§11.4.4 @adr:0031 @requires-hardware @test:tests.test_backup_service.FailureEvidenceTests.test_removal_of_the_medium_is_an_interrupted_attempt @test:tests.test_archive_roundtrip.FailureTests.test_removal_during_the_stream_is_reported_as_removal
   Scenario: USB removal during export leaves local content undamaged
     Given an export in progress
     When the backup device is removed, a write fails or the target fills
     Then the export ends as failed and the partial archive is marked incomplete and never presented as a valid backup
     And local assets, published builds and earlier verified receipts are untouched
 
-  @status:planned @spec:A47 @spec:§11.4.8 @adr:0031
+  @status:implemented @spec:A47 @spec:§11.4.8 @adr:0031 @test:tests.test_backup_service.RestoreTests.test_a_corrupt_archive_is_refused_before_any_mutation @test:tests.test_archive_adversarial.AdversarialTests.test_a_missing_completion_marker_is_an_incomplete_archive @test:tests.test_archive_adversarial.AdversarialTests.test_a_flipped_bit_is_corrupt_with_the_right_size @test:tests.test_archive_adversarial.AdversarialTests.test_a_dependency_missing_from_the_asset_table_is_refused
   Scenario Outline: Corrupt or incomplete archives are rejected
     Given an archive that is <defect>
     When restore is requested
@@ -86,14 +86,14 @@ Feature: Setlist export, archival and restoration
       | missing a required asset dependency      |
       | missing its completion marker            |
 
-  @status:planned @spec:A48 @spec:§11.4.6 @adr:0031
+  @status:implemented @spec:A48 @spec:§11.4.6 @adr:0031 @test:tests.test_backup_controller.ArchivalFlowTests.test_material_pinned_by_the_active_performance_is_refused @test:tests.test_store_evidence.ArchivalTests.test_a_song_in_a_setlist_a_build_a_pin_or_a_transaction_is_refused_by_the_store_itself
   Scenario: Assets referenced by protected revisions cannot be deleted or archived
     Given assets used by the active or previous published revision, a pinned asset and a pending transaction
     And a verified export that covers them
     When deletion or archival is requested
     Then it is refused with the protecting references listed
 
-  @status:planned @spec:A49 @spec:§11.4.6 @adr:0031
+  @status:implemented @spec:A49 @spec:§11.4.6 @adr:0031 @test:tests.test_store_evidence.ArchivalTests.test_archival_commits_metadata_then_reclaims_exactly_the_unreferenced_bytes @test:tests.test_store_evidence.ArchivalTests.test_a_shared_asset_stays_while_another_song_uses_it @test:tests.test_backup_service.ScenarioTests.test_an_archived_song_is_restored_from_its_backup_as_the_same_approved_content
   Scenario: Archiving an obsolete song reclaims only unreferenced bytes
     Given an obsolete song that shares some assets with a song in a protected revision
     And a verified export of the song
@@ -101,7 +101,7 @@ Feature: Setlist export, archival and restoration
     Then only bytes with no remaining protected reference are removed
     And the reclaimable figure shown beforehand equals the bytes actually freed
 
-  @status:planned @spec:A49 @spec:§11.4.6 @adr:0031
+  @status:implemented @spec:A49 @spec:§11.4.6 @adr:0031 @test:tests.test_backup_controller.ArchivalFlowTests.test_unbacked_material_needs_the_second_acknowledgement_and_a_backup_removes_the_need
   Scenario: Archiving a song with created content and no backup needs a doubled confirmation
     Given an unprotected song with created or approved content and no verified export of its current revision
     When archival is requested
@@ -110,13 +110,13 @@ Feature: Setlist export, archival and restoration
     And nothing is removed unless both are given against an unchanged revision
     And Save setlist to USB is offered from the warning
 
-  @status:planned @spec:A48 @spec:A49 @spec:§11.4.6 @adr:0031
+  @status:implemented @spec:A48 @spec:A49 @spec:§11.4.6 @adr:0031 @test:tests.test_backup_controller.ArchivalFlowTests.test_material_pinned_by_the_active_performance_is_refused
   Scenario: The doubled confirmation never overrides protection
     Given a song used by the active or previous published revision and no verified export
     When archival or deletion is confirmed twice
     Then it is refused with the protecting references listed
 
-  @status:planned @spec:A50 @spec:§11.4.5 @adr:0031
+  @status:implemented @spec:A50 @spec:§11.4.5 @adr:0031 @test:tests.test_backup_service.BackupTests.test_a_song_edited_after_its_verified_export_is_reported_modified_and_inherits_no_coverage
   Scenario: An edited song is modified since its last verified export
     Given a song with a verified export receipt
     When the song is edited and republished
@@ -124,7 +124,7 @@ Feature: Setlist export, archival and restoration
     And it does not inherit the older revision's backup evidence
     And the display summarises how many songs changed since the last verified backup
 
-  @status:planned @spec:A51 @spec:§12 @adr:0031
+  @status:implemented @spec:A51 @spec:§12 @adr:0031 @test:tests.test_archive_adversarial.AdversarialTests.test_a_symbolic_link_is_refused_never_followed @test:tests.test_archive_adversarial.AdversarialTests.test_hostile_and_case_folded_chunk_names_are_unexpected @test:tests.test_archive_adversarial.AdversarialTests.test_a_manifest_naming_a_path_never_uses_it @test:tests.test_archive_adversarial.AdversarialTests.test_a_newer_format_is_refused_with_a_stable_code_and_not_read_further
   Scenario Outline: Unsafe or unsupported archives are refused before any write
     Given an archive whose entry is <entry>
     When restore is requested
@@ -138,20 +138,20 @@ Feature: Setlist export, archival and restoration
       | a name collision by case or Unicode form |
       | an unsupported or newer archive version  |
 
-  @status:planned @spec:A52 @spec:§4.1 @adr:0031
+  @status:implemented @spec:A52 @spec:§4.1 @adr:0031 @test:tests.test_backup_controller.AdmissionTests.test_storage_lifecycle_is_management_only_and_a_navigator_cannot_use_it
   Scenario: Export, restore and destructive operations are refused during performance
     Given a cue that is STARTING, PLAYING or STOPPING, or PERFORMANCE mode
     When export, restore, archival or removal is requested
     Then it is refused with a stable reason code
     And no audio starts and the armed cue is unchanged
 
-  @status:planned @spec:A52 @spec:§4.1 @adr:0031
+  @status:implemented @spec:A52 @spec:§4.1 @adr:0031 @test:tests.test_backup_controller.BackupFlowTests.test_a_running_backup_blocks_a_mode_change_and_a_second_transaction_and_can_be_cancelled
   Scenario: An operation in progress blocks entering PERFORMANCE
     Given an export in progress in MANAGEMENT
     When the operator requests PERFORMANCE
     Then the transition waits for a safe finish or cancellation or fails without arming uncertain playback
 
-  @status:planned @spec:A53 @spec:§11.4.8 @adr:0031
+  @status:implemented @spec:A53 @spec:§11.4.8 @adr:0031 @test:tests.test_backup_service.ScenarioTests.test_an_archived_song_is_restored_from_its_backup_as_the_same_approved_content
   Scenario: A previously archived song is restored and plays as approved
     Given a song archived locally after a verified export
     When it is restored from the archive
@@ -159,21 +159,21 @@ Feature: Setlist export, archival and restoration
     And a newer local revision of the same song is never overwritten
     And an identity or revision conflict is resolved by an explicit operator choice
 
-  @status:planned @spec:A54 @spec:§11.4.4 @adr:0031
+  @status:implemented @spec:A54 @spec:§11.4.4 @adr:0031 @test:tests.test_backup_service.RestoreTests.test_insufficient_local_storage_refuses_with_nothing_changed
   Scenario: Export under local SSD pressure keeps the free-space reserve
     Given local free space near the minimum reserve
     When an export is started
     Then it completes without a large local temporary copy and without violating the reserve
     And if it cannot, it is refused before writing
 
-  @status:planned @spec:A55 @spec:§11.4.3 @adr:0031
+  @status:implemented @spec:A55 @spec:§11.4.3 @adr:0031 @test:tests.test_backup_controller.RestoreFlowTests.test_restore_through_the_controller_never_activates_and_keeps_conflicting_material @test:tests.test_backup_service.RestoreTests.test_restore_never_activates_arms_or_plays_and_never_regenerates
   Scenario: A backup device never replaces the active setlist
     Given an active setlist and a backup device carrying an archive
     When the device is inserted, restored from or removed
     Then the active setlist, armed cue and playback state are unchanged and no audio starts
     And the device is never imported as a setlist stick
 
-  @status:planned @spec:A55 @spec:§5.1 @adr:0031
+  @status:implemented @spec:A55 @spec:§5.1 @adr:0031 @test:tests.test_backup_service.ScenarioTests.test_the_import_stick_and_an_unprepared_stick_are_never_backup_targets
   Scenario: A setlist stick is not offered as a backup target
     Given a root-only setlist stick that is the source of the active setlist
     When the operator chooses a backup target
@@ -291,3 +291,147 @@ Feature: Setlist export, archival and restoration
     Given a backup fixture carrying reserved timing capability data this release does not understand
     When it is verified and restored
     Then the data is preserved byte for byte, reported as unsupported, never silently discarded and never interpreted, and persistence format 1 is unchanged
+
+  # PR 30 remediation (F02 to F07). Tests run over REAL temporary store and archive files and SIMULATED media; nothing here is hardware.
+
+  @status:implemented @requires-hardware @spec:A41 @spec:§11.4 @adr:0031 @adr:0036 @test:tests.test_backup_semantic_coverage.SemanticCoverageTests.test_a_performance_backup_never_covers_an_editable_draft_that_shares_its_audio @test:tests.test_backup_semantic_coverage.SemanticCoverageTests.test_unrelated_partial_receipts_are_never_combined_into_a_complete_backup
+  Scenario: A performance-only backup never establishes coverage of editable material
+    Given a song with an unpublished editable draft and a verified Performance backup of its published revision
+    When backup status and the reclamation review are read
+    Then the draft is reported unbacked and editing is a capability that would end
+    And only a Full backup that matches the draft's structure covers it, and partial receipts are never combined
+
+  @status:implemented @requires-hardware @spec:A40 @spec:§11.4.2 @adr:0031 @adr:0036 @adr:0037 @test:tests.test_backup_published_build.PublishedBuildFidelityTests.test_a_complete_cycle_preserves_the_approved_performance_across_restore_restart_and_a_second_export @test:tests.test_backup_published_build.PublishedBuildFidelityTests.test_an_unknown_required_capability_restricts_readiness_and_is_never_dropped
+  Scenario: A performance backup is the immutable published build and survives restore, restart and a later backup
+    Given a published build with pinned gains, policy, order and reserved capability metadata
+    When it is backed up, restored into a clean library, the store restarted and the result backed up again
+    Then the approved semantics are identical, the restored build is never activated, and an unknown required capability keeps readiness restricted
+
+  @status:implemented @requires-hardware @spec:A42 @spec:§11.4 @adr:0031 @adr:0037 @test:tests.test_backup_media_binding.MediumBindingTests.test_unmount_during_the_stream_never_continues_into_the_underlying_directory @test:tests.test_backup_media_binding.MediumBindingTests.test_replacing_the_archive_between_plan_and_execution_voids_the_plan_even_if_valid @test:tests.test_backup_media_binding.MediumBindingTests.test_a_read_only_medium_is_a_restore_source_and_never_a_backup_destination
+  Scenario: Archive operations stay bound to the confirmed mounted volume and the confirmed archive
+    Given a backup medium that is unmounted, replaced or remounted during an export, or an archive replaced between review and restore
+    When the operation continues
+    Then nothing is written to the appliance's own storage, finalisation never overwrites, a changed archive voids the plan, and a read-only medium is a restore source but never a destination
+
+  @status:implemented @requires-hardware @spec:A46 @spec:§11.4 @adr:0031 @adr:0036 @test:tests.test_backup_receipt_settlement.ReceiptSettlementTests.test_admission_refusal_of_the_final_receipt_leaks_no_claim_no_pin_and_no_active_attempt @test:tests.test_backup_receipt_settlement.ReceiptSettlementTests.test_reconciliation_records_the_verified_archive_and_only_then_is_it_coverage
+  Scenario: A verified archive whose receipt could not be recorded settles every claim and authorises nothing
+    Given an export that verified but whose receipt admission was refused or failed
+    When the transaction ends
+    Then the in-process claim, the protection and the attempt are released on every path and the outcome is reported as unrecorded
+    And only an explicit, bounded reconciliation that re-verifies the archive may record it
+
+  @status:implemented @spec:A105 @adr:0023 @adr:0031 @test:tests.test_backup_controller_responsiveness.ResponsivenessTests.test_a_stalled_filesystem_during_a_running_backup_leaves_the_controller_responsive_and_stop_available @test:tests.test_backup_controller_responsiveness.ResponsivenessTests.test_a_stalled_synchronisation_during_release_never_holds_the_lock
+  Scenario: Blocked storage or media work never holds the controller arbitration lock
+    Given a stalled device scan, a stalled filesystem or a stalled synchronisation
+    When status, the authoritative snapshot, physical STOP and a second controller are used meanwhile
+    Then each answers promptly and the confirmation semantics are unchanged
+
+  @status:implemented @spec:A105 @adr:0023 @adr:0031 @test:tests.test_backup_controller.HonestCapabilityTests.test_removal_without_a_durable_archive_is_unavailable_and_never_offered
+  Scenario: Operations that can only reject are reported unavailable, never offered
+    Given the controller capability listing
+    When removal without a durable archive is inspected
+    Then it is listed as unavailable with its reason and no placeholder success is ever returned
+
+  # PR 30 remediation round 2 (R03 to R07). Simulated media only; nothing here is hardware evidence.
+
+  @status:implemented @spec:A40 @adr:0031 @adr:0036 @adr:0037 @test:tests.test_backup_source_binding.SourceBindingTests.test_a_song_backup_refuses_when_the_song_changes_after_validation @test:tests.test_backup_source_binding.SourceBindingTests.test_a_published_performance_backup_refuses_when_a_newer_build_is_published @test:tests.test_backup_source_binding.SourceBindingTests.test_a_full_backup_with_a_build_refuses_when_newer_editable_material_appears @test:tests.test_backup_source_binding.SourceBindingTests.test_the_attempt_admission_itself_is_fenced_in_the_store
+  Scenario: A confirmed backup exports exactly the selection that was confirmed or is refused as stale
+    Given a confirmed backup plan for a song, a full project, a published performance or a full project with a build
+    When the library, the selection or a published build changes between plan validation and attempt admission
+    Then the export is exactly the confirmed selection or the plan is refused as stale, never a different one
+
+  @status:implemented @spec:A40 @adr:0031 @adr:0036 @adr:0037 @test:tests.test_backup_restore_atomicity.AtomicRestoreTests.test_every_crash_boundary_of_the_commit_is_all_or_nothing_after_restart @test:tests.test_backup_restore_atomicity.AtomicRestoreTests.test_a_partial_restore_of_an_ordinary_performance_says_it_did_not_restore_the_performance @test:tests.test_backup_restore_atomicity.CapabilityPreservationTests.test_republishing_the_restored_setlist_keeps_the_unknown_requirement @test:tests.test_backup_restore_atomicity.CapabilityPreservationTests.test_restarting_does_not_clear_it
+  Scenario: A restore commits the library and its build together and never loses a required capability
+    Given an archive whose build requires a capability this release cannot play
+    When it is restored and the process is killed at any point of the commit, or the result is republished, edited, copied, restarted or exported
+    Then the library and the build are either both present or both absent, the requirement is preserved, and a partial restore never claims to be the original performance
+
+  @status:implemented @spec:A46 @adr:0031 @adr:0036 @test:tests.test_backup_evidence_durability.UnconfirmedReceiptTests.test_a_receipt_whose_durability_is_unconfirmed_offers_no_removal_and_authorises_none @test:tests.test_backup_evidence_durability.ReconciliationDurabilityTests.test_reconciliation_that_cannot_confirm_its_own_record_is_not_reported_as_success @test:tests.test_backup_evidence_durability.ReconciliationDurabilityTests.test_an_archive_with_the_same_audio_but_different_reserved_metadata_is_not_the_original @test:tests.test_backup_evidence_durability.ReconciliationDurabilityTests.test_an_archive_naming_a_different_build_identity_is_not_the_original @test:tests.test_backup_evidence_durability.FinalMediaDurabilityTests.test_a_failed_final_filesystem_synchronisation_is_not_a_backup
+  Scenario: Unconfirmed evidence never authorises removal and reconciliation binds the complete approved performance
+    Given a verified archive whose receipt durability is not confirmed, or an interrupted attempt reconciled against an archive
+    When the outcome is reported, or the archive's build identity, gains, policy, capabilities or reserved metadata differ
+    Then no removal is offered, reconciliation does not report success, and the archive is not taken for the original
+
+  @status:implemented @spec:A42 @adr:0031 @adr:0037 @test:tests.test_backup_media_binding.MediumBindingTests.test_a_synchronised_but_still_mounted_volume_is_never_safe_to_remove @test:tests.test_backup_media_binding.MediumBindingTests.test_safe_to_remove_only_after_the_confirmed_filesystem_was_unmounted @test:tests.test_backup_media_binding.MediumBindingTests.test_a_failed_unmount_is_unknown_not_released @test:tests.test_backup_media_binding.MediumBindingTests.test_a_failed_synchronisation_is_never_reported_as_safe_to_remove
+  Scenario: Safe removal is reported only when the confirmed filesystem is no longer mounted
+    Given a backup medium that was synchronised
+    When release is requested and the deployment can, cannot or fails to unmount it
+    Then synchronised, released, absent and unknown are distinct states and only an unmounted confirmed filesystem is safe to remove
+
+  @status:implemented @spec:A105 @adr:0023 @adr:0031 @test:tests.test_backup_controller_responsiveness.ArchivalAndObservationTests.test_a_blocked_metadata_commit_does_not_hold_the_controller_lock @test:tests.test_backup_controller_responsiveness.ArchivalAndObservationTests.test_blocked_physical_reclamation_does_not_hold_the_controller_lock @test:tests.test_backup_controller_responsiveness.ArchivalAndObservationTests.test_a_permanently_stalled_observation_never_accumulates_workers
+  Scenario: Archival and reclamation run as the bounded storage job and stalled observation cannot exhaust resources
+    Given an archival whose metadata commit or physical reclamation blocks, or a device scan that never returns
+    When status, the snapshot, physical STOP and other permitted operations are used and observation is requested repeatedly
+    Then each answers promptly, mutual exclusion holds, and the number of observation workers stays bounded
+
+  # PR 30 remediation round 3 (N01 to N05). Simulated media only; nothing here is hardware evidence.
+
+  @status:implemented @spec:A46 @adr:0031 @adr:0037 @test:tests.test_backup_reconcile_integrity.ReconciliationDurabilityTests.test_a_persistent_synchronisation_failure_never_promotes_the_interrupted_receipt @test:tests.test_backup_reconcile_integrity.ReconciliationDurabilityTests.test_a_successful_reconciliation_after_the_failure_is_resolved_records_the_backup @test:tests.test_backup_reconcile_integrity.ReconciliationDurabilityTests.test_a_medium_replaced_during_the_reconciliation_is_not_evidence @test:tests.test_backup_reconcile_integrity.ReconciliationDurabilityTests.test_a_medium_removed_after_the_full_archive_verification_is_not_evidence @test:tests.test_backup_reconcile_integrity.ReconciliationDurabilityTests.test_failure_to_persist_the_reconciled_receipt_leaves_the_attempt_interrupted_and_retryable @test:tests.test_backup_reconcile_integrity.ReconciliationDurabilityTests.test_restart_between_the_interrupted_export_and_the_reconciliation_changes_nothing
+  Scenario: Reconciliation enforces the same durability contract as a backup
+    Given an export interrupted after finalisation but before filesystem synchronisation
+    When reconciliation runs while synchronisation fails, the medium is replaced or removed, or the receipt cannot be persisted
+    Then the interrupted receipt and the archive are unchanged, the song is not backed up, nothing is eligible for reclamation, and a later reconciliation succeeds once the cause is resolved
+
+  @status:implemented @spec:A40 @adr:0031 @adr:0036 @adr:0037 @test:tests.test_backup_capability_provenance.ProvenanceExportTests.test_every_scope_and_profile_carries_the_provenance @test:tests.test_backup_capability_provenance.ProvenanceExportTests.test_the_reproduced_cross_library_loss_is_refused_before_any_mutation @test:tests.test_backup_capability_provenance.ProvenanceExportTests.test_restart_does_not_remove_the_restriction @test:tests.test_backup_capability_provenance.FailClosedTests.test_a_damaged_provenance_manifest_refuses_the_export_and_the_publication @test:tests.test_backup_capability_provenance.FailClosedTests.test_conflicting_opaque_metadata_is_never_silently_overwritten @test:tests.test_backup_capability_provenance.ReservedOnlyTests.test_the_reserved_metadata_travels_with_a_song_level_export
+  Scenario: Required capability provenance survives song-level backup and is never laundered away
+    Given a song that belongs to a published build requiring a capability this release cannot play
+    When the song is exported by any profile or scope and restored into another library
+    Then the archive carries the requirement and its opaque metadata, a restore that cannot keep them is refused before any mutation, and unknown or conflicting provenance refuses clearly
+
+  @status:implemented @spec:A40 @adr:0036 @test:tests.test_store_restore_ownership.OwnershipTests.test_a_duplicate_retained_build_identity_is_refused_and_the_existing_manifest_survives @test:tests.test_store_restore_ownership.OwnershipTests.test_an_unexplained_manifest_with_the_requested_identity_is_never_deleted_or_replaced @test:tests.test_store_restore_ownership.OwnershipTests.test_residue_that_appears_after_the_check_is_never_replaced_or_removed @test:tests.test_store_restore_ownership.OwnershipTests.test_process_death_after_installation_before_the_catalog_commit_is_all_or_nothing @test:tests.test_store_restore_ownership.AdmissionTests.test_the_manifest_is_admitted_before_it_is_written_and_a_refusal_writes_nothing
+  Scenario: A refused restoration never deletes a manifest it did not create and admits its storage first
+    Given a restoration whose build identity is already retained or whose manifest name holds unexplained residue
+    When the restoration is refused, fails after staging or the process dies before the catalog commit
+    Then the pre-existing manifest bytes, catalog and playback integrity are unchanged, the admission was requested before any write, and a retry commits atomically
+
+  @status:implemented @spec:A46 @adr:0031 @adr:0037 @test:tests.test_backup_reconcile_integrity.SemanticIdentityTests.test_an_unpublished_setlist_has_a_semantic_identity @test:tests.test_backup_reconcile_integrity.SemanticIdentityTests.test_a_reordered_unpublished_setlist_is_not_the_original @test:tests.test_backup_reconcile_integrity.SemanticIdentityTests.test_a_changed_setlist_label_is_not_the_original @test:tests.test_backup_reconcile_integrity.SemanticIdentityTests.test_a_receipt_without_a_semantic_identity_is_never_inferred_recoverable @test:tests.test_backup_reconcile_integrity.SemanticIdentityTests.test_an_unchanged_unpublished_archive_reconciles
+  Scenario: Every archive scope has a complete reconstruction identity that reconciliation verifies
+    Given an interrupted export of an unpublished setlist, a song, a full project or a published performance
+    When a replacement archive has the same export id, songs, revisions and audio but another arrangement or label, or the receipt predates the identity
+    Then it is not taken for the original and an unchanged archive reconciles
+
+  @status:implemented @spec:A42 @adr:0031 @adr:0037 @test:tests.test_media_removal_state.RemovalStateTests.test_an_unreadable_topology_with_no_mount_root_is_unknown_not_safe @test:tests.test_media_removal_state.RemovalStateTests.test_a_mounted_secondary_partition_is_never_safe @test:tests.test_media_removal_state.RemovalStateTests.test_a_protected_device_is_not_removable_because_no_mount_root_is_known @test:tests.test_media_removal_state.RemovalStateTests.test_a_read_and_unmounted_device_is_safe_only_on_positive_evidence
+  Scenario: Unknown device topology is never reported safe to remove
+    Given a device whose topology or mount inventory cannot be read, whose identity is ambiguous or which is protected
+    When safe removal is asked
+    Then the state is unknown and only a readable, unprotected, fully unmounted device is safe to remove
+
+  @status:implemented @spec:A41 @adr:0031 @test:tests.test_backup_media_marking.AcceptanceTests.test_a_blank_volume_is_marked_with_a_marker_the_appliance_recognises @test:tests.test_backup_media_marking.AcceptanceTests.test_the_marked_volume_is_a_usable_backup_target_on_the_appliance @test:tests.test_backup_media_marking.AcceptanceTests.test_an_already_marked_volume_is_reported_and_left_untouched @test:tests.test_backup_media_marking.RefusalTests.test_a_playback_stick_is_never_converted @test:tests.test_backup_media_marking.RefusalTests.test_each_host_volume_is_refused_when_the_selected_volume_is_on_it_and_accepted_when_it_is_not @test:tests.test_backup_media_marking.RefusalTests.test_a_foreign_file_with_the_marker_name_is_never_overwritten
+  Scenario: Backup media is prepared outside the appliance by marking an already formatted volume
+    Given an exFAT volume named CUE_BACKUP formatted on an ordinary computer
+    When the unprivileged marking tool is run on its root
+    Then exactly the versioned marker is written, the appliance recognises it as prepared backup media, and a playback stick, the system volume or another file is never touched
+
+  # PR 30 final remediation (P01 to P04). Real temporary files, simulated media, forked-process termination; no hardware evidence.
+
+  @status:implemented @spec:A46 @adr:0031 @adr:0037 @test:tests.test_backup_completion_boundary.OrdinaryBackup.test_removal_after_verification_before_synchronisation @test:tests.test_backup_completion_boundary.OrdinaryBackup.test_removal_during_finalisation @test:tests.test_backup_completion_boundary.OrdinaryBackup.test_replacement_under_the_same_name @test:tests.test_backup_completion_boundary.OrdinaryBackup.test_manifest_replacement @test:tests.test_backup_completion_boundary.OrdinaryBackup.test_completion_marker_replacement @test:tests.test_backup_completion_boundary.OrdinaryBackup.test_media_removal_during_final_validation @test:tests.test_backup_completion_boundary.OrdinaryBackup.test_an_unchanged_archive_completes @test:tests.test_backup_completion_boundary.Reconciliation.test_the_reproduced_removal_before_synchronisation_is_not_a_backup @test:tests.test_backup_completion_boundary.Reconciliation.test_replacement_under_the_same_name_does_not_inherit_the_verification @test:tests.test_backup_completion_boundary.Reconciliation.test_a_later_reconciliation_succeeds_after_the_failure
+  Scenario: A backup is verified evidence only if the verified archive is still present at the completion boundary
+    Given a backup or a reconciliation whose archive was fully verified
+    When the archive is removed, replaced under the same name, or its manifest or completion marker is replaced before the final validation
+    Then no verified evidence or removal offer exists, the interrupted receipt is kept, and an unchanged archive completes and a later reconciliation succeeds
+
+  @status:implemented @spec:A40 @adr:0036 @test:tests.test_store_recovery_ownership.RestorationRecoveryTests.test_the_reproduced_competing_file_survives_a_crash_and_recovery @test:tests.test_store_recovery_ownership.RestorationRecoveryTests.test_the_preserved_residue_stays_in_accounting_and_blocks_reuse_of_its_identity @test:tests.test_store_recovery_ownership.RestorationRecoveryTests.test_demonstrably_owned_residue_is_recovered_after_installation @test:tests.test_store_recovery_ownership.RestorationRecoveryTests.test_ownership_evidence_that_did_not_survive_means_the_file_is_preserved @test:tests.test_store_recovery_ownership.RestorationRecoveryTests.test_an_uncertain_catalog_commit_keeps_the_committed_manifest @test:tests.test_store_recovery_ownership.PublicationRecoveryTests.test_publication_preserves_a_competing_file_after_a_crash
+  Scenario: Crash recovery removes a manifest only when durable evidence proves the transaction created it
+    Given a transaction whose intent names a manifest destination and a process that dies at any boundary
+    When a competing file exists at the destination or the ownership evidence did not survive
+    Then recovery preserves and reports the file as unexplained residue, never removes it, and removes only what the staged link proves is its own
+
+  @status:implemented @spec:A41 @adr:0031 @test:tests.test_backup_media_marking.StaleConfirmationTests.test_a_replacement_volume_after_confirmation_is_refused @test:tests.test_backup_media_marking.StaleConfirmationTests.test_the_replacement_playback_stick_is_never_marked @test:tests.test_backup_media_marking.StaleConfirmationTests.test_a_replacement_between_the_last_check_and_the_write_cannot_redirect_the_write @test:tests.test_backup_media_marking.StaleConfirmationTests.test_cleanup_after_a_failed_write_never_removes_another_file_with_the_marker_name
+  Scenario: External marking is bound to the confirmed volume and never marks a replacement
+    Given a volume selected and confirmed for marking
+    When another volume, possibly a playback stick, appears at the same path before the write
+    Then the replacement is refused or never written, and cleanup removes only a file the run provably created
+
+  # PR 30, last round: payload closure at the completion boundary and one ownership rule for rollback and recovery.
+
+  @status:implemented @spec:A46 @adr:0031 @adr:0037 @test:tests.test_backup_completion_boundary.PayloadOrdinaryBackup.test_every_payload_change_after_verification_prevents_verified_evidence @test:tests.test_backup_completion_boundary.PayloadOrdinaryBackup.test_the_change_is_caught_at_the_other_completion_boundaries_too @test:tests.test_backup_completion_boundary.PayloadOrdinaryBackup.test_the_unchanged_payload_completes_and_the_archive_validates_in_full @test:tests.test_backup_completion_boundary.PayloadReconciliation.test_every_payload_change_after_the_baseline_prevents_reconciliation_and_stays_retryable @test:tests.test_backup_completion_boundary.PayloadReconciliation.test_a_valid_archive_still_reconciles_and_a_failed_attempt_is_retryable
+  Scenario: A payload chunk changed after verification never becomes verified backup evidence
+    Given a backup or a reconciliation whose archive payload was fully verified
+    When a chunk is removed, truncated, replaced, rewritten in place, or a payload directory is removed or replaced before completion
+    Then no receipt is verified, no song is backed up, no removal is offered, local material is intact and the attempt is retryable
+
+  @status:implemented @spec:A40 @adr:0036 @test:tests.test_store_rollback_ownership.RestorationRollback.test_a_failure_after_creation_removes_the_demonstrably_owned_manifest @test:tests.test_store_rollback_ownership.RestorationRollback.test_a_replaced_manifest_is_preserved_reported_and_accounted @test:tests.test_store_rollback_ownership.RestorationRollback.test_lost_ownership_evidence_means_ambiguous_residue_is_preserved @test:tests.test_store_rollback_ownership.RestorationRollback.test_a_competing_creation_at_the_destination_is_preserved @test:tests.test_store_rollback_ownership.RestorationRollback.test_a_restart_after_the_rollback_keeps_the_residue_preserved_and_accounted @test:tests.test_store_rollback_ownership.RestorationRollback.test_a_valid_alternative_identity_succeeds_and_the_occupied_one_stays_refused @test:tests.test_store_rollback_ownership.PublicationRollback.test_a_failure_before_creation_removes_nothing_unrelated @test:tests.test_store_rollback_ownership.PublicationRollback.test_a_replaced_manifest_is_preserved_reported_and_accounted @test:tests.test_store_rollback_ownership.PublicationRollback.test_a_valid_alternative_identity_succeeds_and_the_occupied_one_stays_refused
+  Scenario: Ordinary rollback removes a manifest only on durable proof of ownership
+    Given a restoration or publication that created a manifest and then failed before the commit point
+    When the file at the destination was replaced, the evidence was lost, or a competitor created it
+    Then the file is preserved, reported as unexplained residue, accounted, and a valid alternative identity succeeds

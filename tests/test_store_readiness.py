@@ -402,7 +402,7 @@ class V1PlaybackUnaffectedTests(unittest.TestCase):
         import pathlib
         offenders = []
         for p in pathlib.Path('cue').rglob('*.py'):
-            if 'store' in p.parts or p.name == 'storage_capability.py':
+            if {'store', 'archive', 'backup', 'media'} & set(p.parts) or p.name == 'storage_capability.py':
                 continue
             with open(p, encoding='utf-8') as f:
                 text = f.read()

@@ -14,7 +14,7 @@ from tests.test_v1_isolation import imports, modules
 
 PKG = os.path.dirname(cue.__file__)
 STORE = os.path.join(PKG, 'store')
-STDLIB = {'dataclasses', 'errno', 'fcntl', 'hashlib', 'itertools', 'json', 'os', 're', 'stat', 'threading', 'time',
+STDLIB = {'ctypes', 'dataclasses', 'errno', 'fcntl', 'hashlib', 'itertools', 'json', 'os', 're', 'stat', 'threading', 'time',
           'types', 'typing', 'uuid'}
 FORBIDDEN = ('socket', 'urllib', 'http', 'subprocess', 'asyncio', 'ssl', 'requests')
 
@@ -32,6 +32,8 @@ class StructuralTests(unittest.TestCase):
                 continue
             if any(n == 'cue.store' or n.startswith('cue.store.') for n in imports(p)):
                 users.add(os.path.relpath(p, PKG))
+        # V4.3: the management-only backup packages use the store; no V1 runtime module does (tests/test_backup_isolation.py)
+        users = {u for u in users if not u.startswith(tuple(d + os.sep for d in ('archive', 'backup', 'media')))}
         self.assertLessEqual(users, {os.path.join('controller', 'storage_capability.py')})
 
     def test_the_store_depends_only_on_the_standard_library_and_pure_cue_modules(self):

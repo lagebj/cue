@@ -88,6 +88,13 @@ class CapabilityProvider:
     def prepare(self, operation: str, payload: Mapping):
         return None
 
+    def prepare_confirmed(self, operation: str, payload: Mapping, context):
+        """SLOW, outside every lock. `context` is the SERVER-OWNED confirmation context (what `confirmation_context` returned
+        for this exact request, already bound into the confirmation the operator gave and consumed): the instance that was
+        authorised. A provider must validate it against fresh observation and never replace it by a new selection. It is never
+        part of the payload, so a controller cannot supply or override it. Default: `prepare`."""
+        return self.prepare(operation, payload)
+
     def handle(self, operation: str, payload: Mapping, prepared=None) -> Handled:
         return Handled('rejected', 'CAPABILITY_UNAVAILABLE')
 
@@ -99,6 +106,28 @@ class CapabilityProvider:
         not the caller, owns the sequence: a second stage is reached only after the first was confirmed and consumed
         for the same session, epoch, operation, payload and domain revision."""
         return 1
+
+    def observe(self, operation: str, payload: Mapping):
+        """SLOW and outside every lock. The provider bounds its own blocking (the core starts no thread): one that does not answer
+        in time reports it through `preflight`, it never stalls the appliance: what `preflight` and `confirmation_context` need to know about the outside world (a
+        scan of removable media, for example). Never changes anything. The result is passed to both, which stay quick."""
+        return None
+
+    def confirmation_context(self, operation: str, payload: Mapping, observed=None):
+        """QUICK and in-memory: extra facts the confirmation of this exact request must be bound to besides session, epoch,
+        operation, payload and domain revision (for example the identity and layout of a device to be erased). None: none.
+        If it changes between the stages the confirmation is void."""
+        return None
+
+    def preflight(self, operation: str, payload: Mapping, observed=None):
+        """QUICK: a reason (a stable code) when this exact request can already be seen to be refused for a reason that has
+        nothing to do with confirmation. It is consulted BEFORE any confirmation is offered, so a destructive operation on
+        something that may never be touched (for example the boot device) is never even offered for confirmation."""
+        return None
+
+    def second_stage_reason(self, operation: str) -> str:
+        """The stable reason that announces the second, distinct confirmation stage of this operation."""
+        return 'BACKUP_ACKNOWLEDGEMENT_REQUIRED'
 
     def activity(self) -> Mapping | None:
         return None
@@ -498,15 +527,25 @@ class ControllerCore:
             want = req.expect.get('domain')
             if want is not None and want != domain:
                 return self._answer('REVISION_CONFLICT', 'The data changed since it was read.', req=req), None, None
+            authorised = None
             if op.confirm:
+                pre = self.provider.preflight(op.id, thaw(req.payload), observed)
+                if pre is not None:
+                    return self._answer(pre, codes.meaning(pre), req=req), None, None
                 stages = self.provider.confirmation_stages(op.id, thaw(req.payload))
-                key = (req.epoch, op.id, domain, json.dumps(thaw(req.payload), sort_keys=True))
+                extra = self.provider.confirmation_context(op.id, thaw(req.payload), observed)
+                authorised = extra
+                key = (req.epoch, op.id, domain, json.dumps(thaw(req.payload), sort_keys=True),
+                       json.dumps(extra, sort_keys=True, default=str))
                 held = self._stage.get(sess.id)
                 if held is not None and held != key:
                     del self._stage[sess.id]          # another selection or revision: the first stage is void
                     held = None
                 stage = 1 if (stages > 1 and held == key) else 0
-                confirm = self._confirm(req, op, sess, domain if stages <= 1 else [domain, stage],
+                bound = domain if stages <= 1 else [domain, stage]
+                if extra is not None:
+                    bound = [bound, extra]
+                confirm = self._confirm(req, op, sess, bound,
                                         result={'_consequences': True, 'stage': stage + 1, 'stages': stages})
                 if confirm is not None:
                     return confirm, 'consequences', None
@@ -515,8 +554,8 @@ class ControllerCore:
                     self._stage[sess.id] = key
                     while len(self._stage) > MAX_STAGES:
                         del self._stage[next(iter(self._stage))]
-                    return self._answer('BACKUP_ACKNOWLEDGEMENT_REQUIRED',
-                                        codes.meaning('BACKUP_ACKNOWLEDGEMENT_REQUIRED'), req=req), None, None
+                    reason = self.provider.second_stage_reason(op.id)
+                    return self._answer(reason, codes.meaning(reason), req=req), None, None
                 self._stage.pop(sess.id, None)        # single use: the second stage is spent as it is consumed
             ticket = None
             if op.spec.idle:
@@ -527,15 +566,21 @@ class ControllerCore:
             if op.resource:      # the order of admission decides which of two conflicting operations wins
                 n = self._resource_seq[op.resource] = self._resource_seq.get(op.resource, 0) + 1
                 claim = (op.resource, n)
-            return None, None, (ticket, self.app.mode, claim)
+            return None, None, (ticket, self.app.mode, claim, authorised)
+        observed = None
+        if op.confirm:       # F06: blocking observation of the outside world happens BEFORE and OUTSIDE the arbitration lock
+            try:
+                observed = self.provider.observe(op.id, thaw(req.payload))
+            except Exception:
+                observed = None
         refused, extra, admitted = self.app.atomically(admit_phase)
         if refused is not None:
             if extra == 'consequences' and refused.reason == 'CONFIRMATION_REQUIRED':
                 return self._with_consequences(refused, op, req)
             return refused
-        ticket, mode, claim = admitted
+        ticket, mode, claim, authorised = admitted
         try:
-            prepared = self.provider.prepare(op.id, thaw(req.payload))        # slow; outside every lock
+            prepared = self.provider.prepare_confirmed(op.id, thaw(req.payload), authorised)   # slow; outside every lock
             return self.app.atomically(lambda: self._commit_provider(req, op, mode, claim, prepared))
         finally:
             if ticket is not None:

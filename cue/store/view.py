@@ -5,6 +5,7 @@ lock, no hashing, so serving them can never wait for a transaction or touch play
 A device sees songs, setlists, builds and states; never paths, digests, manifests or directories. Capability is stated
 honestly: what exists (inspection) and what does not (publish, activate and rollback have no controller operation yet;
 export, restore and archival are V4.3)."""
+from ..domain import fingerprint as FP
 from ..storage import inventory as I
 from . import errors as E
 from .store import Snapshot
@@ -32,8 +33,9 @@ def _build_label(snap: Snapshot, rec) -> str:
     return sl.label if sl else rec.setlist_id
 
 
-def library_view(snap: Snapshot) -> dict:
-    """The content of `inspect.library` over the real store."""
+def library_view(snap: Snapshot, capabilities: dict | None = None) -> dict:
+    """The content of `inspect.library` over the real store. `capabilities` overrides what the wiring actually provides
+    (V4.3: export, restore and archival are 'available' only when a backup service is attached)."""
     lib = snap.library
     probs = [{'code': p.code, 'subject': p.subject} for p in snap.problems[:MAX_PROBLEMS]]
     builds = []
@@ -79,7 +81,7 @@ def library_view(snap: Snapshot) -> dict:
         'pending_transactions': len(snap.pending),
         'capabilities': {'inspect': 'available', 'publish_build': 'unavailable', 'activate': 'unavailable',
                          'rollback': 'unavailable', 'export': 'unavailable', 'restore': 'unavailable',
-                         'archive': 'unavailable', 'remove': 'unavailable'},
+                         'archive': 'unavailable', 'remove': 'unavailable', **(capabilities or {})},
     }
 
 
@@ -119,8 +121,13 @@ def inventory_from_snapshot(snap: Snapshot) -> I.Inventory | None:
         edit = {key(by_id[l.asset_id].digest.value) for c in (s.draft.cues if s.draft else ()) for l in c.layers} - play
         assets = {d: I.PLAYBACK for d in play} | {d: I.EDITABLE for d in edit}
         raw = {d[7:] for d in assets}
-        songs.append(I.SongEntry(s.song_id, s.label or s.song_id, len(s.revisions), assets, False, s.draft is not None,
-                                 bool(raw & pinned), bool(raw & held_by_txn)))
+        # created or approved material (a draft, or content the appliance itself holds as created) is never silently
+        # re-obtainable from a USB import, so removing it unbacked needs the separate acknowledgement (ADR 0020)
+        extra = FP.has_editable_material(lib, s.song_id)
+        made = extra or any(snap.objects[d].category == 'created' for d in raw if d in snap.objects)
+        pfp, efp = FP.song_fingerprints(lib, s.song_id)
+        songs.append(I.SongEntry(s.song_id, s.label or s.song_id, len(s.revisions), assets, made, s.draft is not None,
+                                 bool(raw & pinned), bool(raw & held_by_txn), False, pfp, efp, extra))
     sls = []
     # every published build is a retained performance whose songs are those it pinned, regardless of what the editable
     # setlists say now: active and previous with their role, every other one as another retained performance
@@ -130,7 +137,17 @@ def inventory_from_snapshot(snap: Snapshot) -> I.Inventory | None:
                                   tuple(snap.build_songs.get(rec.build_id, ())), role))
     for x in lib.setlists:
         sls.append(I.SetlistEntry(x.setlist_id, x.label, tuple(x.songs), None))
-    return I.Inventory(snap.revision, stored, tuple(songs), tuple(sls), (), (), {}, _retained_by_roots(snap))
+    live = {s.song_id for s in lib.songs}
+    for t in snap.tombstones:                              # an archived song is a record that holds no local bytes
+        if t.song_id not in live:
+            songs.append(I.SongEntry(t.song_id, t.label, t.revision_index, {}, True, archived=True))
+    receipts = []
+    for r in snap.receipts:
+        receipts.append(I.Receipt(r.receipt_id, {s: i for s, i, _ in r.songs}, r.profile,
+                                  r.status if r.status in ('verified', 'failed', 'cancelled', 'unverified', 'interrupted')
+                                  else 'unverified', frozenset(key(d) for d in r.closure), r.media_label,
+                                  r.exported_bytes, None, {sid: (p, e) for sid, p, e in r.fingerprints}))
+    return I.Inventory(snap.revision, stored, tuple(songs), tuple(sls), (), tuple(receipts), {}, _retained_by_roots(snap))
 
 
 def storage_view(store, shared, cache_parts=None):

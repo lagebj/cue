@@ -66,8 +66,9 @@ Evidence classes are kept apart: **owner-performed** (privileged), **real hardwa
 | 2026-12-28 | real, read-only | PR 34 remediation: the remediated tool run against the real appliance (check, then `--apply` and `--repair`, all as an unprivileged user) | Mode "existing", findings "none (correctly configured)"; `--apply` and `--repair` refused (not root) with no change. This run found and fixed a defect in the tool's `findmnt --verify` handling. Nothing was formatted or modified. |
 | 2026-12-28 | real input, simulated runtime | Real `lsblk --json` output of the appliance fed to the repository's `parse_lsblk` | Only the USB DataTraveler partition is a setlist source; neither `sda` nor `sdb` (both `sata`) is. The deployed runtime itself was not exercised. |
 | 2026-12-28 | simulated | `tests/test_storage_provisioning.py`, `tests/test_storage_domains.py` | See [ACCEPTANCE](ACCEPTANCE.md); no hardware evidence. |
-| pending (owner) | NOT RUN | `/etc/cue/storage.yaml` created | Needs root; see section 7. |
-| not performed | NOT RUN | Boot with the disk present, boot or degraded operation without it, immutable mount point (needs an unmount), audio playback, HID, USB discovery of the live runtime, the real-host identity-bound measurement (`check_creative_storage.py` as `cue`) | The owner accepted the earlier evidence as sufficient for A129 on 2026-12-28 (accepted risk, not passed); the PR 34 remediation did not change that. |
+| 2026-12-28 | owner-performed | `/etc/cue/storage.yaml` created | Present as `root:cue` 0640, 142 bytes (content not readable by the agent; its size matches the template of section 7). `config.yaml` untouched; the runtime `a37908f` ignores the file. |
+| 2026-12-28 | owner-performed, real host | `check_creative_storage.py` run as `cue` from a staged copy of the new modules in `/tmp` (not `/opt/cue`; nothing activated) | The settings validated; creative state `available`, generation 1, no reason; creative capacity 250,903,556,096 bytes with 237,586,632,704 available (the filesystem's own reserved blocks account for the difference), reserve 10,737,418,240, level NORMAL, 0 % used; performance capacity 117,910,323,200, available 92,790,882,304, reserve 16,106,127,360, 2.5 % used, NORMAL; no pending or unresolved accounting; no combined percentage. This is the first real-host evidence of the identity-bound measurement. |
+| not performed | NOT RUN | Boot with the disk present, boot or degraded operation without it, immutable mount point (needs an unmount), audio playback, HID, USB discovery of the live runtime, the unmounted-disk case of the real-host measurement | The owner accepted the earlier evidence as sufficient for A129 on 2026-12-28 (accepted risk, not passed); the PR 34 remediation did not change that. |
 
 ## 6. Recovery and troubleshooting
 
@@ -84,7 +85,7 @@ A same-appliance copy of creative or retained material is **not** a backup: use 
 
 ## 7. Settings file (owner action, needs root)
 
-`/etc/cue/storage.yaml` does not exist yet (checked 2026-12-28). The runtime `a37908f` ignores it, and `config.yaml` is not touched. Create it with the filesystem UUID read from the appliance (the UUID is not stored in Git):
+`/etc/cue/storage.yaml` was created by the owner on 2026-12-28 and validated with the diagnostic (section 5). Before that it did not exist. The runtime `a37908f` ignores it, and `config.yaml` is not touched. Create it with the filesystem UUID read from the appliance (the UUID is not stored in Git):
 
 ```sh
 UUID=$(lsblk -no UUID /dev/disk/by-label/CUE-CREATIVE)

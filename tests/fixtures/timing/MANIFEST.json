@@ -1,0 +1,32 @@
+{
+ "documents": {
+  "candidate.json": {
+   "bytes": 1441,
+   "kind": "timing-candidate",
+   "sha256": "bef32be33884d7ec1958b0fc2c79a54309bf5c7dca807cae7ab5c8ef989f06ae"
+  },
+  "observation.json": {
+   "bytes": 1436,
+   "kind": "timing-observation",
+   "sha256": "46a138b2ab0c97684aa3ddd95a82a364b9ec4c07ad06e91ed1624f2699582e3a"
+  },
+  "profile.json": {
+   "bytes": 1359,
+   "kind": "timing-profile",
+   "sha256": "77e1553b6e011ffd4a5cbc2cb5d11ecae8e8bd6651e6b7ba878d6a22fe0f6f2f"
+  },
+  "revision.json": {
+   "bytes": 416,
+   "kind": "timing-revision",
+   "sha256": "74d9c3b921637fc9087b0ae7f8f5f2e077869abe8430e2b1f2e6e235ee1a531c"
+  }
+ },
+ "schema": 1,
+ "structure": {
+  "bytes": 464,
+  "cue_count": 2,
+  "file": "structure.json",
+  "sha256": "b54d441e271beb3b35fa4dd2c2d9985f008e7130c1070da96f2f1cf3d8780bb8",
+  "version": 1
+ }
+}

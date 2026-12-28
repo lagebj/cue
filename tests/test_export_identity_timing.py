@@ -115,7 +115,8 @@ class PerformanceIdentityTests(Base):
 
     def test_a_pinned_identity_differs_from_a_timing_independent_one(self):
         src = self.source(self.ba)
-        self.assertNotEqual(identity(src), identity(src, timing=None))
+        with self.assertRaises(ServiceError):
+            identity(src, timing=None)                                         # the closure holds documents no record explains
 
     def test_the_identity_is_not_changed_by_later_working_state_a_newer_revision_or_another_builds_pins(self):
         src = self.source(self.ba)
@@ -142,7 +143,8 @@ class PerformanceIdentityTests(Base):
 
     def test_a_manifest_without_the_timing_cannot_match_a_timing_aware_intent(self):
         src = self.source(self.ba)
-        self.assertNotEqual(identity(src), identity(src, timing=None))         # a format 1 manifest never reconciles a timing-aware attempt
+        with self.assertRaises(ServiceError):                                   # PR 38 F05: documents in the closure that no record explains
+            identity(src, timing=None)                                         # have no identity at all; a format 1 manifest cannot reconcile
 
     def test_equal_bytes_under_different_logical_identities_are_distinguished(self):
         self.r.store.retire('alpha', self.a.revision_id, mode='rehearsal', authorised=True, idle=True, expected_generation=self.r.gen)

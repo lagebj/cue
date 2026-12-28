@@ -181,6 +181,8 @@ An owner **product direction** of 2026-12-27, recorded as requirements, and the 
 
 **ADR 0043 T4 remediation (PR 38, findings F01 to F04).** Dependency completeness of the reconstruction identity, preservation of confirmed damage in structural recovery, correct editable-obligation semantics and snapshot immutability; no architecture changed. Recommended by the independent review and **not confirmed by the owner** (all remain proposed): D-T4-1 (explicit playback coverage scope for Full exports, separate from build pins), D-T4-2 (capability provenance of non-build exports), and the acceptance of D-T3-1 to D-T3-4. See the ADR 0043 "T4 remediation record".
 
+**ADR 0043 T4 second remediation (PR 38, finding F05).** Bidirectional reconstruction completeness (exact per-song closure, record referential integrity, pin validation before normalisation, authoritative source binding). No decision changed. The six recommended decisions (D-T3-1 to D-T3-4, D-T4-1, D-T4-2) remain **proposed**: no explicit owner confirmation is on record; owner approval is still required.
+
 ## Items not carried by an ADR
 
 | Item | Why | Where |

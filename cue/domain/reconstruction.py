@@ -88,6 +88,50 @@ def scope_pins(builds, song_id: str, latest_revision_id: str) -> tuple:
     return tuple(sorted(found.values()))
 
 
+def _as_pin(p) -> Pin:
+    return p if isinstance(p, Pin) else Pin(*(p if isinstance(p, tuple) else (p.song_id, p.revision_id, p.revision_digest, p.profile_digest)))
+
+
+def declared_pins(raw) -> tuple:
+    """The pins ONE export declares, validated BEFORE any normalisation: an identical pin declared twice is invalid (unlike the legitimate
+    aggregation of the same immutable pin across several retained builds, `scope_pins`, where repeats collapse)."""
+    out = [_as_pin(p) for p in raw]
+    if len(set(out)) != len(out):
+        raise TimingIdentityError('a pin is declared more than once in one export')
+    return tuple(sorted(out))
+
+
+def check_closures(actual: dict, audio: dict, timing) -> None:
+    """The EXACT per-song dependency closure: `actual[song] == audio[song] + the timing documents the export's own records declare for that
+    song`, in both directions. Every required document is present; every included document is explained by the selected profile (`audio`,
+    computed by the caller from the one canonical audio closure) or by a declared record. A song's timing documents in another song's closure,
+    documents with no record, and records with no documents are all refused. `timing` None or empty declares nothing, so a closure
+    that carries any unexplained document is refused here, before the legacy (timing-independent) identity can be returned. An opaque
+    legacy capability declaration is not timing content and is not consulted. Pure; physical sharing between songs stays permitted."""
+    if set(actual) != set(audio):
+        raise TimingIdentityError('the exported songs and their audio closures disagree')
+    declared = {sid: set(ts.digests()) for sid, ts in (timing.songs if timing is not None else {}).items() if ts is not None and not ts.empty}
+    for sid in declared:
+        if sid not in actual:
+            raise TimingIdentityError(f'timing records name a song outside the export scope: {sid}')
+    for sid, have in actual.items():
+        want = set(audio[sid]) | declared.get(sid, set())
+        if set(have) != want:
+            raise TimingIdentityError(f'the dependency closure of song {sid} is not exactly what its profile and its timing records explain')
+
+
+def same_timing(expected, actual, stated: bool = True) -> bool:
+    """Whether two `ExportTiming` (or None) describe the same timing facts: the same pins, the same records per song (canonical, without
+    sequence numbers) and, when `stated`, the same stated capability names. None and an ExportTiming without content are equal."""
+    def norm(t):
+        if t is None:
+            return None
+        songs = {sid: _state(ts, sid) for sid, ts in sorted(t.songs.items()) if ts is not None and not ts.empty}
+        pins = tuple(sorted(_as_pin(p) for p in t.pins))
+        return None if not songs and not pins else (pins, songs, tuple(sorted(t.stated)) if stated else ())
+    return norm(expected) == norm(actual)
+
+
 def check_pins(ts, pins) -> None:
     """Every pin must be a retained approved or retired revision record of the song with exactly the pinned digests."""
     for p in pins:
@@ -161,7 +205,7 @@ def song_components(profile: str, t: ExportTiming | None, song_id: str) -> tuple
     if t is None:
         return None, None
     ts = t.songs.get(song_id)
-    mine = tuple(p for p in pins_of(t.pins) if p.song_id == song_id)
+    mine = tuple(p for p in declared_pins(t.pins) if p.song_id == song_id)
     play = playback_component(mine)
     if (ts is None or ts.empty) and not mine:
         return None, None
@@ -213,7 +257,7 @@ def export_component(profile: str, t: ExportTiming | None, required, closures=No
     if t is None:
         return None
     songs = {sid: ts for sid, ts in sorted(t.songs.items()) if ts is not None and not ts.empty}
-    pins = pins_of(t.pins)
+    pins = declared_pins(t.pins)
     if not songs and not pins:
         return None                                   # no actual timing content: an opaque legacy declaration establishes none
     if closures is None:

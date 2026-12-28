@@ -41,6 +41,7 @@ from ..store import evidence as EV
 from ..store import fsio
 from ..store import layout as L
 from ..store import schema as SS
+from ..store import timing_records as TR
 from ..store import view as V
 from ..store.errors import StoreError
 from ..store.store import AssetSource
@@ -388,30 +389,77 @@ class BackupService:
             raise ServiceError(PLAN_STALE, 'the published build changed before the export began')
 
     @staticmethod
+    def _inconsistent(why) -> 'ServiceError':
+        return ServiceError(SELECTION_INVALID, 'the timing facts of this export are inconsistent; no complete backup is possible',
+                            {'reason': E.TIMING_IDENTITY_INCONSISTENT, 'why': str(why)})
+
+    @staticmethod
+    def _check_records(profile, timing) -> None:
+        """Referential integrity of the timing records an export carries, by the store's own definition (`check_export_song`), profile-aware."""
+        for sid, ts in sorted((timing.songs if timing is not None else {}).items()):
+            if ts is not None and not ts.empty:
+                try:
+                    TR.check_export_song(ts, sid, profile)
+                except StoreError as e:
+                    raise BackupService._inconsistent(e.message) from e
+
+    @staticmethod
     def _fingerprints(lib, profile, ids, timing=None) -> list:
         """What the archive will reconstruct, fingerprinted from the library the export was derived from (F02). `timing` is the export's
-        `ExportTiming` (None for an export without actual timing content: the V4.3 fingerprints exactly)."""
+        `ExportTiming` (None for an export without actual timing content: the V4.3 fingerprints exactly). Records are validated first."""
+        BackupService._check_records(profile, timing)
         out = []
         for i in ids:
             try:
                 comps = RC.song_components(profile, timing, i)
             except RC.TimingIdentityError as e:
-                raise ServiceError(SELECTION_INVALID, 'the timing facts of this export are inconsistent; no complete backup is possible',
-                                   {'reason': E.TIMING_IDENTITY_INCONSISTENT, 'why': str(e)}) from e
+                raise BackupService._inconsistent(e) from e
             play, full = FP.song_fingerprints(lib, i, comps)
             out.append((i, play, full if profile == 'full' else None))
         return out
 
     @staticmethod
     def _identity(profile, export_id, scope, setlist_id, songs, library, build, gains, required, reserved, timing=None) -> str:
-        """The ONE call of `export_identity` for an intended source and for a verified manifest alike, so both sides interpret timing
-        through `reconstruction` and nothing else. Contradictory timing facts refuse the export: no identity, no evidence."""
+        """The ONE call of `export_identity` for an intended source and for a verified manifest alike (PR 38 F05): VALIDATE first (the exact
+        per-song closure against the one canonical audio closure plus the declared timing, the records' referential integrity, pins,
+        completeness), canonicalise second, hash third. No identity exists for a representation that is invalid or incomplete, whichever
+        side it comes from, so two matching invalid representations never reconcile."""
         try:
-            comp = RC.export_component(profile, timing, required, {x.song_id: set(x.assets) for x in songs}, build)
+            audio = {x.song_id: set(A.song_closure(library, x.song_id, profile)) for x in songs}
+            closures = {x.song_id: set(x.assets) for x in songs}
+            RC.check_closures(closures, audio, timing)
+            BackupService._check_records(profile, timing)
+            comp = RC.export_component(profile, timing, required, closures, build)
         except RC.TimingIdentityError as e:
-            raise ServiceError(SELECTION_INVALID, 'the timing facts of this export are inconsistent; no complete backup is possible',
-                               {'reason': E.TIMING_IDENTITY_INCONSISTENT, 'why': str(e)}) from e
+            raise BackupService._inconsistent(e) from e
+        except KeyError as e:
+            raise BackupService._inconsistent(f'the exported songs and their content cannot be resolved: {e}') from e
         return FP.export_identity(profile, export_id, scope, setlist_id, songs, library, build, gains, required, reserved, comp)
+
+    @staticmethod
+    def _bind_timing(snap, src: W.ExportSource, pb=None) -> None:
+        """The intended source must represent its AUTHORITATIVE source (PR 38 F05). A Performance export of a published build carries exactly
+        that build's pins and the immutable revisions they name, never the current working profile, a newer revision or another build's
+        pins; a Full export carries the complete retained timing state of its songs (and its build's pins). A source that omits a required
+        record together with its document is internally consistent but is not what the store holds: refused. A verified manifest is judged by
+        the facts it carries (`_identity`); a source is additionally bound here."""
+        tc = getattr(snap, 'timing', None)
+        ids = [x.song_id for x in src.songs]
+        songs, pins, stated = {}, (), ()
+        try:
+            if pb is not None and pb.pins:
+                pins, stated = RC.pins_of(pb.pins), tuple(pb.stated)
+                if src.profile == 'performance':
+                    songs = {p.song_id: TR.TimingSong(revisions=(tc.song(p.song_id).revision(p.revision_id),)) for p in pins}
+                    if any(r is None for ts in songs.values() for r in ts.revisions):
+                        raise KeyError('a pinned revision is not retained')
+            if src.profile == 'full' and tc is not None:
+                songs = {sid: tc.song(sid) for sid in ids if not tc.song(sid).empty}
+        except (KeyError, AttributeError) as e:
+            raise BackupService._inconsistent(f'the authoritative timing of the source cannot be resolved: {e}') from e
+        expected = RC.ExportTiming(songs, pins, stated)
+        if not RC.same_timing(expected, src.timing, stated=bool(pins)):
+            raise BackupService._inconsistent('the source does not represent the timing of the store it was selected from')
 
     def _store_opener(self, digest: str):
         path = self.store.objects.path(digest)
@@ -453,6 +501,7 @@ class BackupService:
         d = self._target_facts(media_id)
         src = self.build_source(snap, profile, scope, ids, setlist_id, pb=pb)
         self._guard_timing(snap, src, pb)
+        self._bind_timing(snap, src, pb)
         missing = [x for x in src.closure() if x not in src.sizes]
         if missing:
             raise ServiceError(SELECTION_INVALID, 'the selection names content the library does not hold')
@@ -548,6 +597,7 @@ class BackupService:
                 self._same_build(plan, pb)
             src = self.build_source(snap, profile, scope, ids, setlist_id, pb=pb)
             self._guard_timing(snap, src, pb)
+            self._bind_timing(snap, src, pb)
             when, clock = self.clock()
             export_id = L.new_id()
             self.fault('backup.before_attempt')

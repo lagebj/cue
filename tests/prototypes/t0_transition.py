@@ -66,6 +66,8 @@ def shared_for(root) -> SharedStorage:
 # -- 1. the transition (real machine, driven from outside) ------------------------------------------------------------------
 def enable_timing(root, fault=fsio.no_fault) -> dict:
     """The accepted protocol. Returns {'outcome': committed|refused|failed|uncertain, ...}; process death passes through."""
+    if raw_catalog(root)['format'] != 1:             # T2: production opens format 2, so the prototype states the one-way rule itself
+        return {'outcome': 'refused', 'code': 'ALREADY_ENABLED'}
     try:
         st = Store.open(root, shared_for(root), fault=fault)
     except StoreError as e:

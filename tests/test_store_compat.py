@@ -14,7 +14,7 @@ from tests.test_v1_isolation import imports, modules
 
 PKG = os.path.dirname(cue.__file__)
 STORE = os.path.join(PKG, 'store')
-STDLIB = {'ctypes', 'dataclasses', 'errno', 'fcntl', 'hashlib', 'itertools', 'json', 'os', 're', 'stat', 'threading', 'time',
+STDLIB = {'ctypes', 'dataclasses', 'errno', 'fcntl', 'hashlib', 'io', 'itertools', 'json', 'os', 're', 'stat', 'threading', 'time',
           'types', 'typing', 'uuid'}
 FORBIDDEN = ('socket', 'urllib', 'http', 'subprocess', 'asyncio', 'ssl', 'requests')
 
@@ -42,6 +42,8 @@ class StructuralTests(unittest.TestCase):
             for n in imports(p):
                 top = n.split('.')[0]
                 if top == 'cue':
+                    if os.path.basename(p) == 'timing_ops.py' and n in ('cue.archive', 'cue.archive.viability'):
+                        continue            # V4T T2: the one pure, shared backup-viability evaluator (ADR 0043 section 11.9)
                     self.assertTrue(n == 'cue' or n.startswith(allowed), (p, n))
                     for bad in ('cue.app', 'cue.playback', 'cue.audio', 'cue.hid', 'cue.cache', 'cue.importer',
                                 'cue.display', 'cue.usb', 'cue.terminal', 'cue.config', 'cue.status', 'cue.controller'):

@@ -34,6 +34,16 @@ LIMIT_EXCEEDED = 'LIMIT_EXCEEDED'             # a document would exceed a bound 
 EVIDENCE_FAILED = 'EVIDENCE_FAILED'           # backup evidence could not be persisted (V4.3): the external archive, if any, is unaffected
 ARCHIVAL_REFUSED = 'ARCHIVAL_REFUSED'         # an explicit archival would release a retention root (reasons in detail)
 ATTEMPT_UNKNOWN = 'ATTEMPT_UNKNOWN'
+TIMING_NOT_ENABLED = 'TIMING_NOT_ENABLED'     # a timing operation on a format 1 store: the explicit one-way transition has not been made (ADR 0043 4.1)
+TIMING_WRITE_FORBIDDEN = 'TIMING_WRITE_FORBIDDEN'   # PERFORMANCE (or an unknown mode) has no timing write path; defence in depth
+TIMING_BOUND_EXCEEDED = 'TIMING_BOUND_EXCEEDED'     # a confirmed timing limit would be exceeded; detail.constraint says which
+TIMING_INVALID = 'TIMING_INVALID'             # a timing document or association was refused (detail.reason is the stable timing code)
+TIMING_STALE = 'TIMING_STALE'                 # the candidate, association, structure or review is not the one the operator reviewed
+TIMING_UNKNOWN = 'TIMING_UNKNOWN'             # the named song, candidate, observation or revision is not retained
+TIMING_REFUSED = 'TIMING_REFUSED'             # another explicit precondition (authorisation, state, duplicate, transition) is not met
+TIMING_BACKUP_UNSUPPORTED = 'TIMING_BACKUP_UNSUPPORTED'   # timing-bearing material cannot yet be backed up completely (T2 staging guard)
+TIMING_DOCUMENT_INVALID = 'TIMING_DOCUMENT_INVALID'   # a retained timing object is missing its kind, schema, canonical form or identity: retention fails closed
+BACKUP_NOT_VIABLE = 'BACKUP_NOT_VIABLE'       # the projected closure would not be backup-viable or would worsen an existing violation (ADR 0043 11.2)
 PLAYBACK_NOT_READY = 'PLAYBACK_NOT_READY'     # the build is not prepared (verified in this session) or is damaged
 
 # Integrity problems (Problem.code): reported, never repaired by guessing

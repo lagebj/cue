@@ -239,7 +239,7 @@ class UnsupportedFormatTests(unittest.TestCase):
             json.dump(doc, f)
 
     def test_a_newer_catalog_is_preserved_byte_for_byte_and_refused_safely(self):
-        self.newer('catalog.json', lambda d: d.update(format=2))
+        self.newer('catalog.json', lambda d: d.update(format=3))     # format 2 is the timing catalog (V4T T2)
         before = tree_hash(self.r.root)
         st = Store.open(self.r.root, shared_for(self.r.tmp))
         self.assertEqual(st.state, 'unavailable')

@@ -19,6 +19,7 @@ from typing import Callable
 
 from .. import normalization as N
 from ..domain import capabilities as CAP
+from ..domain import timing as T
 from ..domain.model import (Asset, ContentDigest, DomainError, Library, Termination, bad_id, id_violations,
                             label_violations, validate_build)
 from ..domain.profiles import selected_build_readiness
@@ -31,6 +32,8 @@ from . import schema as S
 from .errors import Problem, StoreError
 from .objects import ObjectStore
 from .shared import Admission, SharedStorage
+from .timing_ops import TimingOps
+
 
 READY, DEGRADED, UNAVAILABLE = 'ready', 'degraded', 'unavailable'
 
@@ -90,6 +93,7 @@ class Snapshot:
     restores: tuple = ()
     tombstones: tuple = ()         # only EFFECTIVE ones (the catalog reached their generation)
     evidence_seq: int = 0
+    timing: object = None          # TR.TimingCatalog once timing is enabled (format 2), else None
 
 
 @dataclass
@@ -142,6 +146,15 @@ def derive_roots(cat: S.Catalog, sel: S.Selection | None, intents=()) -> dict:
         for i, ds in ids.items():
             for d in ds:
                 add(d, f'{kind}:{i}')
+    if cat.timing is not None:             # ADR 0043 7: every retained timing record is a root of its documents; never auto-collected
+        for sid, ts in cat.timing.songs.items():
+            for o in ts.observations:
+                add(o.digest, f'timing-observation:{sid}')
+            for c in ts.candidates:
+                add(c.digest, f'timing-candidate:{sid}')
+            for r in ts.revisions:
+                add(r.profile_digest, f'timing-profile:{sid}')
+                add(r.revision_digest, f'timing-revision:{sid}')
     for i in intents:
         for d in i.digests:
             add(d, f'pending:{i.txn}')
@@ -164,7 +177,7 @@ def playback_support(build, required=()) -> tuple:
     return (not reasons, tuple(reasons))
 
 
-class Store:
+class Store(TimingOps):
     def __init__(self, root: str, shared: SharedStorage, fault=fsio.no_fault):
         self.root, self.shared, self.fault = root, shared, fault
         self.objects = ObjectStore(root, fault)
@@ -186,6 +199,8 @@ class Store:
         self._pending_obs: dict = {}           # observations made during planning, flushed before any decision
         self._unverifiable: dict = {}          # build_id -> reasons: verification could not be performed
         self._evidence: dict = {}              # id -> Receipt | RestoreRecord | Tombstone (history; never a retention root)
+        self._intent_raw: dict = {}            # txn -> the exact bytes of the intent as last validated or written by this store (F14)
+        self._durable_residue: set = set()     # txns whose commit was CONFIRMED durable but whose intent could not be cleared (resolved residue)
         self._evidence_uncertain: set = set()  # ids visible but not confirmed durable: never count as coverage
         self._active_exports: dict = {}        # txn -> receipt id of an export running in THIS process
         self._support: dict = {}       # build_id -> (manifest sha256, playback support): immutable, so cacheable
@@ -376,19 +391,25 @@ class Store:
     def _read_intents(self) -> None:
         """Decode every pending intent without touching it. An unreadable one stays, is reported and blocks cleanup."""
         self._intents = []
+        self._intent_raw = {}
         pdir = self._p(L.PENDING)
+        self._durable_residue &= {n[:-5] for n in os.listdir(pdir) if n.endswith('.json')}
         for n in sorted(os.listdir(pdir)):
             p = os.path.join(pdir, n)
             try:
                 if not n.endswith('.json') or not L.is_uuid(n[:-5]) or fsio.kind(p) != 'file':
                     raise StoreError(E.STORE_CORRUPT, 'unexpected entry')
-                it = S.decode_intent(fsio.parse_json(fsio.read_bounded(p, 1 << 20)), self.store_id)
+                raw = fsio.read_bounded(p, L.MAX_INTENT_BYTES)
+                it = S.decode_intent(fsio.parse_json(raw), self.store_id)
                 if it.txn != n[:-5]:
                     raise StoreError(E.STORE_CORRUPT, 'intent name mismatch')
+                if it.kind in S.TIMING_INTENT_KINDS and self.catalog is not None and self.catalog.timing is None:
+                    raise StoreError(E.STORE_CORRUPT, 'a timing transaction intent exists under a format 1 catalog')
             except (StoreError, OSError) as e:
                 self._problems.append(Problem(E.PENDING_UNREADABLE, n[:40], getattr(e, 'message', str(e))))
                 continue
             self._intents.append(it)
+            self._intent_raw[it.txn] = raw
 
     def _derive_uncertainty(self) -> None:
         """Uncertainty is carried by EVIDENCE, not by the memory of a process. A pending intent whose effect is visible
@@ -410,11 +431,11 @@ class Store:
             first = next((it for it in visible if it.kind in ('activate', 'rollback')), visible[0])
             self._uncertain = {'txn': first.txn, 'label': 'recovery.' + first.kind, 'kind': first.kind,
                                'cause': str(e), 'selection': selection, 'catalog': any(
-                                   it.kind in ('commit', 'publish', 'archive') for it in visible),
+                                   it.kind in ('commit', 'publish', 'archive') + S.TIMING_INTENT_KINDS for it in visible),
                                'txns': [it.txn for it in visible]}
 
     def _intent_committed(self, it: S.Intent) -> bool:
-        if it.kind in ('commit', 'publish', 'archive'):
+        if it.kind in ('commit', 'publish', 'archive') + S.TIMING_INTENT_KINDS:
             return self.catalog.generation > it.base_generation
         if it.kind == 'export':             # an export commits nothing to the catalog or the selection (V4.3)
             return False
@@ -585,6 +606,7 @@ class Store:
                 self._problems.append(Problem(E.OBJECT_SIZE, d[:16], 'a retained object has the wrong size'))
         for n in strays:
             self._problems.append(Problem(E.STRAY_ENTRY, f'objects/{n[:40]}', 'unexpected entry'))
+        self._timing_problems(found)
         self._load_evidence()
         named = {b.build_id for b in self.catalog.builds}
         evidenced = {i.build_id for i in self._intents if i.build_id}
@@ -599,6 +621,16 @@ class Store:
                 self._problems.append(Problem(E.UNEXPLAINED_MANIFEST, f'builds/{ident}',
                                               'a published-build manifest no catalog record or transaction accounts '
                                               'for; kept, and the content it may name is not collected'))
+
+    def _timing_problems(self, found: dict) -> None:
+        """Every retained timing document and every relationship the catalog records is re-read and re-verified FROM THE BYTES on every
+        call (identity, kind, schema, canonical form, run identity, lineage, revision/profile pair, working association): the result
+        is never remembered, so corruption that keeps a document's size cannot hide behind an earlier reading. ANY finding makes
+        retention fail closed (nothing is collected) rather than guessed at; nothing is repaired or reinterpreted. A missing or wrongly
+        sized object is already reported above."""
+        for subject, why in self._timing_findings(found):
+            self._problems.append(Problem(E.TIMING_DOCUMENT_INVALID, subject, f'a retained timing document or relationship is not '
+                                                                              f'valid: {why}'))
 
     def _state_from_problems(self) -> None:
         self.state = DEGRADED if self._problems else READY
@@ -630,7 +662,7 @@ class Store:
         """Objects are collected only when every retained object is present and the right size: a retained object that
         is missing or damaged may be recoverable content, and an unreferenced one must then not be removed."""
         bad = [p for p in self._problems if p.code in (E.OBJECT_MISSING, E.OBJECT_SIZE, E.OBJECT_CORRUPT,
-                                                       E.UNEXPLAINED_MANIFEST)]
+                                                       E.UNEXPLAINED_MANIFEST, E.TIMING_DOCUMENT_INVALID)]
         return f'{bad[0].code} {bad[0].subject}' if bad else None
 
     def references(self) -> dict:
@@ -672,7 +704,7 @@ class Store:
             tuple(i.txn for i in self._intents), tuple(self._problems), roots, MappingProxyType(support),
             MappingProxyType(songs_of),
             MappingProxyType({rec.build_id: self.readiness(rec.build_id) for rec in (cat.builds if cat else ())}),
-            self._uncertain is not None, rcpts, rest, tombs, evseq)
+            self._uncertain is not None, rcpts, rest, tombs, evseq, cat.timing if cat else None)
 
     # -- readable published builds ---------------------------------------------------------------------------------
     def _load_build(self, build_id: str):
@@ -719,12 +751,56 @@ class Store:
                              + ('; '.join(f'{p.code} {p.subject}' for p in self._problems[:3]) or 'closed'),
                              {'problems': [p.as_dict() for p in self._problems[:8]]})
 
-    def _need_writable(self) -> None:
-        """Mutations additionally require that no earlier commit is awaiting reconciliation."""
+    def _need_writable(self, evidence: bool = True) -> None:
+        """Mutations additionally require that no earlier commit is awaiting reconciliation and (`evidence`, every operation that can
+        advance the catalog generation or the selection sequence) that no transaction evidence is unclassified or unresolved: recovery
+        decides whether an intent committed by comparing the generation, so a mutation that advanced it around unresolved evidence
+        would change what that evidence MEANS."""
         self._need_catalog()
         if self._uncertain:
             raise StoreError(E.STORE_UNRECONCILED, 'an earlier commit is not yet reconciled; call reconcile() first',
                              {'transaction': self._uncertain.get('txn'), 'boundary': self._uncertain.get('label')})
+        if evidence and (why := self._evidence_blocker()):
+            raise StoreError(E.STORE_UNRECONCILED, 'transaction evidence is unresolved, unreadable or unclassified; recover() and '
+                             'reconcile() first (nothing was changed)', {'reason': why})
+
+    def _evidence_blocker(self) -> str | None:
+        """THE one classification of the pending directory, shared by every mutation entry point (F12). Safe and known: nothing, or
+        decoded `export` intents (a legitimate active or abandoned backup attempt protects its closure and advances no generation).
+        Everything else is a reason to refuse: an entry that is not a decoded intent (unknown is never absence), a decoded
+        catalog- or selection-changing intent that is still pending (unresolved), a recorded unreadable/unconfirmed problem. Reads
+        only; resolution stays with recover() and reconcile()."""
+        try:
+            entries = os.listdir(self._p(L.PENDING))
+        except OSError:
+            return 'PENDING_UNREADABLE'
+        safe_intents = [i for i in self._intents if i.kind == 'export' or i.txn in self._durable_residue]
+        safe = {i.txn + '.json' for i in safe_intents}
+        if any(p.code in (E.PENDING_UNREADABLE, E.COMMIT_UNCONFIRMED) for p in self._problems):
+            return 'PENDING_UNREADABLE'
+        if any(i.kind != 'export' and i.txn not in self._durable_residue for i in self._intents):
+            return 'PENDING_UNRESOLVED'
+        if any(n not in safe for n in entries):
+            return 'PENDING_UNCLASSIFIED'
+        for i in safe_intents:                       # a familiar filename is not evidence: the CURRENT bytes must be the ones validated (F14)
+            if not self._intent_unchanged(i):
+                return 'PENDING_CHANGED'
+        return None
+
+    def _intent_unchanged(self, it: S.Intent) -> bool:
+        """The pending file of a known-safe intent still holds exactly the canonical bytes this store validated or wrote, and they
+        still decode, under this store identity, to the same transaction and kind. Bounded by MAX_INTENT_BYTES; reads only."""
+        p = self._p(L.PENDING, it.txn + '.json')
+        try:
+            if fsio.kind(p) != 'file':
+                return False
+            raw = fsio.read_bounded(p, L.MAX_INTENT_BYTES)
+            if raw != self._intent_raw.get(it.txn):
+                return False
+            cur = S.decode_intent(fsio.parse_json(raw), self.store_id)
+            return cur.txn == it.txn and cur.kind == it.kind
+        except Exception:
+            return False
 
     def _need_selection(self) -> None:
         self._need_writable()
@@ -742,7 +818,9 @@ class Store:
         return S.encode_intent(it, self.store_id)
 
     def _write_intent(self, it: S.Intent, sdir: str, label: str) -> None:
-        fsio.replace_noncommit(self._p(L.PENDING, it.txn + '.json'), self._intent_bytes(it), sdir, self.fault, label)
+        raw = self._intent_bytes(it)
+        fsio.replace_noncommit(self._p(L.PENDING, it.txn + '.json'), raw, sdir, self.fault, label)
+        self._intent_raw[it.txn] = raw
         self._intents = [x for x in self._intents if x.txn != it.txn] + [it]
 
     def _clear_intent(self, txn: str) -> None:
@@ -798,6 +876,7 @@ class Store:
             left = 0
         except Exception as e:
             self._note_cleanup_failure('pending', e)
+            self._durable_residue.add(txn)
             left = self._measure(self._p(L.PENDING, txn + '.json'))
         staged = self._end_staging(sdir)
         return None if left is None or staged is None else left + staged
@@ -1090,10 +1169,11 @@ class Store:
                     if staged:
                         self.objects.sync()
                     new_cat = self._assemble(cat, staged, edit, pins_add, pins_remove, extensions, category)
+                    self._guard_library_for_timing(cat, new_cat)
                     if restored_build is not None:
                         # R04/N03: the restored library and the approved performance built from it are ONE commit point.
                         # Constructed and validated first, ADMITTED second, and only then written, never over anything.
-                        new_cat, bdata, bpath = self._prepare_restored_build(new_cat, restored_build)
+                        new_cat, bdata, bpath = self._prepare_restored_build(new_cat, restored_build, cat)
                         bbytes = L.alloc(len(bdata))
                         if 'published' in extra_cats:
                             k = 1 + extra_cats.index('published')
@@ -1241,7 +1321,7 @@ class Store:
         if not all(L.is_sha(d) for d in pins):
             raise StoreError(E.INVALID_IDENTITY, 'a pin is not a content identity')
         new = S.Catalog(cat.store_id, cat.generation + 1, lib, cat.objects, cat.builds, tuple(sorted(pins)),
-                        MappingProxyType({k: MappingProxyType(v) for k, v in ext.items()}))
+                        MappingProxyType({k: MappingProxyType(v) for k, v in ext.items()}), cat.timing)
         sizes = {st.digest: st.size for _, st in staged}
         objects = {}
         for d in sorted(S.root_digests(new)):
@@ -1252,7 +1332,7 @@ class Store:
             else:
                 raise StoreError(E.ASSET_UNKNOWN, 'a root names content that is not stored')
         out = S.Catalog(new.store_id, new.generation, new.library, MappingProxyType(objects), new.builds, new.pins,
-                        new.extensions)
+                        new.extensions, new.timing)
         self._check_transition(cat, out)
         return out
 
@@ -1370,7 +1450,7 @@ class Store:
             raise StoreError(E.GAIN_NOT_PLAYABLE, 'the archived pinned gains do not cover the build')
         return bid, build, pinned, pol
 
-    def _prepare_restored_build(self, new_cat, spec: dict):
+    def _prepare_restored_build(self, new_cat, spec: dict, old_cat=None):
         """Inside a library commit, BEFORE its commit point and BEFORE anything is written: resolve the archived build against
         the NEW library, verify its closure, encode its immutable manifest and return the catalog that would name it. Pure:
         nothing is created here, so a refusal (an identity already taken, a damaged closure) touches nothing. Returns
@@ -1390,6 +1470,8 @@ class Store:
         caps = tuple(sorted(set(CAP.required_for_revisions(e.revision for e in build.entries)) | set(spec['required'])
                             | set(inherit)))
         reserved = self._merge_reserved([('retained builds', inherited_reserved), ('the archive', dict(spec['reserved'] or {}))])
+        if old_cat is not None:
+            self._guard_build_for_timing(old_cat, new_cat, bid, build, caps, reserved)
         snap_lib = S.snapshot_library(new_cat.library, build)
         pb = S.PublishedBuild(bid, spec['setlist_id'], build, MappingProxyType(pinned), pol,
                               MappingProxyType({d: new_cat.objects[d].size for d in digests}), new_cat.generation,
@@ -1399,15 +1481,17 @@ class Store:
         rec = S.BuildRecord(bid, spec['setlist_id'], fsio.sha256_bytes(data), len(data), new_cat.generation, digests)
         path = self._p(L.BUILDS, bid + '.json')
         return (S.Catalog(new_cat.store_id, new_cat.generation, new_cat.library, new_cat.objects, new_cat.builds + (rec,),
-                          new_cat.pins, new_cat.extensions), data, path)
+                          new_cat.pins, new_cat.extensions, new_cat.timing), data, path)
 
-    def _inherited_capabilities(self, song_ids, cat) -> tuple:
+    def _inherited_capabilities(self, song_ids, cat, projected=None) -> tuple:
         """R04/N02: the capability PROVENANCE of songs, from every retained build that includes any of them: an unsupported
         required capability stays a requirement of whatever publishes or exports those songs, and the opaque reserved
         metadata that accompanies a build travels with them whether or not a capability is currently unsupported. Nothing is
         interpreted. Fail closed: a retained build whose manifest cannot be read and which MAY include one of these songs
         (its setlist names one, or its audio overlaps theirs) makes the provenance unknown and the operation refuses; missing
         provenance is never evidence of no requirement. Conflicting opaque values for one key are never silently overwritten.
+        `projected` = (build id, its song ids, its required names, its reserved metadata) is a build that is being published or
+        restored in the transaction under evaluation: it is counted exactly as if it were retained, without being written (F15).
         Returns (capability names, reserved metadata)."""
         names, sources = set(), []
         ids = set(song_ids)
@@ -1436,6 +1520,10 @@ class Store:
             names.update(CAP.unsupported(pb.required))
             if pb.reserved:
                 sources.append((rec.build_id, dict(pb.reserved)))
+        if projected is not None and ids & set(projected[1]):
+            names.update(CAP.unsupported(projected[2]))
+            if projected[3]:
+                sources.append((projected[0], dict(projected[3])))
         return tuple(sorted(names)), self._merge_reserved(sources)
 
     @staticmethod
@@ -1477,13 +1565,15 @@ class Store:
         inherit, inherited_reserved = self._inherited_capabilities([e.song_id for e in build.entries], cat)
         caps = tuple(sorted(set(CAP.required_for_revisions(e.revision for e in build.entries)) | set(required) | set(inherit)))
         snap_lib = S.snapshot_library(cat.library, build)
+        merged = self._merge_reserved([('retained builds', inherited_reserved), ('this publication', dict(reserved or {}))])
+        self._guard_build_for_timing(cat, cat, bid, build, caps, merged)
         pb = S.PublishedBuild(bid, setlist_id, build, MappingProxyType(gains), pol,
                               MappingProxyType({d: cat.objects[d].size for d in digests}), cat.generation + 1,
-                              '', 0, snap_lib, caps, MappingProxyType(self._merge_reserved([('retained builds', inherited_reserved), ('this publication', dict(reserved or {}))])))
+                              '', 0, snap_lib, caps, MappingProxyType(merged))
         data = S.encode_build(pb, self.store_id, snap_lib)
         rec = S.BuildRecord(bid, setlist_id, fsio.sha256_bytes(data), len(data), cat.generation + 1, digests)
         new_cat = S.Catalog(cat.store_id, cat.generation + 1, cat.library, cat.objects, cat.builds + (rec,),
-                            cat.pins, cat.extensions)
+                            cat.pins, cat.extensions, cat.timing)
         cdata = S.encode_catalog(new_cat)
         self._check_readable(data, S.decode_build, self.store_id, bid)
         self._check_readable(cdata, S.decode_catalog, self.store_id)
@@ -1919,12 +2009,17 @@ class Store:
         `started` receipt BEFORE the first byte goes to the medium, so a process that dies leaves evidence of an
         interrupted attempt. Holds no lock afterwards: the long stream does not block other store transactions."""
         with self._mutex, self.shared.writers:
-            self._need_writable()
+            self._need_writable(evidence=False)
             # R03: the attempt is admitted only against the very state the plan was made from; the closure is protected by an
             # intent committed under the SAME writers lock, so nothing can change between this check and that protection
             self._check_generation(expected_generation)
             if expected_selection is not None and expected_selection != (self.selection.seq if self.selection else 0):
                 raise StoreError(E.REVISION_CONFLICT, 'the selection changed since it was read')
+            if profile == 'full' and self.catalog.timing is not None:
+                held = sorted(s[0] for s in songs if not self.catalog.timing.song(s[0]).empty)
+                if held:        # defence in depth (V4T T2): a format 1 export is never an attempt at a COMPLETE backup of timing knowledge
+                    raise StoreError(E.TIMING_BACKUP_UNSUPPORTED, 'a complete backup of songs that hold timing knowledge is not '
+                                     'available yet', {'songs': held[:16]})
             digests = tuple(sorted({L.need_sha(d) for d in closure}))
             if len(digests) > EV.MAX_CLOSURE or len(songs) > EV.MAX_SONGS:
                 raise StoreError(E.LIMIT_EXCEEDED, 'the export is larger than the evidence the store keeps')
@@ -2019,7 +2114,7 @@ class Store:
         (a `started` or `interrupted` receipt with no running export and no archive) can be settled; nothing else is
         rewritten. The caller has already proved from the archive's own bytes that it matches the receipt."""
         with self._mutex, self.shared.writers:
-            self._need_writable()
+            self._need_writable(evidence=False)
             old = self._evidence.get(receipt_id)
             if not isinstance(old, EV.Receipt) or old.archive is not None or old.verified \
                     or receipt_id in set(self._active_exports.values()) or old.status not in (EV.STARTED, EV.INTERRUPTED):
@@ -2046,7 +2141,7 @@ class Store:
     def record_restore(self, *, export_id: str, profile: str, manifest_sha256: str, songs, as_copy: bool,
                        completed: str | None, clock: str) -> dict:
         with self._mutex, self.shared.writers:
-            self._need_writable()
+            self._need_writable(evidence=False)
             rid = L.new_id()
             doc = EV.RestoreRecord(rid, self._next_seq(), export_id, profile, manifest_sha256, tuple(songs), as_copy,
                                    completed, clock)
@@ -2097,6 +2192,8 @@ class Store:
                 out.append((sid, 'RETAINED_EXTENSION'))
             if ds & txn:
                 out.append((sid, 'IN_TRANSACTION'))
+            if cat.timing is not None and not cat.timing.song(sid).empty:
+                out.append((sid, 'HAS_TIMING_KNOWLEDGE'))     # archive-and-delete would discard knowledge no backup can yet carry
         return out
 
     def archive_songs(self, song_ids, *, idle, expected_generation: int | None = None, covered_by=None,
@@ -2142,8 +2239,8 @@ class Store:
                                  {'reasons': ['LIBRARY_INVALID'], 'violations': [f'{v.code} {v.path}' for v in bad][:6]})
             new_cat = S.Catalog(cat.store_id, cat.generation + 1, new_lib,
                                 MappingProxyType({d: cat.objects[d] for d in sorted(S.root_digests(S.Catalog(
-                                    cat.store_id, 0, new_lib, MappingProxyType({}), cat.builds, cat.pins, cat.extensions)))}),
-                                cat.builds, cat.pins, cat.extensions)
+                                    cat.store_id, 0, new_lib, MappingProxyType({}), cat.builds, cat.pins, cat.extensions, cat.timing)))}),
+                                cat.builds, cat.pins, cat.extensions, cat.timing)
             gone_digests = tuple(sorted(set().union(*(self._song_digests(by_song[i]) for i in ids))))
             before = (cat.generation, self.selection.seq if self.selection else 0)
             now_seq = self._next_seq()
@@ -2232,6 +2329,9 @@ class Store:
                 if code:
                     bad_objects[d] = code
             self._bad_digests = dict(bad_objects)       # a full hash pass is the authoritative integrity observation
+            self._problems = [p for p in self._problems if p.code != E.TIMING_DOCUMENT_INVALID]
+            self._timing_problems({d: i.size for d, i in self.catalog.objects.items() if d not in bad_objects})
+            out += [p for p in self._problems if p.code == E.TIMING_DOCUMENT_INVALID]
             for rec in self.catalog.builds:
                 _, prob = self._load_build(rec.build_id)
                 codes = [prob.code] if prob else []

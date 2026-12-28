@@ -24,6 +24,7 @@ from typing import Callable
 
 from ..archive import reader as R
 from ..archive import schema as A
+from ..archive import viability as VB
 from ..archive import writer as W
 from ..archive.schema import ArchiveError
 from ..domain import fingerprint as FP
@@ -132,7 +133,7 @@ class Job:
 
 class BackupService:
     def __init__(self, store, shared, media=None, *, idle: Callable[[], bool] = lambda: True,
-                 clock: Callable = default_clock, chunk_size: int = A.CHUNK_MAX, fault=fsio.no_fault,
+                 clock: Callable = default_clock, chunk_size: int = A.CHUNK_SIZE, fault=fsio.no_fault,
                  synchronous: bool = False, version: str = '1'):
         self.store, self.shared, self.media = store, shared, media
         self.idle, self.clock, self.chunk_size, self.fault = idle, clock, chunk_size, fault
@@ -301,6 +302,21 @@ class BackupService:
                 raise ServiceError(SELECTION_INVALID, 'a selected song is not retained and published')
         return lib, scope, ids
 
+    @staticmethod
+    def _guard_timing(snap, src: W.ExportSource) -> None:
+        """Staged delivery (V4T T2, before T4/T5), bound to the ACTUAL resolved export source and not to the mutable setlist: a format 1
+        archive cannot carry timing knowledge, so a Full export of any song that holds it is refused, whatever selected it (a song list,
+        a setlist, the active build or an older published one). A playback-only (performance) export of the same material remains
+        available and is never presented as complete. Applied at planning, at confirmation and again before the first write."""
+        tc = getattr(snap, 'timing', None)
+        if src.profile != 'full' or tc is None:
+            return
+        held = sorted({s.song_id for s in src.songs if not tc.song(s.song_id).empty})
+        if held:
+            raise ServiceError(SELECTION_INVALID, 'a complete backup of songs that hold timing knowledge is not available '
+                               'yet; a playback-only backup of the same songs is, and it does not include that knowledge',
+                               {'reason': E.TIMING_BACKUP_UNSUPPORTED, 'songs': held[:MAX_SONGS_PER_EXPORT]})
+
     def build_source(self, snap, profile, scope, ids, setlist_id, sizes=None, opener=None, pb=None) -> W.ExportSource:
         """The exact immutable selection under `profile`.
 
@@ -449,6 +465,7 @@ class BackupService:
             raise ServiceError(BUILD_REQUIRED, 'a performance backup is of a published build and this setlist has none')
         d = self._target_facts(media_id)
         src = self.build_source(snap, profile, scope, ids, setlist_id, pb=pb)
+        self._guard_timing(snap, src)
         missing = [x for x in src.closure() if x not in src.sizes]
         if missing:
             raise ServiceError(SELECTION_INVALID, 'the selection names content the library does not hold')
@@ -464,6 +481,12 @@ class BackupService:
         free = self._free(d)
         size = W.effective_chunk_size(type('T', (), {'max_file_bytes': d.max_file_bytes})(), self.chunk_size)
         est = W.estimate(src, size)
+        try:                     # the structural contract of the SAME selection at the chunk size the writer will actually use (D2)
+            structural = VB.measure_source(src, chunk_size=size).violations(MAX_SONGS_PER_EXPORT)
+        except VB.NotEvaluable:
+            structural = ('not_evaluable',)
+        if structural:
+            refusals.append('BACKUP_NOT_VIABLE')
         fits = free is not None and est['required_bytes'] <= free
         if not fits:
             refusals.append(TARGET_INSUFFICIENT)
@@ -480,7 +503,7 @@ class BackupService:
                 'asset_count': len(src.closure()), 'payload_bytes': est['payload_bytes'],
                 'required_bytes': est['required_bytes'], 'target': {'media': d.public_view(self.media.state_of(d.media_id, d)),
                                                                     'free_bytes': free, 'fits': fits},
-                'executable': not refusals, 'refusals': refusals,
+                'executable': not refusals, 'refusals': refusals, 'structural_violations': list(structural),
                 'preserves': 'playback and editable material' if profile == 'full' else 'playback only',
                 'not_covered': {'editable_songs': editable} if editable else {},
                 'build': None if pb is None else {'id': pb.build_id, 'library_generation': pb.library_generation,
@@ -528,6 +551,8 @@ class BackupService:
             plan = self._plan(snap, profile, media_id, entity_ids, setlist_id, build_id)
             if plan['plan'] != plan_id:
                 raise ServiceError(PLAN_STALE, 'the selection changed before the export began')
+            if not plan['executable']:       # a matching identity is not admission: the REVALIDATED decision binds (F08)
+                raise ServiceError(plan['refusals'][0], 'the backup is no longer admissible', {'refusals': plan['refusals']})
             if not self.idle():
                 raise ServiceError(NOT_IDLE, 'the appliance is not safely idle')
             lib, scope, ids = self._selection(snap, profile, entity_ids, setlist_id)
@@ -535,6 +560,7 @@ class BackupService:
             if pb is not None:
                 self._same_build(plan, pb)
             src = self.build_source(snap, profile, scope, ids, setlist_id, pb=pb)
+            self._guard_timing(snap, src)
             when, clock = self.clock()
             export_id = L.new_id()
             self.fault('backup.before_attempt')
@@ -1200,6 +1226,8 @@ def _store_code(e: StoreError) -> tuple:
         return (ADMISSION_REFUSED, 'storage admission refused the operation', {'reasons': e.detail.get('reasons', [])})
     if c == E.NOT_IDLE:
         return (NOT_IDLE, 'the appliance is not safely idle', {})
+    if c == E.TIMING_BACKUP_UNSUPPORTED:
+        return (SELECTION_INVALID, e.message, {'reason': c, 'songs': e.detail.get('songs', [])})
     if c == E.ARCHIVAL_REFUSED:
         return (ASSET_REFERENCED, 'a retention root keeps this material', {'reasons': e.detail.get('reasons', [])})
     if c in (E.COMMIT_UNCERTAIN, E.STORE_UNRECONCILED, E.STORE_UNAVAILABLE, E.INTEGRITY_FAILED):

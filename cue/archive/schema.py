@@ -44,6 +44,7 @@ SCOPES = ('setlist', 'songs')
 CLOCKS = ('reliable', 'unreliable', 'unavailable')
 
 CHUNK_MAX = 1 << 30                  # ADR 0037: well below the FAT32 file limit (4 GiB - 1)
+CHUNK_SIZE = CHUNK_MAX               # THE chunk size: admission, planning and the writer share this one contract (ADR 0043 D2)
 FAT32_MAX_FILE = (1 << 32) - 1
 BLOCK = 1 << 20                      # streaming block: nothing larger is ever buffered
 
@@ -56,6 +57,7 @@ MAX_CHUNKS = 100_000
 MAX_ASSET_BYTES = 1 << 42
 MAX_TOTAL_BYTES = 1 << 43
 MAX_GAINS = MAX_ASSETS
+MAX_REQUIRED_CAPABILITIES = 32
 MAX_JSON_EXTRA = 64 << 10            # capabilities.reserved and creative, each
 
 _NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
@@ -324,7 +326,7 @@ def validate_manifest(doc) -> Manifest:
     cap = doc['capabilities']
     _exact(cap, ('required', 'reserved'), 'the capabilities block')
     req = cap['required']
-    if not isinstance(req, list) or not 1 <= len(req) <= 32 or req != sorted(set(req)) \
+    if not isinstance(req, list) or not 1 <= len(req) <= MAX_REQUIRED_CAPABILITIES or req != sorted(set(req)) \
             or not all(isinstance(c, str) and _CAP.fullmatch(c) for c in req):
         raise bad(MANIFEST_INVALID, 'the required capabilities are invalid')
     if not isinstance(cap['reserved'], dict) or not all(isinstance(k, str) and _CAP.fullmatch(k) for k in cap['reserved']):

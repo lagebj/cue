@@ -111,16 +111,22 @@ class ModelTests(unittest.TestCase):
         self.assertLess(b['unique_timing_documents'], a['unique_timing_documents'])
         self.assertEqual(a['logical_timing_documents'], 10_496)
 
-    def test_every_matrix_configuration_has_a_stated_backup_outcome(self):
+    def test_every_matrix_row_states_its_class_and_audio_assumption_and_a_verdict(self):
         rows = T.matrix()
-        self.assertGreaterEqual(len(rows), 10)
+        self.assertGreaterEqual(len(rows), 15)
         for r in rows:
-            self.assertTrue(r['single_song_full_fits'], r['name'])           # a single song can always be backed up completely
-            self.assertTrue(r['performance_setlist_fits'], r['name'])        # a Performance backup carries two documents per song
-            self.assertTrue(T.verdict(r).startswith(('STORED', 'REFUSE')))
-        names = {r['name']: r for r in rows}
-        self.assertFalse(names['library 1000, all provisional max']['catalog_fits'])   # the provisional bounds cannot all be maximal
-        self.assertFalse(names['large setlist, provisional max']['full_setlist_fits'])
+            self.assertIn(r['class'], ('representative', 'stress', 'supported_limit'), r['name'])
+            self.assertIsInstance(r['audio_per_song'], int, r['name'])        # never inferred (review F03)
+            self.assertTrue(T.verdict(r), r['name'])
+        by = {r['name']: r for r in rows}
+        # the two stress totals the review asked to distinguish: 10,880 with 6 audio digests per song, 11,520 with 16
+        self.assertEqual(by['stress: 64 songs, provisional bounds, 6 audio/song']['full_setlist_assets'], 10_880)
+        self.assertEqual(by['stress: 64 songs, provisional bounds, 16 audio/song']['full_setlist_assets'], 11_520)
+        self.assertFalse(by['stress: library 1000, all provisional bounds']['catalog_fits'])
+        self.assertFalse(by['stress: 64 songs, provisional bounds, 6 audio/song']['full_setlist_fits'])
+        # nothing is claimed to "always fit": a row may or may not, and the row says which
+        self.assertTrue(by['supported limit: 64 songs at the confirmed bounds, 126 audio/song']['performance_setlist_fits'])
+        self.assertFalse(by['supported limit: 64 songs at the confirmed bounds, 126 audio/song']['full_setlist_fits'])
 
     def test_the_recommended_bounds_satisfy_their_own_criteria(self):
         g = T.recommend_grid(512)

@@ -9,7 +9,7 @@
    "manifest_bytes_per_asset": 654.7,
    "payload_bytes": 935730,
    "refused": null,
-   "seconds": 0.129
+   "seconds": 0.135
   },
   {
    "archive_allocated_bytes_4k": 4870144,
@@ -20,7 +20,7 @@
    "manifest_bytes_per_asset": 653.7,
    "payload_bytes": 3741514,
    "refused": null,
-   "seconds": 0.437
+   "seconds": 0.48
   },
   {
    "archive_allocated_bytes_4k": 19464192,
@@ -31,7 +31,7 @@
    "manifest_bytes_per_asset": 654.1,
    "payload_bytes": 14967371,
    "refused": null,
-   "seconds": 1.738
+   "seconds": 1.829
   },
   {
    "archive_allocated_bytes_4k": 38920192,
@@ -42,7 +42,7 @@
    "manifest_bytes_per_asset": 654.2,
    "payload_bytes": 29935419,
    "refused": null,
-   "seconds": 3.488
+   "seconds": 3.486
   },
   {
    "assets": 8200,
@@ -53,181 +53,181 @@
   "1000 songs, 12/3/16": {
    "bytes": 13997599,
    "commit_write_fsync_rename_dirsync": {
-    "max_ms": 12.966,
+    "max_ms": 12.186,
     "n": 7,
-    "p50_ms": 10.192,
-    "p95_ms": 12.966
+    "p50_ms": 10.675,
+    "p95_ms": 12.186
    },
    "format1_part_production_decode": {
-    "max_ms": 27.141,
+    "max_ms": 27.977,
     "n": 3,
-    "p50_ms": 27.139,
-    "p95_ms": 27.141
+    "p50_ms": 27.809,
+    "p95_ms": 27.977
    },
    "of_limit": 0.4172,
    "parse": {
-    "max_ms": 80.199,
+    "max_ms": 66.712,
     "n": 7,
-    "p50_ms": 49.196,
-    "p95_ms": 80.199
+    "p50_ms": 50.414,
+    "p95_ms": 66.712
    },
    "parse_peak_python_bytes": 61688311,
    "serialise": {
-    "max_ms": 57.927,
+    "max_ms": 58.266,
     "n": 7,
-    "p50_ms": 53.056,
-    "p95_ms": 57.927
+    "p50_ms": 54.176,
+    "p95_ms": 58.266
    },
    "timing_records": 31000,
    "timing_section_validate": {
-    "max_ms": 12.79,
+    "max_ms": 12.235,
     "n": 5,
-    "p50_ms": 10.708,
-    "p95_ms": 12.79
+    "p50_ms": 11.089,
+    "p95_ms": 12.235
    }
   },
   "24 songs, 16/3/6": {
    "bytes": 235847,
    "commit_write_fsync_rename_dirsync": {
-    "max_ms": 5.41,
+    "max_ms": 2.166,
     "n": 7,
-    "p50_ms": 1.121,
-    "p95_ms": 5.41
+    "p50_ms": 1.01,
+    "p95_ms": 2.166
    },
    "format1_part_production_decode": {
-    "max_ms": 0.672,
+    "max_ms": 0.72,
     "n": 3,
-    "p50_ms": 0.663,
-    "p95_ms": 0.672
+    "p50_ms": 0.701,
+    "p95_ms": 0.72
    },
    "of_limit": 0.007,
    "parse": {
-    "max_ms": 0.721,
+    "max_ms": 0.786,
     "n": 7,
-    "p50_ms": 0.711,
-    "p95_ms": 0.721
+    "p50_ms": 0.768,
+    "p95_ms": 0.786
    },
    "parse_peak_python_bytes": 1058783,
    "serialise": {
-    "max_ms": 0.691,
+    "max_ms": 0.748,
     "n": 7,
-    "p50_ms": 0.652,
-    "p95_ms": 0.691
+    "p50_ms": 0.715,
+    "p95_ms": 0.748
    },
    "timing_records": 600,
    "timing_section_validate": {
-    "max_ms": 0.239,
+    "max_ms": 0.277,
     "n": 5,
-    "p50_ms": 0.205,
-    "p95_ms": 0.239
+    "p50_ms": 0.217,
+    "p95_ms": 0.277
    }
   },
   "500 songs, 12/3/16": {
    "bytes": 6999599,
    "commit_write_fsync_rename_dirsync": {
-    "max_ms": 11.02,
+    "max_ms": 7.377,
     "n": 7,
-    "p50_ms": 6.306,
-    "p95_ms": 11.02
+    "p50_ms": 5.398,
+    "p95_ms": 7.377
    },
    "format1_part_production_decode": {
-    "max_ms": 23.403,
+    "max_ms": 14.197,
     "n": 3,
-    "p50_ms": 21.229,
-    "p95_ms": 23.403
+    "p50_ms": 13.571,
+    "p95_ms": 14.197
    },
    "of_limit": 0.2086,
    "parse": {
-    "max_ms": 44.883,
+    "max_ms": 45.458,
     "n": 7,
-    "p50_ms": 23.509,
-    "p95_ms": 44.883
+    "p50_ms": 24.744,
+    "p95_ms": 45.458
    },
    "parse_peak_python_bytes": 30900331,
    "serialise": {
-    "max_ms": 26.733,
+    "max_ms": 29.856,
     "n": 7,
-    "p50_ms": 23.834,
-    "p95_ms": 26.733
+    "p50_ms": 26.266,
+    "p95_ms": 29.856
    },
    "timing_records": 15500,
    "timing_section_validate": {
-    "max_ms": 6.73,
+    "max_ms": 5.656,
     "n": 5,
-    "p50_ms": 5.655,
-    "p95_ms": 6.73
+    "p50_ms": 5.225,
+    "p95_ms": 5.656
    }
   },
   "512 songs, 12/3/16": {
    "bytes": 7167551,
    "commit_write_fsync_rename_dirsync": {
-    "max_ms": 9.172,
+    "max_ms": 6.528,
     "n": 7,
-    "p50_ms": 5.32,
-    "p95_ms": 9.172
+    "p50_ms": 5.067,
+    "p95_ms": 6.528
    },
    "format1_part_production_decode": {
-    "max_ms": 13.783,
+    "max_ms": 13.824,
     "n": 3,
-    "p50_ms": 13.509,
-    "p95_ms": 13.783
+    "p50_ms": 13.644,
+    "p95_ms": 13.824
    },
    "of_limit": 0.2136,
    "parse": {
-    "max_ms": 25.356,
+    "max_ms": 28.483,
     "n": 7,
-    "p50_ms": 23.49,
-    "p95_ms": 25.356
+    "p50_ms": 23.676,
+    "p95_ms": 28.483
    },
    "parse_peak_python_bytes": 31591743,
    "serialise": {
-    "max_ms": 41.085,
+    "max_ms": 27.002,
     "n": 7,
-    "p50_ms": 25.11,
-    "p95_ms": 41.085
+    "p50_ms": 25.511,
+    "p95_ms": 27.002
    },
    "timing_records": 15872,
    "timing_section_validate": {
-    "max_ms": 5.528,
+    "max_ms": 5.57,
     "n": 5,
-    "p50_ms": 5.091,
-    "p95_ms": 5.528
+    "p50_ms": 5.251,
+    "p95_ms": 5.57
    }
   },
   "64 songs, 32/4/64": {
    "bytes": 2799767,
    "commit_write_fsync_rename_dirsync": {
-    "max_ms": 11.98,
+    "max_ms": 7.379,
     "n": 7,
-    "p50_ms": 3.371,
-    "p95_ms": 11.98
+    "p50_ms": 3.66,
+    "p95_ms": 7.379
    },
    "format1_part_production_decode": {
-    "max_ms": 1.881,
+    "max_ms": 1.907,
     "n": 3,
-    "p50_ms": 1.681,
-    "p95_ms": 1.881
+    "p50_ms": 1.842,
+    "p95_ms": 1.907
    },
    "of_limit": 0.0834,
    "parse": {
-    "max_ms": 17.52,
+    "max_ms": 13.452,
     "n": 7,
-    "p50_ms": 8.077,
-    "p95_ms": 17.52
+    "p50_ms": 9.239,
+    "p95_ms": 13.452
    },
-   "parse_peak_python_bytes": 11685405,
+   "parse_peak_python_bytes": 11685455,
    "serialise": {
-    "max_ms": 9.912,
+    "max_ms": 11.79,
     "n": 7,
-    "p50_ms": 8.427,
-    "p95_ms": 9.912
+    "p50_ms": 9.635,
+    "p95_ms": 11.79
    },
    "timing_records": 6400,
    "timing_section_validate": {
-    "max_ms": 2.238,
+    "max_ms": 2.766,
     "n": 5,
-    "p50_ms": 1.97,
-    "p95_ms": 2.238
+    "p50_ms": 2.312,
+    "p95_ms": 2.766
    }
   }
  },
@@ -323,10 +323,12 @@
  "matrix": [
   {
    "archives_for_all_timing_songs": 1,
+   "audio_per_song": 6,
    "cand": 2,
    "catalog_bytes": 32925,
    "catalog_fits": true,
    "catalog_of_32MiB": 0.001,
+   "class": "representative",
    "dedup": "minimal",
    "full_setlist_assets": 110,
    "full_setlist_fits": true,
@@ -347,14 +349,16 @@
    "timing_physical_bytes": 430080,
    "timing_songs": 5,
    "unique_timing_documents": 80,
-   "verdict": "STORED; Full setlist backup in ONE archive"
+   "verdict": "Full setlist in ONE archive; Performance setlist in one archive"
   },
   {
    "archives_for_all_timing_songs": 1,
+   "audio_per_song": 6,
    "cand": 3,
    "catalog_bytes": 245582,
    "catalog_fits": true,
    "catalog_of_32MiB": 0.007,
+   "class": "representative",
    "dedup": "minimal",
    "full_setlist_assets": 888,
    "full_setlist_fits": true,
@@ -375,14 +379,16 @@
    "timing_physical_bytes": 3932160,
    "timing_songs": 24,
    "unique_timing_documents": 744,
-   "verdict": "STORED; Full setlist backup in ONE archive"
+   "verdict": "Full setlist in ONE archive; Performance setlist in one archive"
   },
   {
    "archives_for_all_timing_songs": 1,
+   "audio_per_song": 8,
    "cand": 4,
    "catalog_bytes": 606696,
    "catalog_fits": true,
    "catalog_of_32MiB": 0.018,
+   "class": "representative",
    "dedup": "minimal",
    "full_setlist_assets": 2280,
    "full_setlist_fits": true,
@@ -403,14 +409,16 @@
    "timing_physical_bytes": 10813440,
    "timing_songs": 30,
    "unique_timing_documents": 2040,
-   "verdict": "STORED; Full setlist backup in ONE archive"
+   "verdict": "Full setlist in ONE archive; Performance setlist in one archive"
   },
   {
    "archives_for_all_timing_songs": 1,
+   "audio_per_song": 6,
    "cand": 3,
    "catalog_bytes": 531822,
    "catalog_fits": true,
    "catalog_of_32MiB": 0.016,
+   "class": "representative",
    "dedup": "minimal",
    "full_setlist_assets": 1872,
    "full_setlist_fits": true,
@@ -431,21 +439,23 @@
    "timing_physical_bytes": 7864320,
    "timing_songs": 48,
    "unique_timing_documents": 1488,
-   "verdict": "STORED; Full setlist backup in ONE archive"
+   "verdict": "Full setlist in ONE archive; Performance setlist in one archive"
   },
   {
    "archives_for_all_timing_songs": 2,
+   "audio_per_song": 6,
    "cand": 4,
    "catalog_bytes": 2825742,
    "catalog_fits": true,
    "catalog_of_32MiB": 0.084,
+   "class": "stress",
    "dedup": "minimal",
    "full_setlist_assets": 10880,
    "full_setlist_fits": false,
    "full_songs_per_archive": 48,
    "logical_timing_documents": 10496,
    "manifest_bytes_est_full_setlist": 7115520,
-   "name": "large setlist, provisional max",
+   "name": "stress: 64 songs, provisional bounds, 6 audio/song",
    "obs": 32,
    "performance_setlist_assets": 512,
    "performance_setlist_fits": true,
@@ -459,21 +469,23 @@
    "timing_physical_bytes": 176160768,
    "timing_songs": 64,
    "unique_timing_documents": 10496,
-   "verdict": "STORED; Full setlist needs smaller scopes (<= 48 songs per archive)"
+   "verdict": "Performance setlist in one archive; Full setlist needs closure-aware song groups (judged on actual closures)"
   },
   {
    "archives_for_all_timing_songs": 1,
+   "audio_per_song": 6,
    "cand": 4,
    "catalog_bytes": 2303502,
    "catalog_fits": true,
    "catalog_of_32MiB": 0.069,
+   "class": "stress",
    "dedup": "extensive",
    "full_setlist_assets": 5760,
    "full_setlist_fits": true,
    "full_songs_per_archive": 64,
    "logical_timing_documents": 10496,
    "manifest_bytes_est_full_setlist": 3767040,
-   "name": "large setlist, provisional max, shared",
+   "name": "stress: 64 songs, provisional bounds, shared documents, 6 audio/song",
    "obs": 32,
    "performance_setlist_assets": 512,
    "performance_setlist_fits": true,
@@ -487,14 +499,76 @@
    "timing_physical_bytes": 67108864,
    "timing_songs": 64,
    "unique_timing_documents": 5376,
-   "verdict": "STORED; Full setlist backup in ONE archive"
+   "verdict": "Full setlist in ONE archive; Performance setlist in one archive"
+  },
+  {
+   "archives_for_all_timing_songs": 2,
+   "audio_per_song": 16,
+   "cand": 4,
+   "catalog_bytes": 2825742,
+   "catalog_fits": true,
+   "catalog_of_32MiB": 0.084,
+   "class": "stress",
+   "dedup": "minimal",
+   "full_setlist_assets": 11520,
+   "full_setlist_fits": false,
+   "full_songs_per_archive": 45,
+   "logical_timing_documents": 10496,
+   "manifest_bytes_est_full_setlist": 7534080,
+   "name": "stress: 64 songs, provisional bounds, 16 audio/song",
+   "obs": 32,
+   "performance_setlist_assets": 1152,
+   "performance_setlist_fits": true,
+   "receipt_bytes_est_full_setlist": 808960,
+   "refs_64_songs": 10496,
+   "rev": 64,
+   "single_song_full_assets": 180,
+   "single_song_full_fits": true,
+   "sizes": "max",
+   "songs": 64,
+   "timing_physical_bytes": 176160768,
+   "timing_songs": 64,
+   "unique_timing_documents": 10496,
+   "verdict": "Performance setlist in one archive; Full setlist needs closure-aware song groups (judged on actual closures)"
   },
   {
    "archives_for_all_timing_songs": 1,
+   "audio_per_song": 16,
+   "cand": 4,
+   "catalog_bytes": 2303502,
+   "catalog_fits": true,
+   "catalog_of_32MiB": 0.069,
+   "class": "stress",
+   "dedup": "extensive",
+   "full_setlist_assets": 6400,
+   "full_setlist_fits": true,
+   "full_songs_per_archive": 64,
+   "logical_timing_documents": 10496,
+   "manifest_bytes_est_full_setlist": 4185600,
+   "name": "stress: 64 songs, provisional bounds, shared documents, 16 audio/song",
+   "obs": 32,
+   "performance_setlist_assets": 1152,
+   "performance_setlist_fits": true,
+   "receipt_bytes_est_full_setlist": 460800,
+   "refs_64_songs": 10496,
+   "rev": 64,
+   "single_song_full_assets": 100,
+   "single_song_full_fits": true,
+   "sizes": "max",
+   "songs": 64,
+   "timing_physical_bytes": 67108864,
+   "timing_songs": 64,
+   "unique_timing_documents": 5376,
+   "verdict": "Full setlist in ONE archive; Performance setlist in one archive"
+  },
+  {
+   "archives_for_all_timing_songs": 1,
+   "audio_per_song": 5,
    "cand": 3,
    "catalog_bytes": 597400,
    "catalog_fits": true,
    "catalog_of_32MiB": 0.018,
+   "class": "representative",
    "dedup": "minimal",
    "full_setlist_assets": 1870,
    "full_setlist_fits": true,
@@ -515,14 +589,16 @@
    "timing_physical_bytes": 8192000,
    "timing_songs": 50,
    "unique_timing_documents": 1550,
-   "verdict": "STORED; Full setlist backup in ONE archive"
+   "verdict": "Full setlist in ONE archive; Performance setlist in one archive"
   },
   {
    "archives_for_all_timing_songs": 2,
+   "audio_per_song": 5,
    "cand": 3,
    "catalog_bytes": 1491100,
    "catalog_fits": true,
    "catalog_of_32MiB": 0.044,
+   "class": "representative",
    "dedup": "minimal",
    "full_setlist_assets": 2304,
    "full_setlist_fits": true,
@@ -543,14 +619,16 @@
    "timing_physical_bytes": 20480000,
    "timing_songs": 125,
    "unique_timing_documents": 3875,
-   "verdict": "STORED; Full setlist backup in ONE archive"
+   "verdict": "Full setlist in ONE archive; Performance setlist in one archive"
   },
   {
    "archives_for_all_timing_songs": 4,
+   "audio_per_song": 5,
    "cand": 3,
    "catalog_bytes": 2980600,
    "catalog_fits": true,
    "catalog_of_32MiB": 0.089,
+   "class": "representative",
    "dedup": "minimal",
    "full_setlist_assets": 2304,
    "full_setlist_fits": true,
@@ -571,14 +649,16 @@
    "timing_physical_bytes": 40960000,
    "timing_songs": 250,
    "unique_timing_documents": 7750,
-   "verdict": "STORED; Full setlist backup in ONE archive"
+   "verdict": "Full setlist in ONE archive; Performance setlist in one archive"
   },
   {
    "archives_for_all_timing_songs": 8,
+   "audio_per_song": 5,
    "cand": 3,
    "catalog_bytes": 5959600,
    "catalog_fits": true,
    "catalog_of_32MiB": 0.178,
+   "class": "representative",
    "dedup": "minimal",
    "full_setlist_assets": 2304,
    "full_setlist_fits": true,
@@ -599,21 +679,23 @@
    "timing_physical_bytes": 81920000,
    "timing_songs": 500,
    "unique_timing_documents": 15500,
-   "verdict": "STORED; Full setlist backup in ONE archive"
+   "verdict": "Full setlist in ONE archive; Performance setlist in one archive"
   },
   {
    "archives_for_all_timing_songs": 21,
+   "audio_per_song": 5,
    "cand": 4,
    "catalog_bytes": 43719600,
    "catalog_fits": false,
    "catalog_of_32MiB": 1.303,
+   "class": "stress",
    "dedup": "minimal",
    "full_setlist_assets": 10816,
    "full_setlist_fits": false,
    "full_songs_per_archive": 48,
    "logical_timing_documents": 164000,
    "manifest_bytes_est_full_setlist": 7073664,
-   "name": "library 1000, all provisional max",
+   "name": "stress: library 1000, all provisional bounds",
    "obs": 32,
    "performance_setlist_assets": 448,
    "performance_setlist_fits": true,
@@ -631,17 +713,19 @@
   },
   {
    "archives_for_all_timing_songs": 16,
+   "audio_per_song": 5,
    "cand": 4,
    "catalog_bytes": 35559600,
    "catalog_fits": false,
    "catalog_of_32MiB": 1.06,
+   "class": "stress",
    "dedup": "extensive",
    "full_setlist_assets": 5696,
    "full_setlist_fits": true,
    "full_songs_per_archive": 64,
    "logical_timing_documents": 164000,
    "manifest_bytes_est_full_setlist": 3725184,
-   "name": "library 1000, all provisional max, shared",
+   "name": "stress: library 1000, all provisional bounds, shared",
    "obs": 32,
    "performance_setlist_assets": 448,
    "performance_setlist_fits": true,
@@ -656,6 +740,126 @@
    "timing_songs": 1000,
    "unique_timing_documents": 84000,
    "verdict": "REFUSE: catalog exceeds the 32 MiB store-document limit"
+  },
+  {
+   "archives_for_all_timing_songs": 1,
+   "audio_per_song": 16,
+   "cand": 3,
+   "catalog_bytes": 923534,
+   "catalog_fits": true,
+   "catalog_of_32MiB": 0.028,
+   "class": "supported_limit",
+   "dedup": "minimal",
+   "full_setlist_assets": 4032,
+   "full_setlist_fits": true,
+   "full_songs_per_archive": 64,
+   "logical_timing_documents": 3008,
+   "manifest_bytes_est_full_setlist": 2636928,
+   "name": "supported limit: 64 songs at the confirmed bounds, 16 audio/song",
+   "obs": 12,
+   "performance_setlist_assets": 1152,
+   "performance_setlist_fits": true,
+   "receipt_bytes_est_full_setlist": 299776,
+   "refs_64_songs": 3008,
+   "rev": 16,
+   "single_song_full_assets": 63,
+   "single_song_full_fits": true,
+   "sizes": "rec_max",
+   "songs": 64,
+   "timing_physical_bytes": 69206016,
+   "timing_songs": 64,
+   "unique_timing_documents": 3008,
+   "verdict": "Full setlist in ONE archive; Performance setlist in one archive"
+  },
+  {
+   "archives_for_all_timing_songs": 1,
+   "audio_per_song": 80,
+   "cand": 3,
+   "catalog_bytes": 923534,
+   "catalog_fits": true,
+   "catalog_of_32MiB": 0.028,
+   "class": "supported_limit",
+   "dedup": "minimal",
+   "full_setlist_assets": 8128,
+   "full_setlist_fits": true,
+   "full_songs_per_archive": 64,
+   "logical_timing_documents": 3008,
+   "manifest_bytes_est_full_setlist": 5315712,
+   "name": "supported limit: 64 songs at the confirmed bounds, 80 audio/song",
+   "obs": 12,
+   "performance_setlist_assets": 5248,
+   "performance_setlist_fits": true,
+   "receipt_bytes_est_full_setlist": 578304,
+   "refs_64_songs": 3008,
+   "rev": 16,
+   "single_song_full_assets": 127,
+   "single_song_full_fits": true,
+   "sizes": "rec_max",
+   "songs": 64,
+   "timing_physical_bytes": 69206016,
+   "timing_songs": 64,
+   "unique_timing_documents": 3008,
+   "verdict": "Full setlist in ONE archive; Performance setlist in one archive"
+  },
+  {
+   "archives_for_all_timing_songs": 2,
+   "audio_per_song": 126,
+   "cand": 3,
+   "catalog_bytes": 923534,
+   "catalog_fits": true,
+   "catalog_of_32MiB": 0.028,
+   "class": "supported_limit",
+   "dedup": "minimal",
+   "full_setlist_assets": 11072,
+   "full_setlist_fits": false,
+   "full_songs_per_archive": 47,
+   "logical_timing_documents": 3008,
+   "manifest_bytes_est_full_setlist": 7241088,
+   "name": "supported limit: 64 songs at the confirmed bounds, 126 audio/song",
+   "obs": 12,
+   "performance_setlist_assets": 8192,
+   "performance_setlist_fits": true,
+   "receipt_bytes_est_full_setlist": 778496,
+   "refs_64_songs": 3008,
+   "rev": 16,
+   "single_song_full_assets": 173,
+   "single_song_full_fits": true,
+   "sizes": "rec_max",
+   "songs": 64,
+   "timing_physical_bytes": 69206016,
+   "timing_songs": 64,
+   "unique_timing_documents": 3008,
+   "verdict": "Performance setlist in one archive; Full setlist needs closure-aware song groups (judged on actual closures)"
+  },
+  {
+   "archives_for_all_timing_songs": 8,
+   "audio_per_song": 5,
+   "cand": 3,
+   "catalog_bytes": 8203576,
+   "catalog_fits": true,
+   "catalog_of_32MiB": 0.244,
+   "class": "supported_limit",
+   "dedup": "minimal",
+   "full_setlist_assets": 3328,
+   "full_setlist_fits": true,
+   "full_songs_per_archive": 64,
+   "logical_timing_documents": 24064,
+   "manifest_bytes_est_full_setlist": 2176512,
+   "name": "supported limit: library 1000, 512 timing songs, confirmed bounds",
+   "obs": 12,
+   "performance_setlist_assets": 448,
+   "performance_setlist_fits": true,
+   "receipt_bytes_est_full_setlist": 251904,
+   "refs_64_songs": 3008,
+   "rev": 16,
+   "single_song_full_assets": 52,
+   "single_song_full_fits": true,
+   "sizes": "rec_max",
+   "songs": 1000,
+   "timing_physical_bytes": 553648128,
+   "timing_songs": 512,
+   "unique_timing_documents": 24064,
+   "verdict": "Full setlist in ONE archive; Performance setlist in one archive"
   }
  ],
  "methodology": {
@@ -664,16 +868,16 @@
   "quick": false,
   "repetitions": "p50/p95/max over n runs per figure (n shown)"
  },
- "process_peak_rss_kib": 262548,
+ "process_peak_rss_kib": 254336,
  "receipt_cost": [
   {
    "bytes": 15289,
    "closure": 64,
    "encode": {
-    "max_ms": 0.067,
+    "max_ms": 0.066,
     "n": 5,
     "p50_ms": 0.043,
-    "p95_ms": 0.067
+    "p95_ms": 0.066
    },
    "of_limit": 0.0073,
    "worst_case_retained_bytes": 7827968
@@ -682,10 +886,10 @@
    "bytes": 79609,
    "closure": 1024,
    "encode": {
-    "max_ms": 0.115,
+    "max_ms": 0.103,
     "n": 5,
-    "p50_ms": 0.103,
-    "p95_ms": 0.115
+    "p50_ms": 0.097,
+    "p95_ms": 0.103
    },
    "of_limit": 0.038,
    "worst_case_retained_bytes": 40759808
@@ -694,10 +898,10 @@
    "bytes": 559865,
    "closure": 8192,
    "encode": {
-    "max_ms": 0.608,
+    "max_ms": 0.601,
     "n": 5,
-    "p50_ms": 0.599,
-    "p95_ms": 0.608
+    "p50_ms": 0.589,
+    "p95_ms": 0.601
    },
    "of_limit": 0.267,
    "worst_case_retained_bytes": 286650880
@@ -4181,10 +4385,10 @@
    "assets": 120,
    "catalog_bytes": 57510,
    "open_and_recover": {
-    "max_ms": 3.21,
+    "max_ms": 3.162,
     "n": 3,
-    "p50_ms": 3.072,
-    "p95_ms": 3.21
+    "p50_ms": 3.054,
+    "p95_ms": 3.162
    },
    "songs": 24
   },
@@ -4192,10 +4396,10 @@
    "assets": 1250,
    "catalog_bytes": 598502,
    "open_and_recover": {
-    "max_ms": 29.165,
+    "max_ms": 28.581,
     "n": 3,
-    "p50_ms": 28.242,
-    "p95_ms": 29.165
+    "p50_ms": 28.484,
+    "p95_ms": 28.581
    },
    "songs": 250
   },
@@ -4203,10 +4407,10 @@
    "assets": 5000,
    "catalog_bytes": 2397002,
    "open_and_recover": {
-    "max_ms": 123.659,
+    "max_ms": 125.316,
     "n": 3,
-    "p50_ms": 121.329,
-    "p95_ms": 123.659
+    "p50_ms": 120.826,
+    "p95_ms": 125.316
    },
    "songs": 1000
   }
@@ -4220,7 +4424,7 @@
    },
    "assets": 128,
    "backup_ok": true,
-   "backup_seconds": 0.17,
+   "backup_seconds": 0.16,
    "cues_per_song": 16,
    "manifest_bytes": 115247,
    "plan": {
@@ -4231,7 +4435,7 @@
    },
    "plan_seconds": 0.0,
    "restore_ok": true,
-   "restore_seconds": 0.1,
+   "restore_seconds": 0.09,
    "restore_store_bytes": {
     "baseline": 12288,
     "final": 598016,
@@ -4251,7 +4455,7 @@
    },
    "assets": 1024,
    "backup_ok": true,
-   "backup_seconds": 1.38,
+   "backup_seconds": 1.2,
    "cues_per_song": 32,
    "manifest_bytes": 913907,
    "plan": {
@@ -4271,7 +4475,7 @@
     "samples": 206
    },
    "restored_assets": 1024,
-   "seed_seconds": 0.75,
+   "seed_seconds": 0.73,
    "songs": 32
   },
   {
@@ -4282,7 +4486,7 @@
    },
    "assets": 4096,
    "backup_ok": true,
-   "backup_seconds": 4.16,
+   "backup_seconds": 4.68,
    "cues_per_song": 64,
    "manifest_bytes": 3647027,
    "plan": {
@@ -4302,8 +4506,428 @@
     "samples": 820
    },
    "restored_assets": 4096,
-   "seed_seconds": 6.94,
+   "seed_seconds": 7.08,
    "songs": 64
   }
- ]
+ ],
+ "viability": {
+  "boundary_workloads": [
+   {
+    "case": "A single-song Full: 8,160 audio + 47 timing",
+    "expected_viable": false,
+    "manifest_bytes_model": 3840808,
+    "note": "closure 8,207 > 8,192: a single song is NOT unconditionally exportable",
+    "references": 8207,
+    "songs": 1,
+    "unique_digests": 8207,
+    "viable": false,
+    "violated": [
+     "digests"
+    ]
+   },
+   {
+    "case": "B published Performance: 64 x (127 audio + 2 timing)",
+    "expected_viable": false,
+    "manifest_bytes_model": 3953577,
+    "note": "closure 8,256 > 8,192: not exportable as ONE complete published performance",
+    "references": 8256,
+    "songs": 64,
+    "unique_digests": 8256,
+    "viable": false,
+    "violated": [
+     "digests"
+    ]
+   },
+   {
+    "case": "B2 published Performance: 64 x (126 audio + 2 timing)",
+    "expected_viable": true,
+    "manifest_bytes_model": 3923664,
+    "note": "closure 8,192: exactly at the limit",
+    "references": 8192,
+    "songs": 64,
+    "unique_digests": 8192,
+    "viable": true,
+    "violated": []
+   },
+   {
+    "case": "C1 closure exactly 8,192 (one song)",
+    "expected_viable": true,
+    "manifest_bytes_model": 3833797,
+    "note": "accepted by the real writer (measured)",
+    "references": 8192,
+    "songs": 1,
+    "unique_digests": 8192,
+    "viable": true,
+    "violated": []
+   },
+   {
+    "case": "C2 closure 8,193 (one song)",
+    "expected_viable": false,
+    "manifest_bytes_model": 3834265,
+    "note": "refused by the real writer ARCHIVE_LIMIT_EXCEEDED (measured)",
+    "references": 8193,
+    "songs": 1,
+    "unique_digests": 8193,
+    "viable": false,
+    "violated": [
+     "digests"
+    ]
+   },
+   {
+    "case": "D1 uneven mix: 40 small (shared) + 2 big",
+    "expected_viable": true,
+    "manifest_bytes_model": 3622022,
+    "note": "viable only if the unique union fits",
+    "references": 8920,
+    "songs": 42,
+    "unique_digests": 7360,
+    "viable": true,
+    "violated": []
+   },
+   {
+    "case": "D2 one individually oversized song among small ones",
+    "expected_viable": false,
+    "manifest_bytes_model": 3985285,
+    "note": "that song fits no archive alone; the others are unaffected",
+    "references": 8790,
+    "songs": 11,
+    "unique_digests": 8430,
+    "viable": false,
+    "violated": [
+     "digests"
+    ]
+   },
+   {
+    "case": "E1 legacy song, no timing, 8,170 audio",
+    "expected_viable": true,
+    "manifest_bytes_model": 3820366,
+    "note": "exportable today (format 1) and must stay so",
+    "references": 8170,
+    "songs": 1,
+    "unique_digests": 8170,
+    "viable": true,
+    "violated": []
+   },
+   {
+    "case": "E2 the same song after a timing approval adds 2 documents",
+    "expected_viable": true,
+    "manifest_bytes_model": 3821434,
+    "note": "closure 8,172: admitted (20 more documents would still fit)",
+    "references": 8172,
+    "songs": 1,
+    "unique_digests": 8172,
+    "viable": true,
+    "violated": []
+   },
+   {
+    "case": "E3 the same song after 30 timing documents",
+    "expected_viable": false,
+    "manifest_bytes_model": 3836397,
+    "note": "would exceed: this operation is REFUSED before commit",
+    "references": 8200,
+    "songs": 1,
+    "unique_digests": 8200,
+    "viable": false,
+    "violated": [
+     "digests"
+    ]
+   },
+   {
+    "case": "E4 legacy song already beyond the limit (8,300 audio)",
+    "expected_viable": false,
+    "manifest_bytes_model": 3881126,
+    "manifest_shared_8000_bytes": 37436455,
+    "note": "already unexportable today; preserved and inspectable, never altered",
+    "references": 8300,
+    "songs": 1,
+    "unique_digests": 8300,
+    "viable": false,
+    "violated": [
+     "digests"
+    ]
+   },
+   {
+    "case": "F1 64 songs all sharing the SAME 8,000 digests",
+    "expected_viable": false,
+    "manifest_bytes_model": 37436455,
+    "note": "unique digests 8,128 fit, but the manifest repeats every shared digest per song",
+    "references": 512128,
+    "songs": 64,
+    "unique_digests": 8128,
+    "viable": false,
+    "violated": [
+     "manifest_bytes"
+    ]
+   },
+   {
+    "case": "F2 1,100 songs, 1 digest each",
+    "expected_viable": false,
+    "manifest_bytes_model": 870802,
+    "note": "songs > archive and plan limits",
+    "references": 1100,
+    "songs": 1100,
+    "unique_digests": 1100,
+    "viable": false,
+    "violated": [
+     "songs"
+    ]
+   },
+   {
+    "case": "F3 receipt/intent: 8,192 digests",
+    "expected_viable": true,
+    "manifest_bytes_model": 3830648,
+    "manifest_note": "manifest 3,830,648 B",
+    "note": "receipt 559 KB (27 % of 2 MiB), intent 549 KB (52 % of the 1 MiB read cap): not binding",
+    "references": 8192,
+    "songs": 1,
+    "unique_digests": 8192,
+    "viable": true,
+    "violated": []
+   }
+  ],
+  "confirmed_bounds_closure": [
+   {
+    "audio_per_song": 16,
+    "full_song_closure": 63,
+    "full_song_viable": true,
+    "max_audio_per_song_full": 8145,
+    "max_audio_per_song_performance_64": 126,
+    "performance_closure": 1152,
+    "performance_viable": true
+   },
+   {
+    "audio_per_song": 80,
+    "full_song_closure": 127,
+    "full_song_viable": true,
+    "max_audio_per_song_full": 8145,
+    "max_audio_per_song_performance_64": 126,
+    "performance_closure": 5248,
+    "performance_viable": true
+   },
+   {
+    "audio_per_song": 126,
+    "full_song_closure": 173,
+    "full_song_viable": true,
+    "max_audio_per_song_full": 8145,
+    "max_audio_per_song_performance_64": 126,
+    "performance_closure": 8192,
+    "performance_viable": true
+   },
+   {
+    "audio_per_song": 127,
+    "full_song_closure": 174,
+    "full_song_viable": true,
+    "max_audio_per_song_full": 8145,
+    "max_audio_per_song_performance_64": 126,
+    "performance_closure": 8256,
+    "performance_viable": false
+   },
+   {
+    "audio_per_song": 150,
+    "full_song_closure": 197,
+    "full_song_viable": true,
+    "max_audio_per_song_full": 8145,
+    "max_audio_per_song_performance_64": 126,
+    "performance_closure": 9728,
+    "performance_viable": false
+   }
+  ],
+  "destination_allocation_model": {
+   "131072": {
+    "allocated_bytes": 539319336,
+    "assumed": false,
+    "files": 4032,
+    "granularity": 131072,
+    "serialised_bytes": 18144000
+   },
+   "32768": {
+    "allocated_bytes": 134829834,
+    "assumed": false,
+    "files": 4032,
+    "granularity": 32768,
+    "serialised_bytes": 18144000
+   },
+   "4096": {
+    "allocated_bytes": 33699102,
+    "assumed": false,
+    "files": 4032,
+    "granularity": 4096,
+    "serialised_bytes": 18144000
+   }
+  },
+  "manifest_model": {
+   "base": 449.46,
+   "cue": 145.21,
+   "extra_chunk": 105.07,
+   "ref": 66.57,
+   "song": 178.63,
+   "unique": 400.82
+  },
+  "real_writer_manifest_check": [
+   {
+    "chunks": 64,
+    "manifest_bytes": 56063,
+    "model": {
+     "checks": {
+      "chunks": [
+       64,
+       100000
+      ],
+      "digests": [
+       64,
+       8192
+      ],
+      "intent_bytes": [
+       6352,
+       1048576
+      ],
+      "manifest_bytes": [
+       56067,
+       16777216
+      ],
+      "receipt_bytes": [
+       10752,
+       2097152
+      ],
+      "songs": [
+       16,
+       64
+      ]
+     },
+     "manifest_bytes": 56067,
+     "receipt_bytes": 10752,
+     "references": 128,
+     "songs": 16,
+     "unique_digests": 64,
+     "viable": true,
+     "violated": []
+    },
+    "refused": null,
+    "unique": 64
+   },
+   {
+    "chunks": 64,
+    "manifest_bytes": 86015,
+    "model": {
+     "checks": {
+      "chunks": [
+       64,
+       100000
+      ],
+      "digests": [
+       64,
+       8192
+      ],
+      "intent_bytes": [
+       6352,
+       1048576
+      ],
+      "manifest_bytes": [
+       86033,
+       16777216
+      ],
+      "receipt_bytes": [
+       17152,
+       2097152
+      ],
+      "songs": [
+       32,
+       64
+      ]
+     },
+     "manifest_bytes": 86033,
+     "receipt_bytes": 17152,
+     "references": 256,
+     "songs": 32,
+     "unique_digests": 64,
+     "viable": true,
+     "violated": []
+    },
+    "refused": null,
+    "unique": 64
+   },
+   {
+    "chunks": 256,
+    "manifest_bytes": 162971,
+    "model": {
+     "checks": {
+      "chunks": [
+       256,
+       100000
+      ],
+      "digests": [
+       256,
+       8192
+      ],
+      "intent_bytes": [
+       19408,
+       1048576
+      ],
+      "manifest_bytes": [
+       162991,
+       16777216
+      ],
+      "receipt_bytes": [
+       30208,
+       2097152
+      ],
+      "songs": [
+       32,
+       64
+      ]
+     },
+     "manifest_bytes": 162991,
+     "receipt_bytes": 30208,
+     "references": 256,
+     "songs": 32,
+     "unique_digests": 256,
+     "viable": true,
+     "violated": []
+    },
+    "refused": null,
+    "unique": 256
+   },
+   {
+    "chunks": 25,
+    "manifest_bytes": 44616,
+    "model": {
+     "checks": {
+      "chunks": [
+       25,
+       100000
+      ],
+      "digests": [
+       25,
+       8192
+      ],
+      "intent_bytes": [
+       3700,
+       1048576
+      ],
+      "manifest_bytes": [
+       44626,
+       16777216
+      ],
+      "receipt_bytes": [
+       5700,
+       2097152
+      ],
+      "songs": [
+       10,
+       64
+      ]
+     },
+     "manifest_bytes": 44626,
+     "receipt_bytes": 5700,
+     "references": 50,
+     "songs": 10,
+     "unique_digests": 25,
+     "viable": true,
+     "violated": []
+    },
+    "refused": null,
+    "unique": 25
+   }
+  ]
+ }
 }

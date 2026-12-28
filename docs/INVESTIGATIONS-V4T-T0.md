@@ -1,8 +1,8 @@
 # V4T T0 evidence: compatibility fixtures, frozen V4.3 reader, format transition and combined limits
 
-Step T0 of the V4T plan ([ROADMAP](ROADMAP.md), [ADR 0043](adr/0043-timing-profile-persistence-and-archive-compatibility.md), Accepted 2026-12-28). Date: 2026-12-28. Class: software investigation. **T0 is investigation evidence for owner approval. It changes no production module, persists no timing data, implements no format 2, no `enable_timing`, no estimator, no learning and no adaptive playback, and it is not hardware qualification.** T1 to T6 are not started and are not authorised until the owner has reviewed this evidence and confirmed the limits and format details.
+Step T0 of the V4T plan ([ROADMAP](ROADMAP.md), [ADR 0043](adr/0043-timing-profile-persistence-and-archive-compatibility.md), Accepted 2026-12-28). Date: 2026-12-28; remediated after the independent review of PR 32 (findings F01 backup viability, F02 filesystem-order test, F03 workload assumptions). Class: software investigation. **T0 is investigation evidence plus the architecture finalisation the owner approved. It changes no production module, persists no timing data, implements no format 2, no `enable_timing`, no estimator, no learning and no adaptive playback, and it is not hardware qualification.** The owner approved the limits and rules of section 10 (decisions D1 to D4) on 2026-12-28; **that approval is subject to independent review and merge of PR 32.** T1 to T6 are not started and are not authorised.
 
-How to read the status words in this document: **Measured** (observed in this PR by a command listed in "Reproduce"), **Model** (arithmetic over measured per-item costs, or a prototype of protocol behaviour that T2 must build for real; the prototype is not evidence that production code exists), **Proposed** (a recommendation awaiting the owner), **Approved** (only what ADR 0043 already records). Nothing in this document is Approved by T0.
+How to read the status words in this document: **Measured** (observed in this PR by a command listed in "Reproduce"), **Model** (arithmetic over measured per-item costs, or a prototype of protocol behaviour that T2 must build for real; the prototype is not evidence that production code exists), **Proposed** (a recommendation awaiting the owner), **Approved** (an owner decision recorded in ADR 0043: section 10 lists them; everything else is evidence).
 
 ## 1. Golden V4.3 fixtures (Measured)
 
@@ -69,7 +69,7 @@ The format 2 documents are synthetic files built inside the tests (`tests/v43rig
 
 **What this demonstrates and what it does not.** It demonstrates that the accepted protocol is sound against the real format 1 machinery and the real older reader, and exercises every state it can leave. It does **not** demonstrate that production `enable_timing`, format 2 reading, format 2 recovery, `derive_roots` extension or the controller path exist. T2 must prove, in production code and with the same killed-child sweeps: format 2 catalog decoding with the `timing` key, recovery of a format 1 `commit` intent beside a format 2 catalog (the model's rule: committed iff `generation > base_generation`, synchronise before clearing), the writer-authority and idle checks, `TIMING_NOT_ENABLED`, and that a timing intent can never be written before the boundary.
 
-## 4. Synthetic timing documents and format details (Measured; recommendations Proposed)
+## 4. Synthetic timing documents and format details (Measured; the bounds were confirmed in section 10)
 
 `tests/prototypes/t0_limits.py` generates canonical, integer-only documents for the four kinds of ADR 0043 section 2 (observation, candidate, profile, revision) and `tests/prototypes/t0_format.py` validates them. They model **storage and relationship complexity, not musical intelligence**: no estimator or algorithm is selected, and no field can hold a beat phase or an anchor.
 
@@ -88,7 +88,7 @@ The format 2 documents are synthetic files built inside the tests (`tests/v43rig
 
 **Immutable association verification.** `verify_revision` makes the pin check of section 2a: revision digest equals the pin, the profile document exists and matches its digest, both schemas are understood, every ordinal is below `cue_count`, and the structure digest of the song revision the build pins equals `context.structure`. Each failure is a distinct refusal and nothing is repaired; approving the same knowledge against a changed structure yields a **different revision document** over the same, deduplicated profile bytes.
 
-**Content identity versus logical identity.** Identical document bytes are one object, never one revision: two approved revisions with identical documents ("return to an earlier revision") are two catalog records over two shared objects; two with the same profile and different associations are two revision documents over one profile object; derived retention is by digest **set**, so retiring one record never removes bytes another record names; and an equal `revision_id` with a different `revision_digest` is a restore conflict while an equal digest under another `revision_id` is not. **Recommendation:** `revision_id` is never derived from, or compared as, a digest; reference counting is derived from catalog records, never stored.
+**Content identity versus logical identity.** Identical document bytes are one object, never one revision: two approved revisions with identical documents ("return to an earlier revision") are two catalog records over two shared objects; two with the same profile and different associations are two revision documents over one profile object; derived retention is by digest **set**, so retiring one record never removes bytes another record names; and an equal `revision_id` with a different `revision_digest` is a restore conflict while an equal digest under another `revision_id` is not. **Rule (ADR 0043 section 11 and the format work of T1):** `revision_id` is never derived from, or compared as, a digest; reference counting is derived from catalog records, never stored.
 
 ## 5. Limits confirmed against the merged code (Measured)
 
@@ -109,11 +109,11 @@ Read programmatically from the code by `t0_limits.code_limits()` and asserted eq
 
 **Real writer at the limit.** The real archive writer (hashing, chunking, read-back, verification) exports 8192 assets (one chunk each, because a document of at most 32 KiB is far below the chunk size) and refuses 8200 with `ARCHIVE_LIMIT_EXCEEDED`; a timing document is, to the archive, exactly such an asset. Manifest cost is **about 654 B per asset** (Measured with audio-like assets; a timing asset carries an asset-table entry, one closure entry per song and the format 2 `timing` record, which is of the same order): 8192 assets give a 5.36 MB manifest (32 % of 16 MiB), so the manifest cap is not binding; the **asset and closure count is**. A receipt with an 8192-digest closure is 559,865 B (26.7 % of 2 MiB, 0.6 ms to encode); an `export` intent with 8192 digests is 549,062 B (52 % of the 1 MiB read cap).
 
-**Finding F-B (V4.3 plans an unexportable selection as executable).** With the asset limit lowered to 100, a 120-asset Full plan is `executable: true`; the failure appears only when the writer starts (`ARCHIVE_LIMIT_EXCEEDED`, recorded as a failed attempt). A timing-aware plan must refuse at planning with guidance (T5; see section 8).
+**Finding F-B (V4.3 plans an unexportable selection as executable).** With the asset limit lowered to 100, a 120-asset Full plan is `executable: true`; the failure appears only when the writer starts (`ARCHIVE_LIMIT_EXCEEDED`, recorded as a failed attempt). A timing-aware plan must refuse at planning with the violated limit and guidance (T5; section 8).
 
 **Finding F-C (the validator rejects timing dependencies in format 1).** `validate_manifest` requires each song's `assets` to equal exactly its library-derived closure and the asset table to equal that closure (`DEPENDENCY_MISSING` otherwise), so timing documents cannot be archive assets in format 1. This confirms that carrying them needs archive format 2 and a closure rule extended by the manifest `timing` block (T5), not a workaround.
 
-**Finding F-D (retained evidence is bounded by count, not bytes).** 512 verified receipts at the 8192-digest closure are 286.6 MB (273 MiB) of retained history. This is existing V4.3 behaviour that timing-heavy closures make more reachable; it is not a blocker and not changed by T0 (owner review item).
+**Finding F-D (retained evidence is bounded by count, not bytes).** 512 verified receipts at the 8192-digest closure are 286.6 MB (273 MiB) of retained history. Existing V4.3 behaviour; **decision D4 keeps the count-based retention and adds no byte eviction**; a byte limit is reconsidered only on measured need.
 
 ## 6. Measurement environment and method (Measured, development container only)
 
@@ -147,79 +147,129 @@ The catalog model equals a fully built catalog to within two bytes. **Every timi
 
 **Real end-to-end cycle** (production store, backup service, writer and restore; Full backup of a 64-song-maximum plan; fake media directory): 128 assets: backup 0.17 s, restore 0.10 s; 1,024 assets: 1.4 s and 1.2 s, manifest 0.91 MB; 4,096 assets (64 songs of 64 cues): plan 0.016 s, backup 4.2 s, restore 10.2 s, manifest 3.6 MB, restored store 18.7 MB. **Peak temporary storage** (restoring store sampled every 40th durability boundary): equal to the final size within the sampling resolution for these small assets; the admission request is deliberately more conservative (every staged copy counted twice until commit, catalog temporary copy, slack), and a timing commit's peak is the catalog's temporary copy plus the document plus slack (a few megabytes at the recommended catalog size). A backup stages nothing in the store (the archive is written to the medium, the cost on the appliance is the intent and the receipt).
 
-**Medium-side slack (Model, unmeasured).** The writer's preflight charges 4,224 B per chunk file (`PER_CHUNK_OVERHEAD`), which matches a 4 KiB allocation unit. Thousands of small timing documents on a filesystem with a larger cluster (exFAT defaults to larger clusters on larger volumes) occupy more than the preflight predicts (8,192 files at a 32 KiB cluster is 256 MiB, at 128 KiB is 1 GiB). Not measured: real media is A42 and A46 (NOT RUN). See owner decision D3.
+**Medium-side slack (Model, unmeasured).** The writer's preflight charges 4,224 B per chunk file (`PER_CHUNK_OVERHEAD`), which matches a 4 KiB allocation unit; a larger unit costs more (section 8.6). Decision D3 keeps timing documents as ordinary archive assets and requires conservative accounting and a safe refusal; real FAT32 and exFAT measurements are A42 and A46 (NOT RUN).
 
-## 8. Workload matrix and backup viability (Model over Measured costs)
+## 8. Backup viability (review F01; Model over Measured costs, with the real writer used at reduced scale)
 
-Audio assumption: one retained cue per audio digest, 16 distinct audio digests per song for the 64-song setlist rows (varied in section 9). "Typical" documents are the representative sizes; "max" rows use every document at the provisional byte bound. "Unique" counts physical digests; "logical" counts references (5,376 unique against 10,496 logical in the shared row: revisions share profile bytes in groups of four and half the revision documents repeat an earlier one, an assumption, not a measurement).
+### 8.1 The predicate is not the digest count
 
-| Configuration | Songs (with timing) | o/c/r | Logical docs | Unique docs | Timing disk | Catalog | Full 64-song setlist digests | Outcome |
-|---|---|---|---|---|---|---|---|---|
-| small project | 5 (5) | 8/2/3 | 80 | 80 | 0.4 MiB | 0.03 MiB | 110 | stored; one Full archive |
-| typical band | 24 (24) | 16/3/6 | 744 | 744 | 3.8 MiB | 0.23 MiB | 888 | stored; one Full archive |
-| typical band, heavy history | 30 (30) | 32/4/16 | 2,040 | 2,040 | 10.3 MiB | 0.58 MiB | 2,280 | stored; one Full archive |
-| large setlist, mixed | 64 (48) | 16/3/6 | 1,488 | 1,488 | 7.5 MiB | 0.51 MiB | 1,872 | stored; one Full archive |
-| **large setlist, provisional max** | 64 (64) | 32/4/64 | **10,496** | 10,496 | 168 MiB | 2.69 MiB | **10,880** | stored; **Full setlist does not fit one archive**: at most 48 songs per archive |
-| same, shared documents | 64 (64) | 32/4/64 | 10,496 | 5,376 | 64 MiB | 2.20 MiB | 5,760 | stored; one Full archive (only because of deduplication, which must not be assumed) |
-| library 100 / 250 / 500 / 1000, half with timing | n (n/2) | 16/3/6 | 1,550 to 15,500 | same | 7.8 to 78 MiB | 0.57 to 5.68 MiB | 1,870 to 2,304 | stored; one Full archive per 64-song group; the whole library in 2 / 4 / 8 song-scoped archives for the timing songs |
-| **library 1000, all at provisional max** | 1000 (1000) | 32/4/64 | 164,000 | 164,000 | 2,625 MiB | **41.7 MiB (130 %)** | 10,816 | **refused by admission: the catalog exceeds the 32 MiB store-document limit** |
-| same, shared documents | 1000 (1000) | 32/4/64 | 164,000 | 84,000 | 1,000 MiB | 33.9 MiB (106 %) | 5,696 | refused: still over 32 MiB |
+Audio and timing documents share the **8192** archive asset limit and the **8192** receipt closure. The closure of a selection is the union of unique digests; the song references, however, are repeated per song. `tests/prototypes/t0_viability.py` models every archive predicate (unique digests, songs, manifest bytes, receipt bytes, intent bytes, chunks). **The manifest model is a least-squares fit to 17 real archives written by the real writer (worst residual 0.2 %):** bytes ≈ 449 + 401 U + 105 (K − U) + 66.6 R + 145 C + 179 S, with U unique digests, K chunks, R the sum over songs of the song's closure (a shared digest is counted once per song), C cues, S songs. `test_the_manifest_model_matches_the_real_writer_within_three_percent` checks it against the real writer on seven further shapes; `test_the_real_writer_refuses_a_manifest_over_its_bound_and_the_model_predicts_it` drives the **real** writer at a reduced `MAX_MANIFEST` (60,000 B) and shows it refusing a selection with only 64 unique digests and 256 references that the model flags as `manifest_bytes`. Reduced-limit tests use the same code path as the real limit; the relationship is demonstrated, not assumed (`MAX_ASSETS` at 200: 200 distinct digests exported, 201 and 208 refused `ARCHIVE_LIMIT_EXCEEDED`, model agrees). At the real limit the benchmark measures 8192 exported and 8200 refused.
 
-Across every row: **a single song can always be backed up completely** (at most 170 digests) and **a Performance backup of a 64-song setlist always fits** (two timing documents per song: at most 512 digests of timing material). The configuration that cannot be stored is the one that never could: the provisional bounds cannot all be maximal at once.
-
-**Four outcomes, distinguished.** (1) *Stored but not exportable as one complete setlist:* the 64-song provisional maximum (10,880 > 8,192). (2) *Backed up as a complete setlist in one archive:* every typical configuration. (3) *Backed up through smaller complete scopes:* the same setlist as song-scoped Full archives of at most `floor(8192 / (audio + timing digests per song))` songs (at most 64 by the plan limit), each archive complete for its songs, coverage judged per receipt and per song, receipts never combined, no dependency stripped, no approved revision omitted. (4) *Refused by admission:* a commit that would take the catalog past the recommended ceiling, or any plan whose closure exceeds 8192 digests.
-
-**Operator guidance (Proposed wording for T5/T6) when a Full setlist backup is refused for size:** "This setlist has more material than one backup can hold (N of 8192 items). Back it up in groups: choose the songs, choose Full, and repeat for each group of up to G songs. Each group is a complete backup of those songs. A Performance backup of the whole setlist always fits." The refusal names N, the limit and G; it never offers to leave out timing knowledge.
-
-## 9. Recommended production limits (Proposed, awaiting the owner)
-
-Criteria, stated so they can be changed: **C1** the catalog of a 1000-song retained library with 512 timing songs stays at or below **8 MiB** (25 % of the 32 MiB document limit, so commits, memory and recovery stay small and the hard limit has 4x headroom); **C2** a Full backup of a 64-song setlist at the maximum timing bounds with 16 audio digests per song uses **at most half** of the 8192 closure; **C3** nothing is deleted or condensed to make a bound fit. `t0_limits.recommend_grid` enumerates every (observations, candidates, revisions) combination against C1 and C2 (raw data in the results file). At 512 timing songs the feasible maxima are: 8 observations with up to 16 revisions; 12 with 16; 16 with 12; 24 with 8; 32 with 4 (candidates 2 to 4 do not move the result). The provisional 32/4/64 fails both (catalog 23.4 MiB, Full setlist 11,520).
-
-| Limit or format detail | Provisional | **Recommendation** | Evidence |
+| Predicate | Limit | Binding when | Status |
 |---|---|---|---|
-| Observations retained per song | 32 | **12** | C1 and C2; observations are rolling working data, condensed by the later learning layer (alternative on equal cost: 16 observations with 12 revisions) |
-| Candidate versions retained per song | 4 | **3** (current plus two history) | 2 to 4 do not move C1 or C2; fewer working copies |
-| Approved revisions retained per song (retired included) | 64 | **16** | permanent operator knowledge is favoured over rolling data; at the cap a new approval is refused `TIMING_BOUND_EXCEEDED` and the operator removes an unpinned revision explicitly; nothing is removed automatically |
-| Passages (and associations) per document | not stated | **40** (`p0..p39`); transitions per passage at most 4; uncertainty codes at most 3; informational source digests at most 64 | structure and bytes agree (finding F-A): saturated maximum 29.0 KB |
-| Observation document | 8 KiB | **32 KiB** | 8 KiB holds 18 typical or about 11 saturated passages, fewer than a 40-passage song; the cost is disk only (record size in the catalog does not depend on it) |
-| Candidate document; approved profile document | 32 KiB; 32 KiB | **32 KiB; 32 KiB** | saturated maximum 29.1 KB |
-| Immutable revision document | "small" | **4 KiB** | saturated maximum 1.8 KB (40 associations) |
-| Songs carrying timing data per store | not stated | **512** (of up to 1024 retained songs) | C1: catalog 7.8 MiB at 12/3/16 |
-| Total unique timing documents | not stated | **24,064** (512 x (12 + 3 + 2 x 16)) | derived |
-| Catalog size | 32 MiB hard format bound | **target at most 8 MiB at the supported maximum; refuse a timing commit that would take the catalog past 16 MiB** (`TIMING_BOUND_EXCEEDED`); the 32 MiB format bound is unchanged | measured 7.8 MiB at the maximum; commit and parse costs scale linearly (section 7) |
-| Timing category storage ceiling | not stated | **1 GiB** (a limit, not an allocation) | saturated maximum 528 MiB (every document 32 KiB, 4 KiB rounding); typical 132 MiB; under 1 % of the 128 GB SSD; the 85 % and 95 % thresholds and the reserve are unchanged and still authoritative |
-| Full backup of a 64-song setlist at the maximum bounds | does not fit | **one archive while the average song holds at most 80 distinct audio digests** (64 x (80 + 47) = 8,128) | 4,032 of 8,192 with 16 audio digests per song; beyond 80, smaller scopes (section 8) |
-| Plan-time refusal for a closure over 8192 | none (finding F-B) | **required (T5)**: refuse at planning with N, the limit and the group size | V4.3 plans it executable and fails at start |
-| Receipt and evidence | existing | **unchanged** | an 8192-digest receipt is 26.7 % of its 2 MiB bound |
-| Registered category | none | **register `timing`** (`Policy.with_category`) | absent today (`CATEGORY_UNKNOWN`) |
+| Unique digests (audio and timing) | 8192 | the usual case | Measured (real writer) |
+| Songs per plan / archive | 64 / 1024 | more than 64 songs selected | read from code |
+| Manifest | 16 MiB | many songs share many digests (about 66.6 B per song reference) | Model validated against the real writer; F1 below |
+| Receipt evidence document | 2 MiB | not at 8192 digests (27 %) | Measured |
+| Export intent read cap | 1 MiB | not at 8192 digests (52 %) | Measured |
+| Chunks | 100,000 | not for documents of at most 32 KiB; audio of many GiB | read from code |
+| Library asset records | 8192 (`validate_manifest`) | equals the digest count only if the store keeps one asset record per digest; **unverified**, T5 must check | not measured |
+| Format 2 `timing` block (T5) | not yet defined | assumed about 67 B per song reference | **Assumption** |
 
-**Where timing knowledge must be compacted (requirements for the later learning implementation, no algorithm selected).** Observations are the only working data that rolls: the learning layer must condense **before** the commit when a bound would be exceeded (the store refuses an over-bound commit; it never trims); condensation must be a candidate-producing step the operator can see, never a silent deletion; an approved revision is never condensed, replaced or removed by learning; discarding and resetting remain explicit, confirmed, revalidated operator actions (ADR 0043 section 6). The owner never manages timing at file level: the retention view reports counts and bytes per song, and the only decision the operator meets at a bound is "retire and remove an unpinned revision".
+### 8.2 Boundary workloads (the review's cases A to F)
 
-## 10. Findings, owner decisions and ADR amendments
+Exact closure arithmetic; "viable" is the model verdict over every predicate. Cases C1/C2 and the reduced-limit repeats are confirmed with the real writer.
 
-**Is the Accepted architecture viable?** Yes. Nothing measured requires a different architecture. The existing object store is sufficient (content-addressed documents, category accounting, derived roots, admission, atomic commit), and the explicit transition protocol is sound against the real machinery and the real older reader. No evidence suggests a database, a second store or a different format boundary.
+| Case | Unique digests | References | Viable | Violated | Note |
+|---|---|---|---|---|---|
+| A single-song Full: 8,160 audio + 47 timing | 8,207 | 8,207 | **no** | digests | a single song is **not** unconditionally exportable |
+| B published Performance: 64 x (127 audio + 2 pinned timing) | 8,256 | 8,256 | **no** | digests | **not exportable as one complete published performance** |
+| B2 the same with 126 audio per song | 8,192 | 8,192 | yes | | exact boundary |
+| C1 / C2 exact boundary, one song | 8,192 / 8,193 | | yes / **no** | digests | real writer: 8,192 exported, 8,200 refused |
+| D1 uneven mix: 40 small songs (overlapping audio and timing) + 2 big | 7,360 | 8,920 | yes | | union smaller than the sum |
+| D2 one individually oversized song (8,300 audio + 30 timing) among small ones | 8,430 | 8,790 | **no** | digests | that song fits no archive alone |
+| E1 legacy format 1 song, 8,170 audio, no timing | 8,170 | | yes | | exportable today and stays so |
+| E2 the same after a timing approval adds 2 documents | 8,172 | | yes | | admitted |
+| E3 the same after 30 timing documents | 8,200 | | **no** | digests | **refused before commit** by the invariant (section 8.3) |
+| E4 legacy song already at 8,300 audio digests | 8,300 | | **no** | digests | already unexportable in V4.3; preserved and inspectable, never altered |
+| F1 64 songs all sharing the same 8,000 digests | 8,128 | 512,128 | **no** | **manifest** | digests fit, manifest about 37 MB against 16 MiB |
+| F2 1,100 songs of one digest each | 1,100 | | **no** | songs | plan limit |
+| F3 8,192 digests: receipt and intent | 8,192 | | yes | | receipt 27 % and intent 52 % of their bounds |
 
-**Required amendments to ADR 0043 once the owner confirms the limits (not made by T0; the ADR text stays "provisional" until then):** (1) replace "provisional" values with the confirmed bounds of section 9, including the structural bounds (40 passages and the others) and the observation byte bound; (2) state that the catalog `objects` map must equal the digests some root names, so `derive_roots` and the inventory must gain the `timing` roots in the same change that adds the first timing record (T2; otherwise a timing object is `STORE_CORRUPT` or collectable); (3) require the plan-time closure refusal (finding F-B) and the format 2 closure rule (finding F-C) in T5; (4) record that `revision_id` is never a digest and references are derived; (5) register the `timing` storage category in T2/T3.
+The confirmed bounds give 47 timing documents per song (12 + 3 + 16 profile + 16 revision documents). At those bounds a **single song** has at most 8,145 audio digests for a Full backup; a **64-song published Performance** (two pinned timing documents per song) has at most **126** audio digests per song. Both are **conditions, not guarantees**: they are why the invariant exists. A project with heavy audio per song and the full 47 timing documents can be non-viable.
 
-**Owner decisions needed (genuine trade-offs).**
-- **D1. Rolling window versus approved depth.** 12 observations and 16 revisions (recommended) or 16 and 12 at equal cost. Lower approved depth protects the catalog; higher observation depth keeps more raw evidence for the learning layer.
-- **D2. Observation byte bound.** 32 KiB (recommended, consistent with 40 passages) against the provisional 8 KiB (about 18 typical passages). Disk only.
-- **D3. Medium cluster slack.** If A42/A46 show that thousands of small documents cost far more medium space than the 4,224 B preflight assumes, the escape hatch is bundling each song's timing documents into one archive asset. That would change ADR 0043 section 5 ("ordinary archive assets") and is therefore an owner decision **if and when** the evidence appears; T0 recommends nothing now and does not substitute an architecture.
-- **D4. Receipt retention by bytes.** Finding F-D; owner review, not a blocker.
+### 8.3 Admission invariant (prototype, `t0_viability.admit`)
 
-**Remaining format decisions (for T1, reviewed, with the owner's limits):** the exact fields of `lineage` and `provenance` (the prototype validates only their presence), the transition-kind vocabulary beyond `unknown`, the closed list of reference capability class names, the date convention for `ended`, and the final portable structure digest definition (the prototype's is the starting point; labels, ids and revision ids are excluded). Not decided and not touched: estimator, learning algorithm, tracker, DSP or ML runtime, passage landmarks (V7T), controller operations (V2T).
+The invariant of ADR 0043 section 11.2 is evaluated on the **projected state and its actual unique closures**. Prototype tests show: an observation, candidate or approval that would take a song's Full closure from 8,150 + 40 to 8,150 + 47 documents is refused, the returned state is the **unchanged** before-state (identity) and the reason names the song; the same operation at 8,100 + 47 is admitted; a publication of 64 songs at 127 audio digests per song is refused **before the build exists** (8,256 pinned digests) while 126 is admitted (exactly 8,192); a revision change that pushes a timing-carrying song over is refused while the same change on a song with no timing (`timing_enabled=False`) keeps V4.3 behaviour; **pre-existing oversized content is preserved** (an untouched or reduced state is admitted, one that would enlarge it is refused); and an invariant using per-song maxima or averages would say nothing about the real unions (three songs sharing 8,100 digests are each viable and their build is admitted at 8,112 unique digests). This is a model of the rule T2/T3/T5 must implement, not an implementation.
 
-**What T0 does not show.** Production behaviour of any T1 to T6 feature; power-loss, ENOSPC or fsync cost on the OptiPlex SSD (A21, A22); behaviour on real FAT32 or exFAT media (A42, A46); clean-instance restore of timing-dependent performances (A46, A117); rehearsal accumulation (I34); any figure for the device. All NOT RUN.
+### 8.4 Closure-aware grouping (prototype, `t0_viability.plan_groups`)
 
-**Remaining T1 to T6 work** is as in the [ROADMAP](ROADMAP.md) V4T table, unchanged and unstarted, with the amendments above folded into T1 (validators and bounds), T2 (transition, roots, category), T3 (pins), T4 (coverage and identity), T5 (archive format 2 and the plan-time refusal) and T6 (view and review).
+Deterministic first-fit in the operator's selection order over the actual unique closures, each group checked against the whole predicate. Tests: groups are reproducible, each viable, together a partition of the selection (no omission, no repetition); **average-based grouping produces an invalid group** for twelve songs of 300 and three of 3,300 audio digests (the average-derived size packs the large songs together) while the closure-aware plan is valid; shared audio and shared timing documents shrink the union and allow larger groups; **an individually oversized song is named, appears in no group, the plan is flagged incomplete and no one-song group is suggested for it**. Every group is a complete Full backup **of its songs** and is **never a backup of the published performance** (`is_a_published_performance: False`); coverage stays per song and per verified receipt and receipts are never combined.
+
+### 8.5 Operator workflow for the cases that do not fit one archive
+
+| Situation | What is offered | What is never done |
+|---|---|---|
+| Full setlist needs several groups | closure-aware groups of songs, each a complete backup of those songs | present them as a backup of the setlist or of the published performance |
+| One song too large for a complete Full archive | named refusal with the number and the limit; remove working timing data or unused audio **explicitly** | a one-song group, silent omission of timing or approved material |
+| Timing-enabled publication would exceed the Performance limits | refused **before the build exists**; nothing changes | publish it and fail at backup time |
+| Pre-existing oversized legacy content | preserved, playable, inspectable; backup refused with guidance | alter, hide or auto-remove it |
+| Insufficient destination space | refusal naming the shortfall before anything is written | write an archive that may be incomplete |
+
+The exact messages are in ADR 0043 section 11.6.
+
+### 8.6 Destination allocation (Model; no medium measured)
+
+Allocated bytes are not serialised bytes. 4,032 documents of 4,500 B (a typical Full 64-song setlist at the confirmed bounds) serialise to 18.1 MB and need **33.7 MB at a 4 KiB unit, 134.8 MB at 32 KiB and 539.3 MB at 128 KiB** (`t0_viability.destination_requirement`, plus the manifest and 2 % slack). The V4.3 preflight charges 4,224 B per chunk file, which is right only for a 4 KiB unit. ADR 0043 section 11.5 therefore requires the future preflight to round each file up to the destination's allocation unit and, where it cannot be determined, to use a documented conservative default (the prototype uses 128 KiB; **an assumption no medium has confirmed**) and to refuse when free space is short. **Not measured: FAT32 and exFAT media (A42, A46 NOT RUN).** Existing V4.3 tests already prove that an interrupted archive without its `COMPLETE` marker is never listed complete and never creates coverage (`test_backup_media_binding`, `test_archive_adversarial`, `test_backup_semantic_coverage`); that rule is unchanged.
+
+## 9. Workload matrix (review F03: explicit classes and audio assumption)
+
+Every row states its class (**representative**: plausible band; **stress**: every provisional bound at maximum, not a supported configuration; **supported limit**: every confirmed bound at its maximum) and its **audio digests per song**, which is never inferred. The two stress totals of the review are both reproduced: **10,880 with 6 audio digests per song and 11,520 with 16**. "Unique" counts physical digests, "logical" counts references (the shared rows assume revisions share profile bytes in groups of four and half the revision documents repeat an earlier one: an assumption, not a measurement). Timing disk is allocated bytes at a 4 KiB unit. **Setlist columns are the unique digests of a 64-song setlist (or the library, if fewer)**; **no row is a promise that every configuration fits**.
+
+| Configuration | Class | Songs (timing) | o/c/r | Audio / song | Logical docs | Unique docs | Timing disk | Catalog | Full setlist | Performance setlist | One song Full | Outcome |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| small project | repr. | 5 (5) | 8/2/3 | 6 | 80 | 80 | 0.4 MiB | 0.03 MiB | 110 | 40 | 22 | both in one archive |
+| typical band | repr. | 24 (24) | 16/3/6 | 6 | 744 | 744 | 3.8 MiB | 0.23 MiB | 888 | 192 | 37 | both in one archive |
+| typical band, heavy history | repr. | 30 (30) | 32/4/16 | 8 | 2,040 | 2,040 | 10.3 MiB | 0.58 MiB | 2,280 | 300 | 76 | both in one archive |
+| large setlist, mixed | repr. | 64 (48) | 16/3/6 | 6 | 1,488 | 1,488 | 7.5 MiB | 0.51 MiB | 1,872 | 480 | 37 | both in one archive |
+| library 100 / 250 / 500 / 1000, half with timing | repr. | n (n/2) | 16/3/6 | 5 | 1,550 to 15,500 | same | 7.8 to 78 MiB | 0.57 to 5.68 MiB | 1,870 to 2,304 | 420 to 448 | 36 | both in one archive per 64-song setlist |
+| 64 songs, provisional bounds, 6 audio | stress | 64 (64) | 32/4/64 | 6 | 10,496 | 10,496 | 168 MiB | 2.69 MiB | **10,880** | 512 | 170 | Full setlist needs groups |
+| 64 songs, provisional bounds, 16 audio | stress | 64 (64) | 32/4/64 | 16 | 10,496 | 10,496 | 168 MiB | 2.69 MiB | **11,520** | 1,152 | 180 | Full setlist needs groups |
+| the same, shared documents (6 / 16 audio) | stress | 64 (64) | 32/4/64 | 6 / 16 | 10,496 | 5,376 | 64 MiB | 2.20 MiB | 5,760 / 6,400 | 512 / 1,152 | 90 / 100 | fits only through deduplication, never assumed |
+| library 1000, all provisional bounds | stress | 1000 (1000) | 32/4/64 | 5 | 164,000 | 164,000 | 2,625 MiB | **41.69 MiB (130 %)** | 10,816 | 448 | 169 | **catalog over the 32 MiB limit** |
+| the same, shared documents | stress | 1000 (1000) | 32/4/64 | 5 | 164,000 | 84,000 | 1,000 MiB | **33.91 MiB (106 %)** | 5,696 | 448 | 89 | catalog still over |
+| 64 songs at the confirmed bounds, 16 audio | supported | 64 (64) | 12/3/16 | 16 | 3,008 | 3,008 | 66 MiB | 0.88 MiB | 4,032 | 1,152 | 63 | both in one archive |
+| 64 songs at the confirmed bounds, 80 audio | supported | 64 (64) | 12/3/16 | 80 | 3,008 | 3,008 | 66 MiB | 0.88 MiB | 8,128 | 5,248 | 127 | both in one archive (64 closer to the limit) |
+| 64 songs at the confirmed bounds, 126 audio | supported | 64 (64) | 12/3/16 | 126 | 3,008 | 3,008 | 66 MiB | 0.88 MiB | **11,072** | 8,192 | 173 | Performance exactly at the limit; **Full setlist needs groups** |
+| library 1000, 512 timing songs, confirmed bounds | supported | 1000 (512) | 12/3/16 | 5 | 24,064 | 24,064 | 528 MiB | **7.82 MiB (24 %)** | 3,328 | 448 | 52 | both in one archive |
+
+Findings from the matrix. (1) At the confirmed bounds the 8 MiB catalog target holds for the modelled maximum (7.82 MiB at 512 timing songs of 1000 retained songs, 5 cues per song; the catalog is dominated by the library records, so **this is an engineering target for the modelled workload, not a guarantee for arbitrary audio libraries**). (2) Timing disk at the confirmed bounds is 528 MiB saturated (every document at its byte bound) and 132 MiB typical, inside the 1 GiB ceiling. (3) The stress rows show that the provisional bounds could not all be maximal. (4) Whether a particular project is exportable depends on its **actual closure**, never on the row it resembles.
+
+## 10. Confirmed limits, findings and what remains
+
+**Status: the limits below were approved by the owner on 2026-12-28 (decisions D1 to D4 and the other limits), recorded in ADR 0043 sections 7 and 11 and `docs/V2-DECISIONS.md`; the approval is subject to independent review and merge of PR 32. They are production values for implementation planning and are not hardware qualification.**
+
+| Limit or format detail | Confirmed value | Evidence |
+|---|---|---|
+| Observations / candidates / approved revisions per song | **12 / 3 / 16** (47 unique timing documents per song) | catalog 7.82 MiB at 512 timing songs; section 9 |
+| Structural limits | **40 passages; 4 transitions per passage; 3 uncertainty codes per passage; 64 source digests per document** | saturated maximum 29.0 KB; 64 passages would be 43.6 KB (finding F-A) |
+| Document bytes | **32 KiB observation, candidate, approved profile; 4 KiB revision** | structural and byte limits independently enforced (prototype corpus) |
+| Songs carrying timing; logical references | **512; 24,064** (512 x 47) | derived |
+| Catalog | **8 MiB engineering target, 16 MiB admission ceiling, 32 MiB format limit unchanged** | measured parse, commit and memory scale linearly (section 7) |
+| `timing` category | **registered; 1 GiB ceiling (a limit, not a reservation)**; reserve, 85 % / 95 % thresholds and admission unchanged | 528 MiB saturated |
+| Backup viability | **invariant, complete published performances, closure-aware grouping, refusal contract** (ADR 0043 section 11) | section 8 |
+| Allocation | **timing documents stay ordinary archive assets, no bundling; conservative granularity accounting; safe refusal** | section 8.6 |
+| Receipts | **512 count-based retention kept; no byte eviction** | 26.7 % of the evidence bound at 8192 digests; about 274 MiB worst case, reconsidered only on measured need |
+
+**Is the Accepted architecture viable?** Yes. The existing object store is sufficient, and the explicit transition protocol held against the real machinery and the real older reader. **No material architecture change was needed and none is recommended.**
+
+**Findings that T1 to T6 must implement.** F-A structure and bytes must agree (40 passages). F-B V4.3 plans an unexportable selection as executable (the writer fails at start): T5 plans must refuse with the violated limit. F-C the format 1 validator rejects timing dependencies: archive format 2 with its own closure and `timing` block. F-D receipts are count-bounded: unchanged by decision D4. F-E (new) the manifest repeats shared digests per song, so the viability predicate is the whole archive format, not the digest count. F-F `timing` must be registered and `derive_roots`, the inventory, closure, fingerprints and `export_identity` extended in the same change that admits the first timing record.
+
+**Remaining format decisions (T1, reviewed):** the exact fields of `lineage` and `provenance` (the prototype validates presence only), the transition-kind vocabulary beyond `unknown`, the closed list of reference capability class names, the date convention for `ended`, the final portable structure digest (the prototype's is the starting point) and the format 2 `timing` block of the archive manifest. Not decided and not touched: estimator, learning algorithm, tracker, DSP or ML runtime, passage landmarks (V7T), controller operations (V2T).
+
+**Remaining hardware qualification (all NOT RUN):** power loss and ENOSPC for the transition and the timing commit on the OptiPlex SSD (A21, A22); FAT32 and exFAT allocation overhead and restore on real removable media (A42, A46, including the conservative default of section 8.6); clean-instance restore of a timing-dependent performance on an appliance without the reference input (A46, A117); rehearsal accumulation (I34); every timing figure on the OptiPlex.
+
+**What T0 does not show.** Production behaviour of any T1 to T6 feature; any figure for the device; any physical medium. **Remaining T1 to T6 work** is as in the [ROADMAP](ROADMAP.md) V4T table, unchanged and unstarted, with the requirements above allocated as in the roadmap's "Where the T0 requirements land".
 
 ## Reproduce
 
 ```text
-/usr/bin/python3 -m unittest tests.test_v43_golden_compat tests.test_v43_frozen_reader \
-    tests.test_v4t_transition_prototype tests.test_v4t_format_prototype tests.test_v4t_limits_prototype   # 80 tests, about 30 s (16 + 15 + 20 + 15 + 14 = 80)
+/usr/bin/python3 -m unittest tests.test_v43_golden_compat tests.test_v43_frozen_reader tests.test_v4t_transition_prototype \
+    tests.test_v4t_format_prototype tests.test_v4t_limits_prototype tests.test_v4t_viability_prototype   # 105 tests (16 + 15 + 20 + 15 + 14 + 25), about 35 s
 python3 -m tests.prototypes.t0_transition                    # the state table of section 3
-python3 -m tests.prototypes.t0_limits --json tests/prototypes/results/t0_limits.json    # the full benchmark, about 50 s
+python3 -m tests.prototypes.t0_limits --json tests/prototypes/results/t0_limits.json    # the full benchmark incl. section 8 data, about 100 s
 python3 -m tests.prototypes.t0_limits --quick                # seconds
 python3 -I tests/fixtures/v43/generate.py --out "$(mktemp -d)/g"    # regenerate; compare with tests/fixtures/v43/golden
 ```
+
+Review F02: the one directory-order assumption (`os.listdir` equality in `test_enospc_and_eio_inside_the_first_timing_transaction_leave_the_old_state`) is now an order-independent comparison of the sorted names **and** the bytes of every object; the other new tests compare sorted or dictionary structures and were reviewed for the same assumption.

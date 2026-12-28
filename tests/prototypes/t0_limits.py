@@ -434,7 +434,7 @@ def catalog_bytes_model(songs: int, cues: int, m: int, o: int, k: int, r: int) -
     return _base_catalog_bytes(songs, cues) + len(',"timing":{"songs":{}}') + m * (rec + objs)
 
 
-def workload_row(name, songs, cues, m, o, k, r, *, dedup='minimal', sizes='typical', audio_per_song=None) -> dict:
+def workload_row(name, songs, cues, m, o, k, r, *, dedup='minimal', sizes='typical', audio_per_song=None, klass='representative') -> dict:
     """One configuration: `songs` retained, `m` of them carrying timing knowledge (o observations, k candidates, r approved
     revisions each); `sizes` is 'typical' or 'max' (every document at the provisional byte bound); `dedup` 'minimal' (every
     document distinct) or 'extensive' (revisions share profile bytes in groups of 4 and half the revision documents repeat
@@ -467,7 +467,7 @@ def workload_row(name, songs, cues, m, o, k, r, *, dedup='minimal', sizes='typic
     one_song = a + (per_song_unique if m else 0)
     per_archive_full = max(1, min(64, ASCH.MAX_ASSETS // (a + per_song_unique)))
     refs_64 = 64 * (o + k + 2 * r)
-    return {'name': name, 'songs': songs, 'timing_songs': m, 'obs': o, 'cand': k, 'rev': r, 'sizes': sizes, 'dedup': dedup,
+    return {'name': name, 'class': klass, 'audio_per_song': a, 'songs': songs, 'timing_songs': m, 'obs': o, 'cand': k, 'rev': r, 'sizes': sizes, 'dedup': dedup,
             'logical_timing_documents': m * per_song_logical, 'unique_timing_documents': m * per_song_unique,
             'timing_physical_bytes': m * song_bytes, 'catalog_bytes': cat_bytes, 'catalog_of_32MiB': round(cat_bytes / L.MAX_JSON_BYTES, 3),
             'catalog_fits': cat_bytes <= L.MAX_JSON_BYTES,
@@ -483,26 +483,36 @@ def workload_row(name, songs, cues, m, o, k, r, *, dedup='minimal', sizes='typic
 def verdict(row) -> str:
     if not row['catalog_fits']:
         return 'REFUSE: catalog exceeds the 32 MiB store-document limit'
-    if row['full_setlist_fits']:
-        return 'STORED; Full setlist backup in ONE archive'
-    if row['single_song_full_fits']:
-        return f"STORED; Full setlist needs smaller scopes (<= {row['full_songs_per_archive']} songs per archive)"
-    return 'REFUSE: one song alone cannot be backed up'
+    if not row['single_song_full_fits']:
+        return 'NOT BACKUP-VIABLE: one song alone exceeds the archive closure'
+    if row['full_setlist_fits'] and row['performance_setlist_fits']:
+        return 'Full setlist in ONE archive; Performance setlist in one archive'
+    if row['performance_setlist_fits']:
+        return 'Performance setlist in one archive; Full setlist needs closure-aware song groups (judged on actual closures)'
+    return 'NOT exportable as one complete published performance'
 
 
 def matrix() -> list:
+    """Workloads in three explicit classes: `representative` (what a band plausibly holds), `stress` (every provisional bound at its
+    maximum; NOT a supported configuration) and `supported_limit` (every CONFIRMED bound at its maximum). `audio_per_song` is explicit in
+    every row: it is the number of distinct audio digests one song depends on, never inferred from anything else."""
     rows = []
     add = lambda *a, **kw: rows.append(workload_row(*a, **kw))
-    add('small project', 5, 6, 5, 8, 2, 3)
-    add('typical band', 24, 6, 24, 16, 3, 6)
-    add('typical band (heavy history)', 30, 8, 30, 32, 4, 16)
-    add('large setlist, mixed', 64, 6, 48, 16, 3, 6)
-    add('large setlist, provisional max', 64, 6, 64, 32, 4, 64, sizes='max')
-    add('large setlist, provisional max, shared', 64, 6, 64, 32, 4, 64, sizes='max', dedup='extensive')
+    add('small project', 5, 6, 5, 8, 2, 3, audio_per_song=6)
+    add('typical band', 24, 6, 24, 16, 3, 6, audio_per_song=6)
+    add('typical band (heavy history)', 30, 8, 30, 32, 4, 16, audio_per_song=8)
+    add('large setlist, mixed', 64, 6, 48, 16, 3, 6, audio_per_song=6)
+    for a in (6, 16):
+        add(f'stress: 64 songs, provisional bounds, {a} audio/song', 64, 6, 64, 32, 4, 64, sizes='max', audio_per_song=a, klass='stress')
+        add(f'stress: 64 songs, provisional bounds, shared documents, {a} audio/song', 64, 6, 64, 32, 4, 64, sizes='max', dedup='extensive',
+            audio_per_song=a, klass='stress')
     for n in (100, 250, 500, 1000):
-        add(f'library {n}, half with timing', n, 5, n // 2, 16, 3, 6)
-    add('library 1000, all provisional max', 1000, 5, 1000, 32, 4, 64, sizes='max')
-    add('library 1000, all provisional max, shared', 1000, 5, 1000, 32, 4, 64, sizes='max', dedup='extensive')
+        add(f'library {n}, half with timing', n, 5, n // 2, 16, 3, 6, audio_per_song=5)
+    add('stress: library 1000, all provisional bounds', 1000, 5, 1000, 32, 4, 64, sizes='max', audio_per_song=5, klass='stress')
+    add('stress: library 1000, all provisional bounds, shared', 1000, 5, 1000, 32, 4, 64, sizes='max', dedup='extensive', audio_per_song=5, klass='stress')
+    for a in (16, 80, 126):
+        add(f'supported limit: 64 songs at the confirmed bounds, {a} audio/song', 64, 6, 64, 12, 3, 16, sizes='rec_max', audio_per_song=a, klass='supported_limit')
+    add('supported limit: library 1000, 512 timing songs, confirmed bounds', 1000, 5, 512, 12, 3, 16, sizes='rec_max', audio_per_song=5, klass='supported_limit')
     return rows
 
 
@@ -637,6 +647,12 @@ def run(quick: bool = False) -> dict:
     res['service_cycle'] = [service_cycle(*a) for a in ((4, 8),) if quick] or [service_cycle(*a) for a in ((8, 16), (32, 32), (64, 64))]
     res['recovery_cost'] = [recovery_cost(*a) for a in ((10, 4),)] if quick else [recovery_cost(*a) for a in ((24, 5), (250, 5), (1000, 5))]
     res['recommend_grid'] = {str(cap): recommend_grid(cap) for cap in ((512,) if quick else (256, 512, 1000))}
+    from tests.prototypes import t0_viability as VB
+    res['viability'] = {'boundary_workloads': VB.boundary_workloads(), 'manifest_model': VB.MANIFEST_MODEL,
+                        'confirmed_bounds_closure': [VB.recommended_bounds_closure(a) for a in (16, 80, 126, 127, 150)],
+                        'destination_allocation_model': {str(g): VB.destination_requirement([4500] * 4032, g) for g in (4096, 32 << 10, 128 << 10)},
+                        'real_writer_manifest_check': [{k: v for k, v in {**VB.real_archive(*a, reuse=ru), 'scopes': None}.items() if k != 'scopes'}
+                                                       for a, ru in (((16, 8, 64), 1), ((32, 8, 64), 1), ((32, 8, 256), 1), ((10, 20, 50), 4))]}
     import resource
     res['process_peak_rss_kib'] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     res['elapsed_seconds'] = round(time.time() - t0, 1)

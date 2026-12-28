@@ -613,3 +613,49 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     Given PERFORMANCE showing a current tempo estimate, tracking state and fallback state through the existing status contracts
     When the appliance restarts and a rehearsal approval is later made
     Then none of that status exists in the store, receipts or archives, none is restored as live timing state and none is an input to the candidate or the approval
+
+  # ---- T0 remediation of review F01 (PR 32, 2026-12-28): the backup viability admission invariant and confirmed bounds ----
+  # Allocation: T1 bounds and validators, T2 admission invariant for observation, candidate and approval commits and the transition, T3 publication and
+  # revision changes, T5 restore and import, T6 operator view. All planned; none implemented; none has a test.
+
+  @status:planned @spec:A117 @adr:0043 @adr:0040
+  Scenario: Confirmed retention bounds are enforced independently of the serialised size bounds
+    Given a song at 12 observations, 3 candidate versions and 16 approved revisions and documents at their structural and byte bounds
+    When one more observation, candidate or approval, a passage beyond 40, a fifth transition, a fourth uncertainty code or a 65th source digest is committed
+    Then each is refused with its own stable code before any change, a document inside the structural bounds but over 32 KiB is refused by the byte bound, and nothing is removed or condensed automatically
+
+  @status:planned @spec:A117 @adr:0043 @adr:0040
+  Scenario: A timing-enabled operation that would make retained content impossible to back up completely is refused before it commits
+    Given a song whose complete Full backup is possible today
+    When a timing observation, candidate, approval or song revision change would push its unique closure beyond any archive limit
+    Then the operation is refused with a stable code before any commit, the retained content is byte-identical, and the operator is told which kind of content to remove explicitly
+
+  @status:planned @spec:A117 @adr:0043 @adr:0031
+  Scenario: A publication that could not be backed up as one complete performance is refused before the build exists
+    Given a setlist whose pinned song closures plus two pinned timing documents per song exceed the Performance archive limits
+    When publication is requested
+    Then no build, active or previous selection or retention change results and the refusal names the limit and the safe alternatives
+
+  @status:planned @spec:A117 @adr:0043 @adr:0036
+  Scenario: Pre-existing oversized legacy content is preserved and inspectable and never made worse
+    Given a format 1 song or published build already beyond the archive limits
+    When a timing-enabled operation would enlarge it, and when one that reduces it or leaves it alone is performed
+    Then the enlarging operation is refused, the others succeed, the content is never altered, removed or hidden, and no global admission restriction applies to unrelated content
+
+  @status:planned @spec:A117 @adr:0043 @adr:0040
+  Scenario: Approved revisions are never removed, condensed or replaced automatically
+    Given a song at its approved-revision bound and rolling observations
+    When another approval is attempted and when observation condensation is needed
+    Then the approval is refused with guidance to retire and remove an unpinned revision explicitly, no approved revision changes, and condensation only produces a visible candidate under the operator-authorised contracts
+
+  @status:planned @spec:A117 @adr:0043 @adr:0020
+  Scenario: The timing catalog ceiling and storage ceiling refuse growth and leave reserve and thresholds authoritative
+    Given a catalog approaching 16 MiB of timing-related growth and a timing category approaching 1 GiB
+    When another timing commit is requested
+    Then it is refused before commit with a stable code, the 32 MiB format limit, the reserve and the 85 and 95 percent thresholds are unchanged, and logical references, unique objects, serialised bytes and allocated bytes are reported separately
+
+  @status:planned @spec:A117 @adr:0043 @adr:0036
+  Scenario: A timing storage category exists and every timing object is rooted and inventoried
+    Given a format 2 store holding observation, candidate, profile and revision documents
+    When roots are derived, the inventory is built and collection and verification run
+    Then each document is named by a root and an inventory entry, no timing object is reported corrupt or collectable while rooted, and an unknown category is still refused

@@ -130,7 +130,7 @@ class AdmissionTests(Base):
         old = json.loads(self.pristine_catalog)
         self.assertEqual((new['format'], new['generation'], new['timing']), (2, old['generation'] + 1, {'songs': {}}))
         self.assertEqual(T.observe(root)['intents'], [])
-        self.assertEqual(os.listdir(os.path.join(root, 'staging')), [])
+        self.assertEqual(sorted(os.listdir(os.path.join(root, 'staging'))), [])
 
     def test_restart_after_a_durable_transition_is_an_empty_format2_store(self):
         root = self.transitioned()
@@ -334,7 +334,11 @@ class FirstTimingTransactionTests(Base):
                 self.assertEqual(res['outcome'], 'failed', (n, err))
                 self.assertEqual(rd(os.path.join(root, 'catalog.json')), base_bytes)
                 self.assertEqual((T.observe(root)['intents'], T.observe(root)['staging']), ([], 0))
-                self.assertEqual(os.listdir(os.path.join(root, 'objects')), os.listdir(os.path.join(self.base, 'objects')))
+                # directory order is not specified: compare the sorted names AND the bytes of every object (review F02)
+                got = sorted(os.listdir(os.path.join(root, 'objects')))
+                self.assertEqual(got, sorted(os.listdir(os.path.join(self.base, 'objects'))), (n, err))
+                for name in got:
+                    self.assertEqual(rd(os.path.join(root, 'objects', name)), rd(os.path.join(self.base, 'objects', name)), (n, err, name))
 
     def test_uncertain_catalog_durability_in_a_timing_transaction_refuses_the_next_one(self):
         names = T.announcements(lambda f: T.timing_transaction(self.copy(self.base), self.doc, fault=f))

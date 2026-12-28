@@ -114,7 +114,7 @@ Required utilities: `umount`, `mount`, `udevadm`, `mkfs.exfat`, `fsck.exfat` (ex
 
 ## Backup targets, busy registry, safe removal
 
-`MediaManager.resolve_target(media_id, owner)` returns a `BackupTarget` (`root` for the archive writer only, `media_id`, `label`, `capacity_bytes`, `max_file_bytes` (4 GiB − 1 for FAT32, 2 GiB − 1 for FAT16, otherwise none), `writable`, `free_bytes()` measured from the medium, `still_present()` revalidating hardware identity, mount and layout, `release(synced=…)`) and claims the medium: it then cannot be prepared, imported from or claimed by another transaction. A setlist stick, a protected device, unprepared media without archives, unmounted media and a missing device are refused with stable codes. `safe_removal_status` reports `in_use`, `mounted`, `synchronised` (flushed, still mounted: NOT safe), `safe_to_remove` (the confirmed filesystem is no longer mounted), `absent` (nothing is claimed) or `unknown` (a sync or release failed, or the medium changed since): it never claims safety it cannot establish. The synchronised record holds the ORIGINAL confirmed instance, layout and mount root. Cue Core holds no mount privilege (`can_unmount()` is false on Linux), so on the deployed class the status ends at `synchronised` and the response says the release capability is unavailable.
+`MediaManager.resolve_target(media_id, owner)` returns a `BackupTarget` (`root` for the archive writer only, `media_id`, `label`, `capacity_bytes`, `max_file_bytes` (4 GiB − 1 for FAT32, 2 GiB − 1 for FAT16, otherwise none), `writable`, `free_bytes()` measured from the medium, `still_present()` revalidating hardware identity, mount and layout, `release(synced=…)`) and claims the medium: it then cannot be prepared, imported from or claimed by another transaction. A setlist stick, a protected device, unprepared media without archives, unmounted media and a missing device are refused with stable codes. `safe_removal_status` is **fail closed**: a device whose topology or mount inventory could not be read, whose identity is ambiguous, whose instance cannot be told apart, or which is protected or an import source is `unknown`, never safe, because a missing mount root is not evidence of an unmounted filesystem; every partition's mounts are considered, not only the primary. It reports `in_use`, `mounted`, `synchronised` (flushed, still mounted: NOT safe), `safe_to_remove` (the confirmed filesystem is no longer mounted), `absent` (nothing is claimed) or `unknown` (a sync or release failed, or the medium changed since): it never claims safety it cannot establish. The synchronised record holds the ORIGINAL confirmed instance, layout and mount root. Cue Core holds no mount privilege (`can_unmount()` is false on Linux), so on the deployed class the status ends at `synchronised` and the response says the release capability is unavailable.
 
 **Anchoring and uses (PR 30, F04).** `resolve_target(media_id, owner, write=False)` opens the confirmed volume's root once (`O_DIRECTORY|O_NOFOLLOW`), proves it is the mount root of exactly this device (`MediaSystem.verify_volume`: the descriptor's device differs from its parent's and equals the partition's kernel device number from sysfs; an unknown answer is a refusal) and returns a `BackupTarget` whose `root` is `/proc/self/fd/N`. A disconnected or replaced volume therefore cannot redirect a write to the appliance's own disk. `still_present(fresh=True)` re-proves identity, layout and mount; once lost it stays lost. `write=True` refuses read-only media (`MEDIA_READ_ONLY`). `public_view()['uses']` distinguishes `read`, `restore`, `backup`, `prepare` and `release`; a read-only medium is a restore source, never a backup destination. `BackupTarget.sync()` is `syncfs` on the held volume and `release(synced=True)` records "synchronised" only when the kernel confirmed it. A backup also synchronises the whole volume and re-proves its identity before any evidence is written.
 
@@ -147,10 +147,38 @@ only if that constant is not `None` *and* the root-owned helper configuration ca
 false, the preflight answers `PRIVILEGE_UNAVAILABLE`, and the media view reports `preparation.available: false`. Opening the gate is a
 reviewed code change made after Q14 to Q18 pass, never a deployment setting. `tests/test_media_gate.py`.
 
+## Preparing backup media outside the appliance (the supported workflow while appliance-side formatting is disabled)
+
+Appliance-side formatting is **disabled in code** (`QUALIFICATION = None`; owner decision, PR 30 round 3) until it is qualified on
+hardware. Backup media is therefore prepared on an ordinary Windows, macOS or Linux computer in two steps. Nothing here uses a
+privileged mechanism, needs the network or modifies Cue.
+
+1. **Format a spare USB stick as exFAT and name the volume `CUE_BACKUP`** with the computer's own disk tool (Windows: File
+   Explorer, right-click the drive, *Format*, file system *exFAT*, volume label `CUE_BACKUP`; macOS: Disk Utility, *Erase*, format
+   *ExFAT*, name `CUE_BACKUP`, scheme *Master Boot Record*; Linux: your disk utility, or `mkfs.exfat -L CUE_BACKUP /dev/sdXN` as
+   root, **after checking twice that `sdXN` is the spare stick**). This erases the stick; use an empty spare, never a playback stick.
+2. **Mark it** with the unprivileged tool shipped in the repository, `scripts/cue-mark-backup-media.py` (standard library only,
+   Python 3.8 or newer, no Cue installation needed), naming the volume's root:
+   `python3 scripts/cue-mark-backup-media.py /media/you/CUE_BACKUP` (macOS `/Volumes/CUE_BACKUP`, Windows `py cue-mark-backup-media.py E:\`).
+   It asks for a typed `yes`, writes the single versioned marker file `.cue-backup-media` (`{"format":1,"kind":"cue-backup-media",
+   "media":"<uuid4>","prepared":"<date>"}`) exclusively and durably, verifies it, and stops. `--dry-run` checks without writing.
+   Eject the stick safely from the computer.
+
+What the tool refuses (exit 2, nothing written): a path that is not the root of a mounted volume, a symlink, the system, home,
+working or installation volume, **any volume with audio files at its root (a Cue playback stick is never converted)**, a volume
+with other files (unless `--allow-other-files`, which never overrides the audio rule), and a different file already named like the
+marker. An already valid marker is left untouched. It never formats, repartitions, relabels, deletes or overwrites anything.
+
+Appliance-side limits today, stated plainly: the appliance recognises such a stick by its hardware identity and the marker (the
+label and exFAT are the recommendation, not the authority) and refuses a protected, import or unknown device. Mounting remains the
+existing USB handling's job (`NOT_MOUNTED` otherwise). Cue Core has no unmount privilege, so after a backup the state reaches
+`synchronised`: unmount or eject the stick with the system before unplugging; `safe_to_remove` appears only once the filesystem is
+positively seen unmounted. A practical check on the appliance is qualification Q43-24 to Q43-26, **NOT RUN**.
+
 ## Operator runbook
 
 1. Insert a spare USB stick. Nothing happens. Choose **Inspect media**; the stick is listed with its capacity and role.
-2. If it is `unprepared` and eligible choose **Prepare for backup**, read the erase warning (existing contents will be erased; this is not secure erasure) and choose **Erase and prepare** for that stick.
+2. Prepare the stick outside the appliance (previous section). *Appliance-side* **Prepare for backup** / **Erase and prepare** is disabled in this release (`PRIVILEGE_UNAVAILABLE`); it is described here for the future qualified feature only.
 3. Wait for **Ready for backup**. If it says refused, failed or interrupted, nothing was resumed; start again deliberately or use another stick. A stick whose state is `device removed` must be reinserted and prepared again.
 4. Choose a backup profile and save material (ADR 0031, 0037); the stick is claimed while the transaction runs.
 5. After a verified backup optionally **Review material for removal**; this is separate and nothing is preselected.

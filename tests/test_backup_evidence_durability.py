@@ -176,13 +176,22 @@ class ReconciliationDurabilityTests(EvidenceBase):
         snap = self.store.snapshot()
         src = self.l.service.build_source(snap, 'performance', 'setlist', ['s1', 's2'], 'show',
                                           pb=self.l.service._published(snap, 'show', None))
-        base = FP.export_identity(src.scope, src.setlist_id, src.build, src.gains, src.required, src.reserved, src.library)
+
+        def ident(**kw):
+            a = dict(profile='performance', export_id='x', scope=src.scope, setlist_id=src.setlist_id, songs=src.songs,
+                     library=src.library, build=src.build, gains=src.gains, required=src.required, reserved=src.reserved)
+            a.update(kw)
+            return FP.export_identity(a['profile'], a['export_id'], a['scope'], a['setlist_id'], a['songs'], a['library'],
+                                      a['build'], a['gains'], a['required'], a['reserved'])
+        base = ident()
         g = {a: dict(v) for a, v in src.gains.items()}
         g[sorted(g)[0]]['gain_db'] = g[sorted(g)[0]]['gain_db'] - 3.0
-        self.assertNotEqual(base, FP.export_identity(src.scope, src.setlist_id, src.build, g, src.required, src.reserved, src.library))
+        self.assertNotEqual(base, ident(gains=g))
         pol = dataclasses.replace(src.build, policy={**src.build.policy, 'target_lufs': -9.0})
-        self.assertNotEqual(base, FP.export_identity(src.scope, src.setlist_id, pol, src.gains, src.required, src.reserved, src.library))
-        self.assertIsNone(FP.export_identity('songs', None, None, {}, (), {}, src.library))
+        self.assertNotEqual(base, ident(build=pol))
+        self.assertNotEqual(base, ident(export_id='y'))
+        self.assertNotEqual(base, ident(reserved={'k': 1}))
+        self.assertIsNotNone(ident(build=None, scope='songs', setlist_id=None))     # every scope has an identity
 
     def test_an_archive_naming_a_different_build_identity_is_not_the_original(self):
         self.interrupted_performance()

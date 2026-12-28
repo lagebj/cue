@@ -114,6 +114,38 @@ def atomic_replace(final: str, data: bytes, tmp_dir: str, fault=no_fault, label:
         raise CommitUnconfirmed(label, True, e) from e
 
 
+def create_noreplace(final: str, data: bytes, tmp_dir: str, fault=no_fault, label: str = 'file', mode: int = 0o600,
+                     on_created=None) -> None:
+    """Create immutable material under its final name WITHOUT ever replacing an existing entry (N03): write a private
+    temporary file, then `link` it into place (the kernel refuses an existing name with `FileExistsError`; nothing of the
+    caller's exists then). `on_created` is called the instant the final name is OURS, before the directory sync, so a caller
+    can record ownership precisely and never delete a file it did not create. A later failure is an ordinary failure of the
+    surrounding operation (the caller removes what it owns); process death passes through untouched."""
+    tmp = os.path.join(tmp_dir, '.tmp-' + os.urandom(8).hex())
+    fault(label + '.begin')
+    try:
+        write_file(tmp, data, fault, label, mode)
+        fault(label + '.written')
+        os.link(tmp, final)
+    except BaseException as e:
+        if isinstance(e, Exception):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        raise
+    if on_created is not None:
+        on_created()
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    fault(label + '.renamed')
+    fault(label + '.syncing')
+    fsync_dir(os.path.dirname(final))
+    fault(label + '.durable')
+
+
 def replace_noncommit(final: str, data: bytes, tmp_dir: str, fault=no_fault, label: str = 'file', mode: int = 0o600) -> None:
     """`atomic_replace` for a file that is NOT a commit point (an intent, a manifest, an initial file). A failure after
     its rename is an ordinary failure of the surrounding operation, which cleans it up; the cause is re-raised."""

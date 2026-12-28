@@ -123,6 +123,23 @@ def manifest_document(source: ExportSource, assets: dict, export_id: str, create
                         'songs': {s.song_id: s.revision_index for s in source.songs}, 'closure': closure}}
 
 
+def prove_durable(target, root, fault=lambda name: None) -> None:
+    """THE completion invariant of an archive (R05, N01), shared by an ordinary backup and by reconciliation so they can
+    never hold different safety contracts: the parent directory is synchronised, then the WHOLE confirmed volume
+    (`syncfs`), proved on the same anchored descriptor before and after. Anything less is `SYNC_FAILED`, uncertain."""
+    try:
+        fault('archive.parent.syncing')
+        fsio.fsync_dir(root, follow=True)
+        fault('archive.parent.synced')
+        fault('archive.volume.syncing')
+        sync = getattr(target, 'sync', None)
+        if sync is not None and not sync():
+            raise OSError('the volume could not be synchronised or is no longer the confirmed medium')
+    except Exception as e:
+        raise ArchiveError(A.SYNC_FAILED, 'the archive is complete under its final name but its durability could not '
+                           'be confirmed', stage='renamed', uncertain=True) from e
+
+
 def export(source: ExportSource, target, name: str, *, export_id: str, created: str | None = None,
            clock: str = 'unavailable', chunk_size: int = A.CHUNK_MAX, fault=fsio.no_fault, cancel=None,
            progress=None) -> ExportResult:
@@ -234,17 +251,7 @@ def export(source: ExportSource, target, name: str, *, export_id: str, created: 
             raise ArchiveError(A.SYNC_FAILED, 'the archive was renamed but its durability is not confirmed',
                                stage=stage, uncertain=True) from e
         raise _map_oserror(e, target, stage, name + A.PARTIAL if fsio.kind(partial) else None) from e
-    try:
-        fault('archive.parent.syncing')
-        fsio.fsync_dir(root, follow=True)
-        fault('archive.parent.synced')
-        fault('archive.volume.syncing')
-        sync = getattr(target, 'sync', None)        # R05: the WHOLE confirmed volume, proved before and after, BEFORE any evidence
-        if sync is not None and not sync():
-            raise OSError('the volume could not be synchronised or is no longer the confirmed medium')
-    except Exception as e:
-        raise ArchiveError(A.SYNC_FAILED, 'the archive is complete under its final name but its durability could not '
-                           'be confirmed', stage='renamed', uncertain=True) from e
+    prove_durable(target, root, fault)
     exported = total + mbytes + len(marker)
     return ExportResult(name, mdigest, mbytes, exported, len(closure), sum(len(a['chunks']) for a in assets.values()),
                         closure)

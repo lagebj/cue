@@ -990,7 +990,7 @@ class Store:
             with Admission(self.shared, reqs) as adm:
                 txn, sdir = self._begin()
                 pre: dict = {}                  # what this transaction touched in objects/: {digest: (owner, existed, bytes)}
-                bfile = None
+                bfile, owned = None, []         # a manifest is removed on failure ONLY if this transaction created it
                 try:
                     base = S.Intent(txn, 'commit', before[0], before[1])
                     self._write_intent(base, sdir, 'intent')
@@ -1006,8 +1006,7 @@ class Store:
                             written += st.size
                         staged.append((s, st))
                     digests = tuple(sorted({st.digest for _, st in staged}))
-                    self._write_intent(S.Intent(txn, 'commit', base.base_generation, base.base_seq, digests,
-                                                restored_build['build_id'] if restored_build else None), sdir, 'intent2')
+                    self._write_intent(S.Intent(txn, 'commit', base.base_generation, base.base_seq, digests), sdir, 'intent2')
                     adm.recheck(0, self._remaining(adm, written))
                     # Identity discovered while ingesting is resolved against the authoritative catalog BEFORE anything
                     # is published: retained content is owned by its RECORDED category, whatever the caller named. The
@@ -1055,9 +1054,10 @@ class Store:
                         self.objects.sync()
                     new_cat = self._assemble(cat, staged, edit, pins_add, pins_remove, extensions, category)
                     if restored_build is not None:
-                        # R04: the restored library and the approved performance built from it are ONE commit point
-                        bfile = self._p(L.BUILDS, restored_build['build_id'] + '.json')
-                        new_cat, _, bbytes = self._attach_restored_build(new_cat, restored_build, sdir)
+                        # R04/N03: the restored library and the approved performance built from it are ONE commit point.
+                        # Constructed and validated first, ADMITTED second, and only then written, never over anything.
+                        new_cat, bdata, bpath = self._prepare_restored_build(new_cat, restored_build)
+                        bbytes = L.alloc(len(bdata))
                         if 'published' in extra_cats:
                             k = 1 + extra_cats.index('published')
                             adm.expand(k, Request('published', adm.requests[k].final_bytes + bbytes,
@@ -1065,8 +1065,18 @@ class Store:
                         else:
                             k = adm.add(Request('published', bbytes, bbytes + 2 * L.ALLOC_BLOCK, 'temporary'))
                             extra_cats.append('published')
-                        grown['published'] = grown.get('published', 0) + bbytes
                         adm.recheck(k, bbytes)
+                        # the manifest becomes ours only when it is created: the intent names it from here on, never before
+                        self._write_intent(S.Intent(txn, 'commit', base.base_generation, base.base_seq, digests,
+                                                    restored_build['build_id']), sdir, 'intent2')
+                        try:
+                            fsio.create_noreplace(bpath, bdata, sdir, self.fault, 'build', 0o444,
+                                                  on_created=lambda: owned.append(bpath))
+                        except FileExistsError:
+                            self._write_intent(S.Intent(txn, 'commit', base.base_generation, base.base_seq, digests), sdir, 'intent2')
+                            raise StoreError(E.BUILD_EXISTS, 'a published build is immutable and its identity is taken') from None
+                        bfile = bpath
+                        grown['published'] = grown.get('published', 0) + bbytes
                     data = S.encode_catalog(new_cat)
                     self._check_readable(data, S.decode_catalog, self.store_id)
                     need = max(0, L.alloc(len(data)) - L.alloc(old_cat))
@@ -1081,10 +1091,10 @@ class Store:
                 except _Uncertain as u:
                     raise self._uncertain_outcome(u, txn, 'library commit', adm, before) from u
                 except Exception as e:                  # PRE-commit only: the try-block ends at the commit point
-                    if bfile is not None:       # the restored build's manifest was never visible (no catalog names it)
+                    for created in owned:       # only a manifest THIS transaction created; it was never visible (no catalog names it)
                         try:
-                            if fsio.kind(bfile) == 'file':
-                                os.unlink(bfile)
+                            if fsio.kind(created) == 'file':
+                                os.unlink(created)
                         except OSError:
                             pass
                     self._abort(adm, self._split_residue(
@@ -1323,10 +1333,11 @@ class Store:
             raise StoreError(E.GAIN_NOT_PLAYABLE, 'the archived pinned gains do not cover the build')
         return bid, build, pinned, pol
 
-    def _attach_restored_build(self, new_cat, spec: dict, sdir):
-        """Inside a library commit, BEFORE its commit point: resolve the archived build against the NEW library, verify its
-        closure, write its immutable manifest into place (invisible: the catalog does not name it yet) and return the catalog
-        that names it. Returns (catalog, build file path, bytes written)."""
+    def _prepare_restored_build(self, new_cat, spec: dict):
+        """Inside a library commit, BEFORE its commit point and BEFORE anything is written: resolve the archived build against
+        the NEW library, verify its closure, encode its immutable manifest and return the catalog that would name it. Pure:
+        nothing is created here, so a refusal (an identity already taken, a damaged closure) touches nothing. Returns
+        (catalog, manifest bytes, the path it must be created at)."""
         bid, build, pinned, pol = self._resolve_restored_build(new_cat, spec['setlist_id'], spec['entries'], spec['gains'],
                                                                spec['policy'], spec['build_id'])
         bad = validate_build(build)
@@ -1338,39 +1349,81 @@ class Store:
         if problems:
             raise StoreError(E.INTEGRITY_FAILED, 'the asset closure is incomplete or damaged',
                              {'problems': [p.as_dict() for p in problems[:8]]})
+        inherit, inherited_reserved = self._inherited_capabilities([e.song_id for e in build.entries], new_cat)
         caps = tuple(sorted(set(CAP.required_for_revisions(e.revision for e in build.entries)) | set(spec['required'])
-                            | set(self._inherited_capabilities([e.song_id for e in build.entries], new_cat)[0])))
+                            | set(inherit)))
+        reserved = self._merge_reserved([('retained builds', inherited_reserved), ('the archive', dict(spec['reserved'] or {}))])
         snap_lib = S.snapshot_library(new_cat.library, build)
         pb = S.PublishedBuild(bid, spec['setlist_id'], build, MappingProxyType(pinned), pol,
                               MappingProxyType({d: new_cat.objects[d].size for d in digests}), new_cat.generation,
-                              '', 0, snap_lib, caps, MappingProxyType(dict(spec['reserved'] or {})))
+                              '', 0, snap_lib, caps, MappingProxyType(reserved))
         data = S.encode_build(pb, self.store_id, snap_lib)
         self._check_readable(data, S.decode_build, self.store_id, bid)
         rec = S.BuildRecord(bid, spec['setlist_id'], fsio.sha256_bytes(data), len(data), new_cat.generation, digests)
         path = self._p(L.BUILDS, bid + '.json')
-        fsio.replace_noncommit(path, data, sdir, self.fault, 'build', 0o444)
         return (S.Catalog(new_cat.store_id, new_cat.generation, new_cat.library, new_cat.objects, new_cat.builds + (rec,),
-                          new_cat.pins, new_cat.extensions), path, L.alloc(len(data)))
+                          new_cat.pins, new_cat.extensions), data, path)
 
     def _inherited_capabilities(self, song_ids, cat) -> tuple:
-        """R04: an unsupported required capability that a retained build declares for a song stays a requirement of every build
-        that publishes that song, whatever its revisions' structure shows. Republishing, editing a restored song or copying it
-        can therefore never turn a performance that needs a capability this release lacks into one that appears playable.
-        Returns (capability names, their reserved metadata); oldest build first, a later build's value wins."""
-        names, reserved = set(), {}
+        """R04/N02: the capability PROVENANCE of songs, from every retained build that includes any of them: an unsupported
+        required capability stays a requirement of whatever publishes or exports those songs, and the opaque reserved
+        metadata that accompanies a build travels with them whether or not a capability is currently unsupported. Nothing is
+        interpreted. Fail closed: a retained build whose manifest cannot be read and which MAY include one of these songs
+        (its setlist names one, or its audio overlaps theirs) makes the provenance unknown and the operation refuses; missing
+        provenance is never evidence of no requirement. Conflicting opaque values for one key are never silently overwritten.
+        Returns (capability names, reserved metadata)."""
+        names, sources = set(), []
         ids = set(song_ids)
+        lib = cat.library
+        by_id = {s.song_id: s for s in lib.songs}
+        mine = set()
+        for sid in ids:
+            if sid in by_id:
+                mine |= self._song_digests_in(by_id[sid], lib)
         for rec in sorted(cat.builds, key=lambda r: r.library_generation):
             try:
                 pb, _ = self._load_build(rec.build_id)
             except Exception:
                 pb = None
-            if pb is None or not ids & {e.song_id for e in pb.build.entries}:
+            if pb is None:
+                try:
+                    named = bool(ids & set(lib.setlist(rec.setlist_id).songs))
+                except Exception:
+                    named = False
+                if named or (mine & set(rec.digests)):
+                    raise StoreError(E.CAPABILITY_PROVENANCE, 'a retained published build that may include this material '
+                                     'cannot be read, so its capability requirements are unknown', {'build_id': rec.build_id})
                 continue
-            unknown = CAP.unsupported(pb.required)
-            if unknown:                    # the opaque metadata that accompanies the requirement travels with it
-                names.update(unknown)
-                reserved.update(pb.reserved)
-        return tuple(sorted(names)), reserved
+            if not ids & {e.song_id for e in pb.build.entries}:
+                continue
+            names.update(CAP.unsupported(pb.required))
+            if pb.reserved:
+                sources.append((rec.build_id, dict(pb.reserved)))
+        return tuple(sorted(names)), self._merge_reserved(sources)
+
+    @staticmethod
+    def _song_digests_in(song, lib) -> set:
+        by_id = {a.asset_id: a.digest.value for a in lib.assets}
+        cues = [c for r in song.revisions for c in r.cues] + (list(song.draft.cues) if song.draft else [])
+        return {by_id[l.asset_id] for c in cues for l in c.layers if l.asset_id in by_id}
+
+    @staticmethod
+    def _merge_reserved(sources) -> dict:
+        """Merge opaque reserved metadata from several named sources; two sources that disagree about one key are refused."""
+        out, owner = {}, {}
+        for who, doc in sources:
+            for k, v in doc.items():
+                if k in out and out[k] != v:
+                    raise StoreError(E.CAPABILITY_PROVENANCE, 'two sources carry different opaque metadata for the same '
+                                     'capability; neither is overwritten', {'key': str(k)[:64], 'sources': [owner[k], who]})
+                out[k], owner[k] = v, who
+        return out
+
+    def capability_provenance(self, song_ids) -> tuple:
+        """(unsupported required capability names, reserved metadata) a selection of retained songs carries (N02): what an
+        export of those songs must carry so a restore cannot lose it. Raises CAPABILITY_PROVENANCE when unknown or conflicting."""
+        with self._mutex:
+            return self._inherited_capabilities(list(song_ids), self.catalog)
 
     def _publish(self, cat, bid, setlist_id, build, pin, *, required=(), reserved=None) -> str:
         """Everything after the build is resolved: verify the complete closure, pin, write once, commit the catalog."""
@@ -1389,7 +1442,7 @@ class Store:
         snap_lib = S.snapshot_library(cat.library, build)
         pb = S.PublishedBuild(bid, setlist_id, build, MappingProxyType(gains), pol,
                               MappingProxyType({d: cat.objects[d].size for d in digests}), cat.generation + 1,
-                              '', 0, snap_lib, caps, MappingProxyType({**inherited_reserved, **dict(reserved or {})}))
+                              '', 0, snap_lib, caps, MappingProxyType(self._merge_reserved([('retained builds', inherited_reserved), ('this publication', dict(reserved or {}))])))
         data = S.encode_build(pb, self.store_id, snap_lib)
         rec = S.BuildRecord(bid, setlist_id, fsio.sha256_bytes(data), len(data), cat.generation + 1, digests)
         new_cat = S.Catalog(cat.store_id, cat.generation + 1, cat.library, cat.objects, cat.builds + (rec,),
@@ -1404,11 +1457,18 @@ class Store:
         before = (cat.generation, self.selection.seq if self.selection else 0)
         with Admission(self.shared, reqs) as adm:
             txn, sdir = self._begin()
+            owned = []                          # the manifest is removed on failure ONLY if this transaction created it
             try:
-                it = S.Intent(txn, 'publish', before[0], before[1], digests, bid)
+                it = S.Intent(txn, 'publish', before[0], before[1], digests)
                 self._write_intent(it, sdir, 'intent')
                 adm.recheck(0, reqs[0].peak_bytes)
-                fsio.replace_noncommit(self._p(L.BUILDS, bid + '.json'), data, sdir, self.fault, 'build', 0o444)
+                self._write_intent(S.Intent(txn, 'publish', before[0], before[1], digests, bid), sdir, 'intent')
+                try:
+                    fsio.create_noreplace(self._p(L.BUILDS, bid + '.json'), data, sdir, self.fault, 'build', 0o444,
+                                          on_created=lambda: owned.append(self._p(L.BUILDS, bid + '.json')))
+                except FileExistsError:
+                    self._write_intent(it, sdir, 'intent')
+                    raise StoreError(E.BUILD_EXISTS, 'a published build is immutable and its identity is taken') from None
                 adm.recheck(1, reqs[1].peak_bytes)
                 self.fault('catalog.before')
                 self._commit_point(self._p(L.CATALOG), cdata, sdir, 'catalog')
@@ -1418,7 +1478,7 @@ class Store:
                 b = self._p(L.BUILDS, bid + '.json')
                 extra = {}
                 try:                          # never visible (the catalog does not name it); removed BEFORE its intent
-                    if fsio.kind(b) == 'file':
+                    if owned and fsio.kind(b) == 'file':
                         os.unlink(b)
                 except OSError:
                     extra = {'published': fsio.physical_bytes(b)}

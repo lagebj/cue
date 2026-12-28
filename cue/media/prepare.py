@@ -398,10 +398,16 @@ class MediaManager:
                 return {'state': 'absent', 'safe': False, 'reason': 'the device is not present; nothing is claimed about its '
                         'last writes'}
             rec = self._synced.get(media_id)
-            if d.raw.mount_root is None:
+            raw = d.raw
+            blind = self._cannot_establish(d)
+            if blind:                       # N05: unknown is never "not mounted"; absence of a mount root proves nothing
+                return {'state': 'unknown', 'safe': False, 'reason': blind}
+            mounted = raw.mount_root is not None or any(p.mountpoints for p in raw.partitions)
+            if not mounted:
                 if rec is not None and rec.get('failed'):
                     return {'state': 'unknown', 'safe': False, 'reason': rec['failed']}
-                return {'state': 'safe_to_remove', 'safe': True, 'reason': 'the filesystem is not mounted'}
+                return {'state': 'safe_to_remove', 'safe': True,
+                        'reason': 'the topology was read and no partition of the device is mounted'}
             if rec is None:
                 return {'state': 'mounted', 'safe': False, 'reason': 'the volume is mounted; it can still be written'}
             if rec.get('failed'):
@@ -411,6 +417,22 @@ class MediaManager:
             return {'state': 'synchronised', 'safe': False,
                     'reason': 'writes were flushed, but the volume is still mounted and could be written; it is not safe to '
                               'remove until it is unmounted'}
+
+    @staticmethod
+    def _cannot_establish(d) -> str | None:
+        """Why the mount state of this device cannot be trusted (None when it can). Fail closed on every one."""
+        raw = d.raw
+        if raw.unreadable:
+            return 'the device topology or mount inventory could not be read'
+        if raw.identity is None or d.media_id is None:
+            return 'the device identity is ambiguous'
+        if raw.diskseq is None or raw.devt is None:
+            return 'the device instance cannot be told apart from a replacement'
+        if d.role in (M.PROTECTED, M.UNKNOWN) or raw.boot or raw.store or raw.import_active:
+            return 'the device is protected or its role is not established'
+        if any(p.fstype is None and p.mountpoints is None for p in raw.partitions):
+            return 'a partition could not be read'
+        return None
 
     def can_release(self) -> bool:
         return bool(self.system.can_unmount())

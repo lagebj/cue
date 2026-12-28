@@ -363,3 +363,41 @@ Feature: Setlist export, archival and restoration
     Given an archival whose metadata commit or physical reclamation blocks, or a device scan that never returns
     When status, the snapshot, physical STOP and other permitted operations are used and observation is requested repeatedly
     Then each answers promptly, mutual exclusion holds, and the number of observation workers stays bounded
+
+  # PR 30 remediation round 3 (N01 to N05). Simulated media only; nothing here is hardware evidence.
+
+  @status:implemented @spec:A46 @adr:0031 @adr:0037 @test:tests.test_backup_reconcile_integrity.ReconciliationDurabilityTests.test_a_persistent_synchronisation_failure_never_promotes_the_interrupted_receipt @test:tests.test_backup_reconcile_integrity.ReconciliationDurabilityTests.test_a_successful_reconciliation_after_the_failure_is_resolved_records_the_backup @test:tests.test_backup_reconcile_integrity.ReconciliationDurabilityTests.test_a_medium_replaced_during_the_reconciliation_is_not_evidence @test:tests.test_backup_reconcile_integrity.ReconciliationDurabilityTests.test_a_medium_removed_after_the_full_archive_verification_is_not_evidence @test:tests.test_backup_reconcile_integrity.ReconciliationDurabilityTests.test_failure_to_persist_the_reconciled_receipt_leaves_the_attempt_interrupted_and_retryable @test:tests.test_backup_reconcile_integrity.ReconciliationDurabilityTests.test_restart_between_the_interrupted_export_and_the_reconciliation_changes_nothing
+  Scenario: Reconciliation enforces the same durability contract as a backup
+    Given an export interrupted after finalisation but before filesystem synchronisation
+    When reconciliation runs while synchronisation fails, the medium is replaced or removed, or the receipt cannot be persisted
+    Then the interrupted receipt and the archive are unchanged, the song is not backed up, nothing is eligible for reclamation, and a later reconciliation succeeds once the cause is resolved
+
+  @status:implemented @spec:A40 @adr:0031 @adr:0036 @adr:0037 @test:tests.test_backup_capability_provenance.ProvenanceExportTests.test_every_scope_and_profile_carries_the_provenance @test:tests.test_backup_capability_provenance.ProvenanceExportTests.test_the_reproduced_cross_library_loss_is_refused_before_any_mutation @test:tests.test_backup_capability_provenance.ProvenanceExportTests.test_restart_does_not_remove_the_restriction @test:tests.test_backup_capability_provenance.FailClosedTests.test_a_damaged_provenance_manifest_refuses_the_export_and_the_publication @test:tests.test_backup_capability_provenance.FailClosedTests.test_conflicting_opaque_metadata_is_never_silently_overwritten @test:tests.test_backup_capability_provenance.ReservedOnlyTests.test_the_reserved_metadata_travels_with_a_song_level_export
+  Scenario: Required capability provenance survives song-level backup and is never laundered away
+    Given a song that belongs to a published build requiring a capability this release cannot play
+    When the song is exported by any profile or scope and restored into another library
+    Then the archive carries the requirement and its opaque metadata, a restore that cannot keep them is refused before any mutation, and unknown or conflicting provenance refuses clearly
+
+  @status:implemented @spec:A40 @adr:0036 @test:tests.test_store_restore_ownership.OwnershipTests.test_a_duplicate_retained_build_identity_is_refused_and_the_existing_manifest_survives @test:tests.test_store_restore_ownership.OwnershipTests.test_an_unexplained_manifest_with_the_requested_identity_is_never_deleted_or_replaced @test:tests.test_store_restore_ownership.OwnershipTests.test_residue_that_appears_after_the_check_is_never_replaced_or_removed @test:tests.test_store_restore_ownership.OwnershipTests.test_process_death_after_installation_before_the_catalog_commit_is_all_or_nothing @test:tests.test_store_restore_ownership.AdmissionTests.test_the_manifest_is_admitted_before_it_is_written_and_a_refusal_writes_nothing
+  Scenario: A refused restoration never deletes a manifest it did not create and admits its storage first
+    Given a restoration whose build identity is already retained or whose manifest name holds unexplained residue
+    When the restoration is refused, fails after staging or the process dies before the catalog commit
+    Then the pre-existing manifest bytes, catalog and playback integrity are unchanged, the admission was requested before any write, and a retry commits atomically
+
+  @status:implemented @spec:A46 @adr:0031 @adr:0037 @test:tests.test_backup_reconcile_integrity.SemanticIdentityTests.test_an_unpublished_setlist_has_a_semantic_identity @test:tests.test_backup_reconcile_integrity.SemanticIdentityTests.test_a_reordered_unpublished_setlist_is_not_the_original @test:tests.test_backup_reconcile_integrity.SemanticIdentityTests.test_a_changed_setlist_label_is_not_the_original @test:tests.test_backup_reconcile_integrity.SemanticIdentityTests.test_a_receipt_without_a_semantic_identity_is_never_inferred_recoverable @test:tests.test_backup_reconcile_integrity.SemanticIdentityTests.test_an_unchanged_unpublished_archive_reconciles
+  Scenario: Every archive scope has a complete reconstruction identity that reconciliation verifies
+    Given an interrupted export of an unpublished setlist, a song, a full project or a published performance
+    When a replacement archive has the same export id, songs, revisions and audio but another arrangement or label, or the receipt predates the identity
+    Then it is not taken for the original and an unchanged archive reconciles
+
+  @status:implemented @spec:A42 @adr:0031 @adr:0037 @test:tests.test_media_removal_state.RemovalStateTests.test_an_unreadable_topology_with_no_mount_root_is_unknown_not_safe @test:tests.test_media_removal_state.RemovalStateTests.test_a_mounted_secondary_partition_is_never_safe @test:tests.test_media_removal_state.RemovalStateTests.test_a_protected_device_is_not_removable_because_no_mount_root_is_known @test:tests.test_media_removal_state.RemovalStateTests.test_a_read_and_unmounted_device_is_safe_only_on_positive_evidence
+  Scenario: Unknown device topology is never reported safe to remove
+    Given a device whose topology or mount inventory cannot be read, whose identity is ambiguous or which is protected
+    When safe removal is asked
+    Then the state is unknown and only a readable, unprotected, fully unmounted device is safe to remove
+
+  @status:implemented @spec:A41 @adr:0031 @test:tests.test_backup_media_marking.AcceptanceTests.test_a_blank_volume_is_marked_with_a_marker_the_appliance_recognises @test:tests.test_backup_media_marking.AcceptanceTests.test_the_marked_volume_is_a_usable_backup_target_on_the_appliance @test:tests.test_backup_media_marking.AcceptanceTests.test_an_already_marked_volume_is_reported_and_left_untouched @test:tests.test_backup_media_marking.RefusalTests.test_a_playback_stick_is_never_converted @test:tests.test_backup_media_marking.RefusalTests.test_the_system_working_and_home_volumes_are_refused @test:tests.test_backup_media_marking.RefusalTests.test_a_foreign_file_with_the_marker_name_is_never_overwritten
+  Scenario: Backup media is prepared outside the appliance by marking an already formatted volume
+    Given an exFAT volume named CUE_BACKUP formatted on an ordinary computer
+    When the unprivileged marking tool is run on its root
+    Then exactly the versioned marker is written, the appliance recognises it as prepared backup media, and a playback stick, the system volume or another file is never touched

@@ -57,18 +57,26 @@ def has_editable_material(lib, song_id: str) -> bool:
     return s.draft is not None or len(s.revisions) > 1
 
 
-def export_identity(scope, setlist_id, build, gains, required, reserved, library):
-    """R05: the identity of the APPROVED PERFORMANCE an export carries, as one sha256 over canonical JSON: scope, setlist,
-    the published build's identity, policy and exact ordered revisions, the pinned gains (by content digest, never local
-    asset id), the required capabilities and the reserved metadata. None for an export that is not of a published build.
-    Computed identically from the source an export is made from and from the manifest an archive carries, so a replacement
-    archive with the same audio and structure but different approved semantics can never be taken for the original."""
-    if build is None:
-        return None
-    by_id = {a.asset_id: a.digest.value for a in library.assets}
-    doc = {'scope': scope, 'setlist': setlist_id,
-           'build': [build.build_id, build.setlist_id, build.library_generation, dict(build.policy),
-                     [list(e) for e in build.entries]],
-           'gains': {by_id.get(a, a): dict(g) for a, g in sorted((gains or {}).items())},
-           'required': sorted(required or ()), 'reserved': dict(reserved or {})}
-    return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(',', ':'), default=str).encode()).hexdigest()
+def export_identity(profile, export_id, scope, setlist_id, songs, library, build, gains, required, reserved):
+    """The canonical RECONSTRUCTION identity of an export (R05, N04), one sha256 over canonical JSON, defined for EVERY profile
+    and scope (a missing published build contributes `null`, never an absent identity): the export id, profile, scope, the
+    exported songs in export order with their exact revisions and dependency closure, the exported part of the library (the
+    songs, every referenced asset with all its metadata under its own local identity, so two logical assets that share a
+    content digest but differ in role or label are distinct, and the setlist's identity, label and ORDER), the published build
+    (identity, policy, ordered exact revisions), the pinned gains per asset, the required capabilities and the reserved
+    metadata. Computed identically from the source an export is made from and from the verified manifest an archive carries."""
+    ids = [s.song_id for s in songs]
+    keep = set(ids)
+    lib_songs = sorted((x for x in library.songs if x.song_id in keep), key=lambda x: x.song_id)
+    used = {l.asset_id for x in lib_songs for r in x.revisions for c in r.cues for l in c.layers}
+    used |= {l.asset_id for x in lib_songs if x.draft for c in x.draft.cues for l in c.layers}
+    assets = sorted((a for a in library.assets if a.asset_id in used), key=lambda a: a.asset_id)
+    sl = [x for x in library.setlists if x.setlist_id == setlist_id] if setlist_id else []
+    doc = {'profile': profile, 'export': export_id, 'scope': scope, 'setlist_id': setlist_id,
+           'order': _canon(list(songs), {}),
+           'library': {'songs': _canon(lib_songs, {}), 'assets': _canon(assets, {}), 'setlist': _canon(sl, {})},
+           'build': None if build is None else [build.build_id, build.setlist_id, build.library_generation,
+                                                dict(build.policy), [list(e) for e in build.entries]],
+           'gains': {str(a): dict(g) for a, g in sorted((gains or {}).items())},
+           'required': sorted(required or ()), 'reserved': _canon(dict(reserved or {}), {})}
+    return _hash(doc)

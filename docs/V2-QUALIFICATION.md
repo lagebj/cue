@@ -80,3 +80,6 @@ Nothing in this list has been performed. A simulated test is never a pass. Recor
 | Q43-21 | The helper's private mountpoint and anchored marker write cannot be substituted between mount and write (media Q17; R02) | NOT RUN |
 | Q43-22 | Gate review: `QUALIFICATION` may become non-`None` only after Q11 and Q43-18 to Q43-21 pass; ADR 0042 acceptance is separate (R02) | NOT RUN |
 | Q43-23 | A restricted release capability (if one is ever added) unmounts exactly the confirmed volume and refuses a replaced or busy one (R06) | NOT RUN |
+| Q43-24 | A stick formatted exFAT `CUE_BACKUP` on Windows and on macOS and marked with `scripts/cue-mark-backup-media.py` is recognised as prepared backup media on the appliance and accepts a backup and a restore (N-round external workflow) | NOT RUN |
+| Q43-25 | The marking tool refuses a real Cue playback stick, the system volume and a non-root folder on Windows, macOS and Linux | NOT RUN |
+| Q43-26 | After a real backup the appliance reports `synchronised` (not `safe_to_remove`) while mounted and `safe_to_remove` only after the operator unmounts it; a hot-unplug of a mounted unreadable device never reports safe | NOT RUN |

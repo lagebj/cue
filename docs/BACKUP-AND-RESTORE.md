@@ -224,6 +224,48 @@ helper test. *Unsupported capabilities:* `storage.remove`, unmount from Cue Core
 *Disabled destructive functionality:* USB preparation (`QUALIFICATION = None`; the Cue-side preparer is disabled by default).
 *Outstanding hardware qualification:* Q43-13 to Q43-18, NOT RUN.
 
+## PR 30 remediation, round 3 (independent review N01 to N05)
+
+Same format 1 and ADRs; ADR 0042 stays **Proposed**; appliance-side formatting stays **disabled in code**. Software behaviour against
+simulated media only; no physical device was touched.
+
+**N01 reconciliation has the same durability contract as a backup.** Both call one function, `archive.writer.prove_durable`: the
+parent directory is synchronised, then the whole confirmed volume (`syncfs`), proved on the same anchored descriptor before and
+after. Reconciliation runs it on the fully verified archive *before* `settle_unrecorded`. A failed sync, a replaced or removed medium
+leaves the interrupted receipt and the archive untouched (`reconciliation_not_durable`, `SYNC_FAILED`, `ok: false`), the song is not
+`backed_up`, and nothing is reclaimable; once the cause is resolved the same reconciliation succeeds. A receipt that cannot be
+persisted fails the job and leaves the attempt interrupted. `tests/test_backup_reconcile_integrity.py`.
+
+**N02 capability provenance travels with the songs.** Every export (any scope or profile: published setlist, full project, unpublished
+setlist, individual song, performance-only song) carries the unsupported required capabilities and the reserved metadata of every
+retained build that includes its songs (`Store.capability_provenance`); the plan reports them. A restore that cannot keep them (no
+whole-setlist build to attach them to, including a restore as a copy of part of the archive) is refused before any mutation, so no
+misleading playable build can be made. Provenance fails closed: a retained build that may include the songs and cannot be read, or
+two sources with different opaque values for one key, refuse the export or publication (`CAPABILITY_PROVENANCE`). Reserved metadata is
+kept even when no capability is unsupported. Nothing is interpreted (no V4T). `tests/test_backup_capability_provenance.py`.
+
+**N03 a restoration owns only what it created, and is admitted first.** Immutable manifests are created with `link` (never replace);
+the transaction records ownership at the instant the name becomes its own and removes only that on failure; its intent names the
+build only from that moment, so recovery cannot adopt or delete a pre-existing or unexplained manifest. The manifest is built and
+validated, its `published` footprint is admitted and rechecked, and only then written; one catalog commit still makes the library and
+the build visible together. Publication follows the same rule. `tests/test_store_restore_ownership.py`.
+
+**N04 the reconstruction identity exists for every scope.** A receipt stores one sha256 over the export id, profile, scope, the
+exported songs in order with exact revisions and closure, the exported library (songs, referenced assets with all their metadata
+under their own identities, the setlist's identity, label and order), the published build (or `null`), pinned gains per asset,
+required capabilities and reserved metadata. Reconciliation recomputes it from the fully verified archive's manifest and compares the
+export id as well; a reordered or relabelled setlist, a different export id, or a receipt without an identity (older evidence) is
+never taken for the original (`receipt_lacks_semantic_identity`). `tests/test_backup_reconcile_integrity.py`.
+
+**N05 unknown topology is never safe to remove.** `safe_to_remove` needs a readable topology, an established identity and instance,
+an unprotected device and no mount on any partition. See [MEDIA-PREPARATION](MEDIA-PREPARATION.md). `tests/test_media_removal_state.py`.
+
+**External preparation.** Backup media is formatted on an ordinary computer and marked with `scripts/cue-mark-backup-media.py`
+([MEDIA-PREPARATION](MEDIA-PREPARATION.md) "Preparing backup media outside the appliance"). `tests/test_backup_media_marking.py`.
+
+**Status vocabulary (round 3).** *Verified software behaviour:* N01 to N05, the marking tool. *Simulated:* every medium. *Disabled
+destructive functionality:* appliance-side formatting. *Outstanding hardware qualification:* Q43-13 to Q43-26 NOT RUN.
+
 ## Limits and honest gaps
 
 * Reserved capability metadata and pinned gains are carried in the archive, restored with the build and preserved by the store;

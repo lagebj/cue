@@ -53,6 +53,7 @@ TARGET_INSUFFICIENT, ARCHIVE_UNAVAILABLE, ARCHIVE_INVALID, ARCHIVE_UNSUPPORTED =
 TRANSACTION_ACTIVE, PLAN_STALE, RECOVERY_REQUIRED, PRIVILEGE_UNAVAILABLE = (
     'TRANSACTION_ACTIVE', 'PLAN_STALE', 'STORAGE_RECOVERY_REQUIRED', 'PRIVILEGE_UNAVAILABLE')
 EVIDENCE_NOT_RECORDED = 'EVIDENCE_NOT_RECORDED'
+CAPABILITY_PROVENANCE = 'CAPABILITY_PROVENANCE'
 ADMISSION_REFUSED, NOT_IDLE, REVISION_CONFLICT, ASSET_REFERENCED = (
     'STORAGE_ADMISSION_REFUSED', 'NOT_IDLE', 'REVISION_CONFLICT', 'ASSET_REFERENCED')
 
@@ -309,6 +310,29 @@ class BackupService:
           `full` export additionally carries every revision and the draft of those songs.
         * Otherwise (songs, or a full project export of an unpublished setlist) the latest published revisions, and for `full`
           every revision and the draft."""
+        src = self._build_source_core(snap, profile, scope, ids, setlist_id, sizes, opener, pb)
+        return self._with_provenance(src)
+
+    def _with_provenance(self, src: W.ExportSource) -> W.ExportSource:
+        """N02: an export carries the capability PROVENANCE of its songs (the unsupported required capabilities and the
+        reserved metadata of every retained build that includes them), whatever its scope or profile, so a song-level backup
+        can never launder a requirement away. Unknown or conflicting provenance refuses the export, clearly and before
+        anything is written."""
+        try:
+            names, reserved = self.store.capability_provenance([s.song_id for s in src.songs])
+        except StoreError as e:
+            if e.code == E.CAPABILITY_PROVENANCE:
+                raise ServiceError(CAPABILITY_PROVENANCE, e.message, e.detail) from e
+            raise ServiceError(*_store_code(e)) from e
+        if not names and not reserved:
+            return src
+        try:
+            merged = self.store._merge_reserved([('this build', dict(src.reserved or {})), ('retained builds', reserved)])
+        except StoreError as e:
+            raise ServiceError(CAPABILITY_PROVENANCE, e.message, e.detail) from e
+        return replace(src, required=tuple(sorted(set(src.required) | set(names))), reserved=merged)
+
+    def _build_source_core(self, snap, profile, scope, ids, setlist_id, sizes, opener, pb) -> W.ExportSource:
         lib = snap.library
         if pb is not None:
             return self._build_source_from_build(snap, profile, pb, sizes, opener)
@@ -461,6 +485,8 @@ class BackupService:
                 'not_covered': {'editable_songs': editable} if editable else {},
                 'build': None if pb is None else {'id': pb.build_id, 'library_generation': pb.library_generation,
                                                   'pinned_gains': len(pb.gains), 'active': pb.build_id == snap.active},
+                'capabilities': {'unsupported_required': [c for c in src.required if c not in A.PLAYBACK_CAPABILITIES],
+                                 'reserved_metadata': bool(src.reserved)},
                 'recommended': profile == 'full', 'starts_audio': False, 'deletes_anything': False}
         self._plans[plan_id] = view
         while len(self._plans) > MAX_PLANS:
@@ -518,8 +544,8 @@ class BackupService:
                     songs=[(s.song_id, s.revision_index, s.revision_id) for s in src.songs], closure=src.closure(),
                     export_id=export_id, media_id=target.media_id, media_label=target.label, clock=clock,
                     fingerprints=self._fingerprints(src.library, profile, [s.song_id for s in src.songs]),
-                    identity=FP.export_identity(src.scope, src.setlist_id, src.build, src.gains, src.required, src.reserved,
-                                                src.library),
+                    identity=FP.export_identity(profile, export_id, src.scope, src.setlist_id, src.songs, src.library, src.build,
+                                                src.gains, src.required, src.reserved),
                     expected_generation=snap.generation, expected_selection=snap.selection_seq)
             except StoreError as e:
                 raise ServiceError(*_store_code(e)) from e
@@ -628,16 +654,24 @@ class BackupService:
                 listing = {a['export_id']: a for a in R.list_archives(target.root)['archives'] if a['state'] == 'complete'}
             except ArchiveError as e:
                 raise ServiceError(ARCHIVE_UNAVAILABLE, e.message) from e
-            settled, unmatched, unconfirmed = [], [], []
+            settled, unmatched, unconfirmed, unsynced = [], [], [], []
             for r in pending:
                 a = listing.get(r.export_id)
                 if a is None:
                     unmatched.append({'receipt': r.receipt_id, 'reason': 'archive_not_on_medium'})
                     continue
                 view = self._open(target, a['name'], full=True, job=job)
+                if r.identity is None:
+                    unmatched.append({'receipt': r.receipt_id, 'reason': 'receipt_lacks_semantic_identity'})
+                    continue
                 if not self._matches_attempt(r, view.manifest):
                     unmatched.append({'receipt': r.receipt_id, 'reason': 'archive_differs_from_attempt'})
                     continue
+                try:                        # the SAME durability contract as an ordinary backup, on the same anchored volume
+                    W.prove_durable(target, target.root, self.fault)
+                except ArchiveError as e:
+                    unsynced.append({'receipt': r.receipt_id, 'archive': view.name, 'code': e.code})
+                    continue                # the interrupted receipt and the archive are left untouched for a later attempt
                 try:
                     done = self.store.settle_unrecorded(r.receipt_id, archive={
                         'name': view.name, 'format': view.format, 'manifest_sha256': view.manifest_sha256,
@@ -649,6 +683,13 @@ class BackupService:
                     settled.append({'receipt': r.receipt_id, 'archive': view.name})
                 else:                       # verified external data is not committed local evidence (R05)
                     unconfirmed.append({'receipt': r.receipt_id, 'archive': view.name})
+            if unsynced:
+                return {'ok': False, 'outcome': 'reconciliation_not_durable', 'code': A.SYNC_FAILED, 'settled': settled,
+                        'unsynced': unsynced, 'unconfirmed': unconfirmed, 'unmatched': unmatched, 'starts_audio': False,
+                        'deleted_anything': False, 'offer': None,
+                        'note': 'The archive was verified, but the medium could not be synchronised or is no longer the '
+                        'confirmed one. Nothing was recorded; the interrupted attempt and the archive are unchanged, so '
+                        'reconciliation can be attempted again.'}
             if unconfirmed:
                 return {'ok': False, 'outcome': 'reconciled_unconfirmed', 'code': EVIDENCE_NOT_RECORDED, 'settled': settled,
                         'unconfirmed': unconfirmed, 'unmatched': unmatched, 'starts_audio': False, 'deleted_anything': False,
@@ -669,8 +710,11 @@ class BackupService:
             return False
         if r.scope != m.scope or r.setlist_id != m.setlist_id:
             return False
-        if r.identity != FP.export_identity(m.scope, m.setlist_id, m.build, m.gains, m.required, m.reserved, m.library):
-            return False                  # same audio and structure, different approved build semantics: not the original
+        if m.export_id != r.export_id or r.identity is None:
+            return False                  # a receipt without a complete semantic identity is never inferred recoverable
+        if r.identity != FP.export_identity(m.profile, m.export_id, m.scope, m.setlist_id, m.songs, m.library, m.build,
+                                            m.gains, m.required, m.reserved):
+            return False                  # same audio and structure, different arrangement or approved semantics
         want = {i: (p, e) for i, p, e in r.fingerprints}
         for s in m.songs:
             play, full = FP.song_fingerprints(m.library, s.song_id)

@@ -23,6 +23,7 @@ INVALID_IDENTITY = 'INVALID_IDENTITY'
 PLAYBACK_UNSUPPORTED = 'PLAYBACK_UNSUPPORTED'
 SOURCE_UNSAFE = 'SOURCE_UNSAFE'
 BUILD_EXISTS = 'BUILD_EXISTS'
+CAPABILITY_PROVENANCE = 'CAPABILITY_PROVENANCE'   # required-capability provenance is unknown or in conflict: refused, never guessed
 ALREADY_ACTIVE = 'ALREADY_ACTIVE'
 COLLECTION_REFUSED = 'COLLECTION_REFUSED'
 COMMIT_UNCERTAIN = 'COMMIT_UNCERTAIN'         # the commit point may have been passed; durability is not confirmed (detail says what is visible)

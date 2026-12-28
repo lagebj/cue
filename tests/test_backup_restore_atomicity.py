@@ -126,9 +126,13 @@ class AtomicRestoreTests(RestoreFixture):
         self.assertEqual(other.r.store.snapshot().library.songs, ())
 
     def test_a_partial_restore_of_an_ordinary_performance_says_it_did_not_restore_the_performance(self):
-        _, tx = self.src.backup('performance', setlist_id='show', build_id=self.bid)
+        ordinary = Lifecycle()                      # a library whose songs were never in a build with unsupported requirements
+        self.addCleanup(ordinary.cleanup)
+        ordinary.seed(2, setlist=True)
+        _, tx = ordinary.backup('performance', setlist_id='show')
         plain = tx['result']['archive']
-        other = self.target()
+        other = Lifecycle(media_dir=ordinary.media_dir)
+        self.addCleanup(other.cleanup)
         plan = other.service.plan_restore(other.media_id, plain, entity_ids=['s1'])
         other.service.start_restore(plan['plan'], other.media_id, plain, entity_ids=['s1'])
         res = other.service.status()['transaction']['result']

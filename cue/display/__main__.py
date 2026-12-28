@@ -3,6 +3,7 @@
 The optional display adapter service (deployment/display/cue-display.service). Read-only towards Cue.
 --list   show which USB devices the configuration selects (and accessory-mode devices); sends nothing
 --udev-rule  print the narrow udev rule for this configuration (used by the installer); touches nothing
+--check-rule  compare the installed udev rule with the one this configuration generates (exit 0 equal, 20 differs, 21 unreadable); touches nothing
 --check  select, negotiate Android Open Accessory with the one selected device, open the link and exit
 """
 import argparse
@@ -65,6 +66,32 @@ def udev_rule(cfg) -> str:
 CHECK_OK, CHECK_ABSENT, CHECK_STALE, CHECK_INVALID, CHECK_INCOMPATIBLE, CHECK_UNREADABLE = 0, 10, 11, 12, 13, 14
 
 
+RULE_FILE = '/etc/udev/rules.d/71-cue-display.rules'
+RULE_OK, RULE_DIFFERS, RULE_UNREADABLE = 0, 20, 21
+
+
+def _body(text: str) -> list:
+    return [l.strip() for l in text.splitlines() if l.strip() and not l.lstrip().startswith('#')]
+
+
+def _check_rule(cfg, path: str) -> int:
+    """The installed rule must be the one this configuration generates. Changing display.yaml (for example the port, when a hub
+    or extension adds a hop) without rerunning the installer leaves the adapter matching a device it may not open: it logs
+    `permission`. This says so, reads only, and never edits the rule."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            have = _body(f.read())
+    except (OSError, UnicodeDecodeError) as e:
+        print(f'the installed udev rule cannot be read ({path}): {e.__class__.__name__}')
+        return RULE_UNREADABLE
+    if have == _body(udev_rule(cfg)):
+        print(f'the installed udev rule matches the configured port {cfg.usb_port}')
+        return RULE_OK
+    print(f'the installed udev rule does not match the configured port {cfg.usb_port}: rerun the display installer '
+          '(deployment/display/install-display.sh) so the group access follows the configuration')
+    return RULE_DIFFERS
+
+
 def _check_status(cfg) -> int:
     from ..presentation import INCOMPATIBLE, INVALID, LIVE, SHUTDOWN, STALE, StatusLink
     print(f'status file: {cfg.status_file}')
@@ -98,6 +125,8 @@ def main(argv=None) -> int:
     mode.add_argument('--list', action='store_true')
     mode.add_argument('--check', action='store_true')
     mode.add_argument('--udev-rule', action='store_true')
+    mode.add_argument('--check-rule', action='store_true')
+    ap.add_argument('--rule-file', default=RULE_FILE, help='the installed rule that --check-rule compares (default: the installed path)')
     mode.add_argument('--check-status', action='store_true', help='judge the status file once with the presentation contract: exit 0 fresh and compatible, 10 absent, 11 stale, 12 invalid, 13 incompatible, 14 unreadable')
     mode.add_argument('--check-deps', action='store_true', help='verify PyUSB and libusb are usable (exit 3 otherwise)')
     args = ap.parse_args(argv)
@@ -110,6 +139,8 @@ def main(argv=None) -> int:
     if args.udev_rule:
         print(udev_rule(cfg))
         return 0
+    if args.check_rule:
+        return _check_rule(cfg, args.rule_file)
     if args.status_file:
         cfg = type(cfg)(**{**cfg.__dict__, 'status_file': args.status_file})
     if args.check_status:

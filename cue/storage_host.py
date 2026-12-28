@@ -12,12 +12,15 @@ HID or state path imports this module, and the deployed runtime does not use it 
       reserve_bytes: 10737418240                              # optional, at least 1 GiB (proposed default 10 GiB)
       shared: false                                           # true: deliberately the same filesystem as performance
 """
+import errno
 import os
 import re
+import time
 
 import yaml
 
-from .storage.domains import DEFAULT_CREATIVE_RESERVE, CreativeSpec, Probes
+from .storage.domains import DEFAULT_CREATIVE_RESERVE, CreativeSpec, Identity, Probes
+from .storage.policy import Sample
 
 DEFAULT_PATH = '/etc/cue/storage.yaml'
 MIN_RESERVE = 1 << 30
@@ -31,26 +34,55 @@ class StorageSettingsError(Exception):
 
 
 class HostProbes(Probes):
-    """Cheap, read-only questions: `stat`, the mount table and the UUID symlinks under /dev/disk/by-uuid. Collector use only."""
+    """Read-only questions, collector use only. Identity and capacity of the creative filesystem come from ONE open
+    directory descriptor (`fstat`, `fstatvfs`, the parent's device for the mount-point test), so a capacity is always the
+    capacity of the filesystem that was identified; the path is then re-checked and a change during the measurement is an
+    error, never a reading. The configured path must be a normalised path without symbolic links."""
 
-    def stat_dev(self, path: str) -> int:
-        return os.stat(path).st_dev
+    def __init__(self, clock=time.monotonic, by_uuid='/dev/disk/by-uuid'):
+        self._clock, self._by_uuid = clock, by_uuid
 
-    def is_mount(self, path: str) -> bool:
-        return os.path.ismount(path)
+    def _open(self, path: str) -> int:
+        if os.path.realpath(path) != path:
+            raise OSError(errno.ELOOP, 'the path contains a symbolic link or is not normalised', path)
+        return os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
 
-    def fs_uuid(self, dev: int) -> str | None:
-        base = '/dev/disk/by-uuid'
+    def _identity(self, fd: int) -> Identity:
+        st = os.fstat(fd)
+        parent = os.stat('..', dir_fd=fd)
+        mount = st.st_dev != parent.st_dev or st.st_ino == parent.st_ino
+        return Identity(st.st_dev, mount, self._uuid(st.st_dev))
+
+    def _uuid(self, dev: int) -> str | None:
         try:
-            for name in os.listdir(base):
+            for name in os.listdir(self._by_uuid):
                 try:
-                    if os.stat(os.path.join(base, name)).st_rdev == dev:
+                    if os.stat(os.path.join(self._by_uuid, name)).st_rdev == dev:
                         return name.lower()
                 except OSError:
                     continue
         except OSError:
             pass
         return None
+
+    def identify(self, path: str) -> Identity:
+        fd = self._open(path)
+        try:
+            return self._identity(fd)
+        finally:
+            os.close(fd)
+
+    def measure(self, path: str):
+        fd = self._open(path)
+        try:
+            ident = self._identity(fd)
+            vfs = os.fstatvfs(fd)
+            sample = Sample(vfs.f_blocks * vfs.f_frsize, vfs.f_bfree * vfs.f_frsize, vfs.f_bavail * vfs.f_frsize, self._clock())
+            if os.stat(path).st_dev != ident.dev:
+                raise OSError(errno.ESTALE, 'the mount changed while measuring', path)
+            return ident, sample
+        finally:
+            os.close(fd)
 
 
 def parse(data, others=()) -> CreativeSpec | None:

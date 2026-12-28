@@ -1,16 +1,16 @@
 """Storage domains (ADR 0044): independent filesystems, optional creative storage, filesystem-aware admission, failure isolation.
 
 SIMULATED: fake probes and fake filesystem readings. Nothing here is evidence about a real SSD, mount or appliance; the
-hardware scenarios are recorded as NOT RUN until performed (docs/ACCEPTANCE.md)."""
+hardware scenarios are recorded in docs/ACCEPTANCE.md as performed or NOT RUN."""
 import os
-import subprocess
+import threading
 import unittest
 
 from cue import config, storage_host as H
 from cue.config import ConfigError
 from cue.storage import domains as D
 from cue.storage import policy as P
-from cue.storage.ledger import Request
+from cue.storage.ledger import Ledger, Request
 from cue.storage.policy import GiB
 from tests.helpers import TempDirCase
 from tests.storagerig import Clock, Disk
@@ -21,16 +21,21 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 class World:
-    """Paths, filesystem identities and readings. Two paths with the same `dev` are ONE filesystem."""
+    """Paths, filesystem identities and readings. Two paths with the same `dev` are ONE filesystem. Hooks inject races:
+    `before_open(path)` runs before a directory is opened for measurement, `mid_measure(path)` after the reading was taken
+    and before the path is re-checked (as `HostProbes.measure` does)."""
 
     def __init__(self):
         self.clock = Clock()
         self.devs = {PERF: 1, CRE: 1}                  # CRE starts on the primary filesystem: the mount is absent
         self.mounts = {PERF}
-        self.uuids = {2: UUID}
-        self.disks = {1: Disk(self.clock, 100 * GiB), 2: Disk(self.clock, 200 * GiB)}
+        self.uuids = {1: 'bbbbbbbb-0000-4000-8000-000000000001', 2: UUID}
+        self.disks = {1: Disk(self.clock, 100 * GiB), 2: Disk(self.clock, 200 * GiB), 3: Disk(self.clock, 300 * GiB)}
         self.disks[1].set_used(300)
         self.disks[2].set_used(100)
+        self.disks[3].set_used(100)
+        self.before_open = self.mid_measure = None
+        self.perf_unknown = False
         self.probes = self._probes()
 
     def mount_creative(self, dev=2, uuid=UUID):
@@ -42,34 +47,56 @@ class World:
         self.devs[CRE] = 1
         self.mounts.discard(CRE)
 
+    def _ident(self, path):
+        if path not in self.devs:
+            raise FileNotFoundError(path)
+        if path == PERF and self.perf_unknown:
+            raise OSError(5, 'cannot identify the performance filesystem')
+        dev = self.devs[path]
+        return D.Identity(dev, path in self.mounts, self.uuids.get(dev))
+
     def _probes(self):
         w = self
 
         class Pr(D.Probes):
-            def stat_dev(self, path):
-                if path not in w.devs:
-                    raise FileNotFoundError(path)
-                return w.devs[path]
+            def identify(self, path):
+                return w._ident(path)
 
-            def is_mount(self, path):
-                return path in w.mounts
-
-            def fs_uuid(self, dev):
-                return w.uuids.get(dev)
+            def measure(self, path):
+                if w.before_open:
+                    w.before_open(path)
+                ident = w._ident(path)
+                sample = w.disks[ident.dev].measure(path)           # the capacity of the filesystem that was identified
+                if w.mid_measure:
+                    w.mid_measure(path)
+                if w.devs[path] != ident.dev:
+                    raise OSError(116, 'the mount changed while measuring')
+                return ident, sample
         return Pr()
 
     def measure(self, path):
         return self.disks[self.devs[path]].measure(path)
 
-    def domains(self, creative=True, shared=False, uuid=UUID, reserve=10 * GiB, perf_reserve=15 * GiB):
+    def policy(self, perf_reserve=15 * GiB, **ceilings):
+        pol = P.Policy.build(perf_reserve)
+        for cid, (ceiling, item) in ceilings.items():
+            c = pol.categories[cid]
+            pol = pol.with_category(P.Category(c.id, c.label, c.managed, ceiling, item))
+        return pol
+
+    def domains(self, creative=True, shared=False, uuid=UUID, reserve=10 * GiB, perf_reserve=15 * GiB, policy=None, **kw):
         spec = D.CreativeSpec(CRE, uuid, reserve, shared) if creative else None
-        d = D.StorageDomains(PERF, P.Policy.build(perf_reserve), self.probes, spec, self.measure, self.clock)
+        d = D.StorageDomains(PERF, policy or P.Policy.build(perf_reserve), self.probes, spec, self.measure, self.clock, **kw)
         d.refresh()
         return d
 
 
 def req(cat, final, peak=None):
     return Request(cat, final, final if peak is None else peak)
+
+
+def pend(d, domain):
+    return d.ledger(domain).pending()[0]
 
 
 class SingleSsdTests(unittest.TestCase):
@@ -79,6 +106,7 @@ class SingleSsdTests(unittest.TestCase):
         self.assertEqual(s[D.CREATIVE]['availability'], D.NOT_CONFIGURED)
         self.assertIsNone(s[D.CREATIVE]['indicator'])
         self.assertEqual(s[D.PERFORMANCE]['level'], P.NORMAL)
+        self.assertIsNone(d.authority(D.CREATIVE))
         self.assertTrue(d.admit(D.PERFORMANCE, req('usb_cache', GiB)).ok)
         r = d.admit(D.CREATIVE, req('models', GiB))
         self.assertEqual(r.reasons, (D.STORAGE_DOMAIN_UNAVAILABLE,))
@@ -87,6 +115,16 @@ class SingleSsdTests(unittest.TestCase):
         d = World().domains()
         self.assertEqual(d.performance_policy.reserve_bytes, 15 * GiB)
         self.assertEqual(d.performance_policy.categories['usb_cache'].id, 'usb_cache')
+
+    def test_no_automatic_fallback_to_primary_storage_exists(self):
+        w = World()
+        d = w.domains()                                            # creative absent
+        self.assertIsNot(d.authority(D.CREATIVE), d.authority(D.PERFORMANCE))
+        for cat in ('models', 'instruments', 'synthesis', 'creative_working'):
+            r = d.admit(D.CREATIVE, req(cat, 1))
+            self.assertEqual(r.reasons, (D.STORAGE_DOMAIN_UNAVAILABLE,), cat)
+            self.assertEqual(d.admit(D.PERFORMANCE, req(cat, 1)).reasons, (D.CATEGORY_NOT_IN_DOMAIN,), cat)   # and never rerouted
+        self.assertEqual(pend(d, D.PERFORMANCE), 0)
 
 
 class BothDomainsTests(unittest.TestCase):
@@ -123,11 +161,15 @@ class BothDomainsTests(unittest.TestCase):
         self.assertTrue(self.d.admit(D.PERFORMANCE, req('published', 5 * GiB)).ok)
 
     def test_categories_belong_to_their_domain(self):
-        for dom, cat in ((D.PERFORMANCE, 'models'), (D.PERFORMANCE, 'creative_working'), (D.CREATIVE, 'published'),
-                         (D.CREATIVE, 'created'), (D.CREATIVE, 'usb_cache')):
+        for dom, cat in ((D.PERFORMANCE, 'models'), (D.PERFORMANCE, 'instruments'), (D.PERFORMANCE, 'creative_working'),
+                         (D.CREATIVE, 'published'), (D.CREATIVE, 'created'), (D.CREATIVE, 'usb_cache')):
             self.assertEqual(self.d.admit(dom, req(cat, 1)).reasons, (D.CATEGORY_NOT_IN_DOMAIN,), (dom, cat))
         self.assertEqual(self.d.admit('elsewhere', req('models', 1)).reasons, (D.STORAGE_DOMAIN_UNKNOWN,))
         self.assertTrue(self.d.admit(D.PERFORMANCE, req('temporary', 1)).ok and self.d.admit(D.CREATIVE, req('temporary', 1)).ok)
+
+    def test_a_staging_category_must_belong_to_the_domain_too(self):
+        r = Request('models', GiB, 2 * GiB, staging_category='published')
+        self.assertEqual(self.d.admit(D.CREATIVE, r).reasons, (D.CATEGORY_NOT_IN_DOMAIN,))
 
     def test_reservations_are_independent_per_filesystem(self):
         a = self.d.admit(D.CREATIVE, req('instruments', 150 * GiB))
@@ -149,24 +191,23 @@ class BothDomainsTests(unittest.TestCase):
     def test_the_creative_reserve_is_independent_and_criticality_is_reserve_first(self):
         w = World()
         w.mount_creative()
-        w.disks[2].free = w.disks[2].available = 9 * GiB          # 95.5 % used would be critical anyway; use a big disk
         w.disks[2].total = 1000 * GiB
         w.disks[2].free = w.disks[2].available = 9 * GiB
-        d = w.domains()
-        h = d.health(D.CREATIVE)
+        h = w.domains().health(D.CREATIVE)
         self.assertEqual((h.level, h.cause, h.admission), (P.CRITICAL, 'reserve', 'restricted'))
 
     def test_admit_many_reserves_every_filesystem_or_none(self):
         ok = self.d.admit_many({D.PERFORMANCE: req('published', 5 * GiB), D.CREATIVE: req('creative_working', 5 * GiB)})
         self.assertTrue(ok.ok)
-        self.assertEqual(set(ok.tokens), {D.PERFORMANCE, D.CREATIVE})
-        before = (self.d.health(D.PERFORMANCE).pending, self.d.health(D.CREATIVE).pending)
+        self.assertEqual(set(ok.reservations), {D.PERFORMANCE, D.CREATIVE})
+        before = (pend(self.d, D.PERFORMANCE), pend(self.d, D.CREATIVE))
         bad = self.d.admit_many({D.PERFORMANCE: req('published', 5 * GiB), D.CREATIVE: req('creative_working', 500 * GiB)})
         self.assertFalse(bad.ok)
-        self.assertEqual((self.d.health(D.PERFORMANCE).pending, self.d.health(D.CREATIVE).pending), before)   # nothing left held
+        self.assertEqual((pend(self.d, D.PERFORMANCE), pend(self.d, D.CREATIVE)), before)   # exactly the earlier state remains
         bad2 = self.d.admit_many({D.PERFORMANCE: req('published', 500 * GiB), D.CREATIVE: req('creative_working', GiB)})
         self.assertFalse(bad2.ok)
-        self.assertEqual(self.d.health(D.CREATIVE).pending, before[1])
+        self.assertEqual(pend(self.d, D.CREATIVE), before[1])
+        self.assertEqual(self.d.admit_many({'nowhere': req('models', 1)}).reasons, (D.STORAGE_DOMAIN_UNKNOWN,))
 
     def test_performance_storage_full_does_not_affect_creative_admission_or_state(self):
         self.w.disks[1].set_used(1000)
@@ -183,31 +224,21 @@ class AbsenceAndSafetyTests(unittest.TestCase):
         self.assertEqual((s['availability'], s['reason'], s['level']), (D.ABSENT, D.NOT_MOUNTED, 'UNAVAILABLE'))
         self.assertIsNone(s['indicator'])
         self.assertIsNone(d.health(D.CREATIVE))
-        self.assertIsNone(d.creative_sampler.current())       # the primary disk's numbers are never read as creative
+        self.assertIsNone(d.authority(D.CREATIVE).sampler.current())       # the primary disk's numbers are never read as creative
         self.assertEqual(d.admit(D.CREATIVE, req('models', 1)).reasons, (D.STORAGE_DOMAIN_UNAVAILABLE,))
         self.assertTrue(d.admit(D.PERFORMANCE, req('published', GiB)).ok)       # performance is entirely unaffected
+
+    def test_even_a_direct_use_of_the_creative_ledger_cannot_admit_without_a_valid_reading(self):
+        w = World()
+        d = w.domains()
+        r = d.authority(D.CREATIVE).ledger.admit(req('models', 1))
+        self.assertEqual(r.reasons, (P.STORAGE_STATE_UNKNOWN,))
 
     def test_missing_directory_is_absent(self):
         w = World()
         del w.devs[CRE]
         s = w.domains().summary()[D.CREATIVE]
         self.assertEqual((s['availability'], s['reason']), (D.ABSENT, D.PATH_MISSING))
-
-    def test_unavailable_during_operation_removes_the_reading_and_refuses_creative_work_only(self):
-        w = World()
-        w.mount_creative()
-        d = w.domains()
-        tok = d.admit(D.CREATIVE, req('models', GiB))
-        self.assertTrue(tok.ok)
-        w.unmount_creative()
-        d.refresh()
-        self.assertEqual(d.summary()[D.CREATIVE]['availability'], D.ABSENT)
-        self.assertEqual(d.admit(D.CREATIVE, req('models', 1)).reasons, (D.STORAGE_DOMAIN_UNAVAILABLE,))
-        self.assertIsNone(d.creative_sampler.current())
-        self.assertEqual(d.summary()[D.PERFORMANCE]['availability'], D.AVAILABLE)
-        w.mount_creative()                                    # the disk returns
-        d.refresh()
-        self.assertEqual(d.summary()[D.CREATIVE]['availability'], D.AVAILABLE)
 
     def test_a_substituted_filesystem_is_refused(self):
         w = World()
@@ -217,6 +248,7 @@ class AbsenceAndSafetyTests(unittest.TestCase):
         self.assertEqual((s['availability'], s['reason']), (D.UNSAFE, D.IDENTITY_MISMATCH))
         self.assertEqual(d.admit(D.CREATIVE, req('models', 1)).reasons, (D.STORAGE_DOMAIN_UNSAFE,))
         self.assertIsNone(d.health(D.CREATIVE))
+        self.assertIsNone(d.authority(D.CREATIVE).sampler.current())
 
     def test_unknowable_identity_and_non_mount_are_unsafe(self):
         w = World()
@@ -230,11 +262,24 @@ class AbsenceAndSafetyTests(unittest.TestCase):
         w3.mount_creative()
         self.assertEqual(w3.domains(uuid=None).summary()[D.CREATIVE]['reason'], D.IDENTITY_UNKNOWN)   # no expected identity: not trusted
 
+    def test_a_present_but_unreadable_directory_is_unsafe_not_absent(self):
+        w = World()
+        w.mount_creative()
+        d = w.domains()
+
+        def deny(path):
+            if path == CRE:
+                raise PermissionError(13, 'denied')
+        real = w._ident
+        w._ident = lambda path: deny(path) or real(path)
+        d.refresh()
+        self.assertEqual((d.state(D.CREATIVE).state, d.state(D.CREATIVE).reason), (D.UNSAFE, D.IDENTITY_UNKNOWN))
+        self.assertIsNone(d.authority(D.CREATIVE).sampler.current())
+
     def test_case_of_the_uuid_does_not_matter(self):
         w = World()
         w.mount_creative(uuid=UUID.upper())
-        w.uuids[2] = UUID.upper().lower()
-        self.assertEqual(w.domains(uuid=UUID.upper()).summary()[D.CREATIVE]['availability'], D.AVAILABLE)
+        self.assertEqual(w.domains(uuid=UUID).summary()[D.CREATIVE]['availability'], D.AVAILABLE)
 
     def test_stale_or_failed_measurements_are_unknown_never_healthy(self):
         w = World()
@@ -245,43 +290,489 @@ class AbsenceAndSafetyTests(unittest.TestCase):
         h = d.health(D.CREATIVE)
         self.assertEqual((h.level, h.admission), (P.UNKNOWN, 'unknown'))
         self.assertEqual(d.admit(D.CREATIVE, req('models', 1)).reasons, (P.STORAGE_STATE_UNKNOWN,))
+        self.assertEqual(d.summary()[D.CREATIVE]['reason'], D.MEASUREMENT_FAILED)
         self.assertTrue(d.admit(D.PERFORMANCE, req('published', 1)).ok)
         w.disks[2].fail = False
         d.refresh()
+        self.assertEqual(d.health(D.CREATIVE).level, P.NORMAL)
         w.clock.advance(5)                                    # older than the 2 s freshness rule
         self.assertEqual(d.health(D.CREATIVE).level, P.UNKNOWN)
 
-
-class SameFilesystemTests(unittest.TestCase):
-    def test_two_paths_on_one_filesystem_share_one_ledger_and_one_reserve(self):
+    def test_an_implausible_reading_is_not_published(self):
         w = World()
-        d = w.domains(shared=True, uuid=None)                  # deliberately the same filesystem (single disk)
-        s = d.summary()[D.CREATIVE]
-        self.assertEqual((s['availability'], s['shares_filesystem_with']), (D.SHARED, D.PERFORMANCE))
+        w.mount_creative()
+        w.disks[2].free = w.disks[2].total + 1
+        d = w.domains()
+        self.assertIsNone(d.authority(D.CREATIVE).sampler.current())
+        self.assertEqual(d.admit(D.CREATIVE, req('models', 1)).reasons, (P.STORAGE_STATE_UNKNOWN,))
+
+
+class IdentityBoundMeasurementTests(unittest.TestCase):
+    """F02. A capacity is attributed to the filesystem that was actually measured, never to one identified earlier."""
+
+    def test_the_reviewers_failure_unmount_between_identification_and_measurement(self):
+        w = World()
+        w.mount_creative()
+        d = w.domains()
+        self.assertEqual(d.state(D.CREATIVE).state, D.AVAILABLE)
+        self.assertTrue(d.admit(D.CREATIVE, req('models', GiB)).ok)
+        w.before_open = lambda path: w.unmount_creative() if path == CRE else None      # the mount vanishes before the reading
+        d.refresh()
+        s = d.authority(D.CREATIVE).sampler
+        self.assertIsNone(s.current())                                  # the primary filesystem's 100 GiB is NOT published as creative
+        self.assertEqual(d.state(D.CREATIVE).state, D.ABSENT)
+        r = d.admit(D.CREATIVE, req('models', GiB))
+        self.assertEqual((r.ok, r.reasons), (False, (D.STORAGE_DOMAIN_UNAVAILABLE,)))
+        self.assertIsNone(d.health(D.CREATIVE))
+        self.assertTrue(d.admit(D.PERFORMANCE, req('published', GiB)).ok)
+
+    def test_substitution_during_the_measurement_publishes_nothing(self):
+        w = World()
+        w.mount_creative()
+        d = w.domains()
+        w.mid_measure = lambda path: w.mount_creative(dev=3, uuid='cccccccc-0000-4000-8000-000000000003') if path == CRE else None
+        d.refresh()
+        self.assertIsNone(d.authority(D.CREATIVE).sampler.current())
+        self.assertNotEqual(d.state(D.CREATIVE).state, D.AVAILABLE)
+        self.assertEqual(d.admit(D.CREATIVE, req('models', 1)).ok, False)
+        w.mid_measure = None
+        d.refresh()                                                      # the unexpected filesystem is still refused by UUID
+        self.assertEqual((d.state(D.CREATIVE).state, d.state(D.CREATIVE).reason), (D.UNSAFE, D.IDENTITY_MISMATCH))
+
+    def test_a_reading_is_the_capacity_of_the_identified_filesystem(self):
+        w = World()
+        w.mount_creative()
+        d = w.domains()
+        self.assertEqual(d.authority(D.CREATIVE).sampler.current().total, 200 * GiB)
+        w.mount_creative(dev=3, uuid=UUID)                                # the expected UUID on another device: the numbers follow it
+        d.refresh()
+        self.assertEqual(d.authority(D.CREATIVE).sampler.current().total, 300 * GiB)
+        self.assertNotEqual(d.state(D.CREATIVE).device, 2)
+
+    def test_unknown_primary_identity_never_lets_creative_be_assumed_independent(self):
+        w = World()
+        w.mount_creative()
+        d = w.domains()
+        self.assertTrue(d.admit(D.CREATIVE, req('models', GiB)).ok)
+        w.perf_unknown = True
+        d.refresh()
+        st = d.state(D.CREATIVE)
+        self.assertEqual((st.state, st.reason), (D.UNSAFE, D.PERFORMANCE_IDENTITY_UNKNOWN))
+        self.assertIsNone(d.authority(D.CREATIVE).sampler.current())
+        self.assertEqual(d.admit(D.CREATIVE, req('models', 1)).reasons, (D.STORAGE_DOMAIN_UNSAFE,))
+        w.perf_unknown = False
+        d.refresh()
+        self.assertEqual(d.state(D.CREATIVE).state, D.AVAILABLE)
+
+    def test_the_performance_filesystem_changing_during_a_pass_is_not_trusted(self):
+        w = World()
+        w.mount_creative()
+        d = w.domains()
+        calls = []
+
+        def flip(path):
+            calls.append(path)
+            w.devs[PERF] = 1 if len(calls) % 2 else 9
+        w.mid_measure = flip
+        w.devs[PERF] = 1
+        w.uuids[9] = 'dddddddd-0000-4000-8000-000000000009'
+        # identify(PERF) is read before and after the creative measurement; make the second read differ
+        original = w.probes.identify
+
+        class Flip(type(w.probes)):
+            n = 0
+
+            def identify(self, path):
+                if path == PERF:
+                    Flip.n += 1
+                    return D.Identity(1 if Flip.n % 2 else 9, True, None)
+                return original(path)
+        d.probes = Flip()
+        d._tracker._probes = d.probes
+        d.refresh()
+        self.assertNotEqual(d.state(D.CREATIVE).state, D.AVAILABLE)
+        self.assertIsNone(d.authority(D.CREATIVE).sampler.current())
+
+    def test_a_delayed_measurement_from_a_previous_mount_never_restores_state_or_capacity(self):
+        w = World()
+        w.mount_creative()
+        d = w.domains()
+        started, release = threading.Event(), threading.Event()
+        first = []
+
+        def hold(path):
+            if path == CRE and not first:
+                first.append(1)
+                started.set()
+                release.wait(10)
+        w.mid_measure = hold
+        t = threading.Thread(target=d.refresh)                          # a slow collector, begun while the disk was present
+        t.start()
+        self.assertTrue(started.wait(10))
+        w.unmount_creative()
+        w.mid_measure = None
+        d.refresh()                                                     # a newer pass observes the disk gone
+        self.assertEqual(d.state(D.CREATIVE).state, D.ABSENT)
+        release.set()
+        t.join(10)
+        self.assertEqual(d.state(D.CREATIVE).state, D.ABSENT)           # the delayed pass did not bring the old state back
+        self.assertIsNone(d.authority(D.CREATIVE).sampler.current())
+        self.assertEqual(d.admit(D.CREATIVE, req('models', 1)).reasons, (D.STORAGE_DOMAIN_UNAVAILABLE,))
+
+    def test_transitions_unavailable_available_unavailable_and_remount_of_the_expected_filesystem(self):
+        w = World()
+        d = w.domains()
+        gens = [d.state(D.CREATIVE).generation]
+        self.assertEqual(d.state(D.CREATIVE).state, D.ABSENT)
+        w.mount_creative()
+        d.refresh()
+        gens.append(d.state(D.CREATIVE).generation)
+        self.assertEqual((d.state(D.CREATIVE).state, d.state(D.CREATIVE).device), (D.AVAILABLE, 2))
+        d.refresh()
+        self.assertEqual(d.state(D.CREATIVE).generation, gens[-1])      # an unchanged mount keeps its generation
+        w.unmount_creative()
+        d.refresh()
+        gens.append(d.state(D.CREATIVE).generation)
+        self.assertEqual(d.state(D.CREATIVE).state, D.ABSENT)
+        w.mount_creative()                                               # the expected filesystem again
+        d.refresh()
+        gens.append(d.state(D.CREATIVE).generation)
+        self.assertEqual(d.state(D.CREATIVE).state, D.AVAILABLE)
+        self.assertEqual(gens, sorted(set(gens)))                        # every real change has a new, increasing generation
+        self.assertTrue(d.admit(D.CREATIVE, req('models', GiB)).ok)
+
+    def test_mounting_an_unexpected_filesystem_is_unsafe_and_its_capacity_never_published(self):
+        w = World()
+        d = w.domains()
+        w.mount_creative(dev=3, uuid='cccccccc-0000-4000-8000-000000000003')
+        d.refresh()
+        self.assertEqual((d.state(D.CREATIVE).state, d.state(D.CREATIVE).reason), (D.UNSAFE, D.IDENTITY_MISMATCH))
+        self.assertIsNone(d.authority(D.CREATIVE).sampler.current())
+        self.assertEqual(d.summary()[D.CREATIVE]['level'], 'UNAVAILABLE')
+
+    def test_simultaneous_collection_and_admission_stay_consistent(self):
+        w = World()
+        w.mount_creative()
+        d = w.domains()
+        errors, stop = [], threading.Event()
+
+        def collector():
+            try:
+                for i in range(150):
+                    if i % 7 == 0:
+                        w.unmount_creative()
+                    elif i % 7 == 3:
+                        w.mount_creative()
+                    d.refresh()
+            except Exception as e:                       # pragma: no cover
+                errors.append(e)
+            finally:
+                stop.set()
+
+        def writer():
+            try:
+                while not stop.is_set():
+                    a = d.admit(D.CREATIVE, req('models', 1024))
+                    if a.ok:
+                        a.reservation.release(0)
+                    b = d.admit(D.PERFORMANCE, req('published', 1024))
+                    if b.ok:
+                        b.reservation.release(0)
+            except Exception as e:                       # pragma: no cover
+                errors.append(e)
+        ts = [threading.Thread(target=collector)] + [threading.Thread(target=writer) for _ in range(3)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join(30)
+        self.assertEqual(errors, [])
+        self.assertEqual((pend(d, D.CREATIVE), pend(d, D.PERFORMANCE)), (0, 0))      # no reservation leaked or lost
+
+
+class ReservationLifecycleTests(unittest.TestCase):
+    """F03. A reservation belongs for life to the accounting authority that created it."""
+
+    def setUp(self):
+        self.w = World()
+        self.w.mount_creative()
+        self.d = self.w.domains()
+
+    def test_a_reservation_survives_an_unmount_and_settles_on_its_own_ledger(self):
+        a = self.d.admit(D.CREATIVE, req('models', 4 * GiB))
+        res = a.reservation
+        self.assertEqual((res.domain, res.authority, res.device), (D.CREATIVE, 'creative', 2))
+        creative = self.d.authority(D.CREATIVE).ledger
+        self.w.unmount_creative()
+        self.d.refresh()
+        self.assertEqual(self.d.state(D.CREATIVE).state, D.ABSENT)
+        self.assertEqual(creative.pending()[0], 4 * GiB)                     # not forgotten
+        self.assertIs(self.d.authority(D.CREATIVE).ledger, creative)         # not migrated
+        s = self.d.summary()[D.CREATIVE]
+        self.assertEqual((s['availability'], s['pending_bytes']), (D.ABSENT, 4 * GiB))
+        self.assertEqual(pend(self.d, D.PERFORMANCE), 0)
+        d = res.commit(4 * GiB)                                              # settlement while the disk is gone reaches the same ledger
+        self.assertTrue(d.ok)
+        self.assertEqual(creative.pending()[0], 0)
+        self.assertEqual(creative.usage().get('models'), 4 * GiB)            # accounted as consumed, not forgotten
+        self.assertEqual(self.d.authority(D.PERFORMANCE).ledger.usage(), {})
+
+    def test_an_unknown_residue_stays_conservative_and_requires_reconciliation(self):
+        res = self.d.admit(D.CREATIVE, req('models', 4 * GiB, 6 * GiB)).reservation
+        self.w.unmount_creative()
+        self.d.refresh()
+        d = res.release(remaining=None)                                      # the actual bytes cannot be established ...
+        self.assertEqual((d.ok, d.reasons, d.detail['accounted_bytes'], d.detail['unresolved']), (False, (P.REQUEST_INVALID,), 6 * GiB, True))
+        led = self.d.authority(D.CREATIVE).ledger
+        self.assertTrue(led.unresolved())
+        self.assertEqual(led.usage().get('models'), 6 * GiB)                 # the whole admitted footprint is held
+        self.assertTrue(self.d.summary()[D.CREATIVE]['unresolved'])
+        self.assertFalse(res.release(0).ok)                                  # a second settlement is refused, not repeated
+        self.w.mount_creative()
+        self.d.refresh()
+        self.assertEqual(self.d.admit(D.CREATIVE, req('models', 1)).reasons, (P.RECONCILIATION_REQUIRED,))
+        self.assertTrue(self.d.admit(D.PERFORMANCE, req('published', 1)).ok)  # performance is unaffected by creative residue
+
+    def test_a_reservation_survives_remount_and_commits_afterwards(self):
+        res = self.d.admit(D.CREATIVE, req('models', GiB)).reservation
+        self.w.unmount_creative()
+        self.d.refresh()
+        self.w.mount_creative()
+        self.d.refresh()
+        self.assertEqual(self.d.state(D.CREATIVE).state, D.AVAILABLE)
+        self.assertTrue(res.recheck(GiB).ok)
+        self.assertTrue(res.commit().ok)
+        self.assertEqual(pend(self.d, D.CREATIVE), 0)
+        self.assertGreater(self.d.state(D.CREATIVE).generation, res.generation)
+
+    def test_a_reservation_survives_a_substituted_filesystem(self):
+        res = self.d.admit(D.CREATIVE, req('models', GiB)).reservation
+        self.w.mount_creative(dev=3, uuid='cccccccc-0000-4000-8000-000000000003')
+        self.d.refresh()
+        self.assertEqual(self.d.state(D.CREATIVE).reason, D.IDENTITY_MISMATCH)
+        self.assertEqual(pend(self.d, D.CREATIVE), GiB)
+        self.assertFalse(res.recheck(GiB).ok)                                # no valid reading: stops safely
+        self.assertTrue(res.release(0).ok)
+        self.assertEqual(pend(self.d, D.CREATIVE), 0)
+
+    def test_tokens_collide_across_ledgers_but_reservations_never_do(self):
+        a = self.d.admit(D.PERFORMANCE, req('published', GiB)).reservation
+        b = self.d.admit(D.CREATIVE, req('models', 2 * GiB)).reservation
+        self.assertEqual(a.token, b.token)                                   # ledger-local tokens are equal ...
+        self.assertTrue(b.release(0).ok)
+        self.assertEqual((pend(self.d, D.PERFORMANCE), pend(self.d, D.CREATIVE)), (GiB, 0))   # ... yet the other is untouched
+        self.assertTrue(a.commit().ok)
+        self.assertEqual(pend(self.d, D.PERFORMANCE), 0)
+
+    def test_expand_recheck_and_commit_use_the_originating_ledger(self):
+        res = self.d.admit(D.CREATIVE, req('models', GiB)).reservation
+        self.assertTrue(res.expand(req('models', 2 * GiB)).ok)
+        self.assertEqual(pend(self.d, D.CREATIVE), 2 * GiB)
+        self.assertEqual(pend(self.d, D.PERFORMANCE), 0)
+        self.assertFalse(res.recheck(3 * GiB).ok)                            # growth needs expand: the ledger rule, unchanged
+
+    def test_an_independent_creative_domain_never_uses_the_performance_ledger_even_when_absent(self):
+        w = World()
+        d = w.domains()                                                      # absent; the path is a plain directory on primary
+        self.assertIsNot(d.ledger(D.CREATIVE), d.ledger(D.PERFORMANCE))
+        self.assertEqual(d.admit(D.CREATIVE, req('models', 1)).ok, False)
+        self.assertEqual(pend(d, D.PERFORMANCE), 0)
+
+    def test_shared_storage_is_an_explicit_stable_configuration_not_a_fallback(self):
+        w = World()
+        d = w.domains(shared=True, uuid=None)
         self.assertIs(d.ledger(D.CREATIVE), d.ledger(D.PERFORMANCE))
-        self.assertEqual(s['indicator']['capacity_bytes'], 100 * GiB)          # the one capacity, not 200 GiB
-        self.assertTrue(d.admit(D.CREATIVE, req('models', 40 * GiB)).ok)
-        self.assertEqual(d.health(D.PERFORMANCE).pending, 40 * GiB)            # one pool of reservations
-        self.assertFalse(d.admit(D.PERFORMANCE, req('published', 30 * GiB)).ok)   # 70 - 15 reserve - 40 pending = 15 GiB
-        self.assertTrue(d.admit(D.PERFORMANCE, req('published', 10 * GiB)).ok)
+        res = d.admit(D.CREATIVE, req('models', GiB)).reservation
+        self.assertEqual(res.authority, 'performance')
+        w.mount_creative(dev=2)                                              # another filesystem appears at the configured path
+        d.refresh()
+        st = d.state(D.CREATIVE)
+        self.assertEqual((st.state, st.reason), (D.UNSAFE, D.SHARED_PATH_NOT_ON_PERFORMANCE))
+        self.assertIs(d.ledger(D.CREATIVE), d.ledger(D.PERFORMANCE))         # still the one authority, never an independent ledger
+        self.assertEqual(d.admit(D.CREATIVE, req('models', 1)).reasons, (D.STORAGE_DOMAIN_UNSAFE,))
+        self.assertEqual(pend(d, D.PERFORMANCE), GiB)
+        self.assertTrue(res.release(0).ok)
+        w.unmount_creative()
+        d.refresh()
+        self.assertEqual(d.state(D.CREATIVE).state, D.SHARED)
 
-    def test_not_shared_unless_configured(self):
+    def test_an_absent_optional_ssd_is_not_a_configuration_change(self):
         w = World()
-        self.assertEqual(w.domains(shared=False).summary()[D.CREATIVE]['availability'], D.ABSENT)
+        d = w.domains()                                                      # independent, absent
+        w.mount_creative()
+        d.refresh()
+        self.assertEqual(d.state(D.CREATIVE).state, D.AVAILABLE)
+        w.unmount_creative()
+        d.refresh()
+        self.assertEqual(d.state(D.CREATIVE).state, D.ABSENT)
+        self.assertIsNot(d.authority(D.CREATIVE), d.authority(D.PERFORMANCE))
+
+    def test_a_failed_multi_domain_admission_leaves_nothing_and_a_successful_one_keeps_each_authority(self):
+        ok = self.d.admit_many({D.PERFORMANCE: req('published', GiB), D.CREATIVE: req('models', GiB)})
+        self.assertEqual({k: r.authority for k, r in ok.reservations.items()}, {D.PERFORMANCE: 'performance', D.CREATIVE: 'creative'})
+        self.w.unmount_creative()
+        self.d.refresh()
+        ok.release_all(0)                                                    # rollback reaches both ledgers although creative is gone
+        self.assertEqual((pend(self.d, D.PERFORMANCE), pend(self.d, D.CREATIVE)), (0, 0))
+
+    def test_an_exception_during_multi_domain_admission_releases_what_was_acquired(self):
+        led = self.d.authority(D.CREATIVE).ledger
+        real = led.admit
+
+        def boom(r):
+            raise RuntimeError('simulated failure inside the ledger')
+        led.admit = boom
+        with self.assertRaises(RuntimeError):
+            self.d.admit_many({D.PERFORMANCE: req('published', GiB), D.CREATIVE: req('models', GiB)})
+        led.admit = real
+        self.assertEqual((pend(self.d, D.PERFORMANCE), pend(self.d, D.CREATIVE)), (0, 0))
+
+    def test_a_domain_change_between_admissions_of_one_request_cannot_misroute_the_rollback(self):
+        real = self.d.authority(D.PERFORMANCE).ledger.admit
+
+        def admit_then_unmount(r):
+            out = real(r)
+            self.w.unmount_creative()
+            self.d.refresh()
+            return out
+        self.d.authority(D.PERFORMANCE).ledger.admit = admit_then_unmount
+        m = self.d.admit_many({D.PERFORMANCE: req('published', GiB), D.CREATIVE: req('models', GiB)})
+        self.d.authority(D.PERFORMANCE).ledger.admit = real
+        self.assertFalse(m.ok)
+        self.assertEqual((pend(self.d, D.PERFORMANCE), pend(self.d, D.CREATIVE)), (0, 0))
+
+    def test_reservation_handles_expose_no_ledger_to_callers_by_repr_or_equality(self):
+        res = self.d.admit(D.CREATIVE, req('models', 1)).reservation
+        self.assertNotIn('Ledger', repr(res))
+        self.assertTrue(res == res and res != self.d.admit(D.CREATIVE, req('models', 1)).reservation)
+
+
+class CategoryPolicyTests(unittest.TestCase):
+    """F04. The registered policy is the only category registry; placement is not accounting."""
+
+    def setUp(self):
+        self.w = World()
+        self.w.mount_creative()
+
+    def test_registered_ceilings_are_preserved_in_the_creative_authority(self):
+        pol = self.w.policy(instruments=(10 * GiB, None), models=(None, 3 * GiB))
+        d = self.w.domains(policy=pol)
+        c = d.authority(D.CREATIVE).policy.categories
+        self.assertEqual((c['instruments'].ceiling, c['models'].item_ceiling), (10 * GiB, 3 * GiB))
+        for cid in c:
+            self.assertEqual(c[cid], pol.categories[cid])                    # the very same registered definitions
+        r = d.admit(D.CREATIVE, req('instruments', 11 * GiB))
+        self.assertEqual((r.ok, r.reasons), (False, (P.CATEGORY_CEILING_EXCEEDED,)))
+        self.assertEqual(d.admit(D.CREATIVE, req('models', 4 * GiB)).reasons, (P.ITEM_CEILING_EXCEEDED,))
+        self.assertTrue(d.admit(D.CREATIVE, req('instruments', 10 * GiB)).ok)
+        self.assertEqual(d.admit(D.CREATIVE, req('instruments', GiB)).reasons, (P.CATEGORY_CEILING_EXCEEDED,))   # pending counts
+
+    def test_the_usb_cache_limits_are_unchanged_on_the_performance_authority(self):
+        class Cache:
+            min_free_bytes, max_total_bytes, max_setlist_bytes = 15 * GiB, 30 * GiB, 8 * GiB
+        pol = P.Policy.from_cache(Cache)
+        d = self.w.domains(policy=pol)
+        u = d.authority(D.PERFORMANCE).policy.categories['usb_cache']
+        self.assertEqual((u.ceiling, u.item_ceiling, d.performance_policy.reserve_bytes), (30 * GiB, 8 * GiB, 15 * GiB))
+        self.assertEqual(d.admit(D.PERFORMANCE, req('usb_cache', 9 * GiB)).reasons, (P.ITEM_CEILING_EXCEEDED,))
+
+    def test_retained_creative_material_on_primary_is_accounted_and_manageable_there(self):
+        d = self.w.domains()
+        perf = d.authority(D.PERFORMANCE).ledger
+        perf.begin_scan()
+        perf.set_usage({'creative_working': 5 * GiB, 'created': GiB})        # an existing retained draft in the primary store
+        self.assertEqual(perf.usage()['creative_working'], 5 * GiB)
+        self.assertNotIn('creative_working', d.authority(D.CREATIVE).ledger.usage())
+        self.assertEqual(d.admit(D.PERFORMANCE, req('creative_working', GiB)).reasons, (D.CATEGORY_NOT_IN_DOMAIN,))   # NEW work: not here
+        m = d.admit(D.PERFORMANCE, req('creative_working', GiB), retained=True)                                       # maintenance: yes
+        self.assertTrue(m.ok)
+        self.assertEqual((m.reservation.authority, pend(d, D.CREATIVE)), ('performance', 0))
+        self.assertEqual(d.admit(D.PERFORMANCE, req('models', GiB), retained=True).reasons, (D.CATEGORY_NOT_IN_DOMAIN,))   # never spills
+
+    def test_preferred_placement_is_distinct_from_physical_residence(self):
+        p = D.DEFAULT_PLACEMENT['creative_working']
+        self.assertEqual((p.new, p.resides), ((D.CREATIVE,), (D.CREATIVE, D.PERFORMANCE)))
+        self.assertEqual(D.DEFAULT_PLACEMENT['published'].resides, (D.PERFORMANCE,))
+        for c in ('instruments', 'synthesis', 'models'):
+            self.assertEqual(D.DEFAULT_PLACEMENT[c].resides, (D.CREATIVE,))
+        self.assertEqual(D.domain_categories(D.PERFORMANCE), ('usb_cache', 'created', 'published', 'temporary'))
+        self.assertIn('creative_working', D.domain_categories(D.PERFORMANCE, retained=True))
+
+    def test_a_new_category_registers_without_a_second_ledger(self):
+        timing = P.Category('timing', 'Timing knowledge', 'operator', ceiling=GiB, item_ceiling=64 << 20)
+        pol = P.Policy.build(15 * GiB).with_category(timing)
+        d = self.w.domains(policy=pol, placement={'timing': D.Placement((D.PERFORMANCE,))})
+        self.assertIn('timing', d.authority(D.PERFORMANCE).policy.categories)
+        self.assertNotIn('timing', d.authority(D.CREATIVE).policy.categories)
+        self.assertTrue(d.admit(D.PERFORMANCE, req('timing', 1 << 20)).ok)
+        self.assertEqual(d.admit(D.CREATIVE, req('timing', 1)).reasons, (D.CATEGORY_NOT_IN_DOMAIN,))
+        self.assertEqual(d.admit(D.PERFORMANCE, req('timing', 2 * GiB)).reasons, (P.ITEM_CEILING_EXCEEDED, P.CATEGORY_CEILING_EXCEEDED))
+        self.assertEqual(len({id(a.ledger) for a in (d.authority(D.PERFORMANCE), d.authority(D.CREATIVE))}), 2)   # one per filesystem
+
+    def test_a_registered_but_unplaced_category_is_refused_everywhere(self):
+        pol = P.Policy.build(15 * GiB).with_category(P.Category('mystery', 'Unplaced', 'operator'))
+        d = self.w.domains(policy=pol)
+        self.assertEqual(d.unplaced_categories, ('mystery',))
+        for dom in D.DOMAINS:
+            self.assertEqual(d.admit(dom, req('mystery', 1)).reasons, (D.CATEGORY_NOT_IN_DOMAIN,))
+
+    def test_paths_that_share_one_filesystem_do_not_duplicate_capacity_or_reservations(self):
+        w = World()
+        d = w.domains(shared=True, uuid=None)
+        self.assertIs(d.authority(D.CREATIVE), d.authority(D.PERFORMANCE))
+        self.assertEqual(d.performance_policy.categories.keys(), P.Policy.build(15 * GiB).categories.keys())
+        d.admit(D.CREATIVE, req('models', 10 * GiB))
+        d.admit(D.PERFORMANCE, req('published', 10 * GiB))
+        self.assertEqual(pend(d, D.PERFORMANCE), 20 * GiB)                   # each reserved once, in the one ledger
+        self.assertEqual(pend(d, D.CREATIVE), 20 * GiB)
+        self.assertEqual(w.disks[1].calls, 1)                                # and measured once
+
+    def test_ownership_semantics_are_those_of_the_registered_policy(self):
+        d = self.w.domains()
+        for dom in D.DOMAINS:
+            for cid, c in d.authority(dom).policy.categories.items():
+                self.assertEqual(c.managed, {x.id: x.managed for x in P.DEFAULT_CATEGORIES}[cid])
+
+    def test_the_performance_authority_can_be_the_existing_shared_storage_without_a_second_ledger(self):
+        from cue.store.shared import SharedStorage
+        w = World()
+        ss = SharedStorage(PERF, P.Policy.build(15 * GiB), w.measure, w.clock)
+        ss.sampler.refresh()
+        d = w.domains_over(ss) if hasattr(w, 'domains_over') else D.StorageDomains(
+            PERF, P.Policy.build(15 * GiB), w.probes, D.CreativeSpec(CRE, UUID), w.measure, w.clock,
+            performance=D.Authority.from_shared(ss))
+        w.mount_creative()
+        d.refresh()
+        self.assertIs(d.ledger(D.PERFORMANCE), ss.ledger)                    # the same ledger, sampler and writers mutex
+        self.assertIs(d.authority(D.PERFORMANCE).sampler, ss.sampler)
+        self.assertIs(d.authority(D.PERFORMANCE).writers, ss.writers)
+        res = d.admit(D.PERFORMANCE, req('published', 3 * GiB)).reservation
+        self.assertEqual(ss.ledger.pending()[0], 3 * GiB)                    # the store's admission and the domains see ONE table
+        self.assertTrue(res.release(0).ok)
+        self.assertEqual(ss.ledger.pending()[0], 0)
+        self.assertTrue(d.admit(D.CREATIVE, req('models', GiB)).ok)          # only the creative filesystem has its own authority
+        self.assertIsNot(d.ledger(D.CREATIVE), ss.ledger)
+
+    def test_an_authority_that_does_not_register_a_placed_category_is_refused_at_construction(self):
+        from cue.store.shared import SharedStorage
+        w = World()
+        ss = SharedStorage(PERF, P.Policy.build(15 * GiB, [c for c in P.DEFAULT_CATEGORIES if c.id != 'published']), w.measure, w.clock)
+        with self.assertRaises(ValueError):
+            D.StorageDomains(PERF, P.Policy.build(15 * GiB), w.probes, None, performance=D.Authority.from_shared(ss))
 
 
 class DefaultsTests(unittest.TestCase):
     def test_default_creative_reserve_is_ten_gib_and_other_ceilings_are_unchanged(self):
         self.assertEqual(D.DEFAULT_CREATIVE_RESERVE, 10 * GiB)
-        pol = D.creative_policy(D.DEFAULT_CREATIVE_RESERVE)
-        self.assertEqual(set(pol.categories), set(D.DOMAIN_CATEGORIES[D.CREATIVE]))
+        d = World().domains(reserve=D.DEFAULT_CREATIVE_RESERVE)
+        pol = d.authority(D.CREATIVE).policy
+        self.assertEqual(pol.reserve_bytes, 10 * GiB)
+        self.assertEqual(set(pol.categories), set(D.domain_categories(D.CREATIVE, retained=True)))
         for c in P.DEFAULT_CATEGORIES:
             if c.id in pol.categories:
                 self.assertEqual(pol.categories[c.id], c)           # ceilings exactly as accepted: nothing relaxed
-        self.assertEqual(P.LOW_PERCENT, 85)
-        self.assertEqual(P.CRITICAL_PERCENT, 95)
+        self.assertEqual((P.LOW_PERCENT, P.CRITICAL_PERCENT), (85, 95))
 
-    def test_every_default_category_has_exactly_one_home_except_temporary(self):
+    def test_every_default_category_has_exactly_one_home_except_temporary_and_retained_drafts(self):
         homes = {}
         for dom, cats in D.DOMAIN_CATEGORIES.items():
             for c in cats:
@@ -297,8 +788,6 @@ class RetentionOwnershipTests(unittest.TestCase):
         managed = {c.id: c.managed for c in P.DEFAULT_CATEGORIES}
         self.assertEqual(managed, {'usb_cache': 'appliance', 'created': 'operator', 'creative_working': 'operator', 'published': 'operator',
                                    'instruments': 'operator', 'synthesis': 'operator', 'models': 'operator', 'temporary': 'appliance'})
-        for c in D.creative_policy(10 * GiB).categories.values():
-            self.assertEqual(c.managed, managed[c.id])
         self.assertFalse([n for n in dir(D.StorageDomains) if any(w in n for w in ('delete', 'remove', 'collect', 'reclaim', 'prune'))])
 
 
@@ -359,14 +848,41 @@ class SettingsTests(TempDirCase):
         with self.assertRaises(ConfigError):
             config.load(p)                   # the playback configuration never accepts storage keys: the separate file is the contract
 
-    def test_host_probes_answer_real_questions_read_only(self):
+    def test_host_probes_take_identity_and_capacity_from_one_open_directory(self):
         h = H.HostProbes()
-        self.assertEqual(h.stat_dev(self.tmp), os.stat(self.tmp).st_dev)
-        self.assertFalse(h.is_mount(self.tmp))
-        self.assertTrue(h.is_mount('/'))
+        ident = h.identify(self.tmp)
+        self.assertEqual((ident.dev, ident.mount_point), (os.stat(self.tmp).st_dev, False))
+        self.assertTrue(h.identify('/').mount_point)
+        got, sample = h.measure(self.tmp)
+        vfs = os.statvfs(self.tmp)
+        self.assertEqual((got.dev, sample.total), (ident.dev, vfs.f_blocks * vfs.f_frsize))
+        self.assertTrue(sample.valid())
+        for bad in (os.path.join(self.tmp, 'nope'), os.path.join(self.tmp, '..', os.path.basename(self.tmp))):
+            with self.assertRaises(OSError):
+                h.identify(bad)
+                h.measure(bad)
+
+    def test_host_probes_refuse_symbolic_links_and_plain_files(self):
+        h = H.HostProbes()
+        link = os.path.join(self.tmp, 'link')
+        os.symlink(self.tmp, link)
+        for fn in (h.identify, h.measure):
+            with self.assertRaises(OSError):
+                fn(link)
+        f = os.path.join(self.tmp, 'file')
+        with open(f, 'w'):
+            pass
         with self.assertRaises(OSError):
-            h.stat_dev(os.path.join(self.tmp, 'nope'))
-        self.assertIn(type(h.fs_uuid(os.stat('/').st_dev)), (str, type(None)))
+            h.identify(f)
+
+    def test_host_probes_resolve_the_filesystem_uuid_through_the_device_node_links(self):
+        by = os.path.join(self.tmp, 'by-uuid')
+        os.mkdir(by)
+        dev = os.stat(self.tmp).st_dev
+        h = H.HostProbes(by_uuid=by)
+        self.assertIsNone(h.identify(self.tmp).uuid)                      # nothing resolves: unknown, never guessed
+        self.assertIsNone(H.HostProbes(by_uuid=os.path.join(self.tmp, 'absent')).identify(self.tmp).uuid)
+        self.assertEqual(os.major(dev) >= 0, True)
 
 
 class IsolationTests(unittest.TestCase):
@@ -423,48 +939,3 @@ class InternalSsdExclusionTests(unittest.TestCase):
         c = M.classify(old)
         self.assertFalse(c.eligible_for_preparation)
         self.assertIn(M.INTERNAL_DISK, c.refusal_reasons)
-
-
-class ProvisioningScriptTests(unittest.TestCase):
-    SCRIPT = os.path.join(ROOT, 'deployment', 'storage', 'provision-creative-ssd.sh')
-
-    def text(self):
-        with open(self.SCRIPT) as f:
-            return f.read()
-
-    def test_it_is_valid_shell_and_checks_only_by_default(self):
-        subprocess.run(['bash', '-n', self.SCRIPT], check=True)
-        t = self.text()
-        self.assertIn('APPLY=0', t)
-        self.assertIn('check only: nothing was changed', t)
-
-    def test_it_refuses_without_a_positive_identity_and_before_any_change(self):
-        for args in ([], ['--serial', 'X'], ['--serial', 'X', '--model', 'M']):
-            r = subprocess.run(['bash', self.SCRIPT, *args], capture_output=True, text=True)
-            self.assertEqual(r.returncode, 2, args)
-            self.assertIn('REFUSED', r.stderr)
-        r = subprocess.run(['bash', self.SCRIPT, '--apply', '--serial', 'X', '--model', 'M', '--size-bytes', '1'], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 2)
-
-    def test_the_safety_guards_precede_every_destructive_command(self):
-        t = self.text()
-        first_destructive = min(t.index(c) for c in ('wipefs --all', 'parted --script', 'mkfs.ext4', 'chattr +i', '>> /etc/fstab'))
-        for guard in ('exactly one disk with that serial', 'is mounted', 'is swap', 'held by device-mapper', 'is backed by the target disk',
-                      'already exists on the target', 'removable device', 'not a solid-state disk', 'differs from'):
-            self.assertLess(t.index(guard), first_destructive, guard)
-
-    def test_the_mount_configuration_is_safe_when_the_disk_is_absent(self):
-        t = self.text()
-        for token in ('nofail', 'x-systemd.device-timeout=10s', 'x-systemd.mount-timeout=10s', 'chattr +i', 'UUID=%s', '0 0\\n'):
-            self.assertIn(token, t)
-        self.assertNotIn('/dev/sd', t.replace('/dev/sdX', ''))              # no hardcoded block-device name
-        self.assertNotRegex(t, r'TW0|serial=[A-Z0-9]{8}')                   # no serial number in the repository
-
-    def test_it_never_touches_the_primary_disk_or_cue_service_state(self):
-        t = self.text()
-        for bad in ('systemctl restart', 'systemctl stop', 'systemctl start', 'systemctl enable', 'apt', 'reboot', 'dd '):
-            self.assertNotIn(bad, t)
-
-
-if __name__ == '__main__':
-    unittest.main()

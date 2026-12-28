@@ -14,7 +14,8 @@ from ..domain import manifest as M
 from ..domain.model import (Asset, Build, ContentDigest, Library, Setlist, Song, bad_id)
 from . import errors as E
 from . import fsio
-from .layout import FORMAT, RESERVED_KINDS, is_category, is_sha, is_uuid
+from . import timing_records as TR
+from .layout import CATALOG_FORMAT_TIMING, FORMAT, RESERVED_KINDS, TIMING_CATEGORY, is_category, is_sha, is_uuid
 
 MIGRATIONS: dict = {}       # {from_format: callable} - empty: no durable V2 format other than 1 has ever existed
 GAIN_STATES = ('disabled', 'applied', 'unity', 'bypassed')   # the playable states of cue.normalization
@@ -34,15 +35,18 @@ def _exact(doc, keys, what, optional=()):
                        missing=sorted(missing)[:4])
 
 
-def check_format(doc, what: str) -> None:
+def check_format(doc, what: str, supported: int = FORMAT) -> int:
+    """The document's format, which must be understood by this release (`supported` is the highest format of THAT document
+    kind: 1 everywhere except the catalog, which may be 2 once the explicit timing transition has been made)."""
     f = doc.get('format') if isinstance(doc, dict) else None
     if type(f) is not int:
         raise _corrupt(f'{what} has no format version')
-    if f > FORMAT:
-        raise E.StoreError(E.UNSUPPORTED_FORMAT, f'{what} is format {f}; this release understands format {FORMAT}. '
-                           'Update Cue; the data is preserved unchanged', {'found': f, 'supported': FORMAT})
+    if f > supported:
+        raise E.StoreError(E.UNSUPPORTED_FORMAT, f'{what} is format {f}; this release understands format {supported}. '
+                           'Update Cue; the data is preserved unchanged', {'found': f, 'supported': supported})
     if f < FORMAT and f not in MIGRATIONS:
         raise E.StoreError(E.UNSUPPORTED_FORMAT, f'{what} has format {f} and no migration exists', {'found': f})
+    return f
 
 
 # -- catalog -------------------------------------------------------------------------------------------------------
@@ -71,6 +75,7 @@ class Catalog:
     builds: tuple = ()
     pins: tuple = ()
     extensions: object = field(default_factory=lambda: MappingProxyType({}))   # kind -> id -> tuple of digests
+    timing: TR.TimingCatalog | None = None     # None: format 1 (timing never enabled); a TimingCatalog (possibly empty): format 2, for ever
 
     def build(self, build_id: str) -> BuildRecord | None:
         return next((b for b in self.builds if b.build_id == build_id), None)
@@ -84,8 +89,12 @@ def extension_digests(ext) -> set:
     return {d for ids in ext.values() for ds in ids.values() for d in ds}
 
 
+def timing_digests(cat: Catalog) -> set:
+    return cat.timing.digests() if cat.timing is not None else set()
+
+
 def root_digests(cat: Catalog) -> set:
-    out = library_digests(cat.library) | set(cat.pins) | extension_digests(cat.extensions)
+    out = library_digests(cat.library) | set(cat.pins) | extension_digests(cat.extensions) | timing_digests(cat)
     for b in cat.builds:
         out |= set(b.digests)
     return out
@@ -96,8 +105,8 @@ def empty_catalog(store_id: str) -> Catalog:
 
 
 def encode_catalog(cat: Catalog) -> bytes:
-    return fsio.dumps({
-        'format': FORMAT, 'kind': 'catalog', 'store_id': cat.store_id, 'generation': cat.generation,
+    doc = {
+        'format': FORMAT if cat.timing is None else CATALOG_FORMAT_TIMING, 'kind': 'catalog', 'store_id': cat.store_id, 'generation': cat.generation,
         'library': M.dump_manifest(cat.library),
         'objects': {d: {'size': o.size, 'category': o.category} for d, o in sorted(cat.objects.items())},
         'builds': [{'build_id': b.build_id, 'setlist_id': b.setlist_id, 'manifest_sha256': b.manifest_sha256,
@@ -105,7 +114,10 @@ def encode_catalog(cat: Catalog) -> bytes:
                     'digests': list(b.digests)} for b in cat.builds],
         'pins': list(cat.pins),
         'extensions': {k: {i: {'assets': list(ds)} for i, ds in sorted(v.items())}
-                       for k, v in sorted(cat.extensions.items())}})
+                       for k, v in sorted(cat.extensions.items())}}
+    if cat.timing is not None:
+        doc['timing'] = TR.encode(cat.timing)
+    return fsio.dumps(doc)
 
 
 def _natural(v) -> bool:
@@ -114,9 +126,9 @@ def _natural(v) -> bool:
 
 def decode_catalog(doc: dict, store_id: str) -> Catalog:
     """Validate and freeze. Raises StoreError: UNSUPPORTED_FORMAT for a newer format, STORE_CORRUPT otherwise."""
-    check_format(doc, 'the catalog')
-    _exact(doc, ('format', 'kind', 'store_id', 'generation', 'library', 'objects', 'builds', 'pins', 'extensions'),
-           'the catalog')
+    fmt = check_format(doc, 'the catalog', CATALOG_FORMAT_TIMING)
+    _exact(doc, ('format', 'kind', 'store_id', 'generation', 'library', 'objects', 'builds', 'pins', 'extensions')
+           + (('timing',) if fmt == CATALOG_FORMAT_TIMING else ()), 'the catalog')
     if doc['kind'] != 'catalog' or doc['store_id'] != store_id or not _natural(doc['generation']):
         raise _corrupt('the catalog identity or generation is invalid')
     try:
@@ -167,8 +179,13 @@ def decode_catalog(doc: dict, store_id: str) -> Catalog:
                 raise _corrupt('an extension record is invalid')
             sub[i] = tuple(a)
         ext[kind] = MappingProxyType(sub)
+    timing = (TR.decode(doc['timing'], doc['generation'], {s.song_id for s in loaded.library.songs})
+              if fmt == CATALOG_FORMAT_TIMING else None)
     cat = Catalog(store_id, doc['generation'], loaded.library, MappingProxyType(objects), tuple(builds), tuple(pins),
-                  MappingProxyType(ext))
+                  MappingProxyType(ext), timing)
+    tdig = timing_digests(cat)
+    if any((objects[d].category == TIMING_CATEGORY) != (d in tdig) for d in objects if d in objects):
+        raise _corrupt('a timing object is not recorded under the timing category, or another object is')
     if set(objects) != root_digests(cat):
         raise _corrupt('the object records do not match the retained roots (a root names an object with no record, '
                        'or a record has no root)', extra=sorted(set(objects) - root_digests(cat))[:3],
@@ -201,7 +218,8 @@ def decode_selection(doc: dict, store_id: str) -> Selection:
 
 
 # -- transaction intent -------------------------------------------------------------------------------------------
-INTENT_KINDS = ('commit', 'publish', 'activate', 'rollback', 'archive', 'export')
+TIMING_INTENT_KINDS = ('observe', 'candidate', 'approve', 'retire', 'discard', 'reset')   # written only under a format 2 catalog
+INTENT_KINDS = ('commit', 'publish', 'activate', 'rollback', 'archive', 'export') + TIMING_INTENT_KINDS
 
 
 @dataclass(frozen=True)
@@ -215,15 +233,18 @@ class Intent:
 
 
 def encode_intent(i: Intent, store_id: str) -> bytes:
-    return fsio.dumps({'format': FORMAT, 'kind': 'intent', 'store_id': store_id, 'txn': i.txn, 'op': i.kind,
+    return fsio.dumps({'format': CATALOG_FORMAT_TIMING if i.kind in TIMING_INTENT_KINDS else FORMAT, 'kind': 'intent',
+                       'store_id': store_id, 'txn': i.txn, 'op': i.kind,
                        'base_generation': i.base_generation, 'base_seq': i.base_seq, 'digests': list(i.digests),
                        'build_id': i.build_id})
 
 
 def decode_intent(doc: dict, store_id: str) -> Intent:
-    check_format(doc, 'a transaction intent')
+    fmt = check_format(doc, 'a transaction intent', CATALOG_FORMAT_TIMING)
     _exact(doc, ('format', 'kind', 'store_id', 'txn', 'op', 'base_generation', 'base_seq', 'digests', 'build_id'),
            'a transaction intent')
+    if (doc['op'] in TIMING_INTENT_KINDS) != (fmt == CATALOG_FORMAT_TIMING):
+        raise _corrupt('a transaction intent names an operation its format does not have')
     ds = doc['digests']
     if (doc['kind'] != 'intent' or doc['store_id'] != store_id or not is_uuid(doc['txn']) or doc['op'] not in INTENT_KINDS
             or not _natural(doc['base_generation']) or not _natural(doc['base_seq'])

@@ -170,6 +170,7 @@ DEFAULT_CATEGORIES = (
     Category('instruments', 'Instrument library', 'operator'),
     Category('synthesis', 'Synthesis assets', 'operator'),
     Category('models', 'AI models', 'operator'),
+    Category('timing', 'Timing knowledge', 'operator', ceiling=1 << 30),     # V4T T2: a ceiling, never a reservation (ADR 0043 section 7)
     Category('temporary', 'Temporary and cache data', 'appliance'),
 )
 

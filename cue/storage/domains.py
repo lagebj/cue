@@ -86,6 +86,7 @@ DEFAULT_PLACEMENT = MappingProxyType({
     'usb_cache': Placement((PERFORMANCE,)),
     'created': Placement((PERFORMANCE,)),
     'published': Placement((PERFORMANCE,)),                    # D04: every dependency of a performance is primary
+    'timing': Placement((PERFORMANCE,)),                       # ADR 0043: canonical timing documents are performance storage, never creative
     'creative_working': Placement((CREATIVE,), (PERFORMANCE, CREATIVE)),   # retained drafts already in the primary store stay there
     'instruments': Placement((CREATIVE,)),
     'synthesis': Placement((CREATIVE,)),

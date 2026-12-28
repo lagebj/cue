@@ -52,6 +52,7 @@ class SongEntry:
     playback_fp: str = ''               # structural identity of what a performance export reconstructs (F02); '' = unknown
     editable_fp: str = ''               # structural identity of what a full-project export reconstructs
     has_editable: bool = False          # a draft or earlier revisions exist beyond the latest published revision
+    has_timing: bool = False            # V4T T2: retained timing knowledge that NO format 1 backup reconstructs (ADR 0043 section 11)
 
 
 @dataclass(frozen=True)
@@ -200,17 +201,23 @@ def coverage(inv: Inventory, song: SongEntry) -> dict:
             best = (rank, r.receipt_id, got, play_ok, edit_ok)
     if best is None:
         return {'state': CHANGED if changed else NOT_BACKED_UP, 'receipt': None,
-                'unbacked_roles': _unbacked(False, False, needs_editable), 'covers_editing': not needs_editable,
+                'unbacked_roles': _unbacked(False, False, needs_editable, song.has_timing), 'covers_editing': not needs_editable,
                 'covered': frozenset()}
     _, rid, covered, play_ok, edit_ok = best
-    unbacked = _unbacked(play_ok, edit_ok, needs_editable)
+    unbacked = _unbacked(play_ok, edit_ok, needs_editable, song.has_timing)
     state = BACKED_UP if not unbacked else PARTLY_BACKED_UP if covered else CHANGED if changed else NOT_BACKED_UP
     return {'state': state, 'receipt': rid, 'unbacked_roles': unbacked,
             'covers_editing': EDITABLE not in unbacked, 'covered': frozenset(covered)}
 
 
-def _unbacked(play_ok: bool, edit_ok: bool, needs_editable: bool) -> tuple:
-    return tuple(r for r, missing in ((EDITABLE, needs_editable and not edit_ok), (PLAYBACK, not play_ok)) if missing)
+TIMING = 'timing'
+
+
+def _unbacked(play_ok: bool, edit_ok: bool, needs_editable: bool, has_timing: bool = False) -> tuple:
+    """Roles no verified backup reconstructs. Timing knowledge is never reconstructed by a format 1 receipt, however recent: a song that
+    holds any is never reported fully backed up, and so never offered as reclaimable, until a timing-aware backup exists (T4/T5)."""
+    return tuple(r for r, missing in ((EDITABLE, needs_editable and not edit_ok), (PLAYBACK, not play_ok),
+                                      (TIMING, has_timing)) if missing)
 
 
 def song_states(inv: Inventory, song: SongEntry) -> tuple:

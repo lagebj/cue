@@ -299,6 +299,13 @@ class BackupService:
             s = by.get(i)
             if s is None or not s.revisions:
                 raise ServiceError(SELECTION_INVALID, 'a selected song is not retained and published')
+        tc = getattr(snap, 'timing', None)
+        if profile == 'full' and tc is not None:
+            held = sorted(i for i in ids if not tc.song(i).empty)
+            if held:           # staged delivery (V4T T2 before T4/T5): a format 1 archive cannot carry timing knowledge, so a COMPLETE backup is refused
+                raise ServiceError(SELECTION_INVALID, 'a complete backup of songs that hold timing knowledge is not available '
+                                   'yet; a playback-only backup of the same songs is, and it does not include that knowledge',
+                                   {'reason': E.TIMING_BACKUP_UNSUPPORTED, 'songs': held[:MAX_SONGS_PER_EXPORT]})
         return lib, scope, ids
 
     def build_source(self, snap, profile, scope, ids, setlist_id, sizes=None, opener=None, pb=None) -> W.ExportSource:

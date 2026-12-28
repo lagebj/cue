@@ -20,7 +20,10 @@ import uuid
 
 from . import errors as E
 
-FORMAT = 1
+FORMAT = 1                          # the marker, selection, builds and ordinary intents (and every catalog that carries no timing)
+CATALOG_FORMAT_TIMING = 2           # a catalog that carries the `timing` section: reached only by the explicit one-way `enable_timing`
+CATALOG_FORMATS = (FORMAT, CATALOG_FORMAT_TIMING)
+TIMING_CATEGORY = 'timing'
 MARKER_KIND = 'cue-managed-store'
 MARKER = 'CUE-STORE'
 LOCK = 'lock'

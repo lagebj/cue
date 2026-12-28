@@ -695,7 +695,7 @@ class CategoryPolicyTests(unittest.TestCase):
         self.assertEqual(D.DEFAULT_PLACEMENT['published'].resides, (D.PERFORMANCE,))
         for c in ('instruments', 'synthesis', 'models'):
             self.assertEqual(D.DEFAULT_PLACEMENT[c].resides, (D.CREATIVE,))
-        self.assertEqual(D.domain_categories(D.PERFORMANCE), ('usb_cache', 'created', 'published', 'temporary'))
+        self.assertEqual(D.domain_categories(D.PERFORMANCE), ('usb_cache', 'created', 'published', 'timing', 'temporary'))
         self.assertIn('creative_working', D.domain_categories(D.PERFORMANCE, retained=True))
 
     def test_a_new_category_registers_without_a_second_ledger(self):
@@ -788,7 +788,8 @@ class RetentionOwnershipTests(unittest.TestCase):
     def test_existing_ownership_of_every_category_is_unchanged_and_nothing_is_ever_deleted_here(self):
         managed = {c.id: c.managed for c in P.DEFAULT_CATEGORIES}
         self.assertEqual(managed, {'usb_cache': 'appliance', 'created': 'operator', 'creative_working': 'operator', 'published': 'operator',
-                                   'instruments': 'operator', 'synthesis': 'operator', 'models': 'operator', 'temporary': 'appliance'})
+                                   'instruments': 'operator', 'synthesis': 'operator', 'models': 'operator', 'timing': 'operator',
+                                   'temporary': 'appliance'})
         self.assertFalse([n for n in dir(D.StorageDomains) if any(w in n for w in ('delete', 'remove', 'collect', 'reclaim', 'prune'))])
 
 

@@ -29,8 +29,8 @@ class LimitsFromTheCodeTests(unittest.TestCase):
                          (1 << 30, 64 << 10, 4 << 30))
         self.assertEqual((lim['health_low_percent'], lim['health_critical_percent']), (85, 95))
 
-    def test_there_is_no_timing_storage_category_yet(self):
-        self.assertNotIn('timing', T.code_limits()['storage_categories'])      # T3 registers it; today it would be CATEGORY_UNKNOWN
+    def test_the_timing_storage_category_is_registered_by_t2(self):
+        self.assertIn('timing', T.code_limits()['storage_categories'])      # T2 registers it (ADR 0043 section 7): 1 GiB ceiling, performance only
 
     def test_timing_documents_share_the_audio_asset_budget(self):
         """ADR 0043 item 8: 64 songs at the provisional bounds are 64 x (32 + 4 + 2 x 64) = 10,496 references before audio."""

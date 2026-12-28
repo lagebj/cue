@@ -12,11 +12,13 @@ from .store import Snapshot
 
 # Problems that mean the retention graph is NOT fully understood: no reclaimable figure may then be offered.
 RETENTION_UNCERTAIN = (E.PENDING_UNREADABLE, E.BUILD_CORRUPT, E.BUILD_MISSING, E.SELECTION_DANGLING, E.SELECTION_CORRUPT,
-                       E.UNSAFE_LAYOUT, E.CATALOG_CORRUPT, E.CATALOG_UNSUPPORTED, E.COMMIT_UNCONFIRMED, E.UNEXPLAINED_MANIFEST)
+                       E.UNSAFE_LAYOUT, E.CATALOG_CORRUPT, E.CATALOG_UNSUPPORTED, E.COMMIT_UNCONFIRMED, E.UNEXPLAINED_MANIFEST,
+                       E.TIMING_DOCUMENT_INVALID)
 # What each kind of derived root is called to an operator (never a path or an identity).
 _ROOT_NAMES = (('pin', 'pinned'), ('pending:', 'in_transaction'), ('build:', 'in_published_build'),
                ('active', 'selected'), ('previous', 'selected'), ('capture:', 'retained_capture'),
-               ('take:', 'retained_take'), ('arrangement:', 'retained_arrangement'), ('layer_stem:', 'retained_stem'))
+               ('take:', 'retained_take'), ('timing-observation:', 'retained_timing'), ('timing-candidate:', 'retained_timing'),
+               ('timing-profile:', 'retained_timing'), ('timing-revision:', 'retained_timing'), ('arrangement:', 'retained_arrangement'), ('layer_stem:', 'retained_stem'))
 
 
 def retention_understood(snap: Snapshot) -> tuple:
@@ -127,7 +129,8 @@ def inventory_from_snapshot(snap: Snapshot) -> I.Inventory | None:
         made = extra or any(snap.objects[d].category == 'created' for d in raw if d in snap.objects)
         pfp, efp = FP.song_fingerprints(lib, s.song_id)
         songs.append(I.SongEntry(s.song_id, s.label or s.song_id, len(s.revisions), assets, made, s.draft is not None,
-                                 bool(raw & pinned), bool(raw & held_by_txn), False, pfp, efp, extra))
+                                 bool(raw & pinned), bool(raw & held_by_txn), False, pfp, efp, extra,
+                                 bool(snap.timing is not None and not snap.timing.song(s.song_id).empty)))
     sls = []
     # every published build is a retained performance whose songs are those it pinned, regardless of what the editable
     # setlists say now: active and previous with their role, every other one as another retained performance

@@ -191,7 +191,7 @@ class OwnerDecisionRecordTests(unittest.TestCase):
         self.assertIn('T0 is authorised', adr.replace('**T0 is authorised**', 'T0 is authorised'))
         self.assertRegex(adr, r'T1 (?:to|through) T6')
 
-    def test_acceptance_is_consistent_everywhere_and_authorises_only_t0_and_t1(self):
+    def test_acceptance_is_consistent_everywhere_and_authorises_only_t0_t1_and_t2(self):
         recs, _ = g.adrs(ROOT)
         status = recs[ADR]['status']
         row = [r for r in g.table(os.path.join(ROOT, 'docs', 'V2-DECISIONS.md'), 'Proposal') if r['proposal'] == 'P26'][0]
@@ -199,13 +199,14 @@ class OwnerDecisionRecordTests(unittest.TestCase):
         road = text('docs', 'ROADMAP.md')
         self.assertIn('T1 to T6 each need successful T0 evidence', road)
         self.assertRegex(road, r'T0 \(\*\*authorised on merge')
-        self.assertNotRegex(road, r'(?i)T[2-6] (?:is|are) authorised')
-        # Staged authorisation after the merge of PR 32: T0 complete, T1 (only) explicitly authorised by the owner, T2 to T6 not.
-        self.assertIn('T1 is explicitly authorised by the owner', road)
-        self.assertRegex(road, r'T2 to T6 are unauthorised and not started')
+        self.assertNotRegex(road, r'(?i)T[3-6] (?:is|are) authorised')
+        # Staged authorisation after the merge of PR 33 and PR 34: T0 complete, T1 merged, T2 (only) explicitly authorised, T3 to T6 not.
+        self.assertIn('T2 is explicitly authorised by the owner', road)
+        self.assertRegex(road, r'T3 to T6 are unauthorised and not started')
         adr = g.adrs(ROOT)[0][ADR]['text']
-        self.assertIn('T2 to T6 remain unauthorised', adr)
+        self.assertIn('T3 to T6 remain unauthorised', adr)
         self.assertRegex(text('docs', 'V2-DECISIONS.md'), r'authorised \*\*T1 only\*\*')
+        self.assertRegex(text('docs', 'V2-DECISIONS.md'), r'authorised \*\*T2 only\*\*')
 
     def test_the_corrected_findings_leave_no_contradictory_wording(self):
         adr = g.adrs(ROOT)[0][ADR]['text']

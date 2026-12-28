@@ -1,0 +1,243 @@
+"""The `timing` section of catalog format 2 (V4T T2; ADR 0043 section 3): logical records only, strictly validated.
+
+The immutable timing documents themselves are ordinary content-addressed objects of category `timing`; this module owns only
+what the catalog records about them: which retained song a document belongs to, the order in which it was committed (`seq`, the
+catalog generation at that commit: the existing single monotonic revision, never a second counter and never a date), the logical
+identity of an approved revision, its state and supersession, and the working passage association of the current candidate.
+
+Nothing here reads a document, interprets timing or learns anything: `cue.domain.timing` owns the documents and
+`cue.store.store` owns the transactions. Every unknown key, unknown state, invalid identity, duplicate, unordered or
+inconsistent record, and every record over a confirmed limit, is `STORE_CORRUPT` when read and `TIMING_BOUND_EXCEEDED` when
+proposed (the store refuses before the commit point), never silently accepted or trimmed."""
+from dataclasses import dataclass, field
+from types import MappingProxyType
+
+from ..domain import timing as T
+from ..domain.model import bad_id
+from . import errors as E
+from .layout import is_sha, is_uuid
+
+STATES = ('approved', 'retired')
+_KEY_OK = {f'p{i}' for i in range(T.MAX_PASSAGES)}
+
+# stable constraint names of TIMING_BOUND_EXCEEDED (detail.constraint)
+OBSERVATIONS_PER_SONG = 'OBSERVATIONS_PER_SONG'
+CANDIDATES_PER_SONG = 'CANDIDATES_PER_SONG'
+REVISIONS_PER_SONG = 'REVISIONS_PER_SONG'
+DOCUMENTS_PER_SONG = 'DOCUMENTS_PER_SONG'
+SONGS_PER_STORE = 'SONGS_PER_STORE'
+REFERENCES_PER_STORE = 'REFERENCES_PER_STORE'
+CATALOG_ADMISSION_CEILING = 'CATALOG_ADMISSION_CEILING'
+TIMING_CATEGORY_CEILING = 'TIMING_CATEGORY_CEILING'
+
+
+@dataclass(frozen=True)
+class ObservationRecord:
+    digest: str
+    run_id: str
+    seq: int
+
+
+@dataclass(frozen=True)
+class CandidateRecord:
+    candidate_id: str
+    digest: str
+    based_on: str | None          # the approved logical revision (revision_id) this version evolved from, or None
+    seq: int
+
+
+@dataclass(frozen=True)
+class RevisionRecord:
+    revision_id: str
+    index: int
+    revision_digest: str
+    profile_digest: str
+    seq: int
+    state: str
+    supersedes: str | None
+
+
+@dataclass(frozen=True)
+class TimingSong:
+    observations: tuple = ()
+    candidates: tuple = ()
+    revisions: tuple = ()
+    working: object = field(default_factory=lambda: MappingProxyType({}))     # passage key -> cue_id | None, of the CURRENT candidate
+
+    @property
+    def empty(self) -> bool:
+        return not (self.observations or self.candidates or self.revisions or self.working)
+
+    def digests(self) -> set:
+        out = {o.digest for o in self.observations} | {c.digest for c in self.candidates}
+        for r in self.revisions:
+            out.add(r.revision_digest)
+            out.add(r.profile_digest)
+        return out
+
+    @property
+    def current_candidate(self) -> CandidateRecord | None:
+        return self.candidates[-1] if self.candidates else None
+
+    @property
+    def current_approved(self) -> RevisionRecord | None:
+        return next((r for r in reversed(self.revisions) if r.state == 'approved'), None)
+
+    def revision(self, revision_id: str) -> RevisionRecord | None:
+        return next((r for r in self.revisions if r.revision_id == revision_id), None)
+
+
+@dataclass(frozen=True)
+class TimingCatalog:
+    songs: object = field(default_factory=lambda: MappingProxyType({}))        # song_id -> TimingSong (never an empty one)
+
+    def song(self, song_id: str) -> TimingSong:
+        return self.songs.get(song_id) or TimingSong()
+
+    def digests(self) -> set:
+        out = set()
+        for s in self.songs.values():
+            out |= s.digests()
+        return out
+
+    def logical_references(self) -> int:
+        return sum(len(s.observations) + len(s.candidates) + 2 * len(s.revisions) for s in self.songs.values())
+
+    def with_song(self, song_id: str, song: TimingSong) -> 'TimingCatalog':
+        d = dict(self.songs)
+        if song.empty:
+            d.pop(song_id, None)
+        else:
+            d[song_id] = song
+        return TimingCatalog(MappingProxyType(dict(sorted(d.items()))))
+
+
+def _corrupt(msg, **detail):
+    return E.StoreError(E.STORE_CORRUPT, msg, detail)
+
+
+def encode(tc: TimingCatalog) -> dict:
+    """The exact accepted field order and record shapes of ADR 0043 section 3 (sorted keys come from the canonical dump)."""
+    songs = {}
+    for sid, s in sorted(tc.songs.items()):
+        songs[sid] = {
+            'observations': [{'digest': o.digest, 'run_id': o.run_id, 'seq': o.seq} for o in s.observations],
+            'candidates': [{'candidate_id': c.candidate_id, 'digest': c.digest, 'based_on': c.based_on, 'seq': c.seq}
+                           for c in s.candidates],
+            'revisions': [{'revision_id': r.revision_id, 'index': r.index, 'revision_digest': r.revision_digest,
+                           'profile_digest': r.profile_digest, 'seq': r.seq, 'state': r.state, 'supersedes': r.supersedes}
+                          for r in s.revisions],
+            'working': {k: {'cue_id': v} for k, v in sorted(s.working.items(), key=lambda kv: T._knum(kv[0]))}}
+    return {'songs': songs}
+
+
+def _exact(doc, keys, what):
+    if not isinstance(doc, dict) or set(doc) != set(keys):
+        raise _corrupt(f'{what} has unexpected or missing fields')
+
+
+def _natural(v) -> bool:
+    return type(v) is int and v >= 0
+
+
+def decode(doc, generation: int, song_ids) -> TimingCatalog:
+    """Strict. `song_ids`: the retained songs of the library (a record may only name a retained song)."""
+    _exact(doc, ('songs',), 'the timing section')
+    if not isinstance(doc['songs'], dict):
+        raise _corrupt('timing.songs is not an object')
+    songs = {}
+    for sid, rec in doc['songs'].items():
+        if not isinstance(sid, str) or bad_id(sid) or sid not in song_ids:
+            raise _corrupt('a timing record names a song that is not retained')
+        _exact(rec, ('observations', 'candidates', 'revisions', 'working'), 'a song timing record')
+        obs, cands, revs = [], [], []
+        for lst, name in ((rec['observations'], 'observations'), (rec['candidates'], 'candidates'), (rec['revisions'], 'revisions')):
+            if not isinstance(lst, list):
+                raise _corrupt(f'{name} is not a list')
+        for o in rec['observations']:
+            _exact(o, ('digest', 'run_id', 'seq'), 'an observation record')
+            if not is_sha(o['digest']) or not is_uuid(o['run_id']) or not _natural(o['seq']) or o['seq'] > generation:
+                raise _corrupt('an observation record is invalid')
+            obs.append(ObservationRecord(o['digest'], o['run_id'], o['seq']))
+        for c in rec['candidates']:
+            _exact(c, ('candidate_id', 'digest', 'based_on', 'seq'), 'a candidate record')
+            if (not is_uuid(c['candidate_id']) or not is_sha(c['digest']) or not _natural(c['seq']) or c['seq'] > generation
+                    or not (c['based_on'] is None or is_uuid(c['based_on']))):
+                raise _corrupt('a candidate record is invalid')
+            cands.append(CandidateRecord(c['candidate_id'], c['digest'], c['based_on'], c['seq']))
+        for k, r in enumerate(rec['revisions']):
+            _exact(r, ('revision_id', 'index', 'revision_digest', 'profile_digest', 'seq', 'state', 'supersedes'), 'a revision record')
+            if (not is_uuid(r['revision_id']) or type(r['index']) is not int or r['index'] != k + 1 or not is_sha(r['revision_digest'])
+                    or not is_sha(r['profile_digest']) or not _natural(r['seq']) or r['seq'] > generation
+                    or r['state'] not in STATES or not (r['supersedes'] is None or is_uuid(r['supersedes']))):
+                raise _corrupt('a revision record is invalid')
+            revs.append(RevisionRecord(r['revision_id'], r['index'], r['revision_digest'], r['profile_digest'], r['seq'],
+                                       r['state'], r['supersedes']))
+        w = rec['working']
+        if not isinstance(w, dict):
+            raise _corrupt('the working association is not an object')
+        working = {}
+        for key, v in w.items():
+            _exact(v, ('cue_id',), 'a working association')
+            cue = v['cue_id']
+            if (key not in _KEY_OK or not (cue is None or (isinstance(cue, str) and not bad_id(cue)))
+                    or (key == 'p0') != (cue is None)):
+                raise _corrupt('a working association is invalid')
+            working[key] = cue
+        song = TimingSong(tuple(obs), tuple(cands), tuple(revs), MappingProxyType(dict(sorted(working.items(), key=lambda kv: T._knum(kv[0])))))
+        _check_song(song, sid)
+        if song.empty:
+            raise _corrupt('a timing record for a song holds no record')
+        songs[sid] = song
+    if list(doc['songs']) != sorted(doc['songs']):
+        raise _corrupt('timing songs are not in canonical order')
+    tc = TimingCatalog(MappingProxyType(songs))
+    if (problem := bounds_problem(tc)) is not None:
+        raise _corrupt('the timing section exceeds a confirmed limit', constraint=problem)
+    return tc
+
+
+def _check_song(s: TimingSong, sid: str) -> None:
+    """Uniqueness, order and referential integrity inside one song (shared by decode and by the store before commit)."""
+    for lst, name in ((s.observations, 'observation'), (s.candidates, 'candidate'), (s.revisions, 'revision')):
+        seqs = [x.seq for x in lst]
+        if seqs != sorted(seqs) or len(set(seqs)) != len(seqs):
+            raise _corrupt(f'{name} records are not strictly ordered by commit sequence', song=sid)
+    if len({o.digest for o in s.observations}) != len(s.observations) or len({o.run_id for o in s.observations}) != len(s.observations):
+        raise _corrupt('duplicate observation record', song=sid)
+    if len({c.candidate_id for c in s.candidates}) != len(s.candidates) or len({c.digest for c in s.candidates}) != len(s.candidates):
+        raise _corrupt('duplicate candidate record', song=sid)
+    ids = [r.revision_id for r in s.revisions]
+    if len(set(ids)) != len(ids):
+        raise _corrupt('duplicate logical revision', song=sid)       # equal document bytes are allowed; equal identities are not
+    seen = set()
+    for r in s.revisions:
+        if r.supersedes is not None and r.supersedes not in seen:
+            raise _corrupt('a revision supersedes one that is not an earlier record', song=sid)
+        seen.add(r.revision_id)
+    for c in s.candidates:
+        if c.based_on is not None and c.based_on not in ids:
+            raise _corrupt('a candidate is based on a revision that is not retained', song=sid)
+    if s.working and not s.candidates:
+        raise _corrupt('a working association exists without a candidate', song=sid)
+
+
+def bounds_problem(tc: TimingCatalog) -> str | None:
+    """The first confirmed limit (ADR 0043 section 7) the records exceed, by stable constraint name, else None. The byte limits
+    of documents belong to the documents (`cue.domain.timing`); the catalog size ceilings belong to the store."""
+    for s in tc.songs.values():
+        if len(s.observations) > T.MAX_OBSERVATIONS_PER_SONG:
+            return OBSERVATIONS_PER_SONG
+        if len(s.candidates) > T.MAX_CANDIDATES_PER_SONG:
+            return CANDIDATES_PER_SONG
+        if len(s.revisions) > T.MAX_REVISIONS_PER_SONG:
+            return REVISIONS_PER_SONG
+        if len(s.digests()) > T.UNIQUE_DOCUMENTS_PER_SONG:
+            return DOCUMENTS_PER_SONG
+        if len(s.working) > T.MAX_ASSOCIATIONS:
+            return DOCUMENTS_PER_SONG
+    if len(tc.songs) > T.MAX_TIMING_SONGS_PER_STORE:
+        return SONGS_PER_STORE
+    if tc.logical_references() > T.MAX_LOGICAL_DOCUMENT_REFERENCES:
+        return REFERENCES_PER_STORE
+    return None

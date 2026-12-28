@@ -755,7 +755,8 @@ class IsolationTests(unittest.TestCase):
                         text = fh.read()
                     if 'domain.timing' in text or 'domain import timing' in text:
                         users.append(path)
-        self.assertEqual(users, [])
+        persistence = [os.path.join(ROOT, 'cue', 'store', n) for n in ('store.py', 'timing_ops.py', 'timing_records.py')] + [os.path.join(ROOT, 'cue', 'archive', 'viability.py')]
+        self.assertEqual(sorted(set(users) - set(persistence)), [])       # T2: only the durable store persists documents; no runtime module
         with open(os.path.join(ROOT, 'cue', 'domain', 'model.py')) as fh:
             self.assertNotIn('timing', fh.read().lower())
 

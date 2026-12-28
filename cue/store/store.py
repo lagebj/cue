@@ -19,6 +19,7 @@ from typing import Callable
 
 from .. import normalization as N
 from ..domain import capabilities as CAP
+from ..domain import timing as T
 from ..domain.model import (Asset, ContentDigest, DomainError, Library, Termination, bad_id, id_violations,
                             label_violations, validate_build)
 from ..domain.profiles import selected_build_readiness
@@ -31,6 +32,9 @@ from . import schema as S
 from .errors import Problem, StoreError
 from .objects import ObjectStore
 from .shared import Admission, SharedStorage
+from .timing_ops import TimingOps
+
+A_CHUNK_MAX = 1 << 30           # `cue.archive.schema.CHUNK_MAX` (ADR 0037), restated to keep the durable store free of an archive import cycle
 
 READY, DEGRADED, UNAVAILABLE = 'ready', 'degraded', 'unavailable'
 
@@ -90,6 +94,7 @@ class Snapshot:
     restores: tuple = ()
     tombstones: tuple = ()         # only EFFECTIVE ones (the catalog reached their generation)
     evidence_seq: int = 0
+    timing: object = None          # TR.TimingCatalog once timing is enabled (format 2), else None
 
 
 @dataclass
@@ -142,6 +147,15 @@ def derive_roots(cat: S.Catalog, sel: S.Selection | None, intents=()) -> dict:
         for i, ds in ids.items():
             for d in ds:
                 add(d, f'{kind}:{i}')
+    if cat.timing is not None:             # ADR 0043 7: every retained timing record is a root of its documents; never auto-collected
+        for sid, ts in cat.timing.songs.items():
+            for o in ts.observations:
+                add(o.digest, f'timing-observation:{sid}')
+            for c in ts.candidates:
+                add(c.digest, f'timing-candidate:{sid}')
+            for r in ts.revisions:
+                add(r.profile_digest, f'timing-profile:{sid}')
+                add(r.revision_digest, f'timing-revision:{sid}')
     for i in intents:
         for d in i.digests:
             add(d, f'pending:{i.txn}')
@@ -164,7 +178,7 @@ def playback_support(build, required=()) -> tuple:
     return (not reasons, tuple(reasons))
 
 
-class Store:
+class Store(TimingOps):
     def __init__(self, root: str, shared: SharedStorage, fault=fsio.no_fault):
         self.root, self.shared, self.fault = root, shared, fault
         self.objects = ObjectStore(root, fault)
@@ -182,6 +196,8 @@ class Store:
         self._uncertain: dict | None = None    # a commit that may have happened and is not yet reconciled
         self._prepared: dict = {}              # build_id -> PublishedBuild verified in THIS session (closure hashed)
         self._damaged: dict = {}               # build_id -> tuple(problem codes) found by inspection or verification
+        self.backup_chunk_size = A_CHUNK_MAX      # the chunk size the viability model assumes (the writer's own maximum unless wired)
+        self._timing_valid: set = set()        # (digest, kind) of retained timing documents validated in this process
         self._bad_digests: dict = {}           # content digest -> problem code: integrity is a property of CONTENT
         self._pending_obs: dict = {}           # observations made during planning, flushed before any decision
         self._unverifiable: dict = {}          # build_id -> reasons: verification could not be performed
@@ -410,11 +426,11 @@ class Store:
             first = next((it for it in visible if it.kind in ('activate', 'rollback')), visible[0])
             self._uncertain = {'txn': first.txn, 'label': 'recovery.' + first.kind, 'kind': first.kind,
                                'cause': str(e), 'selection': selection, 'catalog': any(
-                                   it.kind in ('commit', 'publish', 'archive') for it in visible),
+                                   it.kind in ('commit', 'publish', 'archive') + S.TIMING_INTENT_KINDS for it in visible),
                                'txns': [it.txn for it in visible]}
 
     def _intent_committed(self, it: S.Intent) -> bool:
-        if it.kind in ('commit', 'publish', 'archive'):
+        if it.kind in ('commit', 'publish', 'archive') + S.TIMING_INTENT_KINDS:
             return self.catalog.generation > it.base_generation
         if it.kind == 'export':             # an export commits nothing to the catalog or the selection (V4.3)
             return False
@@ -542,6 +558,7 @@ class Store:
         damaged, so a damaged build is never reported as ready."""
         keep = (E.UNSAFE_LAYOUT, E.CATALOG_CORRUPT, E.SELECTION_CORRUPT, E.CATALOG_UNSUPPORTED, E.PENDING_UNREADABLE,
                 E.COMMIT_UNCONFIRMED)
+        self._timing_valid = {(d, k) for d, k in self._timing_valid if d in self.catalog.objects}
         self._problems = [p for p in self._problems if p.code in keep]
         found, strays = self.objects.listing()
         damage: dict = {}
@@ -585,6 +602,7 @@ class Store:
                 self._problems.append(Problem(E.OBJECT_SIZE, d[:16], 'a retained object has the wrong size'))
         for n in strays:
             self._problems.append(Problem(E.STRAY_ENTRY, f'objects/{n[:40]}', 'unexpected entry'))
+        self._timing_problems(found)
         self._load_evidence()
         named = {b.build_id for b in self.catalog.builds}
         evidenced = {i.build_id for i in self._intents if i.build_id}
@@ -599,6 +617,34 @@ class Store:
                 self._problems.append(Problem(E.UNEXPLAINED_MANIFEST, f'builds/{ident}',
                                               'a published-build manifest no catalog record or transaction accounts '
                                               'for; kept, and the content it may name is not collected'))
+
+    def _timing_problems(self, found: dict) -> None:
+        """Retained timing documents are re-read and validated (identity, kind, schema, canonical form) once per process: they are
+        small, immutable and content-addressed, and ANY that is not what its record says makes retention fail closed (no object is
+        collected) rather than guessed at. A missing or wrongly sized one is already reported above."""
+        tc = self.catalog.timing
+        if tc is None:
+            return
+        kinds: dict = {}
+        for sid, ts in tc.songs.items():
+            for o in ts.observations:
+                kinds.setdefault(o.digest, T.OBSERVATION)
+            for c in ts.candidates:
+                kinds.setdefault(c.digest, T.CANDIDATE)
+            for r in ts.revisions:
+                kinds.setdefault(r.profile_digest, T.PROFILE)
+                kinds.setdefault(r.revision_digest, T.REVISION)
+        for d, kind in sorted(kinds.items()):
+            if d not in found or (d, kind) in self._timing_valid:
+                continue
+            try:
+                data = fsio.read_bounded(self.objects.path(d), T.BYTE_LIMITS[kind])
+                T.verify_content_digest(data, d)
+                T.decode_document(data, expected_kind=kind)
+                self._timing_valid.add((d, kind))
+            except (OSError, StoreError, T.TimingError) as e:
+                self._problems.append(Problem(E.TIMING_DOCUMENT_INVALID, d[:16], f'a retained timing document is not valid: '
+                                              f'{getattr(e, "code", None) or e.__class__.__name__}'))
 
     def _state_from_problems(self) -> None:
         self.state = DEGRADED if self._problems else READY
@@ -630,7 +676,7 @@ class Store:
         """Objects are collected only when every retained object is present and the right size: a retained object that
         is missing or damaged may be recoverable content, and an unreferenced one must then not be removed."""
         bad = [p for p in self._problems if p.code in (E.OBJECT_MISSING, E.OBJECT_SIZE, E.OBJECT_CORRUPT,
-                                                       E.UNEXPLAINED_MANIFEST)]
+                                                       E.UNEXPLAINED_MANIFEST, E.TIMING_DOCUMENT_INVALID)]
         return f'{bad[0].code} {bad[0].subject}' if bad else None
 
     def references(self) -> dict:
@@ -672,7 +718,7 @@ class Store:
             tuple(i.txn for i in self._intents), tuple(self._problems), roots, MappingProxyType(support),
             MappingProxyType(songs_of),
             MappingProxyType({rec.build_id: self.readiness(rec.build_id) for rec in (cat.builds if cat else ())}),
-            self._uncertain is not None, rcpts, rest, tombs, evseq)
+            self._uncertain is not None, rcpts, rest, tombs, evseq, cat.timing if cat else None)
 
     # -- readable published builds ---------------------------------------------------------------------------------
     def _load_build(self, build_id: str):
@@ -1090,6 +1136,7 @@ class Store:
                     if staged:
                         self.objects.sync()
                     new_cat = self._assemble(cat, staged, edit, pins_add, pins_remove, extensions, category)
+                    self._guard_library_for_timing(cat, new_cat)
                     if restored_build is not None:
                         # R04/N03: the restored library and the approved performance built from it are ONE commit point.
                         # Constructed and validated first, ADMITTED second, and only then written, never over anything.
@@ -1241,7 +1288,7 @@ class Store:
         if not all(L.is_sha(d) for d in pins):
             raise StoreError(E.INVALID_IDENTITY, 'a pin is not a content identity')
         new = S.Catalog(cat.store_id, cat.generation + 1, lib, cat.objects, cat.builds, tuple(sorted(pins)),
-                        MappingProxyType({k: MappingProxyType(v) for k, v in ext.items()}))
+                        MappingProxyType({k: MappingProxyType(v) for k, v in ext.items()}), cat.timing)
         sizes = {st.digest: st.size for _, st in staged}
         objects = {}
         for d in sorted(S.root_digests(new)):
@@ -1252,7 +1299,7 @@ class Store:
             else:
                 raise StoreError(E.ASSET_UNKNOWN, 'a root names content that is not stored')
         out = S.Catalog(new.store_id, new.generation, new.library, MappingProxyType(objects), new.builds, new.pins,
-                        new.extensions)
+                        new.extensions, new.timing)
         self._check_transition(cat, out)
         return out
 
@@ -1399,7 +1446,7 @@ class Store:
         rec = S.BuildRecord(bid, spec['setlist_id'], fsio.sha256_bytes(data), len(data), new_cat.generation, digests)
         path = self._p(L.BUILDS, bid + '.json')
         return (S.Catalog(new_cat.store_id, new_cat.generation, new_cat.library, new_cat.objects, new_cat.builds + (rec,),
-                          new_cat.pins, new_cat.extensions), data, path)
+                          new_cat.pins, new_cat.extensions, new_cat.timing), data, path)
 
     def _inherited_capabilities(self, song_ids, cat) -> tuple:
         """R04/N02: the capability PROVENANCE of songs, from every retained build that includes any of them: an unsupported
@@ -1483,7 +1530,7 @@ class Store:
         data = S.encode_build(pb, self.store_id, snap_lib)
         rec = S.BuildRecord(bid, setlist_id, fsio.sha256_bytes(data), len(data), cat.generation + 1, digests)
         new_cat = S.Catalog(cat.store_id, cat.generation + 1, cat.library, cat.objects, cat.builds + (rec,),
-                            cat.pins, cat.extensions)
+                            cat.pins, cat.extensions, cat.timing)
         cdata = S.encode_catalog(new_cat)
         self._check_readable(data, S.decode_build, self.store_id, bid)
         self._check_readable(cdata, S.decode_catalog, self.store_id)
@@ -2097,6 +2144,8 @@ class Store:
                 out.append((sid, 'RETAINED_EXTENSION'))
             if ds & txn:
                 out.append((sid, 'IN_TRANSACTION'))
+            if cat.timing is not None and not cat.timing.song(sid).empty:
+                out.append((sid, 'HAS_TIMING_KNOWLEDGE'))     # archive-and-delete would discard knowledge no backup can yet carry
         return out
 
     def archive_songs(self, song_ids, *, idle, expected_generation: int | None = None, covered_by=None,
@@ -2142,8 +2191,8 @@ class Store:
                                  {'reasons': ['LIBRARY_INVALID'], 'violations': [f'{v.code} {v.path}' for v in bad][:6]})
             new_cat = S.Catalog(cat.store_id, cat.generation + 1, new_lib,
                                 MappingProxyType({d: cat.objects[d] for d in sorted(S.root_digests(S.Catalog(
-                                    cat.store_id, 0, new_lib, MappingProxyType({}), cat.builds, cat.pins, cat.extensions)))}),
-                                cat.builds, cat.pins, cat.extensions)
+                                    cat.store_id, 0, new_lib, MappingProxyType({}), cat.builds, cat.pins, cat.extensions, cat.timing)))}),
+                                cat.builds, cat.pins, cat.extensions, cat.timing)
             gone_digests = tuple(sorted(set().union(*(self._song_digests(by_song[i]) for i in ids))))
             before = (cat.generation, self.selection.seq if self.selection else 0)
             now_seq = self._next_seq()
@@ -2232,6 +2281,9 @@ class Store:
                 if code:
                     bad_objects[d] = code
             self._bad_digests = dict(bad_objects)       # a full hash pass is the authoritative integrity observation
+            self._timing_valid.clear()                  # and the authoritative re-validation of every retained timing document
+            self._timing_problems({d: i.size for d, i in self.catalog.objects.items() if d not in bad_objects})
+            out += [p for p in self._problems if p.code == E.TIMING_DOCUMENT_INVALID]
             for rec in self.catalog.builds:
                 _, prob = self._load_build(rec.build_id)
                 codes = [prob.code] if prob else []

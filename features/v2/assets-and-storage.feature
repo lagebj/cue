@@ -509,6 +509,25 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     Then the span holds counts by clock state and the earliest and latest reliable dates only, no timestamp is manufactured, the span is aggregate and implies no per-passage freshness, and no expiry or eligibility policy is introduced
 
   # ---- V4T T2: timing persistence, catalog format 2 and admission (implemented in PR 35; software and real-temporary-filesystem tests only) ----
+
+  @status:implemented @spec:A117 @adr:0043 @test:tests.test_backup_worker_admission.SixtyFiveSongSetlistTests.test_explicitly_launching_the_known_non_executable_plan_refuses_before_anything_is_created @test:tests.test_backup_worker_admission.RevalidationTests.test_a_previously_executable_plan_that_became_structurally_inadmissible_is_refused @test:tests.test_backup_worker_admission.TimingGuardAtTheWorkerTests.test_a_timing_dependent_full_backup_cannot_be_executed_by_the_worker
+  Scenario: The backup worker re-derives the plan and refuses a non-executable one before any write (F08)
+    Given a plan whose revalidated decision is not executable (a 65-song setlist, changed constraints or a timing dependency)
+    When the worker is launched with its matching plan identity
+    Then it refuses before acquiring an attempt: no attempt, intent, receipt, partial archive, payload or removal offer exists
+
+  @status:implemented @spec:A117 @adr:0043 @test:tests.test_timing_viability_format.FormatFollowsTheSelectionTests.test_a_timing_independent_selection_is_the_same_in_a_format_1_and_a_format_2_store @test:tests.test_timing_viability_format.FormatFollowsTheSelectionTests.test_the_first_timing_record_introduces_the_format_2_dependency_and_a_viable_32_becomes_an_unviable_33 @test:tests.test_timing_viability_format.OversizedScopesCompareDimensionByDimensionTests.test_a_manifest_that_grows_while_the_chunk_count_stays_violated_is_worsened @test:tests.test_timing_viability_format.ChunkArithmeticTests.test_the_chunk_list_arithmetic_equals_the_serialiser_across_decimal_width_boundaries @test:tests.test_timing_viability_format.SerialisedWidthTests.test_a_valid_unicode_writer_version_never_exceeds_the_measurement @test:tests.test_timing_viability_format.DependencyAwareLibraryGuardTests.test_renaming_a_referenced_asset_that_pushes_the_manifest_over_its_limit_is_refused
+  Scenario: Archive format follows the selection and oversized scopes are measured exactly in serialised bytes (F09, F10)
+    Given selections with and without retained timing records, oversized chunk counts, Unicode write-time fields and asset renames
+    When admission measures the projected state with the one evaluator
+    Then the format is the lowest compatible for the selection, nothing is a lower bound, and growth in any dimension is refused
+
+  @status:implemented @spec:A117 @adr:0043 @test:tests.test_store_timing_meaning.IncoherentMeaningTests.test_an_unknown_structure @test:tests.test_store_timing_meaning.CoherentMeaningTests.test_a_historical_approval_stays_valid_after_the_song_gets_a_different_later_revision @test:tests.test_store_evidence_classification.UnknownEvidenceBlocksEveryGenerationChangingOperationTests.test_the_review_reproduction_an_ordinary_commit_cannot_advance_the_generation_around_unreadable_evidence @test:tests.test_store_timing_association_input.CandidateCreationTests.test_the_review_reproduction_a_key_ops_is_not_a_valueerror
+  Scenario: Approved meaning, transaction evidence and malformed requests are handled by one authority (F11, F12, F13)
+    Given a structurally mismatched approval, unreadable pending evidence and a malformed association key
+    When the store is inspected or an operation is requested
+    Then the store is not ready and collection is refused, no generation-changing operation proceeds, and the request is a stable refusal that changes nothing
+
   # Nothing here is hardware evidence (A21, A22, A42, A46, A117, A118 and I34 stay NOT RUN), plays timing, publishes a pin or enables adaptive_timing.
 
   @status:implemented @spec:A117 @adr:0043 @test:tests.test_store_timing_format.EnableTests.test_a_second_transition_is_refused_and_there_is_no_way_back @test:tests.test_store_timing_format.EnableTests.test_an_uncertain_store_refuses_the_transition @test:tests.test_store_timing_format.EnableTests.test_every_timing_mutator_on_a_format1_store_refuses_and_changes_nothing @test:tests.test_store_timing_format.EnableTests.test_it_is_refused_while_a_transaction_is_unresolved @test:tests.test_store_timing_format.EnableTests.test_it_needs_management_authority_and_explicit_authorisation_and_idle_and_a_fresh_revision @test:tests.test_store_timing_format.EnableTests.test_the_transition_writes_no_object_build_selection_or_audio @test:tests.test_store_timing_format.EnableTests.test_timing_is_not_a_playback_capability @test:tests.test_store_timing_format.FormatTests.test_the_marker_selection_and_builds_stay_format_1 @test:tests.test_store_timing_format.FormatTests.test_the_transition_makes_a_semantically_identical_format2_catalog_one_generation_later

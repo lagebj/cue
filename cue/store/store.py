@@ -199,6 +199,7 @@ class Store(TimingOps):
         self._pending_obs: dict = {}           # observations made during planning, flushed before any decision
         self._unverifiable: dict = {}          # build_id -> reasons: verification could not be performed
         self._evidence: dict = {}              # id -> Receipt | RestoreRecord | Tombstone (history; never a retention root)
+        self._durable_residue: set = set()     # txns whose commit was CONFIRMED durable but whose intent could not be cleared (resolved residue)
         self._evidence_uncertain: set = set()  # ids visible but not confirmed durable: never count as coverage
         self._active_exports: dict = {}        # txn -> receipt id of an export running in THIS process
         self._support: dict = {}       # build_id -> (manifest sha256, playback support): immutable, so cacheable
@@ -390,6 +391,7 @@ class Store(TimingOps):
         """Decode every pending intent without touching it. An unreadable one stays, is reported and blocks cleanup."""
         self._intents = []
         pdir = self._p(L.PENDING)
+        self._durable_residue &= {n[:-5] for n in os.listdir(pdir) if n.endswith('.json')}
         for n in sorted(os.listdir(pdir)):
             p = os.path.join(pdir, n)
             try:
@@ -745,12 +747,35 @@ class Store(TimingOps):
                              + ('; '.join(f'{p.code} {p.subject}' for p in self._problems[:3]) or 'closed'),
                              {'problems': [p.as_dict() for p in self._problems[:8]]})
 
-    def _need_writable(self) -> None:
-        """Mutations additionally require that no earlier commit is awaiting reconciliation."""
+    def _need_writable(self, evidence: bool = True) -> None:
+        """Mutations additionally require that no earlier commit is awaiting reconciliation and (`evidence`, every operation that can
+        advance the catalog generation or the selection sequence) that no transaction evidence is unclassified or unresolved: recovery
+        decides whether an intent committed by comparing the generation, so a mutation that advanced it around unresolved evidence
+        would change what that evidence MEANS."""
         self._need_catalog()
         if self._uncertain:
             raise StoreError(E.STORE_UNRECONCILED, 'an earlier commit is not yet reconciled; call reconcile() first',
                              {'transaction': self._uncertain.get('txn'), 'boundary': self._uncertain.get('label')})
+        if evidence and (why := self._evidence_blocker()):
+            raise StoreError(E.STORE_UNRECONCILED, 'transaction evidence is unresolved, unreadable or unclassified; recover() and '
+                             'reconcile() first (nothing was changed)', {'reason': why})
+
+    def _evidence_blocker(self) -> str | None:
+        """THE one classification of the pending directory, shared by every mutation entry point (F12). Safe and known: nothing, or
+        decoded `export` intents (a legitimate active or abandoned backup attempt protects its closure and advances no generation).
+        Everything else is a reason to refuse: an entry that is not a decoded intent (unknown is never absence), a decoded
+        catalog- or selection-changing intent that is still pending (unresolved), a recorded unreadable/unconfirmed problem. Reads
+        only; resolution stays with recover() and reconcile()."""
+        try:
+            entries = os.listdir(self._p(L.PENDING))
+        except OSError:
+            return 'PENDING_UNREADABLE'
+        safe = {i.txn + '.json' for i in self._intents if i.kind == 'export' or i.txn in self._durable_residue}
+        if any(p.code in (E.PENDING_UNREADABLE, E.COMMIT_UNCONFIRMED) for p in self._problems):
+            return 'PENDING_UNREADABLE'
+        if any(i.kind != 'export' and i.txn not in self._durable_residue for i in self._intents):
+            return 'PENDING_UNRESOLVED'
+        return 'PENDING_UNCLASSIFIED' if any(n not in safe for n in entries) else None
 
     def _need_selection(self) -> None:
         self._need_writable()
@@ -824,6 +849,7 @@ class Store(TimingOps):
             left = 0
         except Exception as e:
             self._note_cleanup_failure('pending', e)
+            self._durable_residue.add(txn)
             left = self._measure(self._p(L.PENDING, txn + '.json'))
         staged = self._end_staging(sdir)
         return None if left is None or staged is None else left + staged
@@ -1946,7 +1972,7 @@ class Store(TimingOps):
         `started` receipt BEFORE the first byte goes to the medium, so a process that dies leaves evidence of an
         interrupted attempt. Holds no lock afterwards: the long stream does not block other store transactions."""
         with self._mutex, self.shared.writers:
-            self._need_writable()
+            self._need_writable(evidence=False)
             # R03: the attempt is admitted only against the very state the plan was made from; the closure is protected by an
             # intent committed under the SAME writers lock, so nothing can change between this check and that protection
             self._check_generation(expected_generation)
@@ -2051,7 +2077,7 @@ class Store(TimingOps):
         (a `started` or `interrupted` receipt with no running export and no archive) can be settled; nothing else is
         rewritten. The caller has already proved from the archive's own bytes that it matches the receipt."""
         with self._mutex, self.shared.writers:
-            self._need_writable()
+            self._need_writable(evidence=False)
             old = self._evidence.get(receipt_id)
             if not isinstance(old, EV.Receipt) or old.archive is not None or old.verified \
                     or receipt_id in set(self._active_exports.values()) or old.status not in (EV.STARTED, EV.INTERRUPTED):
@@ -2078,7 +2104,7 @@ class Store(TimingOps):
     def record_restore(self, *, export_id: str, profile: str, manifest_sha256: str, songs, as_copy: bool,
                        completed: str | None, clock: str) -> dict:
         with self._mutex, self.shared.writers:
-            self._need_writable()
+            self._need_writable(evidence=False)
             rid = L.new_id()
             doc = EV.RestoreRecord(rid, self._next_seq(), export_id, profile, manifest_sha256, tuple(songs), as_copy,
                                    completed, clock)

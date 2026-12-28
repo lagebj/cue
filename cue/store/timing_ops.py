@@ -78,7 +78,7 @@ class TimingOps:
     # guards and reads
     # ------------------------------------------------------------------------------------------------------------
     def _need_timing(self, expected_generation) -> None:
-        self._need_writable()
+        self._need_writable(evidence=False)
         if self.catalog.timing is None:
             raise _refuse('NOT_ENABLED', 'timing knowledge is not enabled in this store; the explicit one-way transition has not '
                           'been made', E.TIMING_NOT_ENABLED)
@@ -88,17 +88,11 @@ class TimingOps:
         self._check_generation(expected_generation)
 
     def _need_clean_transactions(self) -> None:
-        """No timing change while ANY transaction evidence is unresolved, uncertain or unreadable. Unknown evidence is never absence: the
-        pending directory is read again (an intent that could not be decoded is not in `_intents`), the diagnostic state of the existing
-        recovery authority is consulted, and nothing is resolved here (recover() and reconcile() remain the only authorities)."""
-        try:
-            entries = os.listdir(self._p(L.PENDING))
-        except OSError as e:
-            raise _refuse('TRANSACTION_EVIDENCE_UNKNOWN', 'the transaction evidence cannot be read') from e
-        unreadable = [p for p in self._problems if p.code in (E.PENDING_UNREADABLE, E.COMMIT_UNCONFIRMED)]
-        if self._intents or entries or unreadable or self._uncertain:
+        """No timing change while transaction evidence is unresolved, uncertain or unreadable: the store's ONE classification
+        (`Store._evidence_blocker`, shared by every mutation entry point) reported as a timing refusal."""
+        if (why := self._evidence_blocker()) or self._uncertain:
             raise _refuse('UNRESOLVED_TRANSACTION', 'transaction evidence is unresolved, uncertain or unreadable; recover and reconcile '
-                          'before changing timing knowledge')
+                          'before changing timing knowledge', why=why)
 
     def _song(self, song_id: str):
         if not (type(song_id) is str and ID_PATTERN.fullmatch(song_id)):
@@ -144,6 +138,7 @@ class TimingOps:
         for d in sorted(conflicted):
             out.append((d[:16], 'ROLE_CONFLICT'))
         docs: dict = {}
+        raw: dict = {}
 
         def load(d, kind):
             if d in conflicted or d not in found or found[d] != self.catalog.objects[d].size:
@@ -153,6 +148,7 @@ class TimingOps:
                     data = fsio.read_bounded(self.objects.path(d), T.BYTE_LIMITS[kind])
                     T.verify_content_digest(data, d)
                     docs[(d, kind)] = T.decode_document(data, expected_kind=kind)
+                    raw[(d, kind)] = data
                 except (OSError, StoreError, T.TimingError) as e:
                     docs[(d, kind)] = None
                     out.append((d[:16], getattr(e, 'code', None) or e.__class__.__name__))
@@ -194,17 +190,42 @@ class TimingOps:
                 if rev.profile != r.profile_digest:
                     out.append((r.revision_digest[:16], 'PROFILE_MISMATCH'))
                     continue
-                try:
-                    T.check_associations(rev, prof)
-                except T.TimingError as e:
-                    out.append((r.revision_digest[:16], e.code))
+                # approved MEANING against the retained song it is associated with (F11): the portable structure and cue count must
+                # match SOME retained published revision of this song (a historical approval stays valid after later song revisions),
+                # through the T1 verification contract; nothing is reinterpreted or adopted from the current structure
+                seen = None
+                for sr in song.revisions:
+                    try:
+                        T.verify_approved_meaning(revision_bytes=raw[(r.revision_digest, T.REVISION)],
+                                                  expected_revision_digest=r.revision_digest,
+                                                  profile_lookup=lambda d, r=r: raw.get((d, T.PROFILE)) if d == r.profile_digest else None,
+                                                  library=self.catalog.library, song_id=sid, song_revision_id=sr.revision_id,
+                                                  expected_profile_digest=r.profile_digest)
+                        seen = None
+                        break
+                    except T.TimingError as e:
+                        if seen is None or seen == T.STRUCTURE_MISMATCH:
+                            seen = e.code
+                else:
+                    if not song.revisions:
+                        seen = T.UNKNOWN_SONG_REVISION
+                if seen is not None:
+                    out.append((r.revision_digest[:16], seen))
         return out
 
     def _check_working(self, song, assoc, passages) -> dict:
         """The working association of a candidate: exactly the candidate's passage keys, p0 (when present) to null, every other
         passage to a cue of this song. Pure shape and identity; what a cue MEANS is decided at approval, against an exact revision."""
         keys = tuple(p.key for p in passages)
-        if not isinstance(assoc, dict) or tuple(sorted(assoc, key=T._knum)) != keys:
+        if not isinstance(assoc, dict):
+            raise StoreError(E.TIMING_INVALID, 'the working association must be a mapping of passage keys to cues',
+                             {'reason': T.INVALID_TYPE})
+        for k in assoc:                     # every externally supplied key is validated BEFORE it is sorted, converted or looked up (F13)
+            try:
+                T._key(k, 'association key')
+            except T.TimingError as e:
+                raise StoreError(E.TIMING_INVALID, 'a working association names an invalid passage key', {'reason': e.code}) from e
+        if tuple(sorted(assoc, key=T._knum)) != keys:
             raise StoreError(E.TIMING_INVALID, 'the working association must name exactly the candidate\'s passages',
                              {'reason': T.INVALID_ASSOCIATION})
         cues = {c.cue_id for r in song.revisions for c in r.cues} | ({c.cue_id for c in song.draft.cues} if song.draft else set())
@@ -307,9 +328,9 @@ class TimingOps:
             raise V.NotEvaluable(f'capability provenance is unknown ({e.code})') from e
         return V.measure(cat.library, ids, sizes, cat.timing, store_id=self.store_id, required=required, reserved=reserved)
 
-    def _refuse_not_viable(self, scope: str, verdict) -> StoreError:
+    def _refuse_not_viable(self, scope: str, verdict, **extra) -> StoreError:
         return StoreError(E.BACKUP_NOT_VIABLE, 'the projected retained state could not be backed up within the confirmed bounds; '
-                          'nothing was changed', {'scope': scope, **verdict.as_dict()})
+                          'nothing was changed', {'scope': scope, **extra, **verdict.as_dict()})
 
     def _check_viability(self, old: S.Catalog, new: S.Catalog, song_id: str) -> None:
         """The ADMISSION SCOPE is the affected song's own complete Full dependency closure (decision D5). An editable setlist is NOT an
@@ -329,25 +350,42 @@ class TimingOps:
             if not verdict.ok:
                 raise self._refuse_not_viable(scope, verdict)
 
+    @staticmethod
+    def _dependency_signature(cat: S.Catalog, song) -> tuple:
+        """What a song's complete Full backup depends on, from the PROJECTED catalog: the song (every revision and the draft), every
+        referenced asset record (identity, name and every other metadata field) and the retained size of each referenced content.
+        Timing records and capability provenance are separate inputs that a library edit does not change (it adds no build)."""
+        ids = {l.asset_id for r in song.revisions for c in r.cues for l in c.layers}
+        ids |= {l.asset_id for c in (song.draft.cues if song.draft else ()) for l in c.layers}
+        assets = tuple(sorted((a for a in cat.library.assets if a.asset_id in ids), key=lambda a: a.asset_id))
+        sizes = tuple(sorted((a.digest.value, cat.objects[a.digest.value].size if a.digest.value in cat.objects else None) for a in assets))
+        return song, assets, sizes
+
     def _guard_library_for_timing(self, old: S.Catalog, new: S.Catalog) -> None:
-        """A library edit may not bypass the timing rules: a song that holds timing knowledge may not be removed (the transition check),
-        and may not change in a way that makes ITS backup scope worse. Operations on songs without timing keep V4.3 behaviour."""
+        """A library edit may not bypass the timing rules (F10C). A song that holds timing knowledge may not be removed, and every such
+        song whose complete Full dependency closure CHANGED in the projected state (its revisions or draft, ANY referenced asset record
+        or size, not only the Song record) is judged on its own scope: it may not become unrecoverable or worsen an oversized
+        dimension. Songs whose closure is unchanged are never evaluated, so an unrelated oversized song never blocks the edit; an editable
+        setlist is not a scope. Operations on songs without timing keep V4.3 behaviour."""
         if old.timing is None:
             return
         before = {s.song_id: s for s in old.library.songs}
         after = {s.song_id: s for s in new.library.songs}
-        for sid in old.timing.songs:
+        for sid, ts in sorted(old.timing.songs.items()):
+            if ts.empty:
+                continue
             if sid not in after:
                 raise StoreError(E.DESTRUCTIVE_TRANSITION, 'a song that holds timing knowledge cannot be removed by a library edit',
                                  {'violations': [f'SONG_REMOVED {sid}'], 'reason': 'HAS_TIMING_KNOWLEDGE'})
-            if after[sid] != before[sid]:
-                try:
-                    verdict = V.judge(self._viability_measure(old, [sid]), self._viability_measure(new, [sid]))
-                except V.NotEvaluable as e:
-                    raise StoreError(E.BACKUP_NOT_VIABLE, 'the backup viability of the edited song cannot be established',
-                                     {'scope': 'song', 'reasons': [['*', 'NOT_EVALUABLE']], 'why': str(e)}) from e
-                if not verdict.ok:
-                    raise self._refuse_not_viable('song', verdict)
+            if self._dependency_signature(old, before[sid]) == self._dependency_signature(new, after[sid]):
+                continue
+            try:
+                verdict = V.judge(self._viability_measure(old, [sid]), self._viability_measure(new, [sid]))
+            except V.NotEvaluable as e:
+                raise StoreError(E.BACKUP_NOT_VIABLE, 'the backup viability of the edited song cannot be established',
+                                 {'scope': 'song', 'song_id': sid, 'reasons': [['*', 'NOT_EVALUABLE']], 'why': str(e)}) from e
+            if not verdict.ok:
+                raise self._refuse_not_viable('song', verdict, song_id=sid)
 
     def _after_removal(self) -> None:
         """Working documents that no root names any more are ordinary unreferenced objects: collected by the existing recovery
@@ -380,7 +418,7 @@ class TimingOps:
         _mode(mode, ('management',), 'enabling timing knowledge')
         _authorised(authorised)
         with self._mutex, self.shared.writers:
-            self._need_writable()
+            self._need_writable(evidence=False)
             if not self._idle(idle):
                 raise StoreError(E.NOT_IDLE, 'the appliance is not safely idle')
             cat = self.catalog
@@ -656,7 +694,7 @@ class TimingOps:
             cat = self.catalog
             ts = cat.timing.song(song_id)
             current = sorted({o.digest for o in ts.observations} | {c.digest for c in ts.candidates})
-            if not isinstance(reviewed, (list, tuple)) or sorted(reviewed) != current:
+            if not isinstance(reviewed, (list, tuple)) or not all(isinstance(x, str) for x in reviewed) or sorted(reviewed) != current:
                 raise _refuse('REVIEW_STALE', 'the working data is not what the operator reviewed', E.TIMING_STALE)
             if not current:
                 raise _refuse('NOTHING_TO_RESET', 'there is no working timing data to remove')

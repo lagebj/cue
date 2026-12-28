@@ -8,17 +8,21 @@ grouping, verification, restore) and the backup service's planning reuse this mo
 
 Every limit is READ from its authoritative definition (`archive.schema`, `store.evidence`, `store.layout`), never restated.
 
-How each quantity is measured
-  EXACT (real serialisers over the real values, maximal-width values only where a later stage chooses them): the manifest is the real
-  `manifest_document` serialised with `fsio.dumps` plus the canonical format 2 `timing` block (`archive.timing_block`), the one
-  representation T5 will write; the evidence document is the real `EV.encode_receipt` and the intent the real `S.encode_intent`.
-  Counts (digests, logical asset identities, songs, chunks, gains, payload bytes) are arithmetic over the actual closure, using the
-  real chunk count of every asset at the shared chunk size, including its short last chunk.
-  MAXIMAL WIDTH where the value is chosen at write time: export id, timestamp and clock; writer version (32 characters); receipt
-  counters; media label and name. Each is the longest the format allows, so the measurement cannot be below any valid export.
-  A LOWER BOUND, reported as such (`exact=False`), only for a scope that ALREADY violates the count it depends on (more chunks or
-  digests than the format accepts): it is never materialised (the evaluator allocates in proportion to what the format accepts, not
-  to the adversarial input), and the violated dimension itself refuses the operation.
+How each quantity is measured (every figure is EXACT for the selection it describes, or a proven maximum where a later stage chooses it)
+  Counts (digests, logical asset identities, songs, chunks, gains, payload bytes) are arithmetic over the actual closure at the shared
+  chunk size, with the real chunk count and short final chunk of every asset. The manifest is the real `manifest_document` serialised by
+  the real canonical serialiser, with ONE exception that is arithmetic and not an approximation: the per-asset chunk lists are not
+  materialised (an impossible chunk count would be an impossible allocation) but added as their exact serialised length,
+  `chunk_list_bytes` (fixed record bytes read from the serialiser + the decimal widths of the indexes by width range + the widths of
+  the full-chunk size and of the final short chunk + the commas). It is therefore valid, and comparable dimension by dimension, for a
+  scope that already exceeds a count limit: nothing is ever a lower bound. The evidence document and the intent are the real encoders.
+  Where a value is chosen at write time the PROVEN MAXIMUM SERIALISED BYTES are used, not characters: the canonical serialiser is ASCII,
+  a BMP character costs at most 6 bytes (`\\uXXXX`) and a supplementary character 12 (a surrogate pair), so an N-character printable text
+  costs at most 12 N bytes (`_wide`). Applied to the writer version (32 characters, the validator accepts any printable text), the media
+  label (64), the archive name (128) and failure and partial names (64, 128) of the receipt; the clock word is the longest of the three;
+  counters use `MAX_COUNTER` (2^53 - 1, the largest integer a JSON reader keeps exactly) and the exported byte count its format maximum.
+  Values that ARE known (labels, ids, asset names, capability provenance, reserved metadata) are the real ones, measured as serialised.
+  A scope that cannot be measured at all (an unknown size, an invalid structure) is `NotEvaluable`: the caller refuses.
 
 Logical asset identities and content digests are different things and are counted separately: `assets` is the number of DISTINCT
 library asset identities (what the validator bounds; many identities may share one digest and are never collapsed), `digests` the
@@ -49,7 +53,7 @@ LIMITS = {'digests': min(A.MAX_ASSETS, EV.MAX_CLOSURE), 'assets': A.MAX_ASSETS, 
           'creative_bytes': A.MAX_JSON_EXTRA}
 _ID = 'f' * 36
 _SHA = 'f' * 64
-_VERSION = 'x' * 32
+MAX_COUNTER = (1 << 53) - 1             # the largest integer every JSON reader keeps exactly: bounds every store counter in a document
 
 
 class NotEvaluable(Exception):
@@ -72,7 +76,6 @@ class Measure:
     required_capabilities: int
     reserved_bytes: int
     creative_bytes: int
-    exact: bool = True                  # False: a lower bound, because a count above already violates its limit (see module doc)
     timing_references: int = 0          # logical timing document references (information; bounded through the manifest)
     timing_records: int = 0
     timing_digests: int = 0
@@ -87,14 +90,10 @@ class Measure:
 
     def as_dict(self) -> dict:
         out = {d: self.get(d) for d in DIMENSIONS}
-        out.update(exact=self.exact, timing_references=self.timing_references, timing_records=self.timing_records,
+        out.update(timing_references=self.timing_references, timing_records=self.timing_records,
                    timing_digests=self.timing_digests, audio_digests=self.audio_digests,
                    physical_deduplication=max(0, self.timing_references + self.assets - self.digests))
         return out
-
-
-def _chunks(size: int, chunk_size: int) -> int:
-    return max(1, -(-size // chunk_size)) if size else 0
 
 
 def _json_len(v) -> int:
@@ -109,10 +108,51 @@ def _extra(v) -> int:
         raise NotEvaluable('opaque capability metadata is not valid bounded JSON') from e
 
 
+def _chunks(size: int, chunk_size: int) -> int:
+    return max(1, -(-size // chunk_size)) if size else 0
+
+
+def _digits(n: int) -> int:
+    return len(str(n))
+
+
+def _index_digits(n: int) -> int:
+    """The total decimal width of the chunk indexes 0..n-1, by width ranges (O(width), never O(n))."""
+    total, low, width = 0, 0, 1
+    while low < n:
+        high = min(n - 1, 10 ** width - 1)
+        total += (high - low + 1) * width
+        low, width = high + 1, width + 1
+    return total
+
+
+# The canonical chunk record is `{"index":K,"sha256":"<64 hex>","size":S}` (sorted keys, compact separators, ASCII); its fixed part is read
+# from the real serialiser, and only the decimal widths of K and S vary.
+_REC_FIXED = len(fsio.dumps({'index': 0, 'sha256': _SHA, 'size': 0})) - 2
+
+
+def chunk_list_bytes(size: int, chunk_size: int) -> int:
+    """The EXACT serialised size of one asset's `chunks` list contents (without the brackets): `n` records, `n - 1` commas, indexes
+    0..n-1 of their real decimal widths, `n - 1` full chunks of `chunk_size` and one final short chunk of the remainder (the writer
+    cuts exactly so). Arithmetic: no list is materialised, so an impossible chunk count costs the same as one chunk."""
+    n = _chunks(size, chunk_size)
+    if n == 0:
+        return 0
+    last = size - (n - 1) * chunk_size
+    return n * _REC_FIXED + _index_digits(n) + (n - 1) * _digits(chunk_size) + _digits(last) + (n - 1)
+
+
+def _wide(n: int) -> str:
+    """The worst case of an `n`-character printable text in the canonical ASCII serialisation: a supplementary character is written as
+    a surrogate pair of two `\\uXXXX` escapes (12 bytes); no printable character costs more per character, and a BMP character costs 6."""
+    return '\U0001F600' * n
+
+
 def measure_source(src: W.ExportSource, timing_songs: dict | None = None, pins=(), *, chunk_size: int = CHUNK_SIZE,
                    store_id: str = _ID) -> Measure:
-    """The measurement of one export source. `timing_songs` ({song_id: TimingSong}) is the format 2 `timing` block the archive would
-    carry (None: a format 1 archive); its documents must already be in `src` (the song dependency lists and `sizes`)."""
+    """The EXACT measurement of one export source (see the module doc). `timing_songs` ({song_id: TimingSong}) is the format 2 `timing`
+    block the archive would carry; None is the format 1 archive. The caller decides that from the selection (`measure`), never from
+    the store's catalog format. Its documents must already be in `src` (the song dependency lists and `sizes`)."""
     if type(chunk_size) is not int or not 1 <= chunk_size <= A.CHUNK_MAX:
         raise NotEvaluable('the chunk size is outside the supported contract')
     try:
@@ -120,43 +160,36 @@ def measure_source(src: W.ExportSource, timing_songs: dict | None = None, pins=(
         if any(d not in src.sizes for d in closure):
             raise NotEvaluable('a retained size is unknown')
         sizes = {d: src.sizes[d] for d in closure}
-        counts = {d: _chunks(sizes[d], chunk_size) for d in closure}
-        chunks, payload, biggest = sum(counts.values()), sum(sizes.values()), max(sizes.values(), default=0)
+        chunks = sum(_chunks(n, chunk_size) for n in sizes.values())
+        payload, biggest = sum(sizes.values()), max(sizes.values(), default=0)
         assets_n, gains_n = len(src.library.assets), len(src.gains or {})
         required = list(src.required or A.required_capabilities(src.library))
-        if timing_songs is not None and TB.CAPABILITY not in required:
+        if timing_songs and TB.CAPABILITY not in required:
             required = sorted(set(required) | {TB.CAPABILITY})
-        exact = chunks <= A.MAX_CHUNKS and len(closure) <= A.MAX_ASSETS
-        # chunk records are materialised only for a scope the format could accept (bounded by MAX_CHUNKS); a larger one is measured
-        # with a single representative record per asset and reported as a lower bound (its `chunks` dimension is already violated)
-        assets = {d: {'size': sizes[d], 'chunks': [{'index': k, 'size': min(chunk_size, max(1, sizes[d])), 'sha256': _SHA}
-                                                   for k in range(counts[d] if exact else min(1, counts[d]))]} for d in closure}
-        doc = W.manifest_document(src, assets, _ID, '2000-01-01T00:00:00Z', 'unreliable')
-        doc['writer']['version'] = _VERSION
+        # the manifest: the real document with EMPTY chunk lists, plus the exact arithmetic of every chunk list
+        doc = W.manifest_document(src, {d: {'size': sizes[d], 'chunks': []} for d in closure}, _ID, '2000-01-01T00:00:00Z', 'unreliable')
+        doc['writer']['version'] = _wide(32)
         doc['capabilities']['required'] = required
-        if timing_songs is not None:
+        if timing_songs:
             doc['format'] = 2
             doc['timing'] = TB.block(timing_songs, pins)
-        manifest = _json_len(doc)
+        manifest = _json_len(doc) + sum(chunk_list_bytes(n, chunk_size) for n in sizes.values())
         songs = list(src.songs)
-        # the evidence and intent encoders refuse a closure or song list above their own bound: a scope above it is measured on the
-        # bound (a lower bound; its own dimension is violated)
-        cl = list(closure)[:EV.MAX_CLOSURE]
-        sg = songs[:EV.MAX_SONGS]
-        receipt = EV.Receipt(_ID, 2 ** 40, 'verified', src.profile, src.scope, src.setlist_id,
-                             tuple((x.song_id, x.revision_index, x.revision_id) for x in sg), tuple(cl), _ID, _ID, 'x' * 200,
-                             {'name': 'x' * 200, 'format': 2, 'manifest_sha256': _SHA, 'manifest_bytes': A.MAX_MANIFEST}, 2 ** 43,
-                             '2000-01-01T00:00:00Z', 'unreliable', 'x' * 64, 'x' * 200,
-                             tuple((x.song_id, _SHA, _SHA) for x in sg), _SHA)
+        label, name = _wide(64), _wide(128)
+        receipt = EV.Receipt(_ID, MAX_COUNTER, 'verified', src.profile, src.scope, src.setlist_id,
+                             tuple((x.song_id, x.revision_index, x.revision_id) for x in songs), tuple(closure), _ID, _ID, label,
+                             {'name': name, 'format': 2, 'manifest_sha256': _SHA, 'manifest_bytes': A.MAX_MANIFEST}, A.MAX_TOTAL_BYTES,
+                             '2000-01-01T00:00:00Z', 'unreliable', _wide(64), name,
+                             tuple((x.song_id, _SHA, _SHA) for x in songs), _SHA)
         evidence = len(EV.encode_receipt(receipt, store_id))
-        intent = len(S.encode_intent(S.Intent(_ID, 'export', 2 ** 40, 2 ** 40, tuple(cl), None), store_id))
+        intent = len(S.encode_intent(S.Intent(_ID, 'export', MAX_COUNTER, MAX_COUNTER, tuple(closure), None), store_id))
     except NotEvaluable:
         raise
     except Exception as e:
         raise NotEvaluable(f'the scope cannot be measured: {e.__class__.__name__}') from e
     tdig = set().union(*TB.documents(timing_songs).values()) if timing_songs else set()
     return Measure(len(closure), assets_n, len(songs), manifest, evidence, intent, chunks, chunk_size, biggest, payload, gains_n,
-                   len(required), _extra(src.reserved), _extra(src.creative), exact,
+                   len(required), _extra(src.reserved), _extra(src.creative),
                    TB.references(timing_songs) if timing_songs else 0, TB.records(timing_songs) if timing_songs else 0, len(tdig),
                    len(set(closure) - tdig))
 
@@ -179,12 +212,12 @@ def measure(library: Library, song_ids, sizes, timing: TR.TimingCatalog | None, 
             out.append(A.SongOut(s.song_id, s.label or s.song_id, s.revisions[-1].revision_id, len(s.revisions),
                                  tuple(sorted(audio | tds))))
         caps = tuple(sorted(set(A.required_capabilities(sub)) | set(required)))
-        src = W.ExportSource('full', 'songs', None, sub, tuple(out), dict(sizes), None, {}, {}, dict(reserved or {}), caps, _VERSION)
+        src = W.ExportSource('full', 'songs', None, sub, tuple(out), dict(sizes), None, {}, {}, dict(reserved or {}), caps, '1')
     except NotEvaluable:
         raise
     except Exception as e:
         raise NotEvaluable(f'the scope cannot be measured: {e.__class__.__name__}') from e
-    return measure_source(src, held if timing is not None else None, (), chunk_size=chunk_size, store_id=store_id)
+    return measure_source(src, held or None, (), chunk_size=chunk_size, store_id=store_id)
 
 
 @dataclass(frozen=True)

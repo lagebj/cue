@@ -167,7 +167,7 @@ class EveryDimensionAtItsBoundaryTests(unittest.TestCase):
         d = lib.assets[0].digest.value
         at = V.measure(lib, ['s0'], {d: A.MAX_CHUNKS}, None, chunk_size=1)
         over = V.measure(lib, ['s0'], {d: A.MAX_CHUNKS + 1}, None, chunk_size=1)
-        self.assertEqual((at.chunks, 'chunks' in at.violations(), at.exact), (A.MAX_CHUNKS, False, True))
+        self.assertEqual((at.chunks, 'chunks' in at.violations()), (A.MAX_CHUNKS, False))
         self.assertEqual((over.chunks, 'chunks' in over.violations()), (A.MAX_CHUNKS + 1, True))
 
     def test_the_last_short_chunk_of_every_asset_counts(self):
@@ -288,7 +288,7 @@ class MeasurementIsConservativeTests(unittest.TestCase):
         assets = {d: {'size': 1000, 'chunks': [{'index': 0, 'size': 1000, 'sha256': sha(1)}]} for d in src.closure()}
         real = len(fsio.dumps(W.manifest_document(src, assets, '22222222-2222-4222-8222-222222222222', '2026-12-27T10:00:00Z', 'reliable')))
         self.assertGreaterEqual(m.manifest, real)
-        self.assertLess(m.manifest - real, 100)            # the version (32 vs 1 character) and the clock word only
+        self.assertLess(m.manifest - real, 400)            # the proven maxima: a 32-character writer version at 12 bytes a character, the clock word
 
     def test_the_timing_block_is_a_superset_of_every_retained_record(self):
         rv = TR.RevisionRecord(uid(1), 1, sha(2), sha(3), 2, 'approved', None)
@@ -313,9 +313,9 @@ class MeasurementIsConservativeTests(unittest.TestCase):
         start = time.monotonic()
         m = V.measure(lib, ['s0'], {d: A.MAX_ASSET_BYTES}, None, chunk_size=1)          # 4.4e12 chunks
         self.assertLess(time.monotonic() - start, 5)
-        self.assertEqual((m.chunks, m.exact), (A.MAX_ASSET_BYTES, False))
+        self.assertEqual(m.chunks, A.MAX_ASSET_BYTES)
         self.assertIn('chunks', m.violations())
-        self.assertLess(m.manifest, 1 << 20)               # never materialised: the lower bound is small
+        self.assertGreater(m.manifest, A.MAX_MANIFEST)                                  # exact, not a lower bound: the manifest violates too
 
     def test_a_pre_existing_oversized_scope_is_measured_not_refused_to_measure(self):
         lib, sizes = distinct(1, 8300)

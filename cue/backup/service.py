@@ -551,6 +551,8 @@ class BackupService:
             plan = self._plan(snap, profile, media_id, entity_ids, setlist_id, build_id)
             if plan['plan'] != plan_id:
                 raise ServiceError(PLAN_STALE, 'the selection changed before the export began')
+            if not plan['executable']:       # a matching identity is not admission: the REVALIDATED decision binds (F08)
+                raise ServiceError(plan['refusals'][0], 'the backup is no longer admissible', {'refusals': plan['refusals']})
             if not self.idle():
                 raise ServiceError(NOT_IDLE, 'the appliance is not safely idle')
             lib, scope, ids = self._selection(snap, profile, entity_ids, setlist_id)

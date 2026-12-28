@@ -325,7 +325,7 @@ Evidence: automated software verification with real temporary files and inode re
 ## Limits and honest gaps
 
 * Reserved capability metadata and pinned gains are carried in the archive, restored with the build and preserved by the store;
-  nothing interprets them (no timing schema is selected: V4T).
+  nothing interprets them (V4T; the persistence format is decided in Accepted ADR 0043 but nothing is implemented, and V4.3 behaviour and format 1 are unchanged).
 * The deployed appliance wires no backup service (the controller capability is simulation-only, ADR 0023); the privileged helper
   and its systemd socket unit are described in ADR 0042 and not installed.
 * A prepared stick must be mounted by the existing USB handling before a backup can resolve it (`NOT_MOUNTED` otherwise).

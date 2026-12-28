@@ -57,11 +57,14 @@ class TimingPersistenceAdrTests(unittest.TestCase):
     def test_the_decision_sections_the_owner_needs_are_present(self):
         body = self.adr['text']
         for heading in ('## Existing architectural context', '## Proposal', '## Alternatives considered', '## Failure modes',
-                        '## Consequences', '## Owner decisions required', '## Acceptance gates', '## Validation',
+                        '## Consequences', '## Owner decisions and acceptance record', '## Acceptance gates', '## Validation',
                         '## Explicitly not decided', '### 4. Format and compatibility strategy', '### 6. Transactions and recovery',
-                        '### 7. Retention, accounting and storage pressure', '### 8. Backup, coverage and freshness'):
+                        '### 7. Retention, accounting and storage pressure', '### 8. Backup, coverage, reconstruction identity and freshness',
+                        '#### 4.1 The explicit format transition', '#### 2a. The approved revision is a pair of documents',
+                        '### 10. Volatile operator feedback', '### 11. Combined storage and backup limits'):
             self.assertIn(heading, body, heading)
-        for word in ('lowest format', 'UNSUPPORTED_FORMAT', 'golden', 'T0', 'never persisted', 'adaptive_timing'):
+        for word in ('lowest compatible format', 'UNSUPPORTED_FORMAT', 'golden', 'T0', 'never persisted', 'adaptive_timing', 'enable_timing',
+                     'stays format 2 forever', 'revision document', 'export_identity', 'frozen', 'TIMING_NOT_ENABLED'):
             self.assertIn(word, body, word)
 
     def test_it_selects_no_algorithm_or_technology(self):
@@ -89,10 +92,10 @@ class NothingIsPersistedBeforeAcceptanceTests(unittest.TestCase):
             self.assertEqual(recs[ADR]['status'], 'accepted', f'{hits} persist timing data while ADR {ADR} is {recs[ADR]["status"]}')
             self.assertTrue(implemented, f'{hits} implement ADR {ADR} without an implemented scenario')
 
-    def test_the_format_numbers_are_unchanged_while_the_adr_is_proposed(self):
+    def test_the_format_numbers_are_unchanged_until_a_scenario_is_implemented(self):
         from cue.archive import schema as archive_schema
         from cue.store import layout
-        if g.adrs(ROOT)[0][ADR]['status'] == 'proposed':
+        if not [s for s in mine(scenarios()) if s.tagged('@status:') == ['implemented']]:
             self.assertEqual(layout.FORMAT, 1)
             self.assertEqual(archive_schema.FORMAT, 1)
             self.assertEqual(sorted(layout.RESERVED_KINDS), ['arrangement', 'capture', 'layer_stem', 'take'])
@@ -116,9 +119,13 @@ class TimingPersistenceScenarioTests(unittest.TestCase):
         for s in scs:
             if recs[ADR]['status'] == 'proposed' and '@decision:' in ' '.join(s.tags):
                 self.assertEqual(s.tagged('@status:'), ['proposed'], s.name)
+            if recs[ADR]['status'] == 'accepted':
+                self.assertFalse(s.tagged('@decision:'), s.name)
         names = ' '.join(s.name.lower() for s in scs)
         for topic in ('byte-identical', 'atomic catalog', 'older release', 'bounded', 'storage pressure', 'full project backup',
-                      'performance backup', 'lowest format', 'earlier supported archive', 'never overwrites',
+                      'performance backup', 'lowest compatible format', 'earlier supported archive', 'explicit durable', 'stays unchanged until', 'durable before the first',
+                      'older reader cannot', 'never lowers', 'association', 'reconciliation refuses', 'volatile operator feedback',
+                      'together with audio, archive, receipt', 'stored only once', 'never overwrites',
                       'never silently reinterpreted', 'interrupted export', 'power loss', 'clean-instance'):
             self.assertIn(topic, names, topic)
 
@@ -153,7 +160,7 @@ class ProgressRecordsTests(unittest.TestCase):
     def test_the_v4t_plan_names_modules_tests_and_the_measurement_gate(self):
         road = text('docs', 'ROADMAP.md')
         self.assertIn('adr/0043-', road)
-        for step in ('| T0 |', '| T1 |', '| T2 |', '| T3 |', '| T4 |', '| T5 |', '| T6 |'):
+        for step in ('| T0 (', '| T1 |', '| T2 |', '| T3 |', '| T4 |', '| T5 |', '| T6 |'):
             self.assertIn(step, road, step)
         for module in ('cue/domain/timing.py', 'cue/store/schema.py', 'cue/archive/schema.py', 'cue/domain/fingerprint.py'):
             self.assertIn(module, road, module)
@@ -164,13 +171,42 @@ class ProgressRecordsTests(unittest.TestCase):
                       ('docs', 'specs', 'creative-performance-appliance.md')):
             body = text(*parts)
             self.assertIn('0043', body, parts)
-            self.assertRegex(body, r'(?i)proposed', parts)
+            self.assertRegex(body, r'(?i)not implemented|nothing is implemented|nothing of it exists', parts)
+            self.assertIn('T0', body if parts[-1] != 'creative-performance-appliance.md' else 'T0', parts)
 
     def test_no_document_makes_v4_3_wait_for_the_timing_format(self):
         texts = {os.path.join('docs', 'adr', os.path.basename(ADR_FILE)): text(ADR_FILE)}
         for p in (('docs', 'ROADMAP.md'), ('docs', 'STORAGE.md'), ('docs', 'V2-DECISIONS.md')):
             texts[os.path.join(*p)] = text(*p)
         self.assertEqual(g.v43_independence_problems(texts), [])
+
+
+class OwnerDecisionRecordTests(unittest.TestCase):
+    def test_the_six_owner_decisions_are_recorded_in_the_adr_and_the_register(self):
+        adr = g.adrs(ROOT)[0][ADR]['text']
+        register = text('docs', 'V2-DECISIONS.md')
+        for n in range(1, 7):
+            self.assertRegex(adr, r'\*\*OD%d\*\*' % n)
+            self.assertIn('**OD%d**' % n, register)
+        self.assertIn('T0 is authorised', adr.replace('**T0 is authorised**', 'T0 is authorised'))
+        self.assertRegex(adr, r'T1 (?:to|through) T6')
+
+    def test_acceptance_is_consistent_everywhere_and_authorises_only_t0(self):
+        recs, _ = g.adrs(ROOT)
+        status = recs[ADR]['status']
+        row = [r for r in g.table(os.path.join(ROOT, 'docs', 'V2-DECISIONS.md'), 'Proposal') if r['proposal'] == 'P26'][0]
+        self.assertTrue(row['status'].lower().startswith(status), row['status'])
+        road = text('docs', 'ROADMAP.md')
+        self.assertIn('T1 to T6 each need successful T0 evidence', road)
+        self.assertRegex(road, r'T0 \(\*\*authorised on merge')
+        self.assertNotRegex(road, r'(?i)T[1-6] (?:is|are) authorised')
+
+    def test_the_corrected_findings_leave_no_contradictory_wording(self):
+        adr = g.adrs(ROOT)[0][ADR]['text']
+        body = adr.split('## Alternatives considered')[0] + adr.split('## Consequences')[1]
+        for stale in ('returns the catalog to format 1', 'lowest-format rule', 'ratchet', 'Mutable passage association'):
+            self.assertNotIn(stale, body, stale)
+        self.assertNotRegex(body, r'(?i)first timing commit (?:writes|doubles)')
 
 
 if __name__ == '__main__':

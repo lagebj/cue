@@ -429,9 +429,8 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     When timing knowledge is listed
     Then it is shown per song and per profile in musical terms, the 85 % and 95 % health thresholds and the reserve are unchanged and nothing approved is deleted automatically
 
-  # ---- V4T timing persistence (PR 31; Proposed ADR 0043 recommends the format, ADR 0040 is the Accepted contract) ----
-  # Scenarios that need no persisted format are planned under the Accepted ADR 0040. Scenarios that depend on the format
-  # recommendation are proposed (@decision:0043) until the owner decides; none is implemented and none has a test.
+  # ---- V4T timing persistence (PR 31; Accepted ADR 0043 decides the format, ADR 0040 is the Accepted contract) ----
+  # ADR 0043 was Accepted on 2026-12-28 (architecture only). Every scenario below is planned: none is implemented and none has a test.
 
   @status:planned @spec:A117 @adr:0040 @adr:0036
   Scenario: Candidate profiles and approved revisions are separate and a candidate never reaches a performance
@@ -469,62 +468,148 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     When the store is opened again
     Then no partial observation, candidate change or raw audio exists and the previous committed timing state is intact
 
-  @status:proposed @spec:A117 @decision:0043
+  @status:planned @spec:A117 @adr:0043 @adr:0036
   Scenario: A library with no timing data is byte-identical in every release
     Given a library with no timing data written by the V4.3 release
     When it is read, modified and published by the timing-capable release
     Then every document stays persistence format 1, no document is rewritten for the sake of timing and no migration runs
 
-  @status:proposed @spec:A117 @decision:0043
-  Scenario: The first timing commit is one atomic catalog replacement
-    Given a format 1 store and a timing commit killed at every boundary of the transaction
-    When the store is opened again
-    Then it is either the complete format 1 store or the complete format 2 store, there is no intermediate or half-migrated state and recovery is idempotent
+  @status:planned @spec:A117 @adr:0043 @adr:0036
+  Scenario: The format transition is an explicit durable atomic catalog replacement
+    Given a format 1 store with nothing pending and the operator's explicit, confirmed authorisation to enable timing storage
+    When the transition is killed at every boundary, including the catalog rename and the directory sync
+    Then the store is either the complete format 1 store or the complete format 2 store with an empty timing section, musical content, builds and selection are unchanged, recovery is idempotent and no audio starts
 
-  @status:proposed @spec:A117 @decision:0043
+  @status:planned @spec:A117 @adr:0043 @adr:0036
   Scenario: Timing documents are store-independent, integer-only and verifiable by digest
     Given an approved profile revision written on one store
     When its canonical bytes are hashed on another platform and restored into a clean instance
     Then the digest is identical, the document holds no local identity, no floating point value and no beat phase field, and a tampered byte is detected
 
-  @status:proposed @spec:A117 @decision:0043
+  @status:planned @spec:A117 @adr:0043 @adr:0036
   Scenario: An older release refuses a timing-bearing store explicitly and changes nothing
     Given a format 2 store with timing data and a reader that understands only format 1
     When the older reader opens it
     Then it reports an update-required refusal, the V1 USB workflow is unaffected and no file is read-modified, rewritten, collected or deleted
 
-  @status:proposed @spec:A117 @decision:0043
+  @status:planned @spec:A117 @adr:0043 @adr:0036
   Scenario: Unknown or newer timing content is refused whole and never partly interpreted
     Given timing documents and catalog records with an unknown key, an unknown value, a newer schema or an oversized body
     When the store is opened and collection is requested
     Then each is refused with a stable code, its object is protected, dependent builds are not ready and collection removes nothing
 
-  @status:proposed @spec:A118 @decision:0043
+  @status:planned @spec:A118 @adr:0043 @adr:0036
   Scenario: Observations and candidates are bounded and an over-bound commit is refused
     Given a song at its retained observation bound and a candidate at its version bound
     When another observation or candidate version is committed
     Then the commit is refused with a reason and a way forward, nothing is deleted to make room and storage does not grow
 
-  @status:proposed @spec:A118 @decision:0043
+  @status:planned @spec:A118 @adr:0043 @adr:0036
   Scenario: Storage pressure never removes approved, pinned, candidate or observation data
     Given timing documents in the timing category and a store at the LOW and then the CRITICAL threshold
     When automatic collection and a new timing commit are attempted
     Then only objects no root names are collected, a new commit that cannot be admitted is refused with the existing reason, and the 85 % and 95 % thresholds and the reserve are unchanged
 
-  @status:proposed @spec:A118 @decision:0043
+  @status:planned @spec:A118 @adr:0043 @adr:0036
   Scenario: Timing material is accounted and shown per song and per profile
     Given retained observations, candidates and approved revisions for several songs, some pinned by published builds
     When the storage view and the reclamation review are read
     Then timing bytes are accounted in their category, each song shows observations, candidate versions and revisions with pinned, retired and backed-up state in musical terms, and removal of working data is an explicit revalidated operator action
 
-  @status:proposed @spec:A118 @decision:0043
+  @status:planned @spec:A118 @adr:0043 @adr:0036
   Scenario: Retiring or resetting timing never removes a pinned approved revision
     Given an approved revision pinned by a retained build and unpinned working data
     When the operator retires the revision and resets learned timing with confirmation
-    Then the pinned revision stays retained and selectable by its build, only working data is removed and the store returns to format 1 only when nothing needs format 2
+    Then the pinned revision stays retained and selectable by its build and only working data is removed
 
   @status:hardware @spec:A118 @spec:A21 @spec:A22 @adr:0043
   Scenario: Power loss and ENOSPC during a timing commit on the appliance SSD (NOT RUN)
     Given the OptiPlex SSD and an operator-run fault injection during an observation, an approval and a publication that pins a revision
     When power is removed and the disk is filled at each step
     Then the store reopens at the old or the new committed state with no partial timing data and no loss of an approved revision
+
+  # ---- PR 31 remediation: F01 transition, F02 associations, F04 combined limits, operator feedback (all planned) ----
+
+  @status:planned @spec:A117 @adr:0043 @adr:0036
+  Scenario: A format 1 store stays unchanged until timing storage is explicitly enabled
+    Given a format 1 store and an observation, approval or publication that pins a revision
+    When any timing operation is attempted without the explicit transition
+    Then it is refused with a stable code, no timing intent or document is created and every file is byte-identical
+
+  @status:planned @spec:A117 @adr:0043 @adr:0036
+  Scenario: The compatibility boundary is durable before the first format 2 timing intent
+    Given a store transitioning to format 2
+    When the first timing transaction is requested before the boundary is confirmed durable, including after an uncertain commit
+    Then it is refused until reconcile succeeds, and no format 2 intent ever exists beside a format 1 catalog
+
+  @status:planned @spec:A117 @adr:0043 @adr:0036
+  Scenario: An older reader cannot modify musical data in a transitioned store
+    Given a transitioned store and the frozen V4.3 reader
+    When the older reader opens it and attempts a library edit
+    Then it reports an update-required refusal, no edit is possible, the catalog generation does not advance and nothing is rewritten, collected or deleted
+
+  @status:planned @spec:A117 @adr:0043 @adr:0036
+  Scenario: Restart after the transition and before any timing use is safe
+    Given a store that has transitioned and has never held timing data
+    When it is restarted
+    Then it is a valid empty format 2 store, nothing needs recovery and nothing plays
+
+  @status:planned @spec:A117 @adr:0043 @adr:0036
+  Scenario: Removing all timing data never lowers the store format
+    Given a format 2 store whose every candidate, observation and unpinned revision was removed
+    When the store is committed and reopened
+    Then it is still format 2 and no automatic downgrade exists
+
+  @status:planned @spec:A117 @adr:0043 @adr:0036
+  Scenario: No format transition or compatibility refusal starts audio or changes the selection
+    Given a store at any point of the transition and an older reader refusing it
+    When the transition, recovery or the refusal occurs
+    Then no audio starts, the active and previous selection are unchanged and the V1 USB-only workflow is unaffected
+
+  @status:planned @spec:A117 @adr:0043 @adr:0040
+  Scenario: Changing a working passage association never modifies an approved revision or a published build
+    Given an approved revision pinned by a published build and a candidate whose working association then changes
+    When the working association is edited and the store is verified
+    Then the approved revision documents, the build and its pin are byte-identical and the earlier meaning is unchanged
+
+  @status:planned @spec:A117 @adr:0043 @adr:0040
+  Scenario: Publishing updated associations requires a new approved revision
+    Given an approved revision and a changed association or a changed song structure
+    When the operator approves and publishes the change
+    Then a new revision document and a new revision identity exist, the earlier revision and every build pinning it are untouched
+
+  @status:planned @spec:A117 @adr:0043 @adr:0040
+  Scenario: Identical timing documents with different musical associations stay distinct revisions
+    Given two approved revisions that share one profile document but associate their passages differently
+    When they are stored, published, backed up and restored
+    Then the profile bytes are stored once, the two revision documents and identities stay distinct and neither is treated as equivalent to the other
+
+  @status:planned @spec:A117 @adr:0043 @adr:0037
+  Scenario: Restoration remaps local identities without changing approved musical meaning
+    Given a restore as a copy that remaps song and cue identities
+    When an approved revision with associations is restored
+    Then the revision and profile documents keep their digests, the associations still mean the same cues by ordinal and structure, and the build pin resolves
+
+  @status:planned @spec:A117 @adr:0043 @adr:0036
+  Scenario: A missing or inconsistent approved association prevents unsupported playback
+    Given a build whose revision document is missing, unreadable, out of range or bound to a different song structure
+    When readiness is evaluated
+    Then the build is not ready, the reason is stated and nothing is reinterpreted or repaired
+
+  @status:planned @spec:A118 @adr:0043 @adr:0036
+  Scenario: Unchanged document bytes are stored only once
+    Given several revisions, candidates and builds that share identical timing document bytes
+    When they are committed, published and collected
+    Then one object exists per distinct digest and a shared document stays retained while any root names it
+
+  @status:planned @spec:A118 @adr:0043 @adr:0020
+  Scenario: Timing retention is evaluated together with audio, archive, receipt and admission limits
+    Given timing documents and audio assets at the proposed bounds and supported setlist sizes
+    When catalog, archive manifest, receipt closure, intent size and peak temporary storage are measured
+    Then every supported configuration has a viable backup and restore path or an explicit export refusal with guidance to supported scopes, no limit is raised wholesale and nothing approved is deleted
+
+  @status:planned @spec:A118 @adr:0043 @adr:0040
+  Scenario: Volatile operator feedback is never retained, restored or used as learning input
+    Given PERFORMANCE showing a current tempo estimate, tracking state and fallback state through the existing status contracts
+    When the appliance restarts and a rehearsal approval is later made
+    Then none of that status exists in the store, receipts or archives, none is restored as live timing state and none is an input to the candidate or the approval

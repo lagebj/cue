@@ -436,71 +436,70 @@ Feature: Setlist export, archival and restoration
     When the file at the destination was replaced, the evidence was lost, or a competitor created it
     Then the file is preserved, reported as unexplained residue, accounted, and a valid alternative identity succeeds
 
-  # ---- V4T timing persistence in backup and restore (PR 31; Proposed ADR 0043 recommends the format) ----------------
-  # Planned under the Accepted ADR 0040 where no persisted format is needed; proposed (@decision:0043) where the behaviour is the
-  # format recommendation itself. Existing implemented V4.3 scenarios are unchanged. None of these is implemented.
+  # ---- V4T timing persistence in backup and restore (PR 31; Accepted ADR 0043 decides the format) ----------------
+  # ADR 0043 was Accepted on 2026-12-28 (architecture only). Existing implemented V4.3 scenarios are unchanged. None of these is implemented.
 
-  @status:proposed @spec:A117 @decision:0043
+  @status:planned @spec:A117 @adr:0043 @adr:0037
   Scenario: A Full project backup carries retained timing knowledge as archive assets
     Given a project with observations, candidates, approved and retired revisions, passage associations and layer material
     When a Full backup is exported, verified by read-back and restored into a clean instance
     Then all of them are present, the approved revisions are byte-identical by digest and the receipt covers the timing documents
 
-  @status:proposed @spec:A117 @decision:0043
+  @status:planned @spec:A117 @adr:0043 @adr:0037
   Scenario: A Performance backup carries exactly the pinned approved revisions and nothing that learned
     Given a published performance that pins approved revisions and a store that also holds candidates, observations and unpinned revisions
     When a Performance backup is exported and restored into a clean instance
     Then the pinned revisions, effective gains and capability requirements are present, no candidate, observation, learning recording, estimator data or creative engine is required or carried, and nothing is regenerated
 
-  @status:proposed @spec:A117 @decision:0043
+  @status:planned @spec:A117 @adr:0043 @adr:0037
   Scenario: A backup lacking a needed profile revision is never reported as a safe backup of that revision
     Given a verified backup made before the revision a published performance pins was approved
     When backup status and the reclamation review are read
     Then the performance revision is partly or not backed up, removal is not offered, and only a backup whose closure contains the pinned document establishes coverage
 
-  @status:proposed @spec:A117 @decision:0043
+  @status:planned @spec:A117 @adr:0043 @adr:0037
   Scenario: Existing backup receipts stay valid for songs without timing data
     Given verified V4.3 receipts and a timing-capable release
     When coverage is evaluated for songs with no timing data
     Then every fingerprint equals the V4.3 value and no receipt is invalidated by the upgrade
 
-  @status:proposed @spec:A117 @decision:0043
-  Scenario: Archives are written at the lowest format that can express them
-    Given a library without timing data and a library with a pinned timing revision
+  @status:planned @spec:A117 @adr:0043 @adr:0037
+  Scenario: Archives are written at the lowest compatible format and never strip dependencies
+    Given a format 2 store, an export with no timing data or requirement in scope, and an export whose build pins a timing revision or whose Full scope retains timing evidence
     When each is exported
-    Then the first archive is format 1 byte for byte as the V4.3 release writes it, the second is format 2, and a release that understands only format 1 restores the first and refuses the second before reading the manifest further
+    Then the first archive is format 1 byte for byte as the V4.3 release writes it, the second is format 2 and carries every dependency, no dependency or metadata is omitted to reach a lower format, and a release that understands only format 1 restores the first and refuses the second before reading the manifest further
 
-  @status:proposed @spec:A117 @decision:0043
+  @status:planned @spec:A117 @adr:0043 @adr:0037
   Scenario: A timing-capable release restores every earlier supported archive
     Given the committed golden format 1 archive written by the V4.3 release
     When it is restored by the timing-capable release
     Then it restores exactly as before, with no timing data invented and no capability changed
 
-  @status:proposed @spec:A117 @decision:0043
+  @status:planned @spec:A117 @adr:0043 @adr:0037
   Scenario: A hostile or unsupported timing block is refused before anything is staged
     Given archives with a link, a device entry, an unknown timing key or value, a newer timing schema, a digest or size mismatch, a candidate inside a Performance archive and an oversized timing block
     When each is verified and a restore is planned
     Then each is refused with a stable code before any write, and an unsupported timing schema refuses only the dependent songs as a unit
 
-  @status:proposed @spec:A117 @decision:0043
+  @status:planned @spec:A117 @adr:0043 @adr:0037
   Scenario: Restore deduplicates revisions by digest and never overwrites a different one
     Given a clean instance, an instance already holding the same revision, and an instance holding a different revision under the same identity
     When the archive is restored into each
     Then the first creates it, the second stores nothing new, the third receives a new identity with only the restored build's pin rewritten, and no local revision is overwritten
 
-  @status:proposed @spec:A117 @decision:0043
+  @status:planned @spec:A117 @adr:0043 @adr:0037
   Scenario: A restored timing-dependent performance without the capability reports it and is never silently reinterpreted
     Given a restored build that pins a profile and a release that cannot play adaptive timing
     When the build is inspected and selected
     Then the missing capability is shown, playback is refused, no free-running substitute is chosen, nothing is activated and no audio starts
 
-  @status:proposed @spec:A117 @decision:0043
+  @status:planned @spec:A117 @adr:0043 @adr:0037
   Scenario: Restoring timing knowledge never activates, plays or promotes anything
     Given an archive with candidates, observations and approved revisions
     When it is restored
     Then the selection is unchanged, no audio starts, candidates stay candidates and no profile becomes performance-visible without publication and activation
 
-  @status:proposed @spec:A117 @decision:0043
+  @status:planned @spec:A117 @adr:0043 @adr:0037
   Scenario: An interrupted export or restore of timing data leaves no partial state
     Given an export or a restore of timing documents interrupted at each boundary and by media removal
     When the operation is retried or the store reopened
@@ -511,3 +510,23 @@ Feature: Setlist export, archival and restoration
     Given real removable media holding a Performance backup of a timing-dependent performance and an appliance lacking the qualified reference input
     When the backup is restored and the performance is inspected
     Then the missing capability is shown, the authored fallback or refusal applies, nothing is activated and nothing plays, recorded in ACCEPTANCE
+
+  # ---- PR 31 remediation F03: complete reconstruction identity (planned) ----
+
+  @status:planned @spec:A117 @adr:0043 @adr:0037
+  Scenario: Timing-aware reconciliation accepts an archive that is exactly the intended export
+    Given an interrupted timing-aware backup whose verified archive carries the intended revisions, associations, pins and capability requirements
+    When the evidence is reconciled
+    Then a verified receipt and the matching coverage are established and the reconstruction identity derived from the source equals the one derived from the archive
+
+  @status:planned @spec:A117 @adr:0043 @adr:0037
+  Scenario: Reconciliation refuses an archive whose timing pin, association, revision identity or metadata differs
+    Given an otherwise valid archive whose document bytes equal the intended export but whose published profile pin, immutable association, logical revision identity, timing metadata or required dependency differs
+    When the evidence is reconciled
+    Then each case is refused, no verified receipt, no backup coverage and no reclamation authority is established
+
+  @status:planned @spec:A117 @adr:0043 @adr:0037
+  Scenario: Timing-independent exports keep the V4.3 fingerprint and reconstruction identity
+    Given verified format 1 receipts and a timing-independent export from a format 2 store
+    When fingerprints, identities and coverage are evaluated
+    Then they equal the V4.3 values, existing receipts stay valid for what they covered and no legacy receipt acquires timing coverage it never established

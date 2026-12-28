@@ -123,10 +123,44 @@ def manifest_document(source: ExportSource, assets: dict, export_id: str, create
                         'songs': {s.song_id: s.revision_index for s in source.songs}, 'closure': closure}}
 
 
-def prove_durable(target, root, fault=lambda name: None) -> None:
-    """THE completion invariant of an archive (R05, N01), shared by an ordinary backup and by reconciliation so they can
-    never hold different safety contracts: the parent directory is synchronised, then the WHOLE confirmed volume
-    (`syncfs`), proved on the same anchored descriptor before and after. Anything less is `SYNC_FAILED`, uncertain."""
+def seal(root, name) -> dict:
+    """The identity of one finalised archive at one moment (P01): its directory (device, inode, change time), its manifest and
+    its completion marker (inode, size, times and content digest), read through the anchored `root` without following links.
+    A directory that was removed and recreated, a manifest or marker that was replaced, or an archive that is absent cannot
+    match a seal taken earlier: an open descriptor to a deleted directory is not evidence that the archive still exists."""
+    path = os.path.join(root, name)
+    try:
+        d = os.lstat(path)
+        if not stat.S_ISDIR(d.st_mode):
+            raise OSError('not a directory')
+        out = {'dir': (d.st_dev, d.st_ino, d.st_ctime_ns)}
+        for key, fname, limit in (('manifest', A.MANIFEST, A.MAX_MANIFEST), ('complete', A.COMPLETE, A.MAX_COMPLETE)):
+            fp = os.path.join(path, fname)
+            st = os.lstat(fp)
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError('not a regular file')
+            out[key] = (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns,
+                        hashlib.sha256(reader.read_small(fp, limit, fname)).hexdigest())
+    except (OSError, ArchiveError) as e:
+        raise ArchiveError(A.ARCHIVE_CHANGED, 'the archive is not present under its final name with its manifest and '
+                           'completion marker', stage='renamed', uncertain=True) from e
+    return out
+
+
+def check_seal(root, name, sealed: dict) -> None:
+    """The final validation boundary: the archive must still be exactly the one that was sealed."""
+    if seal(root, name) != sealed:
+        raise ArchiveError(A.ARCHIVE_CHANGED, 'the archive changed or was replaced before its completion was confirmed',
+                           stage='renamed', uncertain=True)
+
+
+def prove_durable(target, root, fault=lambda name: None, name=None, sealed=None) -> None:
+    """THE completion invariant of an archive (R05, N01, P01), shared by an ordinary backup and by reconciliation so they can
+    never hold different safety contracts: the parent directory is synchronised, then the WHOLE confirmed volume (`syncfs`),
+    proved on the same anchored descriptor before and after, and finally the archive is proved to be, under its final name,
+    exactly the one that was verified (`check_seal`). Anything less is `SYNC_FAILED` or `ARCHIVE_CHANGED`, uncertain.
+    Limit: this is the boundary at completion. It is not continuous monitoring, and another computer can still delete the
+    archive afterwards."""
     try:
         fault('archive.parent.syncing')
         fsio.fsync_dir(root, follow=True)
@@ -138,6 +172,11 @@ def prove_durable(target, root, fault=lambda name: None) -> None:
     except Exception as e:
         raise ArchiveError(A.SYNC_FAILED, 'the archive is complete under its final name but its durability could not '
                            'be confirmed', stage='renamed', uncertain=True) from e
+    if sealed is not None:
+        fault('archive.final.validating')
+        if not target.still_present(fresh=True):
+            raise ArchiveError(A.ARCHIVE_CHANGED, 'the medium is no longer the confirmed one', stage='renamed', uncertain=True)
+        check_seal(root, name, sealed)
 
 
 def export(source: ExportSource, target, name: str, *, export_id: str, created: str | None = None,
@@ -242,6 +281,10 @@ def export(source: ExportSource, target, name: str, *, export_id: str, created: 
                                partial=name + A.PARTIAL) from None
         stage = 'renamed'
         fault('archive.renamed')
+        sealed = seal(root, name)               # the identity every later step is held to
+        if sealed['manifest'][4] != mdigest:
+            raise ArchiveError(A.ARCHIVE_CHANGED, 'the manifest on the medium is not the verified one', stage=stage,
+                               uncertain=True)
     except ArchiveError as e:
         e.stage = e.stage or stage
         e.partial = (name + A.PARTIAL) if fsio.kind(partial) == 'dir' else None
@@ -251,7 +294,7 @@ def export(source: ExportSource, target, name: str, *, export_id: str, created: 
             raise ArchiveError(A.SYNC_FAILED, 'the archive was renamed but its durability is not confirmed',
                                stage=stage, uncertain=True) from e
         raise _map_oserror(e, target, stage, name + A.PARTIAL if fsio.kind(partial) else None) from e
-    prove_durable(target, root, fault)
+    prove_durable(target, root, fault, name, sealed)
     exported = total + mbytes + len(marker)
     return ExportResult(name, mdigest, mbytes, exported, len(closure), sum(len(a['chunks']) for a in assets.values()),
                         closure)

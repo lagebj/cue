@@ -420,6 +420,10 @@ class Store:
             return False
         return bool(self.selection and self.selection.seq > it.base_seq)
 
+    @staticmethod
+    def _staged_manifest_name(build_id: str) -> str:
+        return 'build-' + build_id + '.json'
+
     def _selection_names(self, build_id: str) -> bool:
         return bool(self.selection and build_id in (self.selection.active, self.selection.previous))
 
@@ -436,7 +440,14 @@ class Store:
             if (not self._intent_committed(it) and it.kind in ('publish', 'commit') and it.build_id
                     and self.catalog.build(it.build_id) is None and not self._selection_names(it.build_id)):
                 b = self._p(L.BUILDS, it.build_id + '.json')
-                if fsio.kind(b) == 'file':
+                if fsio.kind(b) == 'file' and not fsio.same_file(b, self._p(L.STAGING, it.txn, self._staged_manifest_name(it.build_id))):
+                    # P02: an intent that NAMES a destination is not proof that this transaction created it. Without the
+                    # durable evidence (its own staged link to the same inode) the file is kept, reported and accounted.
+                    self._problems.append(Problem(E.UNEXPLAINED_MANIFEST, f'builds/{it.build_id}',
+                                                  'a manifest a transaction intended to create is present without proof '
+                                                  'that the transaction created it; kept, never removed automatically'))
+                    rep.evidence_preserved += 1
+                elif fsio.kind(b) == 'file':
                     n = fsio.physical_bytes(b)
                     try:
                         os.unlink(b)
@@ -1071,7 +1082,8 @@ class Store:
                                                     restored_build['build_id']), sdir, 'intent2')
                         try:
                             fsio.create_noreplace(bpath, bdata, sdir, self.fault, 'build', 0o444,
-                                                  on_created=lambda: owned.append(bpath))
+                                                  on_created=lambda: owned.append(bpath),
+                                                  keep_as=self._staged_manifest_name(restored_build['build_id']))
                         except FileExistsError:
                             self._write_intent(S.Intent(txn, 'commit', base.base_generation, base.base_seq, digests), sdir, 'intent2')
                             raise StoreError(E.BUILD_EXISTS, 'a published build is immutable and its identity is taken') from None
@@ -1465,7 +1477,8 @@ class Store:
                 self._write_intent(S.Intent(txn, 'publish', before[0], before[1], digests, bid), sdir, 'intent')
                 try:
                     fsio.create_noreplace(self._p(L.BUILDS, bid + '.json'), data, sdir, self.fault, 'build', 0o444,
-                                          on_created=lambda: owned.append(self._p(L.BUILDS, bid + '.json')))
+                                          on_created=lambda: owned.append(self._p(L.BUILDS, bid + '.json')),
+                                          keep_as=self._staged_manifest_name(bid))
                 except FileExistsError:
                     self._write_intent(it, sdir, 'intent')
                     raise StoreError(E.BUILD_EXISTS, 'a published build is immutable and its identity is taken') from None

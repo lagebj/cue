@@ -114,14 +114,27 @@ def atomic_replace(final: str, data: bytes, tmp_dir: str, fault=no_fault, label:
         raise CommitUnconfirmed(label, True, e) from e
 
 
+def same_file(a: str, b: str) -> bool:
+    """True only when both names exist as regular files and are the SAME inode on the same device (a hard link)."""
+    try:
+        x, y = os.lstat(a), os.lstat(b)
+    except OSError:
+        return False
+    return stat.S_ISREG(x.st_mode) and stat.S_ISREG(y.st_mode) and (x.st_dev, x.st_ino) == (y.st_dev, y.st_ino)
+
+
 def create_noreplace(final: str, data: bytes, tmp_dir: str, fault=no_fault, label: str = 'file', mode: int = 0o600,
-                     on_created=None) -> None:
+                     on_created=None, keep_as: str | None = None) -> None:
     """Create immutable material under its final name WITHOUT ever replacing an existing entry (N03): write a private
     temporary file, then `link` it into place (the kernel refuses an existing name with `FileExistsError`; nothing of the
     caller's exists then). `on_created` is called the instant the final name is OURS, before the directory sync, so a caller
     can record ownership precisely and never delete a file it did not create. A later failure is an ordinary failure of the
-    surrounding operation (the caller removes what it owns); process death passes through untouched."""
-    tmp = os.path.join(tmp_dir, '.tmp-' + os.urandom(8).hex())
+    surrounding operation (the caller removes what it owns); process death passes through untouched.
+
+    `keep_as` makes the ownership DURABLE (P02): the staged file keeps that name in the transaction's own staging directory
+    after the link, so that the final name and the staged name are one inode. A recovery that finds both can prove the final
+    file was created by this transaction; a final name without that proof is somebody else's and is never removed."""
+    tmp = os.path.join(tmp_dir, keep_as or ('.tmp-' + os.urandom(8).hex()))
     fault(label + '.begin')
     try:
         write_file(tmp, data, fault, label, mode)
@@ -136,10 +149,13 @@ def create_noreplace(final: str, data: bytes, tmp_dir: str, fault=no_fault, labe
         raise
     if on_created is not None:
         on_created()
-    try:
-        os.unlink(tmp)
-    except OSError:
-        pass
+    if keep_as is None:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    else:
+        fsync_dir(tmp_dir)
     fault(label + '.renamed')
     fault(label + '.syncing')
     fsync_dir(os.path.dirname(final))

@@ -660,7 +660,15 @@ class BackupService:
                 if a is None:
                     unmatched.append({'receipt': r.receipt_id, 'reason': 'archive_not_on_medium'})
                     continue
+                try:                        # P01: the archive's identity is sealed BEFORE it is verified and held to it at the end
+                    sealed = W.seal(target.root, a['name'])
+                except ArchiveError as e:
+                    unsynced.append({'receipt': r.receipt_id, 'archive': a['name'], 'code': e.code})
+                    continue
                 view = self._open(target, a['name'], full=True, job=job)
+                if sealed['manifest'][4] != view.manifest_sha256:
+                    unsynced.append({'receipt': r.receipt_id, 'archive': view.name, 'code': A.ARCHIVE_CHANGED})
+                    continue
                 if r.identity is None:
                     unmatched.append({'receipt': r.receipt_id, 'reason': 'receipt_lacks_semantic_identity'})
                     continue
@@ -668,7 +676,7 @@ class BackupService:
                     unmatched.append({'receipt': r.receipt_id, 'reason': 'archive_differs_from_attempt'})
                     continue
                 try:                        # the SAME durability contract as an ordinary backup, on the same anchored volume
-                    W.prove_durable(target, target.root, self.fault)
+                    W.prove_durable(target, target.root, self.fault, view.name, sealed)
                 except ArchiveError as e:
                     unsynced.append({'receipt': r.receipt_id, 'archive': view.name, 'code': e.code})
                     continue                # the interrupted receipt and the archive are left untouched for a later attempt
@@ -684,7 +692,7 @@ class BackupService:
                 else:                       # verified external data is not committed local evidence (R05)
                     unconfirmed.append({'receipt': r.receipt_id, 'archive': view.name})
             if unsynced:
-                return {'ok': False, 'outcome': 'reconciliation_not_durable', 'code': A.SYNC_FAILED, 'settled': settled,
+                return {'ok': False, 'outcome': 'reconciliation_not_durable', 'code': unsynced[0]['code'], 'settled': settled,
                         'unsynced': unsynced, 'unconfirmed': unconfirmed, 'unmatched': unmatched, 'starts_audio': False,
                         'deleted_anything': False, 'offer': None,
                         'note': 'The archive was verified, but the medium could not be synchronised or is no longer the '

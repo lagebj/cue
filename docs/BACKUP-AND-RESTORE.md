@@ -266,6 +266,36 @@ an unprotected device and no mount on any partition. See [MEDIA-PREPARATION](MED
 **Status vocabulary (round 3).** *Verified software behaviour:* N01 to N05, the marking tool. *Simulated:* every medium. *Disabled
 destructive functionality:* appliance-side formatting. *Outstanding hardware qualification:* Q43-13 to Q43-26 NOT RUN.
 
+## PR 30 final remediation (independent review P01 to P04)
+
+Same format 1 and ADRs; ADR 0042 stays **Proposed**; appliance-side formatting stays **disabled in code**. Evidence categories are not
+mixed: *automated software verification* (the logic), *real temporary filesystem operations* (files, hard links, inodes),
+*simulated removable media* (a directory and a fake media system), *process-termination tests* (forked children killed at the
+store's own boundaries) and *platform and hardware qualification* (NOT RUN).
+
+**P01 the archive must still be the verified archive at the completion boundary.** After finalisation (ordinary backup) or before
+verification (reconciliation) the archive is *sealed*: its directory (device, inode, change time) and its manifest and completion
+marker (inode, size, times, content digest), read through the anchored volume without following links. After the volume
+synchronisation and the media re-proof, `prove_durable` checks the seal again; a missing, replaced or rewritten archive, manifest or
+marker, or a medium that is no longer the confirmed one, is `ARCHIVE_CHANGED`: no verified evidence, no removal offer, the
+interrupted receipt kept for another attempt. Ordinary backup and reconciliation use the same function. Limits: this is the
+boundary at completion, not monitoring; chunk content is verified once, in full, before the seal and is not re-hashed afterwards;
+another computer can delete or alter a backup later; a replacement that reproduces inode, change time and content digest is
+out of reach of any software check. `tests/test_backup_completion_boundary.py`.
+
+**P02 ownership survives process death.** A manifest is created by hard-linking a staged file whose name stays in the transaction's
+own staging directory (`staging/<txn>/build-<id>.json`). Recovery removes a manifest only if that staged link and the final name are
+the same inode (`fsio.same_file`); an intent that merely names the destination, an absent catalog record or a filename prove
+nothing. Without the proof the file is kept, reported as `UNEXPLAINED_MANIFEST`, stays in accounting and is never removed
+automatically; an operator or maintenance step resolves it. Publication and atomic restoration follow the same rule.
+`tests/test_store_recovery_ownership.py`.
+
+**P03 external marking is bound to the held volume** (see [MEDIA-PREPARATION](MEDIA-PREPARATION.md)); Windows uses the documented
+manual procedure. `tests/test_backup_media_marking.py`.
+
+**P04 deterministic host observations.** The tool takes its observations of the system, home, working, interpreter and tool volumes
+and of the mount-root check from one injectable object; tests state them explicitly and cover matching and non-matching identities.
+
 ## Limits and honest gaps
 
 * Reserved capability metadata and pinned gains are carried in the archive, restored with the build and preserved by the store;

@@ -157,17 +157,26 @@ privileged mechanism, needs the network or modifies Cue.
    Explorer, right-click the drive, *Format*, file system *exFAT*, volume label `CUE_BACKUP`; macOS: Disk Utility, *Erase*, format
    *ExFAT*, name `CUE_BACKUP`, scheme *Master Boot Record*; Linux: your disk utility, or `mkfs.exfat -L CUE_BACKUP /dev/sdXN` as
    root, **after checking twice that `sdXN` is the spare stick**). This erases the stick; use an empty spare, never a playback stick.
-2. **Mark it** with the unprivileged tool shipped in the repository, `scripts/cue-mark-backup-media.py` (standard library only,
-   Python 3.8 or newer, no Cue installation needed), naming the volume's root:
-   `python3 scripts/cue-mark-backup-media.py /media/you/CUE_BACKUP` (macOS `/Volumes/CUE_BACKUP`, Windows `py cue-mark-backup-media.py E:\`).
-   It asks for a typed `yes`, writes the single versioned marker file `.cue-backup-media` (`{"format":1,"kind":"cue-backup-media",
-   "media":"<uuid4>","prepared":"<date>"}`) exclusively and durably, verifies it, and stops. `--dry-run` checks without writing.
-   Eject the stick safely from the computer.
+2. **Mark it.** On **Linux or macOS** use the unprivileged tool shipped in the repository, `scripts/cue-mark-backup-media.py`
+   (standard library only, Python 3.8 or newer, no Cue installation needed), naming the volume's root:
+   `python3 scripts/cue-mark-backup-media.py /media/you/CUE_BACKUP` (macOS `/Volumes/CUE_BACKUP`). It opens the volume once and
+   holds it, shows what it will do, asks for a typed `yes` that belongs to *that held volume*, proves again just before the write
+   that the path still names the same volume and that it still looks blank, writes the single versioned marker file
+   `.cue-backup-media` exclusively and durably **through the held volume** (never through the path), verifies it, and stops.
+   `--dry-run` checks without writing. A stick swapped in at the same path after you confirmed is refused; one swapped in during
+   the final instant cannot be written through the path at all. A failed write removes only the file it provably created.
+   On **Windows** the tool does not write (the platform offers no equivalent of a held directory descriptor, and a path check
+   is not proof of identity): run `py scripts\cue-mark-backup-media.py --print-marker`, which touches no volume and prints the
+   marker, save that single line as a plain text file named exactly `.cue-backup-media` at the root of the `CUE_BACKUP` volume (in
+   File Explorer enable file extensions so the name has no `.txt`), and check the drive holds nothing else you care about. Do the
+   same by hand anywhere the tool refuses. Eject the stick safely from the computer.
 
 What the tool refuses (exit 2, nothing written): a path that is not the root of a mounted volume, a symlink, the system, home,
-working or installation volume, **any volume with audio files at its root (a Cue playback stick is never converted)**, a volume
-with other files (unless `--allow-other-files`, which never overrides the audio rule), and a different file already named like the
-marker. An already valid marker is left untouched. It never formats, repartitions, relabels, deletes or overwrites anything.
+working, interpreter or tool volume, **any volume with audio files at its root (a Cue playback stick is never converted)**, a volume
+with other files (unless `--allow-other-files`, which never overrides the audio rule), a different file already named like the
+marker, a volume that changed after the confirmation, and any computer that cannot bind the write to the volume. An already valid
+marker is left untouched. It never formats, repartitions, relabels, deletes or overwrites anything. The manual procedure has no
+such checks: only you can see that the stick is the spare one.
 
 Appliance-side limits today, stated plainly: the appliance recognises such a stick by its hardware identity and the marker (the
 label and exFAT are the recommendation, not the authority) and refuses a protected, import or unknown device. Mounting remains the

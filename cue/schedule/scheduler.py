@@ -366,6 +366,19 @@ class CueScheduler:
             lay.ver += 1
         self._clear()
 
+    def abandon(self, at: int) -> None:
+        """The executor itself failed and cannot be driven further: finish this instance as failed WITHOUT processing any event, so it
+        depends on nothing that may have caused the failure. Every layer is marked silenced or cancelled; the caller owns the
+        question of whether silence is confirmed."""
+        if self.terminal:
+            return
+        self.state, self.position = 'failed', max(self.position, at)
+        for l in self._layers.values():
+            if l.state in ('pending', 'sounding', 'releasing'):
+                l.state = 'cancelled' if l.state == 'pending' else 'silenced'
+            l.ver += 1
+        self._clear()
+
     def _do_fail(self, f, lay, reason, out):
         if self.state in ('complete', 'settled', 'aborted', 'failed'):
             return

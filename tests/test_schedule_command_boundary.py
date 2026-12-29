@@ -1,6 +1,7 @@
 """PR #41 final remediation F07-F10: one operator command path, the admitted immutable snapshot and route, structured failure."""
 import unittest
 from dataclasses import replace
+from unittest.mock import patch
 
 from cue.domain.model import DomainError, Termination
 from cue.domain.prepared import PreparedCueEngine, SimCue
@@ -361,6 +362,112 @@ class F10StructuredFailureTests(unittest.TestCase):
         for fn in (sim.SimulatedSession._after, sim.SimulatedPlayback._deliver):
             self.assertNotIn('detail or', inspect.getsource(fn))
             self.assertNotIn("'abort' in", inspect.getsource(fn))
+
+
+class F11StartupRecoveryTests(unittest.TestCase):
+    def delivery_failure(self):
+        pb, eng, _ = rig([F, F], [finite_plan('c1'), finite_plan('c2')])
+        with patch.object(pb, '_deliver', side_effect=RuntimeError('startup delivery failure')):
+            self.assertTrue(pb.go().started)
+        return pb, eng
+
+    def test_engine_and_session_agree_that_silence_is_owed(self):
+        pb, eng = self.delivery_failure()
+        self.assertEqual(eng.state, State.ERROR)
+        self.assertTrue(eng.termination_unconfirmed)
+        self.assertTrue(pb.session.unconfirmed)
+        self.assertEqual(pb.session.sched.state, 'failed')
+        self.assertFalse(pb.silence_confirmed)
+        self.assertIn('startup delivery failure', eng.error)          # the original failure stays in the diagnostics
+
+    def test_recovery_after_valid_confirmation_then_explicit_acknowledgement_and_deliberate_go(self):
+        pb, eng = self.delivery_failure()
+        self.assertTrue(pb.late_silence_ack(eng.generation))
+        self.assertFalse(pb.session.unconfirmed)
+        self.assertFalse(eng.termination_unconfirmed)
+        self.assertEqual(eng.state, State.ERROR)                      # confirmed silence is not an acknowledged error
+        self.assertEqual(pb.go().reason, 'ignored: ERROR')            # nothing restarts by itself
+        pb.command('stop')                                            # the explicit error acknowledgement
+        self.assertEqual((eng.state, eng.index), (State.READY, 0))
+        self.assertTrue(pb.go().started)
+        self.assertEqual(eng.state, State.PLAYING)
+
+    def test_everything_stays_prohibited_while_silence_is_genuinely_unconfirmed(self):
+        pb, eng = self.delivery_failure()
+        before = snapshot(eng)
+        self.assertIsNone(pb.command('go'))
+        for n in ('next', 'previous', 'reset', 'stop'):
+            self.assertIsNone(pb.command(n))
+        self.assertFalse(eng.load(eng.cues))
+        self.assertFalse(eng.safe_to_replace)
+        self.assertEqual(snapshot(eng), before)
+
+    def test_wrong_generation_and_duplicate_confirmations_change_nothing(self):
+        pb, eng = self.delivery_failure()
+        before = snapshot(eng)
+        for g in (eng.generation - 1, eng.generation + 1, 0, -1):
+            self.assertFalse(pb.late_silence_ack(g))
+        self.assertFalse(pb.inject_late(eng.generation, 'stopped'))
+        self.assertEqual(snapshot(eng), before)
+        self.assertTrue(pb.session.unconfirmed)
+        self.assertTrue(pb.late_silence_ack(eng.generation))
+        after = snapshot(eng)
+        self.assertFalse(pb.late_silence_ack(eng.generation))         # duplicate
+        self.assertEqual(snapshot(eng), after)
+
+    def test_a_persistent_advance_failure_cannot_escape_or_leave_the_engine_playing(self):
+        pb, eng, _ = rig([F], [finite_plan('c1')])
+        with patch.object(SimulatedSession, 'advance', side_effect=RuntimeError('backend advance failed')):
+            r = pb.go()
+        self.assertTrue(r.started)
+        self.assertEqual(eng.state, State.ERROR)
+        self.assertTrue(eng.termination_unconfirmed)
+        self.assertTrue(pb.session.unconfirmed)
+        self.assertTrue(pb.session.sched.terminal)
+        self.assertIn('backend advance failed', eng.error)
+        self.assertIsNone(pb.command('go'))
+        self.assertTrue(pb.late_silence_ack(eng.generation))          # the same recovery mechanism, never manufactured
+        pb.command('stop')
+        self.assertEqual(eng.state, State.READY)
+        self.assertTrue(pb.go().started)
+
+    def test_silence_is_never_manufactured_by_the_failure_path(self):
+        pb, eng = self.delivery_failure()
+        for _ in range(3):
+            pb.advance(1000)
+            pb.audio_changed()
+        self.assertTrue(eng.termination_unconfirmed)
+        self.assertTrue(pb.session.unconfirmed)
+
+    def test_preparation_failure_before_the_commit_leaves_everything_unchanged(self):
+        pb, eng, _ = rig([F, F], [finite_plan('c1', 10), finite_plan('c2')])
+        pb.go()
+        pb.advance(20)                                                # cue 1 completed; cue 2 armed
+        old, before = pb.session, snapshot(eng)
+        for exc in (DomainError([]), RuntimeError('boom'), KeyError('x')):
+            with patch.object(sim, 'SimulatedSession', side_effect=exc):
+                r = pb.go()
+            self.assertFalse(r.started)
+            self.assertIn('EXECUTION_PREPARATION_FAILED', r.admission.codes)
+            self.assertEqual(snapshot(eng), before)
+            self.assertIs(pb.session, old)
+        self.assertTrue(pb.go().started)
+
+    def test_preview_never_reports_success_when_execution_fails(self):
+        plan, d = finite_plan('c1')
+        with patch.object(sim, 'SimulatedSession', side_effect=RuntimeError('boom')):
+            pv = AuthoredPreview(plan, d, TWO_BUS, ready('card4'), domain_assets(plan))
+            adm = pv.play()
+        self.assertFalse(adm.ok)
+        self.assertEqual(adm.codes, ('EXECUTION_PREPARATION_FAILED',))
+        self.assertIsNone(pv.session)
+        self.assertIs(pv.admission, adm)
+        with patch.object(SimulatedSession, 'advance', side_effect=RuntimeError('boom')):
+            pv = AuthoredPreview(plan, d, TWO_BUS, ready('card4'), domain_assets(plan))
+            adm = pv.play()
+        self.assertFalse(adm.ok)
+        self.assertIsNone(pv.session)
+        self.assertEqual(pv.log, [])
 
 
 if __name__ == '__main__':

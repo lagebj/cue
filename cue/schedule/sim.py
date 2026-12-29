@@ -217,6 +217,14 @@ class SimulatedSession:
         self.sched.fail(layer_id, self.now, reason)
         return self.advance(1)
 
+    def abandon(self) -> None:
+        """Controlled end of an instance whose executor failed (never re-runs the operation that failed). Silence is NOT presumed:
+        it stays owed until the backend's acknowledgement is accepted."""
+        self.sched.abandon(self.now)
+        self.backend.silence(self.now)
+        self._ack_at = None
+        self.unconfirmed = True
+
     def confirm_silence(self) -> bool:
         """The backend's late confirmation. Accepted only while silence is genuinely owed; anything else changes nothing."""
         if not self.unconfirmed:
@@ -378,8 +386,8 @@ class SimulatedPlayback:
             session = SimulatedSession(plan, None, adm.route, 0,
                                        Faults(set(f.fail_start), set(f.fail_release), f.abort_ack_delay, f.stop_all_fails), adm.interface,
                                        bound=bound)
-        except DomainError as e:
-            adm = self.last_admission = _refused(self.purpose, Refusal('EXECUTION_PREPARATION_FAILED', str(e)))
+        except Exception as e:                                # nothing is committed: lifecycle, generation and session are untouched
+            adm = self.last_admission = _refused(self.purpose, Refusal('EXECUTION_PREPARATION_FAILED', f'{type(e).__name__}: {e}'))
             return GoResult(False, 'refused before audio: EXECUTION_PREPARATION_FAILED', adm)
         if self.engine.command('go') != 'play':
             return GoResult(False, 'refused: the engine did not accept GO')
@@ -391,9 +399,8 @@ class SimulatedPlayback:
             self.engine.event('started', gen)
             self._deliver(session.advance(1), gen)           # frame 0: every layer due at the start
         except Exception as e:                                # startup failed after the commit: controlled, never half-started
-            session.sched.fail(None, session.now, 'execution startup failed')
-            session.advance(1)                                # the instance is finished: the engine, not this trace, reports the error
-            self.engine.event('error', gen, f'execution startup failed ({type(e).__name__})', unconfirmed=True)
+            session.abandon()                                 # no re-execution of what failed; silence stays owed, in BOTH authorities
+            self.engine.event('error', gen, f'execution startup failed ({type(e).__name__}: {e})', unconfirmed=True)
         return GoResult(True, None, adm)
 
     def advance(self, frames: int, collect: bool = True) -> tuple:
@@ -496,8 +503,8 @@ class AuthoredPreview:
             try:
                 self.session = SimulatedSession(self.plan, None, adm.route, 0, None, adm.interface, bound=bound)
                 self.log = list(self.session.advance(1))
-            except DomainError as e:
-                adm = _refused(Purpose.SIMULATION, Refusal('EXECUTION_PREPARATION_FAILED', str(e)))
+            except Exception as e:                            # preview never reports a started session it could not start
+                adm = _refused(Purpose.SIMULATION, Refusal('EXECUTION_PREPARATION_FAILED', f'{type(e).__name__}: {e}'))
                 self.session = None
         self.admission = adm
         return adm

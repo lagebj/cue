@@ -131,11 +131,12 @@ def parse(doc, profile: str) -> tuple:
         ctx = {}
         if 'context' in w:                      # D-T5-6: the portable musical context the association was established against (optional, never invented)
             c = w['context']
-            _need(isinstance(c, dict) and 0 < len(c) <= T.MAX_ASSOCIATIONS and set(c) <= {k for k, v in w['cues'].items() if v is not None}
-                  and all(isinstance(x, dict) and set(x) == {'ordinal', 'meaning'} and type(x['ordinal']) is int
-                          and 0 <= x['ordinal'] < T.CUE_COUNT[1] and is_sha(x['meaning']) for x in c.values()),
+            _need(isinstance(c, dict) and 0 < len(c) <= T.MAX_ASSOCIATIONS and set(c) <= {k for k, v in w['cues'].items() if v is not None},
                   'a working association context is invalid')
-            ctx = {k: (x['ordinal'], x['meaning']) for k, x in c.items()}
+            try:
+                ctx = {k: TR.parse_context(x) for k, x in c.items()}      # strict: shape, bounds and the description's own digest (D-T5-8)
+            except ValueError as e:
+                raise BlockError(f'a working association context is invalid: {e}') from None
         try:
             TR.check_working(w['cues'])
         except Exception as e:

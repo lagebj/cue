@@ -65,7 +65,10 @@ class TimingSong:
     revisions: tuple = ()
     working: object = field(default_factory=lambda: MappingProxyType({}))     # passage key -> cue_id | None, of the CURRENT candidate
     current: str | None = None      # candidate_id of the ONE approvable working candidate; every other candidate is retained history
-    # D-T5-6: the portable musical context each association was ESTABLISHED against: passage key -> (cue ordinal, meaning digest) of the cue it names,
+    # D-T5-8 (supersedes the digest-only form of D-T5-6): the context is (ordinal, meaning digest, description). The DESCRIPTION is the bounded portable
+    # musical meaning itself (termination and layers by CONTENT digest, bus and extent; no identity, no label, no audio) and `meaning` is its sha256, so
+    # the meaning is reconstructable from the record. A record without a description (digest only) identifies a structure but cannot reconstruct it.
+    # D-T5-6: the portable musical context each association was ESTABLISHED against: passage key -> (cue ordinal, meaning digest, description|None) of the cue it names,
     # in the structure the song had when the association was made or explicitly changed. Present only for associations established with context;
     # an association that lacks it (legacy state) keeps its conservative classification and is never given a context retrospectively.
     context: object = field(default_factory=lambda: MappingProxyType({}))
@@ -161,7 +164,7 @@ def encode(tc: TimingCatalog) -> dict:
             'revisions': [{'revision_id': r.revision_id, 'index': r.index, 'revision_digest': r.revision_digest,
                            'profile_digest': r.profile_digest, 'seq': r.seq, 'state': r.state, 'supersedes': r.supersedes}
                           for r in s.revisions],
-            'working': {k: ({'cue_id': v, 'context': {'ordinal': s.context[k][0], 'meaning': s.context[k][1]}} if k in s.context else {'cue_id': v})
+            'working': {k: ({'cue_id': v, 'context': context_document(s.context[k])} if k in s.context else {'cue_id': v})
                         for k, v in sorted(s.working.items(), key=lambda kv: T._knum(kv[0]))},
             'current': s.current}
     out = {'songs': songs}
@@ -169,6 +172,46 @@ def encode(tc: TimingCatalog) -> dict:
         out['provenance'] = {sid: {'required': list(p.names), 'reserved': {k: p.reserved[k] for k in sorted(p.reserved)}}
                              for sid, p in sorted(tc.provenance.items())}
     return out
+
+
+MAX_CONTEXT_DESCRIPTION_BYTES = 2048          # D-T5-8: the canonical size of one retained cue meaning; a cue whose meaning is larger keeps no description (never truncated)
+
+
+def context_document(c) -> dict:
+    """The catalog / archive document of one association context (ordinal, meaning digest and, when retained, the description)."""
+    out = {'ordinal': c[0], 'meaning': c[1]}
+    if len(c) > 2 and c[2] is not None:
+        out['description'] = c[2]
+    return out
+
+
+def check_description(desc, meaning) -> None:
+    """Strict: the exact shape of one cue of `structure_description`, within the size bound, and its canonical sha256 IS `meaning`. ValueError otherwise."""
+    from ..domain.model import Extent, Termination
+    if not (isinstance(desc, dict) and set(desc) == {'termination', 'layers'} and desc['termination'] in {t.value for t in Termination}
+            and isinstance(desc['layers'], list)):
+        raise ValueError('a cue description has a termination and layers')
+    for l in desc['layers']:
+        if not (isinstance(l, dict) and set(l) == {'content', 'bus', 'extent'} and is_sha(l['content']) and type(l['bus']) is str and 0 < len(l['bus']) <= 64
+                and l['bus'].isprintable() and l['extent'] in {e.value for e in Extent}):
+            raise ValueError('a layer description is invalid')
+    raw = T.canonical_json(desc)
+    if len(raw) > MAX_CONTEXT_DESCRIPTION_BYTES:
+        raise ValueError('a cue description is over its bound')
+    if hashlib.sha256(raw).hexdigest() != meaning:
+        raise ValueError('the description is not the meaning it claims')
+
+
+def parse_context(c) -> tuple:
+    """(ordinal, meaning, description|None) from a catalog or archive context document; ValueError when anything is off."""
+    if not (isinstance(c, dict) and set(c) in ({'ordinal', 'meaning'}, {'ordinal', 'meaning', 'description'})):
+        raise ValueError('unexpected fields')
+    if not (type(c['ordinal']) is int and 0 <= c['ordinal'] < T.CUE_COUNT[1] and is_sha(c['meaning'])):
+        raise ValueError('ordinal or meaning')
+    d = c.get('description')
+    if 'description' in c:
+        check_description(d, c['meaning'])
+    return (c['ordinal'], c['meaning'], d)
 
 
 MAX_PROVENANCE_RESERVED_BYTES = 64 << 10      # the archive's own bound for `capabilities.reserved` (one song's share can never exceed it)
@@ -245,11 +288,10 @@ def decode(doc, generation: int, song_ids) -> TimingCatalog:
         working, ctx = {}, {}
         for key, v in w.items():
             if isinstance(v, dict) and set(v) == {'cue_id', 'context'}:
-                c = v['context']
-                _exact(c, ('ordinal', 'meaning'), 'a working association context')
-                if not (_natural(c['ordinal']) and c['ordinal'] < T.CUE_COUNT[1] and is_sha(c['meaning'])):
-                    raise _corrupt('a working association context is invalid')
-                ctx[key] = (c['ordinal'], c['meaning'])
+                try:
+                    ctx[key] = parse_context(v['context'])
+                except ValueError as e:
+                    raise _corrupt(f'a working association context is invalid: {e}') from None
             else:
                 _exact(v, ('cue_id',), 'a working association')
             working[key] = v['cue_id']
@@ -391,7 +433,7 @@ CURRENT, STALE, UNRECONSTRUCTABLE, NONE = 'current', 'stale', 'unreconstructable
 
 
 def _meanings(song, library) -> tuple:
-    """({cue_id: {meaning}} over every retained structure, {cue_id: meaning} in the CURRENT structure). The meaning of a cue in one structure is
+    """({cue_id: {meaning}} over every retained structure, {cue_id: meaning} in the CURRENT structure, {meaning digest: portable cue description}). The meaning of a cue in one structure is
     what the portable structure contract (`timing.structure_description`) says it is: its ordinal in that structure and its portable
     description (termination and layers by CONTENT digest, bus and extent), never its local identity or label. A structure whose portable
     description cannot be established contributes the meaning `None` (unknown) for each of its cues, which is never equal to anything."""
@@ -403,6 +445,7 @@ def _meanings(song, library) -> tuple:
         structures.append(SongRevision('draft', song.draft.cues))
     seen: dict = {}
     current: dict = {}
+    described: dict = {}
     for n, st in enumerate(structures):
         try:
             desc = T.structure_description(st, digests)['cues']
@@ -411,17 +454,27 @@ def _meanings(song, library) -> tuple:
         for i, c in enumerate(st.cues):
             m = None if desc is None else (i, hashlib.sha256(T.canonical_json(desc[i])).hexdigest())
             seen.setdefault(c.cue_id, set()).add(m)
+            if m is not None:
+                described[m[1]] = desc[i]
             if n == len(structures) - 1:
                 current[c.cue_id] = m
-    return seen, current
+    return seen, current, described
 
 
 def context_of(song, library, assoc) -> dict:
     """D-T5-6: the portable musical context of an association being ESTABLISHED or explicitly changed, taken from the song's CURRENT structure (the
     draft when one exists, else the latest published revision): {passage key: (cue ordinal, meaning digest)} for each named cue. A cue whose
     structure cannot be described, or that is not in the current structure, gets none: a context is never invented."""
-    _, current = _meanings(song, library)
-    return {k: tuple(current[c]) for k, c in assoc.items() if c is not None and current.get(c) is not None}
+    _, current, described = _meanings(song, library)
+    out = {}
+    for k, c in assoc.items():
+        if c is None or current.get(c) is None:
+            continue
+        ordinal, meaning = current[c]
+        d = described.get(meaning)
+        keep = d if d is not None and len(T.canonical_json(d)) <= MAX_CONTEXT_DESCRIPTION_BYTES else None
+        out[k] = (ordinal, meaning, keep)
+    return out
 
 
 def association_status(ts, song, library) -> dict:
@@ -445,7 +498,7 @@ def association_status(ts, song, library) -> dict:
     Returns {state, stale: [passage keys], unresolved: [passage keys], ambiguous: [passage keys], active: False}."""
     if ts is None or not ts.working:
         return {'state': NONE, 'stale': [], 'unresolved': [], 'ambiguous': [], 'active': False, 'contextual': [], 'structure_not_retained': []}
-    seen, current = _meanings(song, library)
+    seen, current, _ = _meanings(song, library)
     stale, unresolved, ambiguous, contextual, unretained = [], [], [], [], []
     held = {m for ms in seen.values() for m in ms if m is not None}
     for key, cue in ts.working.items():
@@ -457,9 +510,11 @@ def association_status(ts, song, library) -> dict:
             # historical knowledge (inactive), and its meaning is known from the record itself, never inferred from an identifier. Whether a retained
             # structure still shows that meaning is reported, not assumed: a digest alone is not proof that the structure is recoverable.
             contextual.append(key)
-            if current.get(cue) != tuple(ctx):
+            if current.get(cue) != tuple(ctx[:2]):
                 stale.append(key)
-                if tuple(ctx) not in held:
+                # D-T5-8: the meaning is RECONSTRUCTABLE when the record itself retains its description, or a retained structure still shows it. A
+                # digest alone identifies a structure and is not proof that the structure is recoverable.
+                if (len(ctx) < 3 or ctx[2] is None) and tuple(ctx[:2]) not in held:
                     unretained.append(key)
             continue
         ms = seen.get(cue)
@@ -469,7 +524,7 @@ def association_status(ts, song, library) -> dict:
             ambiguous.append(key)                     # one identity, several musical meanings: which one was meant is not recorded
         elif cue not in current:
             stale.append(key)                         # one established meaning, held only by historical structures
-    bad = unresolved + ambiguous
+    bad = unresolved + ambiguous + unretained
     state = UNRECONSTRUCTABLE if bad else STALE if stale else CURRENT
     return {'state': state, 'stale': stale, 'unresolved': sorted(bad, key=lambda k: int(k[1:]) if k[1:].isdigit() else 0),
             'ambiguous': ambiguous, 'active': False, 'contextual': contextual, 'structure_not_retained': unretained}

@@ -76,14 +76,13 @@ class MeaningWithContextTests(Base):
         self.assertEqual((st['state'], st['stale']), ('stale', ['p2']))
         self.assertEqual(self.ts().working['p2'], 'alpha-c2')                       # nothing deleted: historical knowledge is kept
 
-    def test_a_meaning_no_retained_structure_shows_is_reported_as_not_retained_rather_than_assumed_recoverable(self):
-        c1, c2 = self.cues()
-        self.assertEqual(self.state()['structure_not_retained'], [])
+    def test_a_digest_only_meaning_no_retained_structure_shows_is_not_reconstructable(self):
+        """D-T5-8 (supersedes the D-T5-6 wording that reported it as historical): a digest alone identifies a structure and does not reconstruct it."""
         ts = self.ts()
-        edited = replace(ts, context={**dict(ts.context), 'p1': (3, 'ab' * 32)})        # an association made against a structure since replaced
+        edited = replace(ts, context={**dict(ts.context), 'p1': (3, 'ab' * 32, None)})   # made against a structure since replaced, description not retained
         st = TR.association_status(edited, self.lib.song('alpha'), self.lib)
-        self.assertEqual((st['state'], st['stale'], st['structure_not_retained']), ('stale', ['p1'], ['p1']))   # still historical, never refused
-        self.assertEqual(st['active'], False)                                                              # and a digest alone is not proof of a structure
+        self.assertEqual((st['state'], st['stale'], st['structure_not_retained']), ('unreconstructable', ['p1'], ['p1']))
+        self.assertEqual(st['active'], False)
 
     def test_the_whole_song_association_needs_no_context(self):
         self.assertIsNone(self.ts().working['p0'])

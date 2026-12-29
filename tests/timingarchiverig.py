@@ -173,3 +173,17 @@ def make_legacy_associations(store) -> None:
     tc = TR.TimingCatalog(MappingProxyType({sid: replace(ts, context=MappingProxyType({})) for sid, ts in cat.timing.songs.items()}), cat.timing.provenance)
     store.catalog = S.Catalog(cat.store_id, cat.generation, cat.library, cat.objects, cat.builds, cat.pins, cat.extensions, tc)
     store._publish_snapshot()
+
+
+def make_digest_only_context(store) -> None:
+    """Present the store as one whose associations hold the DIGEST-ONLY context of the second remediation (ordinal and meaning digest, no retained
+    description): it identifies a structure but cannot reconstruct it. Nothing is invented; the descriptions are only removed."""
+    from dataclasses import replace
+    from types import MappingProxyType
+    from cue.store import schema as S
+    from cue.store import timing_records as TR
+    cat = store.catalog
+    songs = {sid: replace(ts, context=MappingProxyType({k: tuple(c[:2]) + (None,) for k, c in ts.context.items()})) for sid, ts in cat.timing.songs.items()}
+    tc = TR.TimingCatalog(MappingProxyType(songs), cat.timing.provenance)
+    store.catalog = S.Catalog(cat.store_id, cat.generation, cat.library, cat.objects, cat.builds, cat.pins, cat.extensions, tc)
+    store._publish_snapshot()

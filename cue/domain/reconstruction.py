@@ -160,8 +160,16 @@ def song_records(song_id: str, ts) -> dict:
         'observations': [{'song_id': song_id, 'digest': o.digest, 'run_id': o.run_id, 'seq': o.seq}
                          for o in sorted(ts.observations, key=lambda o: o.seq)],
         'working': ({'candidate_id': ts.current, 'cues': dict(ts.working),
-                     **({'context': {k: {'ordinal': c[0], 'meaning': c[1]} for k, c in sorted(ts.context.items())}} if getattr(ts, 'context', None) else {})}
+                     **({'context': {k: TR_context_document(c) for k, c in sorted(ts.context.items())}} if getattr(ts, 'context', None) else {})}
                     if ts.current is not None else None)}
+
+
+def TR_context_document(c) -> dict:
+    """One association context as the canonical record (D-T5-8: the retained description is part of the identity when present)."""
+    out = {'ordinal': c[0], 'meaning': c[1]}
+    if len(c) > 2 and c[2] is not None:
+        out['description'] = c[2]
+    return out
 
 
 def editable_obligations(ts, scope) -> frozenset:

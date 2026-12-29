@@ -62,6 +62,7 @@ TRANSACTION_ACTIVE, PLAN_STALE, RECOVERY_REQUIRED, PRIVILEGE_UNAVAILABLE = (
     'TRANSACTION_ACTIVE', 'PLAN_STALE', 'STORAGE_RECOVERY_REQUIRED', 'PRIVILEGE_UNAVAILABLE')
 EVIDENCE_NOT_RECORDED = 'EVIDENCE_NOT_RECORDED'
 CAPABILITY_PROVENANCE = 'CAPABILITY_PROVENANCE'
+PERFORMANCE_SEMANTICS_UNREPRESENTABLE = 'PERFORMANCE_SEMANTICS_UNREPRESENTABLE'     # D-T5-7: no representation preserves the published performance exactly
 ADMISSION_REFUSED, NOT_IDLE, REVISION_CONFLICT, ASSET_REFERENCED = (
     'STORAGE_ADMISSION_REFUSED', 'NOT_IDLE', 'REVISION_CONFLICT', 'ASSET_REFERENCED')
 
@@ -362,20 +363,35 @@ class BackupService:
         * Otherwise (songs, or a full project export of an unpublished setlist) the latest published revisions, and for `full`
           every revision and the draft."""
         src = self._build_source_core(snap, profile, scope, ids, setlist_id, sizes, opener, pb)
-        return self._with_provenance(src)
+        return self._with_provenance(src, pb)
 
-    def _with_provenance(self, src: W.ExportSource) -> W.ExportSource:
+    def _with_provenance(self, src: W.ExportSource, pb=None) -> W.ExportSource:
         """N02: an export carries the capability PROVENANCE of its songs (the unsupported required capabilities and the
         reserved metadata of every retained build that includes them), whatever its scope or profile, so a song-level backup
         can never launder a requirement away. Unknown or conflicting provenance refuses the export, clearly and before
-        anything is written."""
-        try:
-            names, reserved = self.store.capability_provenance([s.song_id for s in src.songs])
-        except StoreError as e:
-            if e.code == E.CAPABILITY_PROVENANCE:
-                raise ServiceError(CAPABILITY_PROVENANCE, e.message, e.detail) from e
-            raise ServiceError(*_store_code(e)) from e
+        anything is written.
+
+        D-T5-7 (F09): the immutable semantics of an approved PUBLISHED performance come first. An export of a published build under the Performance
+        profile carries exactly that build's own required, stated and reserved semantics (`archive.performance` already built them) and inherits nothing
+        from newer retained builds; a Performance archive carries no song-level provenance, so nothing can be laundered through it that the build did
+        not itself require. A Full export of a published build in a store that cannot represent provenance independently of the build (a legacy
+        catalog) would have to fold the newer provenance into the restored build: that is refused before anything is written, never stripped or merged."""
+        if pb is not None and src.profile == 'performance':
+            names, reserved = tuple(sorted(CAP.unsupported(CAP.provenance(pb.required, pb.pins, pb.stated)))), dict(pb.reserved)     # the build's OWN unsupported requirements and reserved metadata; nothing from other builds
+        else:
+            try:
+                names, reserved = self.store.capability_provenance([s.song_id for s in src.songs])
+            except StoreError as e:
+                if e.code == E.CAPABILITY_PROVENANCE:
+                    raise ServiceError(CAPABILITY_PROVENANCE, e.message, e.detail) from e
+                raise ServiceError(*_store_code(e)) from e
         per_song = {}
+        if pb is not None and src.profile == 'full' and getattr(self.store.snapshot(), 'timing', None) is None \
+                and (set(names) - set(pb.required) or any(pb.reserved.get(k) != v for k, v in reserved.items())):
+            raise ServiceError(PERFORMANCE_SEMANTICS_UNREPRESENTABLE,
+                               'newer retained builds add capability provenance to these songs and this store cannot keep it apart from the build; the format '
+                               'in use would change the published performance, so the export is refused (enable timing for a faithful Full export, or export '
+                               'the performance)', {'adds': sorted(set(names) - set(pb.required))})
         if src.profile == 'full' and getattr(self.store.snapshot(), 'timing', None) is not None:
             # D-T5-5: a Full export of a store that can represent it carries the provenance PER SONG, so a restore retains exactly each song's own
             # provenance independently of the builds that happen to be restored with it (and never gives it to a song that did not have it)
@@ -560,10 +576,13 @@ class BackupService:
 
     def _bind(self, snap, src, profile, scope, setlist_id, ids, pb) -> None:
         """`_bind_source` with the capability provenance the store derives for these songs (the authority for the stated names)."""
-        try:
-            names, _ = self.store.capability_provenance([x.song_id for x in src.songs])
-        except StoreError as e:
-            raise ServiceError(*_store_code(e)) from e
+        if pb is not None and profile == 'performance':
+            names = tuple(sorted(CAP.unsupported(CAP.provenance(pb.required, pb.pins, pb.stated))))      # D-T5-7: only the build's own; nothing is inherited from other builds
+        else:
+            try:
+                names, _ = self.store.capability_provenance([x.song_id for x in src.songs])
+            except StoreError as e:
+                raise ServiceError(*_store_code(e)) from e
         self._bind_source(snap, src, profile, scope, setlist_id, ids, pb, inherited=names)
         want = self._current_provenance([x.song_id for x in src.songs]) if profile == 'full' and getattr(snap, 'timing', None) is not None else {}
         have = {sid: (tuple(sorted(n)), dict(r)) for sid, (n, r) in ((src.timing.provenance if src.timing is not None else None) or {}).items() if n or r}

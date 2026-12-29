@@ -208,7 +208,9 @@ class AdmissionTests(unittest.TestCase):
         led, *_ = make_ledger(policy=pol)
         self.assertTrue(led.admit(Request('stems_future', 1, 1)).ok)
         self.assertIn('instruments', Policy.build(1).categories)      # the shipped registry names them already
-        self.assertIsNone(Policy.build(1).categories['instruments'].ceiling)   # and approves no number
+        self.assertEqual(Policy.build(1).categories['instruments'].ceiling, 53_687_091_200)   # owner decision CR-04 (ADR 0045): 50 GiB, a ceiling and never a reservation
+        for c in ('synthesis', 'models'):
+            self.assertIsNone(Policy.build(1).categories[c].ceiling)       # nothing else gains an approved number
 
 
 class SharedAssetAccountingTests(unittest.TestCase):

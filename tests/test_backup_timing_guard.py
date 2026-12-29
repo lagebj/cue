@@ -1,7 +1,7 @@
-"""V4T T2 (F05): the staged-delivery guard is bound to the ACTUAL resolved export source (the immutable published build or the song
-list), not to the mutable editable setlist, and is enforced at planning, at confirmation, before the first write and in the store's own
-attempt admission. Production service interfaces on a real temporary store; the medium is a directory behind a fake media system, so
-this is no hardware evidence. A Full export is never produced for timing knowledge a format 1 archive cannot carry."""
+"""V4T T2 (F05), delivered by T5: an export is bound to the ACTUAL resolved source (the immutable published build or the song list), not to the
+mutable editable setlist. The T2 staged-delivery refusal (a format 1 archive cannot carry timing) is removed by T5, together with the writer
+that carries it; what remains is the binding, the plan fence and the store's own attempt admission. Production service interfaces on a real
+temporary store; the medium is a directory behind a fake media system, so this is no hardware evidence."""
 import os
 import unittest
 from dataclasses import replace
@@ -44,27 +44,32 @@ class Base(unittest.TestCase):
 
 
 class ResolvedSourceTests(Base):
-    def test_the_review_reproduction_a_published_build_whose_timing_song_left_the_editable_setlist(self):
+    """The export is bound to the ACTUAL resolved source (the immutable published build, the song list), never to the mutable editable setlist.
+    Since T5 a source that holds timing is exported as a format 2 archive carrying that timing (it is never silently exported without it)."""
+
+    def formats(self, plan):
+        return plan['format'], (plan['timing'] or {}).get('songs_with_timing')
+
+    def test_the_review_reproduction_a_published_build_whose_timing_song_left_the_editable_setlist_carries_that_song_timing(self):
         self.t.observe(0, song='alpha')                       # alpha retains timing knowledge
         self.edit_setlist(['beta'])                           # and alpha is no longer in the editable setlist
-        e = self.refused(lambda: self.plan('full', setlist_id='show', build_id=self.old_build))
-        self.assertEqual(e.detail['songs'], ['alpha'])
-        self.refused(lambda: self.life.backup('full', setlist_id='show', build_id=self.old_build))
-        self.nothing_produced()
+        plan = self.plan('full', setlist_id='show', build_id=self.old_build)
+        self.assertEqual((plan['executable'],) + self.formats(plan), (True, 2, ['alpha']))         # the OLD build's song, not the current setlist
+        plan, tx = self.life.backup('full', setlist_id='show', build_id=self.old_build)
+        self.assertEqual((tx['result']['outcome'], tx['result']['format']), ('verified', 2))
 
-    def test_the_active_or_latest_published_build_selected_implicitly_is_guarded_too(self):
+    def test_the_latest_published_build_selected_implicitly_is_resolved_from_the_build_not_the_setlist(self):
         self.t.observe(0, song='alpha')
         self.edit_setlist(['beta'])
-        self.refused(lambda: self.plan('full', setlist_id='show'))                    # no build named: the latest published one
-        self.nothing_produced()
+        self.assertEqual(self.formats(self.plan('full', setlist_id='show')), (2, ['alpha']))        # no build named: the latest published one
 
-    def test_a_song_selection_naming_a_timing_song_is_refused_and_one_that_does_not_is_not(self):
+    def test_a_song_selection_naming_a_timing_song_is_format_2_and_one_that_does_not_is_format_1(self):
         self.t.observe(0, song='alpha')
-        self.refused(lambda: self.plan('full', entity_ids=['alpha']))
-        self.refused(lambda: self.plan('full', entity_ids=['alpha', 'beta']))
-        self.assertTrue(self.plan('full', entity_ids=['beta'])['executable'])
+        self.assertEqual(self.formats(self.plan('full', entity_ids=['alpha'])), (2, ['alpha']))
+        self.assertEqual(self.formats(self.plan('full', entity_ids=['alpha', 'beta'])), (2, ['alpha']))
+        self.assertEqual(self.formats(self.plan('full', entity_ids=['beta'])), (1, None))
 
-    def test_a_stale_plan_cannot_bypass_the_guard(self):
+    def test_a_stale_plan_cannot_bypass_the_fence(self):
         plan = self.plan('full', setlist_id='show', build_id=self.old_build)               # reviewed BEFORE alpha retained timing
         self.assertTrue(plan['executable'])
         self.t.observe(0, song='alpha')
@@ -73,8 +78,7 @@ class ResolvedSourceTests(Base):
         self.assertIn(c.exception.code, (PLAN_STALE, SELECTION_INVALID))
         self.nothing_produced()
 
-    def test_the_check_after_a_stale_plan_is_refused_at_the_worker_too(self):
-        """Even a confirmation that reached the worker re-derives the plan from the current snapshot and refuses before the first write."""
+    def test_the_confirmation_that_reached_the_worker_is_rederived_and_refused_before_the_first_write(self):
         plan = self.plan('full', setlist_id='show', build_id=self.old_build)
         self.t.observe(0, song='alpha')
         self.life.service.launch_backup(plan['plan'], 'full', self.life.media_id, setlist_id='show', build_id=self.old_build)
@@ -83,15 +87,16 @@ class ResolvedSourceTests(Base):
         self.assertIn(tx['error']['code'], (PLAN_STALE, SELECTION_INVALID))
         self.nothing_produced()
 
-    def test_no_removal_is_offered_for_a_refused_backup(self):
+    def test_removal_still_needs_a_receipt_that_covers_the_timing_knowledge(self):
         self.t.observe(0, song='alpha')
-        self.refused(lambda: self.life.backup('full', entity_ids=['alpha']))
-        with self.assertRaises(StoreError):
+        with self.assertRaises(StoreError):                              # no backup exists: nothing is eligible
             self.t.store.archive_songs(['alpha'], idle=True, expected_generation=self.t.gen)
 
 
 class StoreAdmissionTests(Base):
-    def test_the_store_itself_refuses_a_full_attempt_for_timing_knowledge(self):
+    """Defence in depth: the store admits an attempt at a COMPLETE backup only if its closure protects every timing document of the songs it names."""
+
+    def test_the_store_refuses_a_full_attempt_whose_closure_lacks_the_timing_knowledge(self):
         self.t.observe(0, song='alpha')
         songs = [('alpha', 1, 'r1')]
         closure = sorted(d for d in self.t.store.catalog.objects)[:1]
@@ -101,6 +106,14 @@ class StoreAdmissionTests(Base):
         self.assertEqual(c.exception.code, E.TIMING_BACKUP_UNSUPPORTED)
         self.assertEqual(os.listdir(os.path.join(self.t.root, 'pending')), [])
         self.assertEqual(self.t.store.snapshot().receipts, ())
+
+    def test_the_store_admits_an_attempt_that_carries_every_timing_document(self):
+        self.t.observe(0, song='alpha')
+        songs = [('alpha', 1, 'r1')]
+        closure = sorted(self.t.store.catalog.timing.song('alpha').digests())
+        att = self.t.store.begin_attempt(profile='full', scope='songs', setlist_id=None, songs=songs, closure=closure,
+                                         export_id='e' * 8 + '-0000-4000-8000-000000000000', media_id='m', media_label='l', clock='reliable')
+        self.t.store.end_attempt(att['attempt'], status='cancelled')
 
 
 class TimingIndependentTests(Base):
@@ -122,12 +135,13 @@ class TimingIndependentTests(Base):
         plan, tx = life.backup('full', entity_ids=['alpha'])
         self.assertEqual((tx['result']['outcome'], tx['result']['format']), ('verified', 1))
 
-    def test_an_older_build_without_the_timing_song_is_exportable_in_full_while_the_new_setlist_is_not(self):
+    def test_an_older_build_without_the_timing_song_is_format_1_while_the_build_with_it_is_format_2(self):
         self.edit_setlist(['beta'])
         only_beta = self.t.store.publish_build('show')
         self.t.observe(0, song='alpha')
-        self.assertTrue(self.plan('full', setlist_id='show', build_id=only_beta)['executable'])
-        self.refused(lambda: self.plan('full', setlist_id='show', build_id=self.old_build))
+        only = self.plan('full', setlist_id='show', build_id=only_beta)
+        self.assertEqual((only['executable'], only['format']), (True, 1))                       # lowest compatible format: nothing to carry
+        self.assertEqual(self.plan('full', setlist_id='show', build_id=self.old_build)['format'], 2)
 
 
 class PlanningStructuralContractTests(Base):

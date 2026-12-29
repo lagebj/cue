@@ -16,6 +16,7 @@ canonical. A Full archive of songs carries no `pins` (a pin belongs to a publish
 ordinary archive assets (their digests are in the song dependency lists and the asset table), never embedded in the block."""
 from ..domain import capabilities as CAP
 from ..domain import reconstruction as RC
+from ..store import fsio
 from ..store import timing_records as TR
 
 KEYS = ('profiles', 'candidates', 'observations', 'working', 'pins')
@@ -51,3 +52,144 @@ def references(songs: dict) -> int:
 def records(songs: dict) -> int:
     """Timing RECORDS the block represents (profiles + candidates + observations + working associations)."""
     return sum(len(t.observations) + len(t.candidates) + len(t.revisions) + (1 if t.current is not None else 0) for t in songs.values())
+
+
+# ----------------------------------------------------------------------------------------------------------------------------------
+# T5: the strict READER of the block and the coverage scope (ADR 0043 section 5; owner decision D-T4-1). Hostile input: every key, type,
+# identity, digest, state, ordering and bound is validated; the parsed facts are rebuilt into the canonical block and compared with the
+# input, so nothing malformed, duplicated, unordered or unexplained is ever normalised into an acceptable archive.
+# ----------------------------------------------------------------------------------------------------------------------------------
+from types import MappingProxyType
+
+from ..domain import timing as T
+from ..domain.model import bad_id
+from ..store.layout import is_sha, is_uuid
+
+COVERAGE_KEYS = ('scope',)
+_PROFILE = ('song_id', 'revision_id', 'index', 'revision_digest', 'profile_digest', 'state', 'supersedes')
+_CANDIDATE = ('song_id', 'candidate_id', 'digest', 'based_on', 'seq')
+_OBSERVATION = ('song_id', 'digest', 'run_id', 'seq')
+_WORKING = ('candidate_id', 'cues')
+_PIN = ('song_id', 'revision_id', 'revision_digest')
+_SCOPE = ('song_id', 'revision_id', 'revision_digest', 'profile_digest')
+MAX_ROWS = T.MAX_LOGICAL_DOCUMENT_REFERENCES       # no list can name more rows than the store's own confirmed ceiling of logical references
+
+
+class BlockError(ValueError):
+    """The timing block (or the coverage scope) is malformed. The message is bounded and names no path."""
+
+
+def _need(cond, why):
+    if not cond:
+        raise BlockError(why)
+
+
+def _rows(v, keys, what):
+    _need(isinstance(v, list) and len(v) <= MAX_ROWS, f'{what} is not a bounded list')
+    for r in v:
+        _need(isinstance(r, dict) and set(r) == set(keys), f'{what} holds a record with unexpected or missing fields')
+    return v
+
+
+def _nat(v):
+    return type(v) is int and v >= 0
+
+
+def parse(doc, profile: str) -> tuple:
+    """(songs {song_id: TimingSong}, pins tuple of Pin) of a format 2 `timing` block. Raises BlockError. A pin without the revision record
+    it names, or naming other digests, is refused."""
+    _need(isinstance(doc, dict) and set(doc) == set(KEYS), 'the timing block has unexpected or missing fields')
+    prof = _rows(doc['profiles'], _PROFILE, 'timing.profiles')
+    cands = _rows(doc['candidates'], _CANDIDATE, 'timing.candidates')
+    obs = _rows(doc['observations'], _OBSERVATION, 'timing.observations')
+    pins = _rows(doc['pins'], _PIN, 'timing.pins')
+    working = doc['working']
+    _need(isinstance(working, dict) and len(working) <= 1024, 'timing.working is not a bounded object')
+    by: dict = {}
+
+    def mine(sid):
+        _need(isinstance(sid, str) and not bad_id(sid), 'a timing record names an invalid song identity')
+        return by.setdefault(sid, {'revisions': [], 'candidates': [], 'observations': []})
+    for r in prof:
+        _need(is_uuid(r['revision_id']) and type(r['index']) is int and r['index'] >= 1 and is_sha(r['revision_digest'])
+              and is_sha(r['profile_digest']) and r['state'] in TR.STATES and (r['supersedes'] is None or is_uuid(r['supersedes'])),
+              'a revision record is invalid')
+        mine(r['song_id'])['revisions'].append(TR.RevisionRecord(r['revision_id'], r['index'], r['revision_digest'], r['profile_digest'],
+                                                                 r['index'], r['state'], r['supersedes']))
+    for c in cands:
+        _need(is_uuid(c['candidate_id']) and is_sha(c['digest']) and _nat(c['seq']) and (c['based_on'] is None or is_uuid(c['based_on'])),
+              'a candidate record is invalid')
+        mine(c['song_id'])['candidates'].append(TR.CandidateRecord(c['candidate_id'], c['digest'], c['based_on'], c['seq']))
+    for o in obs:
+        _need(is_sha(o['digest']) and is_uuid(o['run_id']) and _nat(o['seq']), 'an observation record is invalid')
+        mine(o['song_id'])['observations'].append(TR.ObservationRecord(o['digest'], o['run_id'], o['seq']))
+    cur: dict = {}
+    for sid, w in working.items():
+        mine(sid)
+        _need(isinstance(w, dict) and set(w) in (set(_WORKING), set(_WORKING) | {'context'}) and is_uuid(w['candidate_id'])
+              and isinstance(w['cues'], dict) and 0 < len(w['cues']) <= T.MAX_ASSOCIATIONS, 'a working association is invalid')
+        ctx = {}
+        if 'context' in w:                      # D-T5-6: the portable musical context the association was established against (optional, never invented)
+            c = w['context']
+            _need(isinstance(c, dict) and 0 < len(c) <= T.MAX_ASSOCIATIONS and set(c) <= {k for k, v in w['cues'].items() if v is not None},
+                  'a working association context is invalid')
+            try:
+                ctx = {k: TR.parse_context(x) for k, x in c.items()}      # strict: shape, bounds and the description's own digest (D-T5-8)
+            except ValueError as e:
+                raise BlockError(f'a working association context is invalid: {e}') from None
+        try:
+            TR.check_working(w['cues'])
+        except Exception as e:
+            raise BlockError('a working association is invalid') from e
+        cur[sid] = (w['candidate_id'], dict(w['cues']), ctx)
+    songs = {}
+    for sid in sorted(by):
+        d = by[sid]
+        c = cur.get(sid)
+        songs[sid] = TR.TimingSong(tuple(d['observations']), tuple(d['candidates']), tuple(d['revisions']),
+                                   MappingProxyType(dict(sorted(c[1].items(), key=lambda kv: T._knum(kv[0])))) if c else MappingProxyType({}),
+                                   c[0] if c else None,
+                                   MappingProxyType(dict(sorted(c[2].items(), key=lambda kv: T._knum(kv[0])))) if c else MappingProxyType({}))
+    out = []
+    for p in pins:
+        _need(is_uuid(p['revision_id']) and is_sha(p['revision_digest']) and isinstance(p['song_id'], str) and not bad_id(p['song_id']),
+              'a timing pin is invalid')
+        ts = songs.get(p['song_id'])
+        rec = ts.revision(p['revision_id']) if ts is not None else None
+        _need(rec is not None and rec.revision_digest == p['revision_digest'], 'a timing pin names no revision record of its song')
+        out.append(RC.Pin(p['song_id'], rec.revision_id, rec.revision_digest, rec.profile_digest))
+    try:
+        RC.declared_pins(out)
+    except RC.TimingIdentityError as e:
+        raise BlockError(str(e)) from e
+    pins_t = tuple(sorted(out))
+    # the canonical form is the ONLY accepted form: rebuilding it from the parsed facts must reproduce the input exactly
+    again = block(songs, [(p.song_id, p.revision_id, p.revision_digest) for p in pins_t])
+    _need(again == doc and fsio.dumps(again) == fsio.dumps(doc), 'the timing block is not in its canonical form (order, duplicates or types)')
+    return songs, pins_t
+
+
+def coverage_block(scope) -> dict:
+    """The canonical `coverage` of a Full export: the song-level playback scope, sorted. Never a build pin and never a published build."""
+    return {'scope': [{'song_id': p.song_id, 'revision_id': p.revision_id, 'revision_digest': p.revision_digest,
+                       'profile_digest': p.profile_digest} for p in sorted(RC.pins_of(scope))]}
+
+
+def parse_coverage(doc, profile: str):
+    """None for a Performance archive (`coverage` is null); a tuple of pins for a Full archive. Strict; canonical order required."""
+    if profile == 'performance':
+        _need(doc is None, 'a Performance archive declares no coverage scope')
+        return None
+    _need(isinstance(doc, dict) and set(doc) == set(COVERAGE_KEYS), 'the coverage block has unexpected or missing fields')
+    rows = _rows(doc['scope'], _SCOPE, 'coverage.scope')
+    out = []
+    for r in rows:
+        _need(isinstance(r['song_id'], str) and not bad_id(r['song_id']) and is_uuid(r['revision_id']) and is_sha(r['revision_digest'])
+              and is_sha(r['profile_digest']), 'a coverage entry is invalid')
+        out.append(RC.Pin(r['song_id'], r['revision_id'], r['revision_digest'], r['profile_digest']))
+    try:
+        pins = RC.declared_pins(out)
+    except RC.TimingIdentityError as e:
+        raise BlockError(str(e)) from e
+    _need(fsio.dumps(coverage_block(pins)) == fsio.dumps(doc), 'the coverage scope is not in its canonical order')
+    return pins

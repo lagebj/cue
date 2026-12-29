@@ -137,9 +137,13 @@ class AdversarialTests(unittest.TestCase):
         self.refused(A.UNEXPECTED_ENTRY)
 
     def test_a_newer_format_is_refused_with_a_stable_code_and_not_read_further(self):
-        rewrite_manifest(self.r, lambda d: d.update(format=2))
+        rewrite_manifest(self.r, lambda d: d.update(format=A.LATEST_FORMAT + 1))     # format 2 is T5's timing format: the first unknown one is 3
         e = self.refused(A.UNSUPPORTED_FORMAT)
-        self.assertEqual(e.detail['supported'], 1)
+        self.assertEqual(e.detail['supported'], A.LATEST_FORMAT)
+
+    def test_a_format_1_manifest_cannot_carry_format_2_keys_and_a_format_2_one_must(self):
+        rewrite_manifest(self.r, lambda d: d.update(timing={}))
+        self.refused(A.MANIFEST_INVALID)
 
     def test_a_newer_format_in_the_marker_is_refused_before_the_manifest_is_read(self):
         open(self.r.path(self.name, 'COMPLETE'), 'wb').write(b'{"format":9,"manifest_sha256":"x","manifest_bytes":1}')

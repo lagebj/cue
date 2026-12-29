@@ -1,0 +1,2857 @@
+# Owner catalogue sections 7 (organic rhythm, ritual and percussion) and 9 (choirs, felt piano, atmospheric sampler instruments).
+schema: 1
+packages:
+- package_id: karoryfer.horse-pulse
+  section: '7.1'
+  display_name: Horse Pulse bass tagelharpa pizzicato library
+  summary: Free Karoryfer SFZ library of a bass tagelharpa played pizzicato, over 500 samples.
+  publisher: Karoryfer Samples
+  upstream_names:
+  - Horse Pulse
+  - Karoryfer Horse Pulse
+  resource_kind: sfz
+  engine:
+    candidates:
+    - sfizz
+    - Sforzando
+    selected: null
+    note: sfizz is an investigation candidate; Sforzando 1.971+ is documented by the publisher. Compare Sforzando behaviour if sfizz cannot reproduce the library.
+      No engine is selected.
+  acquisition:
+    route: official_versioned_archive
+    unattended: true
+    official_page: https://shop.karoryfer.com/pages/free-horse-pulse
+    artifact_url: https://github.com/sfzinstruments/Karoryfer.HorsePulse/releases/download/v1.000/Karoryfer_Horse_Pulse_1000.zip
+    version: v1.000
+    expected_digest: null
+    instructions: Fetch the v1.000 ZIP from the official GitHub release only during authorised preparation; official description at the Karoryfer page, README in
+      the repository. Keep Programs, Samples and Horse Pulse.bank.xml intact.
+  licence:
+    claimed: CC0-1.0
+    evidence_url: https://shop.karoryfer.com/pages/free-samples
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: claimed_permitted
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Document: CC0 (publisher states CC0 for its free libraries). Verify the downloaded file and the official statement. CC0 permission is recorded for commercial
+      use, modification and shared use; redistribution of raw assets is a licence fact only (Cue never redistributes). Model-training permission is not inferred and
+      stays unverified.'
+  install:
+    archive_type: zip
+    expected_bytes: null
+    notes: SFZ/WAV, about 180 MB, over 500 samples (document figures, not measured). Keep Programs/Samples and "Horse Pulse.bank.xml"; check sample alternation, velocity
+      and pitch; preserve authentic note range and real release.
+  sources:
+  - source_id: karoryfer.horse-pulse.pizzicato-pulse
+    display_name: Ritual plucked-string pulse
+    summary: 'Bass tagelharpa pizzicato in five technique variations with round robins: primitive heartbeat-like string pulse.'
+    upstream_names:
+    - Horse Pulse
+    - Horse Pulse five pizzicato variations
+    - bass tagelharpa
+    family: world_folk_instrument
+    tonal: tonal
+    character:
+    - plucked
+    - ritualistic
+    - primitive
+    - sparse
+    roles:
+    - ritual_pulse
+    - sparse_accent
+    - heartbeat
+    recommended_use: 'Primitive string heartbeat: sparse repetitive pulses derived from the arrangement tonal centre and operator timing intent. Use velocity variation
+      and the existing round robins.'
+    avoid_when: 'Fast machine-gun repetitions; automatically forcing strict tempo on performances without a click. The five techniques are not individually named
+      in the document: do not rename them without identifying actual source mappings.'
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: verify actual installed range; preserve authentic note range (no range stated)
+      articulations: five pizzicato variations (individual names not stated in the document)
+      tuning: unknown
+      stereo: unknown
+      dynamics: velocity variation is usable; layer count not stated
+      controllers: unknown
+      round_robins: up to six round robins per the publisher description
+      sustain_release: preserve real release (behaviour not stated)
+      loop: unknown
+      tempo: not tempo-labelled; rhythmic behaviour is an authored per-layer property (ADR 0041), never inherited from the source
+      polyphony: unknown
+    defaults:
+      status: proposal
+      proposal: Sparse repetitive pulses; velocity variation with existing round robins; no strict tempo forcing.
+    notes: Label the five pizzicato techniques separately only if each adds meaningful character, after identifying actual mappings (document 7.1).
+  - source_id: karoryfer.horse-pulse.percussive-fx
+    display_name: Percussive string-body effects
+    summary: Percussive effects sounds that ship with the plucked-string pulse library.
+    upstream_names:
+    - Horse Pulse percussive FX
+    family: world_folk_instrument
+    tonal: non_tonal
+    character:
+    - percussive
+    - primitive
+    - wooden
+    roles:
+    - accent
+    - ritual_texture
+    recommended_use: Sparse non-tonal accents next to the pizzicato pulse; actual character to be established on inspection.
+    avoid_when: unknown
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: The document names "percussive FX" only; character and mapping are unverified.
+  notes: Document states 180 MB (approximate); no exact byte count given.
+- package_id: karoryfer.gogodze-phu-vol-i
+  section: '7.2'
+  display_name: Gogodze Phu Vol I hand percussion
+  summary: Free Karoryfer SFZ library of five Ghanaian bobobo drums plus cajón.
+  publisher: Karoryfer Samples
+  upstream_names:
+  - Gogodze Phu Vol I
+  - Karoryfer Gogodze Phu vol I
+  resource_kind: sfz
+  engine:
+    candidates:
+    - sfizz
+    - Sforzando
+    selected: null
+    note: SFZ with a Sforzando bank file; sfizz and Sforzando are investigation candidates. No engine is selected.
+  acquisition:
+    route: official_versioned_archive
+    unattended: true
+    official_page: null
+    artifact_url: https://github.com/sfzinstruments/karoryfer.gogodze-phu-vol-i/releases/download/v1.001/Karoryfer.Gogodze_Phu_vol_I.v1.001.zip
+    version: v1.001
+    expected_digest: null
+    instructions: Fetch the v1.001 ZIP from the official GitHub release only during authorised preparation; README documents articulation and control details. Keep
+      the bank intact.
+  licence:
+    claimed: CC0-1.0
+    evidence_url: https://shop.karoryfer.com/pages/free-samples
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: claimed_permitted
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Document: CC0 (publisher states CC0 for its free libraries). Verify the downloaded file and the official statement. CC0 permission is recorded for commercial
+      use, modification and shared use; redistribution of raw assets is a licence fact only (Cue never redistributes). Model-training permission is not inferred and
+      stays unverified.'
+  install:
+    archive_type: zip
+    expected_bytes: null
+    notes: SFZ, approximately 90 MB and 544 samples in prior research (not measured). Keep intact bank archive and "Gogodze Phu Vol I.bank.xml" if Sforzando is used.
+  sources:
+  - source_id: karoryfer.gogodze-phu-vol-i.bobobo-drums
+    display_name: Organic hand percussion — Ghanaian bobobo drums
+    summary: 'Five Ghanaian bobobo drums played by hand: low-density ritual accents.'
+    upstream_names:
+    - Gogodze Phu Vol I bobobo drums
+    - bobobo
+    family: drums_percussion
+    tonal: non_tonal
+    character:
+    - organic
+    - ritualistic
+    - hand_played
+    - asymmetrical
+    roles:
+    - ritual_percussion
+    - asymmetrical_accent
+    recommended_use: Low-density ritual percussion and asymmetrical accents. Moderate downward tuning with qualified controls is worth trying; preserve transient
+      and control excessive bass.
+    avoid_when: Using it as a substitute for kit drums; excessive low end after downward tuning.
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: verify from the installed release
+      articulations: bass drum has one articulation and the other drums two per the publisher; distinguish real strike location from simulated mute
+      tuning: tuning, mute offset and tune spread controls documented; library offers one octave each way
+      stereo: unknown
+      dynamics: unknown
+      controllers: percussion locations, mute offset, tune spread and rolls documented by the publisher; inspect actual CC/keys before exposure
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults:
+      status: proposal
+      proposal: Moderate downward tuning via qualified controls; low density.
+  - source_id: karoryfer.gogodze-phu-vol-i.cajon-strike
+    display_name: Resonant cajón strike
+    summary: Cajón hit with resonant body and documented strike locations.
+    upstream_names:
+    - Gogodze Phu Vol I cajón
+    - Cajón strike
+    family: drums_percussion
+    tonal: non_tonal
+    character:
+    - resonant
+    - organic
+    - hand_played
+    roles:
+    - ritual_percussion
+    - accent
+    recommended_use: Sparse resonant accent; not a kit-drum replacement; control bass.
+    avoid_when: Substituting for kit drums.
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: verify from the installed release
+      articulations: strike locations documented by the publisher; exact set unverified
+      tuning: tuning, mute offset and tune spread controls documented; library offers one octave each way
+      stereo: unknown
+      dynamics: unknown
+      controllers: percussion locations, mute offset, tune spread and rolls documented by the publisher; inspect actual CC/keys before exposure
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+  - source_id: karoryfer.gogodze-phu-vol-i.cajon-finger-roll
+    display_name: Sustained cajón finger roll
+    summary: Held finger roll that evolves under a slow passage; depends on held notes, dynamics and strike location.
+    upstream_names:
+    - Gogodze Phu Vol I cajón finger roll
+    - Cajón finger roll
+    family: drums_percussion
+    tonal: non_tonal
+    character:
+    - sustained
+    - organic
+    - evolving
+    roles:
+    - evolving_texture
+    - ritual_percussion
+    recommended_use: Held finger rolls evolving under a slow passage.
+    avoid_when: Substituting for kit drums; assuming roll controls without inspecting actual CC/keys.
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: verify from the installed release
+      articulations: finger rolls depend on held notes, dynamics and strike location controls
+      tuning: tuning, mute offset and tune spread controls documented; library offers one octave each way
+      stereo: unknown
+      dynamics: unknown
+      controllers: percussion locations, mute offset, tune spread and rolls documented by the publisher; inspect actual CC/keys before exposure
+      round_robins: unknown
+      sustain_release: roll sustains while the note is held (per document); release unverified
+      loop: unknown
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+  notes: Size figure approximate and from prior research.
+- package_id: karoryfer.big-rusty-drums
+  section: '7.3'
+  display_name: Big Rusty Drums
+  summary: Free Karoryfer SFZ rough 1980s Polish kit and enormous floor tom with sticks, brushes and mallets; over 4,400 samples.
+  publisher: Karoryfer Samples
+  upstream_names:
+  - Big Rusty Drums
+  - Karoryfer Big Rusty Drums
+  resource_kind: sfz
+  engine:
+    candidates:
+    - sfizz
+    - Sforzando
+    selected: null
+    note: SFZ; sfizz and Sforzando are investigation candidates. No engine is selected.
+  acquisition:
+    route: official_versioned_archive
+    unattended: true
+    official_page: https://shop.karoryfer.com/pages/free-big-rusty-drums
+    artifact_url: https://github.com/sfzinstruments/karoryfer.big-rusty-drums/releases/download/v1.100/Big_Rusty_Drums_1100.zip
+    version: v1.100
+    expected_digest: null
+    instructions: Fetch the v1.100 ZIP from the official GitHub release only during authorised preparation; repository holds the user guide. Qualify and register
+      the whole package from initial scope.
+  licence:
+    claimed: CC0-1.0
+    evidence_url: https://shop.karoryfer.com/pages/free-samples
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: claimed_permitted
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Document: CC0 (publisher states CC0 for its free libraries). Verify the downloaded file and the official statement. CC0 permission is recorded for commercial
+      use, modification and shared use; redistribution of raw assets is a licence fact only (Cue never redistributes). Model-training permission is not inferred and
+      stays unverified.'
+  install:
+    archive_type: zip
+    expected_bytes: null
+    notes: SFZ, over 4,400 samples, around 2.3 GB (document figures, not measured). Preserve bank, programs, samples and user guide; test each special articulation,
+      dynamic layers, alternation, stereo channels, cymbal chokes, tails and any muting.
+  sources:
+  - source_id: karoryfer.big-rusty-drums.oversized-mallet-impacts
+    display_name: Oversized mallet drum impacts
+    summary: 'Mallet hits on an enormous floor tom: low thunder.'
+    upstream_names:
+    - Big Rusty Drums mallet hits
+    - enormous floor tom
+    family: drums_percussion
+    tonal: non_tonal
+    character:
+    - oversized
+    - rusty
+    - low
+    - thunderous
+    roles:
+    - impact
+    - low_thunder
+    recommended_use: Low mallet thunder during pauses; swells.
+    avoid_when: Conventional drum-kit duty; excessive sub energy.
+    registers: low
+    density: sparse
+    capabilities:
+      note_range: unknown
+      articulations: mallet hit (identify accurately versus stir, brush, rim)
+      tuning: unknown
+      stereo: test stereo channels
+      dynamics: test dynamic layers
+      controllers: unknown
+      round_robins: test alternation
+      sustain_release: test tails, cymbal chokes and any muting
+      loop: unknown
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+  - source_id: karoryfer.big-rusty-drums.rusty-brushed-texture
+    display_name: Rusty brushed drum texture
+    summary: Brush sweeps and stirs on a rough drum kit.
+    upstream_names:
+    - Big Rusty Drums brushes and stirs
+    family: drums_percussion
+    tonal: non_tonal
+    character:
+    - rusty
+    - brushed
+    - rough
+    - sweeping
+    roles:
+    - texture
+    - sweep
+    recommended_use: Brushed sweeps and swells.
+    avoid_when: 'Describing a stir as a hit: the description must identify whether the sound is a stir or a brush.'
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: unknown
+      articulations: brushes and stirs (exact set to be inspected)
+      tuning: unknown
+      stereo: test stereo channels
+      dynamics: test dynamic layers
+      controllers: unknown
+      round_robins: test alternation
+      sustain_release: test tails, cymbal chokes and any muting
+      loop: unknown
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+  - source_id: karoryfer.big-rusty-drums.shell-and-mechanical-percussion
+    display_name: Drum-shell and mechanical percussion
+    summary: Rim and shell hits plus rattling, mechanical textures.
+    upstream_names:
+    - Big Rusty Drums rim and shell hits
+    - rattling/mechanical textures
+    family: industrial_mechanical
+    tonal: non_tonal
+    character:
+    - rattling
+    - mechanical
+    - rusty
+    - dry
+    roles:
+    - punctuation
+    - texture
+    recommended_use: Shell and metallic punctuation.
+    avoid_when: Describing a rim or modified-drum sound inaccurately.
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: unknown
+      articulations: rim and shell hits, rattling textures (exact set to be inspected)
+      tuning: unknown
+      stereo: test stereo channels
+      dynamics: test dynamic layers
+      controllers: unknown
+      round_robins: test alternation
+      sustain_release: test tails, cymbal chokes and any muting
+      loop: unknown
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+  - source_id: karoryfer.big-rusty-drums.metal-stack-cymbal-accents
+    display_name: Metal stack and cymbal accents
+    summary: Stacked-metal and cymbal strikes for sharp metallic punctuation.
+    upstream_names:
+    - Big Rusty Drums metal stack and cymbals
+    family: resonant_percussion
+    tonal: non_tonal
+    character:
+    - metallic
+    - rusty
+    - sharp
+    roles:
+    - accent
+    - punctuation
+    recommended_use: Metallic punctuation and swells.
+    avoid_when: Competing with the live drummer cymbals.
+    registers: high
+    density: sparse
+    capabilities:
+      note_range: unknown
+      articulations: choke behaviour to be tested
+      tuning: unknown
+      stereo: test stereo channels
+      dynamics: test dynamic layers
+      controllers: unknown
+      round_robins: test alternation
+      sustain_release: test tails, cymbal chokes and any muting
+      loop: unknown
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+  - source_id: karoryfer.big-rusty-drums.conventional-kit-mappings
+    display_name: Conventional rough 1980s kit hits
+    summary: The ordinary kit mappings of the rough 1980s Polish kit, kept only if a distinct role is justified.
+    upstream_names:
+    - Big Rusty Drums conventional kit patches
+    family: drums_percussion
+    tonal: non_tonal
+    character:
+    - rough
+    - dry
+    - lo_fi
+    roles:
+    - kit_hits
+    recommended_use: Do not expose unused duplicate kit patches by default if they add no meaningful role; they remain individually available or disabled subject
+      to qualification, never silently discarded. Conventional drums are not the band focus.
+    avoid_when: Acting as a second drum track under the live drummer.
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: test stereo channels
+      dynamics: test dynamic layers
+      controllers: unknown
+      round_robins: test alternation
+      sustain_release: test tails, cymbal chokes and any muting
+      loop: unknown
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+    notes: 'Document: "plus actual conventional mappings only if justified".'
+  notes: Size figure approximate (around 2.3 GB).
+- package_id: karoryfer.swirly-drums
+  section: '7.4'
+  display_name: Swirly Drums
+  summary: Free Karoryfer SFZ brushed drums and percussion.
+  publisher: Karoryfer Samples
+  upstream_names:
+  - Swirly Drums
+  - Karoryfer Swirly Drums
+  resource_kind: sfz
+  engine:
+    candidates:
+    - sfizz
+    - Sforzando
+    selected: null
+    note: SFZ; sfizz and Sforzando are investigation candidates. No engine is selected.
+  acquisition:
+    route: official_versioned_archive
+    unattended: true
+    official_page: https://shop.karoryfer.com/pages/free-samples
+    artifact_url: https://github.com/sfzinstruments/karoryfer.swirly-drums/releases/download/v1.104/Swirly.Drums_1104.zip
+    version: v1.104
+    expected_digest: null
+    instructions: Fetch the v1.104 ZIP from the official GitHub release only during authorised preparation; provider catalogue is the Karoryfer free samples page.
+  licence:
+    claimed: CC0-1.0
+    evidence_url: https://shop.karoryfer.com/pages/free-samples
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: claimed_permitted
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Document: CC0 (publisher states CC0 for its free libraries). Verify the downloaded file and the official statement. CC0 permission is recorded for commercial
+      use, modification and shared use; redistribution of raw assets is a licence fact only (Cue never redistributes). Model-training permission is not inferred and
+      stays unverified.'
+  install:
+    archive_type: zip
+    expected_bytes: null
+    notes: SFZ, size not stated. Keep the release intact; retain metadata for dynamics and samples.
+  sources:
+  - source_id: karoryfer.swirly-drums.brushed-drums-subtle-percussion
+    display_name: Soft brushed drums and subtle percussion
+    summary: Quiet brushed drums for circular movement and shuffling.
+    upstream_names:
+    - Swirly Drums
+    family: drums_percussion
+    tonal: non_tonal
+    character:
+    - brushed
+    - soft
+    - subtle
+    - circular
+    roles:
+    - soft_groove
+    - texture
+    - transition
+    recommended_use: Circular movement, subtle shuffling, atmospheric swells, quiet transitional grooves; sparse, soft, distinctly unlike a conventional metal kit.
+    avoid_when: Conventional kit duty; loud or dense use.
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: unknown
+      articulations: examine actual programs and articulations; qualify brush attack, sustain and any roll controls
+      tuning: unknown
+      stereo: unknown
+      dynamics: retain metadata for dynamics
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+- package_id: 99sounds.percussa-toolbox
+  section: '7.5'
+  display_name: Percussa Toolbox percussion samples
+  summary: Free 99Sounds collection of 89 stereo percussion recordings (24-bit/96 kHz WAV).
+  publisher: 99Sounds
+  upstream_names:
+  - Percussa Toolbox
+  - 99Sounds Percussa Toolbox
+  resource_kind: wav
+  engine:
+    candidates: []
+    selected: null
+    note: Plain WAV one-shots; no Kontakt dependency (an optional Kontakt patch exists and is not used). Any mapping is a local, permitted one-shot mapping; no engine
+      is selected.
+  acquisition:
+    route: manual_acquisition
+    unattended: false
+    official_page: https://99sounds.org/percussion-samples/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Obtain the official free archive from the 99Sounds page by hand on a connected preparation host (the document gives no stable artifact URL). No
+      raw distribution.
+  licence:
+    claimed: 99Sounds royalty-free licence
+    evidence_url: https://99sounds.org/license/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Document: royalty-free personal and commercial composition and sound design, modifications permitted; no standalone redistribution (including separate
+      attachments); no restricted noise/sleep-app use. Private operator acquisition; no raw library export. Verify exact music use. Shared use and model training
+      are not stated.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: WAV, 89 stereo recordings at 24-bit/96 kHz; preserve names, original rates and stems; classify; optionally create permitted local one-shot mappings; verify
+      rate conversion to the project rate. Archive type and size not stated.
+  sources:
+  - source_id: 99sounds.percussa-toolbox.bowed-cymbal-swell
+    display_name: Bowed cymbal metallic swell
+    summary: 'Bowed cymbal: a slow metallic swell with long decay.'
+    upstream_names:
+    - Bowed cymbal
+    family: resonant_percussion
+    tonal: non_tonal
+    character:
+    - metallic
+    - swelling
+    - long_decay
+    roles:
+    - swell
+    - resonance
+    recommended_use: Infrequent bowed swells and long decays in quiet spaces; supplements rather than masks the live cymbals.
+    avoid_when: Masking live cymbals; heavy artificial reverb on a sample that already has a tail.
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: non-tonal one-shot WAVs; mapping is local and optional (Kontakt patch not used)
+      articulations: unknown
+      tuning: unknown
+      stereo: stereo recordings (89 stereo recordings in the package)
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: one-shots; preserve the tail unless deliberately trimmed
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+  - source_id: 99sounds.percussa-toolbox.thunder-tube-rumble
+    display_name: Resonant thunder tube rumble
+    summary: Low rumbling resonance of a thunder tube.
+    upstream_names:
+    - Thunder tube
+    family: resonant_percussion
+    tonal: non_tonal
+    character:
+    - resonant
+    - rumbling
+    - low
+    roles:
+    - rumble
+    - resonance
+    recommended_use: Infrequent resonances in quiet spaces.
+    avoid_when: Heavy artificial reverb on a sample that already has a tail.
+    registers: low
+    density: sparse
+    capabilities:
+      note_range: non-tonal one-shot WAVs; mapping is local and optional (Kontakt patch not used)
+      articulations: unknown
+      tuning: unknown
+      stereo: stereo recordings (89 stereo recordings in the package)
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: one-shots; preserve the tail unless deliberately trimmed
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+  - source_id: 99sounds.percussa-toolbox.ocean-drum-wave
+    display_name: Wave-like ocean drum movement
+    summary: 'Ocean drum: rolling, wave-like movement.'
+    upstream_names:
+    - Ocean drum
+    family: environmental
+    tonal: non_tonal
+    character:
+    - wave_like
+    - moving
+    - soft
+    roles:
+    - movement
+    - texture
+    recommended_use: Quiet wave-like movement under sparse passages.
+    avoid_when: Heavy artificial reverb on a sample that already has a tail.
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: non-tonal one-shot WAVs; mapping is local and optional (Kontakt patch not used)
+      articulations: unknown
+      tuning: unknown
+      stereo: stereo recordings (89 stereo recordings in the package)
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: one-shots; preserve the tail unless deliberately trimmed
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+  - source_id: 99sounds.percussa-toolbox.chimes-delicate-metal
+    display_name: Delicate metal chimes
+    summary: 'Chimes: delicate metallic ringing.'
+    upstream_names:
+    - Chimes
+    family: resonant_percussion
+    tonal: unknown
+    character:
+    - delicate
+    - metallic
+    - ringing
+    roles:
+    - accent
+    - resonance
+    recommended_use: Infrequent resonant accents.
+    avoid_when: Heavy artificial reverb on a sample that already has a tail.
+    registers: high
+    density: sparse
+    capabilities:
+      note_range: non-tonal one-shot WAVs; mapping is local and optional (Kontakt patch not used)
+      articulations: unknown
+      tuning: unknown
+      stereo: stereo recordings (89 stereo recordings in the package)
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: one-shots; preserve the tail unless deliberately trimmed
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+  - source_id: 99sounds.percussa-toolbox.rain-stick-granular
+    display_name: Granular rain stick movement
+    summary: 'Rain stick: granular, trickling movement.'
+    upstream_names:
+    - Rain stick
+    family: environmental
+    tonal: non_tonal
+    character:
+    - granular
+    - trickling
+    - moving
+    roles:
+    - movement
+    - texture
+    recommended_use: Quiet granular movement under sparse passages.
+    avoid_when: Heavy artificial reverb on a sample that already has a tail.
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: non-tonal one-shot WAVs; mapping is local and optional (Kontakt patch not used)
+      articulations: unknown
+      tuning: unknown
+      stereo: stereo recordings (89 stereo recordings in the package)
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: one-shots; preserve the tail unless deliberately trimmed
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+  - source_id: 99sounds.percussa-toolbox.metallic-percussion-hits
+    display_name: Assorted metallic percussion one-shots
+    summary: The remaining metallic and miscellaneous percussion one-shots of the toolbox.
+    upstream_names:
+    - Metallic and other percussion hits
+    family: resonant_percussion
+    tonal: non_tonal
+    character:
+    - metallic
+    - resonant
+    - one_shot
+    roles:
+    - accent
+    - one_shot
+    recommended_use: Infrequent resonances; classify by actual sample intent rather than file name.
+    avoid_when: Heavy artificial reverb on a sample that already has a tail.
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: non-tonal one-shot WAVs; mapping is local and optional (Kontakt patch not used)
+      articulations: unknown
+      tuning: unknown
+      stereo: stereo recordings (89 stereo recordings in the package)
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: one-shots; preserve the tail unless deliberately trimmed
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+  notes: Document does not say whether the free download needs an email or account step; acquisition recorded as manual.
+- package_id: 99sounds.dark-engine
+  section: '7.6'
+  display_name: Dark Engine distorted percussion and feedback
+  summary: 'Free 99Sounds pack: 57 distorted percussion samples and 37 processed feedback recordings, 94 in total.'
+  publisher: 99Sounds
+  upstream_names:
+  - Dark Engine
+  - 99Sounds Dark Engine
+  resource_kind: wav
+  engine:
+    candidates: []
+    selected: null
+    note: Plain WAV; no Kontakt required; no engine is selected.
+  acquisition:
+    route: manual_acquisition
+    unattended: false
+    official_page: https://99sounds.org/dark-engine/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Obtain the official archive from the 99Sounds Dark Engine page by hand on a connected preparation host (no stable artifact URL in the document).
+  licence:
+    claimed: 99Sounds royalty-free licence
+    evidence_url: https://99sounds.org/license/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Document: royalty-free personal and commercial composition and sound design, modifications permitted; no standalone redistribution (including separate
+      attachments); no restricted noise/sleep-app use. Private operator acquisition; no raw library export. Verify exact music use. Shared use and model training
+      are not stated.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: WAV, 94 samples (57 percussion, 37 feedback). Separate percussive one-shots from feedback textures; verify peaks and durations. Archive type and size not
+      stated.
+  sources:
+  - source_id: 99sounds.dark-engine.distorted-electronic-percussion
+    display_name: Distorted electronic percussion hits
+    summary: 57 distorted percussion one-shots for isolated industrial accents.
+    upstream_names:
+    - Dark Engine distorted percussion
+    family: industrial_mechanical
+    tonal: non_tonal
+    character:
+    - distorted
+    - electronic
+    - mechanical
+    - harsh
+    roles:
+    - industrial_accent
+    - one_shot
+    recommended_use: Isolated industrial accent; mechanical tension. Keep level low, tame sharp transients and highs, avoid added distortion by default.
+    avoid_when: Added distortion by default; sharp highs left untamed.
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: feedback is texture, not necessarily tuned
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: one-shots and feedback recordings; durations to be verified
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults:
+      status: proposal
+      proposal: Low level; tame sharp transients and highs; no extra distortion.
+  - source_id: 99sounds.dark-engine.analog-feedback-texture
+    display_name: Analogue feedback texture
+    summary: '37 processed feedback recordings: ominous swelling texture.'
+    upstream_names:
+    - Dark Engine processed feedback
+    family: ambient_texture
+    tonal: non_tonal
+    character:
+    - feedback
+    - ominous
+    - swelling
+    - processed
+    roles:
+    - texture
+    - swell
+    recommended_use: Ominous feedback swelling behind a riff. Feedback is texture, not necessarily tuned.
+    avoid_when: Added distortion by default; high levels.
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: feedback is texture, not necessarily tuned
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: one-shots and feedback recordings; durations to be verified
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults:
+      status: proposal
+      proposal: Low level; tame highs.
+- package_id: 99sounds.digital-malfunctions
+  section: '7.7'
+  display_name: Digital Malfunctions glitch loops
+  summary: Free 99Sounds pack of 350 24-bit/44.1 kHz WAV glitch loops produced with randomized processing.
+  publisher: 99Sounds
+  upstream_names:
+  - Digital Malfunctions
+  - 99Sounds Digital Malfunctions
+  resource_kind: wav
+  engine:
+    candidates: []
+    selected: null
+    note: 'Plain WAV loops; no engine is selected. Loops are rhythmic material: tempo behaviour is an authored property, never automatic.'
+  acquisition:
+    route: manual_acquisition
+    unattended: false
+    official_page: https://99sounds.org/digital-malfunctions/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Obtain the official archive from the 99Sounds Digital Malfunctions page by hand on a connected preparation host (no stable artifact URL in the document).
+  licence:
+    claimed: 99Sounds royalty-free licence
+    evidence_url: https://99sounds.org/license/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Document: royalty-free personal and commercial composition and sound design, modifications permitted; no standalone redistribution (including separate
+      attachments); no restricted noise/sleep-app use. Private operator acquisition; no raw library export. Verify exact music use. Shared use and model training
+      are not stated.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: WAV, 350 loops, 24-bit/44.1 kHz, stated 389 MB ZIP. Preserve original loops; establish BPM, length and beat/phase by inspection.
+  sources:
+  - source_id: 99sounds.digital-malfunctions.glitch-loops
+    display_name: Abstract glitch rhythm loops
+    summary: 350 glitch loops (stutter, ring modulation, filtered rhythm and similar) with steady tempo sync; loop type to be verified per loop.
+    upstream_names:
+    - Digital Malfunctions
+    family: rhythmic_loop
+    tonal: non_tonal
+    character:
+    - glitch
+    - abstract
+    - mechanical
+    - irregular
+    roles:
+    - experimental_pulse
+    - mechanical_motion
+    - irregular_texture
+    recommended_use: Experimental pulses in breakdowns, irregular texture and low-level mechanical motion. Timing-sensitive loops require approved timing behaviour;
+      label by verified loop type.
+    avoid_when: Rigid patterns that conflict with the band free tempo; assuming every loop is tempo-aligned; treating resampling and time-stretching as the same process.
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: non-tonal
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: normalized to -12 dB by the producer; preserve dynamic headroom
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: 350 loops
+      tempo: producer used steady tempo sync, but BPM, length and beat/phase metadata must be established by inspection (show unknown or constrain free use if unavailable);
+        not a band clock follower
+      polyphony: unknown
+    defaults:
+      status: proposal
+      proposal: Constrain free use unless reliable BPM, length and beat/phase metadata exist.
+  notes: Document states 389 MB ZIP (approximate); no exact byte count.
+- package_id: pianobook.hell-drones
+  section: '9.1'
+  display_name: Hell Drones dark drone pack
+  summary: Pianobook Decent Sampler pack of 30 warped, tuned and processed drone sound sources; roughly 4 GB download.
+  publisher: Pianobook
+  upstream_names:
+  - Hell Drones
+  resource_kind: dslibrary
+  engine:
+    candidates:
+    - Decent Sampler
+    selected: null
+    note: Decent Sampler is an investigation candidate (native Linux renderer/host not assumed headless); no engine is selected. Native integration may be blocked.
+      Qualify the exact version for long samples, looping, dynamic layers, CPU/RAM and controls.
+  acquisition:
+    route: operator_assisted_checkout
+    unattended: false
+    official_page: https://www.pianobook.co.uk/packs/hell-drones/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Pianobook free account download through the provider; take the actual free Decent Sampler pack. No bypass of the login; no automated credentials.
+      Confirm the BRØNN operator/band use meets the single-user Pianobook licence before the source is made available. Unpack the outer archive only as instructed
+      and preserve the DSLIBRARY/DSPRESET directories.
+  licence:
+    claimed: Pianobook licence
+    evidence_url: https://www.pianobook.co.uk/terms-conditions/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: claimed_restricted
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Document: Pianobook terms permit commercial recordings and compositions; licence is personal, single-user and non-transferable, so BRØNN shared-use arrangement
+      must be confirmed (not organisation-wide permission). Each licensed operator obtains their own edition where required. Contributor provenance and the individual
+      licence must be checked; no raw redistribution.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Decent Sampler (DSLIBRARY/DSPRESET), roughly 4 GB (document figure). Preserve directories as shipped; no conversion.
+  sources:
+  - source_id: pianobook.hell-drones.evolving-dark-drones
+    display_name: Evolving dark synth drones
+    summary: Warped, tuned, processed drones made with pedals, amps, sequencers and granular effects; intentionally wet with strong midrange.
+    upstream_names:
+    - Hell Drones
+    family: sampled_synth
+    tonal: tonal
+    character:
+    - dark
+    - evolving
+    - wet
+    - processed
+    - midrange_heavy
+    roles:
+    - drone
+    - harmonic_bed
+    - slow_change
+    recommended_use: 'Single-note sustained evolving beds with slow harmonic change; restraint in the midrange. The sound design is already processed: avoid large
+      effects duplication.'
+    avoid_when: Heavy extra effects; crowding the guitar midrange.
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: warped, tuned and processed sources
+      stereo: unknown
+      dynamics: dynamic layers to be qualified
+      controllers: to be qualified
+      round_robins: unknown
+      sustain_release: unknown
+      loop: long samples; looping to be qualified
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+    notes: 'Document: 30 warped/tuned/processed sound sources in the pack; named separate patches beyond Hell Evolutions and Chatter are to be derived from the actual
+      installed patches.'
+  - source_id: pianobook.hell-drones.hell-evolutions-string-like
+    display_name: Warped string-like evolutions
+    summary: Hell Evolutions variants with organic string qualities.
+    upstream_names:
+    - Hell Evolutions
+    family: sampled_synth
+    tonal: tonal
+    character:
+    - warped
+    - string_like
+    - evolving
+    - organic
+    roles:
+    - drone
+    - evolving_texture
+    recommended_use: Compare actual Hell Evolutions variants for organic string qualities.
+    avoid_when: Large effects duplication (already processed).
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: warped, tuned and processed sources
+      stereo: unknown
+      dynamics: dynamic layers to be qualified
+      controllers: to be qualified
+      round_robins: unknown
+      sustain_release: unknown
+      loop: long samples; looping to be qualified
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+  - source_id: pianobook.hell-drones.chatter-movement
+    display_name: Chattering movement texture
+    summary: Chatter patch suggested for movement, to be verified on inspection.
+    upstream_names:
+    - Chatter
+    family: sampled_synth
+    tonal: unknown
+    character:
+    - moving
+    - processed
+    roles:
+    - movement
+    recommended_use: Compare Chatter or other verified patches for movement.
+    avoid_when: unknown
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: warped, tuned and processed sources
+      stereo: unknown
+      dynamics: dynamic layers to be qualified
+      controllers: to be qualified
+      round_robins: unknown
+      sustain_release: unknown
+      loop: long samples; looping to be qualified
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+    notes: Document names Chatter only as a candidate patch for movement; character is unverified.
+- package_id: decentsamples.felt-and-fog-free
+  section: '9.2'
+  display_name: Felt and Fog free edition
+  summary: Explicitly free ($0) Decent Samples edition of a felt piano and atmospheric haze library by Renger Koning; the full product is not catalogued.
+  publisher: Decent Samples
+  upstream_names:
+  - Felt & Fog - Free Edition
+  - Felt and Fog by Renger Koning
+  resource_kind: dslibrary
+  engine:
+    candidates:
+    - Decent Sampler
+    selected: null
+    note: Decent Sampler is an investigation candidate (native Linux renderer/host not assumed headless); no engine is selected. Native integration may be blocked.
+      Test each included layer, controls and loop/reverb CPU cost. No decryption or conversion of protected packages.
+  acquisition:
+    route: operator_assisted_checkout
+    unattended: false
+    official_page: https://www.decentsamples.com/product/felt-and-fog-by-renger-koning/?variant=trial
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Provider free checkout of the explicitly free edition ($0 variant), not the $39 full product. Preserve the actual package; test each included layer.
+      No decryption or conversion of protected packages.
+  licence:
+    claimed: Decent Samples EULA (free edition)
+    evidence_url: https://www.decentsamples.com/decent-samples-end-user-license-agreement/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: unverified
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Document: commercial composition permitted; samples must be combined with at least one other audio source; no redistribution or copy-protection circumvention.
+      Exact free-edition usage and absence of any time restriction must be checked. No standalone raw sample output as a released composition.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Decent Sampler package; size not stated. Preserve the actual package as delivered; do not claim all six library layers are in the free edition before inspection.
+  sources:
+  - source_id: decentsamples.felt-and-fog-free.intimate-felted-upright
+    display_name: Intimate felted upright piano
+    summary: Soft felt piano for sparse soft notes.
+    upstream_names:
+    - Felted Piano
+    family: felt_piano
+    tonal: tonal
+    character:
+    - soft
+    - felted
+    - intimate
+    roles:
+    - sparse_melody
+    - soft_note
+    recommended_use: Sparse soft notes with longer invisible atmospheric movement. Preserve soft dynamics; no mandatory filter or reverb.
+    avoid_when: unknown
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: soft dynamics; preserve them
+      controllers: library design documents per-layer mute/volume, filters, chorus, delay, convolution sends and ADSR; use only confirmed controls and availability
+      round_robins: unknown
+      sustain_release: unknown
+      loop: atmospheric multisamples loop 20-60 s per the publisher (library design)
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+    notes: 'Document: publisher describes six layers in the library design; do not claim this layer is in the free edition before inspection.'
+  - source_id: decentsamples.felt-and-fog-free.ambient-electric-piano
+    display_name: Ambient electric piano
+    summary: Softly ambient electric piano layer.
+    upstream_names:
+    - EP Ambient
+    family: processed_piano
+    tonal: tonal
+    character:
+    - soft
+    - ambient
+    - electric
+    roles:
+    - sparse_melody
+    - harmonic_bed
+    recommended_use: Blend with the felt piano and fog layers when present.
+    avoid_when: unknown
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: soft dynamics; preserve them
+      controllers: library design documents per-layer mute/volume, filters, chorus, delay, convolution sends and ADSR; use only confirmed controls and availability
+      round_robins: unknown
+      sustain_release: unknown
+      loop: atmospheric multisamples loop 20-60 s per the publisher (library design)
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+    notes: 'Document: publisher describes six layers in the library design; do not claim this layer is in the free edition before inspection.'
+  - source_id: decentsamples.felt-and-fog-free.time-stretched-fog
+    display_name: Time-stretched fog haze
+    summary: Evolving atmospheric haze of long looping multisamples.
+    upstream_names:
+    - The Fog
+    family: ambient_texture
+    tonal: mixed
+    character:
+    - hazy
+    - evolving
+    - atmospheric
+    roles:
+    - atmosphere
+    - haze
+    recommended_use: Longer invisible atmospheric movement; blend fog and glass when present.
+    avoid_when: unknown
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: soft dynamics; preserve them
+      controllers: library design documents per-layer mute/volume, filters, chorus, delay, convolution sends and ADSR; use only confirmed controls and availability
+      round_robins: unknown
+      sustain_release: unknown
+      loop: atmospheric multisamples loop 20-60 s per the publisher (library design)
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+    notes: 'Document: publisher describes six layers in the library design; do not claim this layer is in the free edition before inspection.'
+  - source_id: decentsamples.felt-and-fog-free.slow-repeating-piano-texture
+    display_name: Slow repeating piano texture
+    summary: Swarms of repeating piano notes (octave and minimal variants).
+    upstream_names:
+    - Octave Swarm
+    - Minimal Swarm
+    family: processed_piano
+    tonal: tonal
+    character:
+    - repeating
+    - slow
+    - swarming
+    roles:
+    - texture
+    - slow_movement
+    recommended_use: Slow repeating texture under sparse soft notes.
+    avoid_when: unknown
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: soft dynamics; preserve them
+      controllers: library design documents per-layer mute/volume, filters, chorus, delay, convolution sends and ADSR; use only confirmed controls and availability
+      round_robins: unknown
+      sustain_release: unknown
+      loop: atmospheric multisamples loop 20-60 s per the publisher (library design)
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+    notes: 'Document: publisher describes six layers in the library design; do not claim this layer is in the free edition before inspection. Octave Swarm and Minimal
+      Swarm are two upstream layers presented here as one texture family until inspection shows they differ meaningfully.'
+  - source_id: decentsamples.felt-and-fog-free.glass-resonances
+    display_name: Glass resonances
+    summary: Glassy resonant layer.
+    upstream_names:
+    - Glass
+    family: ambient_texture
+    tonal: tonal
+    character:
+    - glassy
+    - resonant
+    roles:
+    - resonance
+    - atmosphere
+    recommended_use: Blend with fog when present.
+    avoid_when: unknown
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: soft dynamics; preserve them
+      controllers: library design documents per-layer mute/volume, filters, chorus, delay, convolution sends and ADSR; use only confirmed controls and availability
+      round_robins: unknown
+      sustain_release: unknown
+      loop: atmospheric multisamples loop 20-60 s per the publisher (library design)
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+    notes: 'Document: publisher describes six layers in the library design; do not claim this layer is in the free edition before inspection.'
+- package_id: pianobook.choir-of-the-fallen
+  section: '9.3'
+  display_name: Choir of the Fallen throat-singing instrument
+  summary: Pianobook Decent Sampler instrument built from the creator own throat singing.
+  publisher: Pianobook
+  upstream_names:
+  - Choir of the Fallen
+  resource_kind: dspreset
+  engine:
+    candidates:
+    - Decent Sampler
+    selected: null
+    note: Decent Sampler is an investigation candidate (native Linux renderer/host not assumed headless); no engine is selected. Native integration may be blocked.
+      No headless guarantee.
+  acquisition:
+    route: operator_assisted_checkout
+    unattended: false
+    official_page: https://www.pianobook.co.uk/packs/choir-of-the-fallen/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Free account download from Pianobook. Pianobook free account download through the provider; take the actual free Decent Sampler pack. No bypass
+      of the login; no automated credentials. Confirm the BRØNN operator/band use meets the single-user Pianobook licence before the source is made available.
+  licence:
+    claimed: Pianobook licence
+    evidence_url: https://www.pianobook.co.uk/terms-conditions/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: claimed_restricted
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Document: Pianobook terms permit commercial recordings and compositions; licence is personal, single-user and non-transferable, so BRØNN shared-use arrangement
+      must be confirmed (not organisation-wide permission). Each licensed operator obtains their own edition where required. Contributor provenance and the individual
+      licence must be checked; no raw redistribution.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Decent Sampler; size not stated. Retain real sample mapping and controls; audition sustained behaviour, mono compatibility and pitch range.
+  sources:
+  - source_id: pianobook.choir-of-the-fallen.low-throat-singing-texture
+    display_name: Dark low throat-singing texture
+    summary: Creator-recorded throat singing, looped for long sustain, spatially processed.
+    upstream_names:
+    - Choir of the Fallen
+    family: choir_voice
+    tonal: tonal
+    character:
+    - dark
+    - low
+    - throat_singing
+    - sustained
+    - ritualistic
+    roles:
+    - distant_presence
+    - ritual_interlude
+    recommended_use: Distant organic harmonic presence rather than an audible lead vocal; low throat voice in ritual or ominous interludes. The creator demo combines
+      it with Beyond the Strings (worth exploring, not imitating).
+    avoid_when: Using it as a lead choir; uncontrolled sub energy; conflicting with the band own vocals.
+    registers: low
+    density: sparse
+    capabilities:
+      note_range: tuned C1-C3 in the author octave convention; verify the MIDI range
+      articulations: unknown
+      tuning: tuned C1-C3
+      stereo: 'spatial processing with AMBEO Orbit: verify mono compatibility'
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: loop enabled for long sustain
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+- package_id: pianobook.antique-harmonium
+  section: '9.4'
+  display_name: Antique Harmonium reed organ
+  summary: Pianobook harmonium recorded in Spitfire Studio B, offered as Decent Sampler or Kontakt.
+  publisher: Pianobook
+  upstream_names:
+  - Antique Harmonium
+  resource_kind: mixed
+  engine:
+    candidates:
+    - Decent Sampler
+    selected: null
+    note: Prefer the supported free Decent Sampler edition; Decent Sampler CPU usage is worth testing. The Kontakt edition is an alternative only if permitted independently
+      outside the appliance engine. No engine is selected.
+  acquisition:
+    route: operator_assisted_checkout
+    unattended: false
+    official_page: https://www.pianobook.co.uk/packs/antique-harmonium/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Pianobook download; prefer the free Decent Sampler edition and confirm actual packaging and control mapping. Qualify CPU, mic mixing and releases.
+      Pianobook free account download through the provider; take the actual free Decent Sampler pack. No bypass of the login; no automated credentials. Confirm the
+      BRØNN operator/band use meets the single-user Pianobook licence before the source is made available.
+  licence:
+    claimed: Pianobook licence
+    evidence_url: https://www.pianobook.co.uk/terms-conditions/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: claimed_restricted
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Document: Pianobook terms permit commercial recordings and compositions; licence is personal, single-user and non-transferable, so BRØNN shared-use arrangement
+      must be confirmed (not organisation-wide permission). Each licensed operator obtains their own edition where required. Contributor provenance and the individual
+      licence must be checked; no raw redistribution.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Decent Sampler or Kontakt (document); size not stated. Qualify CPU/mic mixing and releases. The Kontakt edition cannot be consumed by the appliance.
+  sources:
+  - source_id: pianobook.antique-harmonium.breathing-reed-organ
+    display_name: Breathing antique reed organ
+    summary: Real harmonium recorded in Spitfire Studio B with authentic pedal and pump noises and stop blending.
+    upstream_names:
+    - Antique Harmonium
+    family: organ_harmonium
+    tonal: tonal
+    character:
+    - breathing
+    - antique
+    - mechanical
+    - creaking
+    - sombre
+    roles:
+    - reed_support
+    - bellows_movement
+    recommended_use: Organic reed support, creaking and bellowing movement in sombre tracks; blend stops deliberately, restrain pedal/mic noise and convolution by
+      default, keep mechanical identity. Compare the simpler CC0 Yale harmonium rather than silently substituting.
+    avoid_when: Silent substitution by another harmonium; excessive pedal/mic noise and convolution by default.
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: unknown
+      articulations: pedal/pump noises and stop blending per publisher
+      tuning: unknown
+      stereo: three stereo pairs (mic mixing)
+      dynamics: one dynamic layer
+      controllers: confirm actual control mapping
+      round_robins: three round robins (reported variability in release/volume worth testing)
+      sustain_release: qualify releases
+      loop: unknown
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+  notes: 'Resource kind is mixed: Decent Sampler or Kontakt editions are offered.'
+- package_id: pianobook.winter-voices
+  section: '9.5'
+  display_name: Winter Voices community vocal textures
+  summary: Pianobook collection of 1,000 vocal and vocal-like sounds from more than 400 community submissions.
+  publisher: Pianobook
+  upstream_names:
+  - Winter Voices
+  resource_kind: mixed
+  engine:
+    candidates:
+    - Decent Sampler
+    selected: null
+    note: Decent Sampler is an investigation candidate (native Linux renderer/host not assumed headless); no engine is selected. Native integration may be blocked.
+      Kontakt edition is not consumable by the appliance.
+  acquisition:
+    route: operator_assisted_checkout
+    unattended: false
+    official_page: https://www.pianobook.co.uk/packs/winter-voices/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Acquire the Decent Sampler edition and select the free DS patches; Pianobook free account download through the provider; take the actual free Decent
+      Sampler pack. No bypass of the login; no automated credentials. Confirm the BRØNN operator/band use meets the single-user Pianobook licence before the source
+      is made available.
+  licence:
+    claimed: Pianobook licence
+    evidence_url: https://www.pianobook.co.uk/terms-conditions/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: claimed_restricted
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Document: Pianobook terms permit commercial recordings and compositions; licence is personal, single-user and non-transferable, so BRØNN shared-use arrangement
+      must be confirmed (not organisation-wide permission). Each licensed operator obtains their own edition where required. Contributor provenance and the individual
+      licence must be checked; no raw redistribution. Exact provenance and eligible scope must be checked; Pianobook single-user licence.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: DS/Kontakt (document); size not stated. Catalogue by actual patches; verify looping, sample provenance, dynamics and stereo width. No copying of raw voices
+      elsewhere.
+  sources:
+  - source_id: pianobook.winter-voices.frozen-human-vocal-textures
+    display_name: Frozen human vocal textures
+    summary: Vocal and vocal-like sounds from community submissions, as slow suspended textures.
+    upstream_names:
+    - Winter Voices
+    family: choir_voice
+    tonal: mixed
+    character:
+    - frozen
+    - vocal
+    - suspended
+    - wide
+    roles:
+    - upper_texture
+    - contrast
+    recommended_use: Slow suspended upper textures and wide contrast; keep mono compatibility.
+    avoid_when: Overstated choir lead; using words as lyrical content unless verified appropriate; conflicting with the band own vocals.
+    registers: high
+    density: sparse
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: verify stereo width and mono compatibility
+      dynamics: verify dynamics
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: verify looping
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+    notes: 'Document: 1,000 vocal/vocal-like sounds from more than 400 community submissions; catalogue by actual vocal texture patches and select free DS patches.'
+  - source_id: pianobook.winter-voices.layered-wordless-choir-atmosphere
+    display_name: Layered wordless choir atmosphere
+    summary: Layered wordless vocal pads as atmosphere.
+    upstream_names:
+    - Winter Voices layered choir
+    family: choir_voice
+    tonal: tonal
+    character:
+    - wordless
+    - layered
+    - atmospheric
+    roles:
+    - atmosphere
+    - pad
+    recommended_use: Slow suspended atmosphere; wide contrast.
+    avoid_when: Overstated choir lead; conflicting with the band own vocals.
+    registers: high
+    density: sparse
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: verify stereo width and mono compatibility
+      dynamics: verify dynamics
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: verify looping
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+    notes: Separated verified patches only; the document does not name individual patches.
+  notes: Resource kind is mixed (DS and Kontakt editions).
+- package_id: pianobook.beyond-the-strings
+  section: '9.6'
+  display_name: Beyond the Strings processed bass atmosphere
+  summary: Pianobook Decent Sampler instrument of a processed one-string bass guitar.
+  publisher: Pianobook
+  upstream_names:
+  - Beyond the Strings
+  resource_kind: dspreset
+  engine:
+    candidates:
+    - Decent Sampler
+    selected: null
+    note: Decent Sampler is an investigation candidate (native Linux renderer/host not assumed headless); no engine is selected. Native integration may be blocked.
+  acquisition:
+    route: operator_assisted_checkout
+    unattended: false
+    official_page: https://www.pianobook.co.uk/packs/beyond-the-strings/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Pianobook free account download through the provider; take the actual free Decent Sampler pack. No bypass of the login; no automated credentials.
+      Confirm the BRØNN operator/band use meets the single-user Pianobook licence before the source is made available.
+  licence:
+    claimed: Pianobook licence
+    evidence_url: https://www.pianobook.co.uk/terms-conditions/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: claimed_restricted
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Document: Pianobook terms permit commercial recordings and compositions; licence is personal, single-user and non-transferable, so BRØNN shared-use arrangement
+      must be confirmed (not organisation-wide permission). Each licensed operator obtains their own edition where required. Contributor provenance and the individual
+      licence must be checked; no raw redistribution.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Decent Sampler (creator demonstrates DS); size not stated. Retain DS mapping.
+  sources:
+  - source_id: pianobook.beyond-the-strings.twisted-bass-string-atmosphere
+    display_name: Twisted electric-bass string atmosphere
+    summary: Processed one-string bass guitar with effects and wide spatial experimentation.
+    upstream_names:
+    - Beyond the Strings
+    family: ambient_texture
+    tonal: tonal
+    character:
+    - resonant
+    - disquieting
+    - processed
+    - wide
+    roles:
+    - atmospheric_backdrop
+    recommended_use: Resonant, slightly disquieting atmospheric backdrop, paired sparingly with Choir of the Fallen.
+    avoid_when: Reproducing bass guitar parts; adding obligatory sub energy.
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: qualify actual pitch range
+      articulations: unknown
+      tuning: unknown
+      stereo: 'creator used phase manipulation: qualify mono fold-down'
+      dynamics: unknown
+      controllers: chorus/delay/reverb controls to be qualified
+      round_robins: unknown
+      sustain_release: unknown
+      loop: qualify looping
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+- package_id: pianobook.some-voices
+  section: '9.7'
+  display_name: Some Voices processed vocal pack
+  summary: Pianobook pack of layered vocals run through pedals and effects; patches Voices, Enigma, Angels in the Sky, Memories and Studer Echo.
+  publisher: Pianobook
+  upstream_names:
+  - Some Voices
+  resource_kind: unknown
+  engine:
+    candidates: []
+    selected: null
+    note: Exact downloadable format (Decent Sampler or SFZ) is not assumed and no format is claimed until verified. No engine is selected.
+  acquisition:
+    route: operator_assisted_checkout
+    unattended: false
+    official_page: https://www.pianobook.co.uk/packs/some-voices/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Pianobook download and patch list; inspect the actual package and any legally accessible mappings. Pianobook free account download through the provider;
+      take the actual free Decent Sampler pack. No bypass of the login; no automated credentials. Confirm the BRØNN operator/band use meets the single-user Pianobook
+      licence before the source is made available.
+  licence:
+    claimed: Pianobook licence
+    evidence_url: https://www.pianobook.co.uk/terms-conditions/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: claimed_restricted
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Document: Pianobook terms permit commercial recordings and compositions; licence is personal, single-user and non-transferable, so BRØNN shared-use arrangement
+      must be confirmed (not organisation-wide permission). Each licensed operator obtains their own edition where required. Contributor provenance and the individual
+      licence must be checked; no raw redistribution.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Format not verified; size not stated.
+  sources:
+  - source_id: pianobook.some-voices.voices
+    display_name: Processed layered human voices (Voices patch)
+    summary: Layered vocals run through pedals and effects; the Voices patch, to be characterised by listening.
+    upstream_names:
+    - Some Voices Voices
+    family: choir_voice
+    tonal: mixed
+    character:
+    - fragile
+    - spectral
+    - processed
+    - layered
+    roles:
+    - voice_texture
+    - transition
+    recommended_use: Fragile spectral voice texture, quiet harmonics and transitions. Map by actual patch character, not the title.
+    avoid_when: Taking space from existing vocals.
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: check tonal range
+      articulations: unknown
+      tuning: unknown
+      stereo: check stereo
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+    notes: Patch character is not described in the document; the display name is provisional until the patch is auditioned.
+  - source_id: pianobook.some-voices.enigma
+    display_name: Processed layered human voices (Enigma patch)
+    summary: Layered vocals run through pedals and effects; the Enigma patch, to be characterised by listening.
+    upstream_names:
+    - Some Voices Enigma
+    family: choir_voice
+    tonal: mixed
+    character:
+    - fragile
+    - spectral
+    - processed
+    - layered
+    roles:
+    - voice_texture
+    - transition
+    recommended_use: Fragile spectral voice texture, quiet harmonics and transitions. Map by actual patch character, not the title.
+    avoid_when: Taking space from existing vocals.
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: check tonal range
+      articulations: unknown
+      tuning: unknown
+      stereo: check stereo
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+    notes: Patch character is not described in the document; the display name is provisional until the patch is auditioned.
+  - source_id: pianobook.some-voices.angels-in-the-sky
+    display_name: Processed layered human voices (Angels in the Sky patch)
+    summary: Layered vocals run through pedals and effects; the Angels in the Sky patch, to be characterised by listening.
+    upstream_names:
+    - Some Voices Angels in the Sky
+    family: choir_voice
+    tonal: mixed
+    character:
+    - fragile
+    - spectral
+    - processed
+    - layered
+    roles:
+    - voice_texture
+    - transition
+    recommended_use: Fragile spectral voice texture, quiet harmonics and transitions. Map by actual patch character, not the title.
+    avoid_when: Taking space from existing vocals.
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: check tonal range
+      articulations: unknown
+      tuning: unknown
+      stereo: check stereo
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+    notes: Patch character is not described in the document; the display name is provisional until the patch is auditioned.
+  - source_id: pianobook.some-voices.memories
+    display_name: Processed layered human voices (Memories patch)
+    summary: Layered vocals run through pedals and effects; the Memories patch, to be characterised by listening.
+    upstream_names:
+    - Some Voices Memories
+    family: choir_voice
+    tonal: mixed
+    character:
+    - fragile
+    - spectral
+    - processed
+    - layered
+    roles:
+    - voice_texture
+    - transition
+    recommended_use: Fragile spectral voice texture, quiet harmonics and transitions. Map by actual patch character, not the title.
+    avoid_when: Taking space from existing vocals.
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: check tonal range
+      articulations: unknown
+      tuning: unknown
+      stereo: check stereo
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+    notes: Patch character is not described in the document; the display name is provisional until the patch is auditioned.
+  - source_id: pianobook.some-voices.studer-echo
+    display_name: Processed layered human voices (Studer Echo patch)
+    summary: Layered vocals run through pedals and effects; the Studer Echo patch, to be characterised by listening.
+    upstream_names:
+    - Some Voices Studer Echo
+    family: choir_voice
+    tonal: mixed
+    character:
+    - fragile
+    - spectral
+    - processed
+    - layered
+    roles:
+    - voice_texture
+    - transition
+    recommended_use: Fragile spectral voice texture, quiet harmonics and transitions. Map by actual patch character, not the title.
+    avoid_when: Taking space from existing vocals.
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: check tonal range
+      articulations: unknown
+      tuning: unknown
+      stereo: check stereo
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+    notes: Patch character is not described in the document; the display name is provisional until the patch is auditioned.
+- package_id: pianobook.dusty-flugelhorn
+  section: '9.8'
+  display_name: Dusty Flugelhorn
+  summary: Pianobook flugelhorn for Kontakt 6.3.1+ (full version); no free native DS/SFZ edition is assumed.
+  publisher: Pianobook
+  upstream_names:
+  - Dusty Flugelhorn
+  resource_kind: kontakt_library
+  engine:
+    candidates: []
+    selected: null
+    note: 'Kontakt-only: the appliance cannot consume it. The creator notes the samples can be used in another sampler; inspect package and rights before remapping.
+      No Wine or proprietary Kontakt dependency. No engine is selected.'
+  acquisition:
+    route: operator_assisted_checkout
+    unattended: false
+    official_page: https://www.pianobook.co.uk/packs/dusty-flugelhorn/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Pianobook download; use only a legally accessible included raw-sample edition whose terms permit local mapping, and confirm attribution/usage. Otherwise
+      mark the source unavailable for native rendering; if the band has authorised full Kontakt externally, use the standard USB audio workflow. Pianobook free account
+      download through the provider; take the actual free Decent Sampler pack. No bypass of the login; no automated credentials. Confirm the BRØNN operator/band use
+      meets the single-user Pianobook licence before the source is made available.
+  licence:
+    claimed: Pianobook licence
+    evidence_url: https://www.pianobook.co.uk/terms-conditions/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: claimed_restricted
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Document: Pianobook terms permit commercial recordings and compositions; licence is personal, single-user and non-transferable, so BRØNN shared-use arrangement
+      must be confirmed (not organisation-wide permission). Each licensed operator obtains their own edition where required. Contributor provenance and the individual
+      licence must be checked; no raw redistribution. Remapping rights to be inspected.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Kontakt 6.3.1+ full version; size not stated. Not consumable natively by Cue unless raw samples are legally accessible.
+  sources:
+  - source_id: pianobook.dusty-flugelhorn.warm-solo-flugelhorn
+    display_name: Warm solo flugelhorn — mellow brass
+    summary: Mellow, rounded flugelhorn with every note individually sampled, one dynamic layer; a separate instrument from trumpet.
+    upstream_names:
+    - Dusty Flugelhorn
+    family: brass
+    tonal: tonal
+    character:
+    - warm
+    - mellow
+    - rounded
+    - dusty
+    - expressive
+    roles:
+    - melodic_contrast
+    - solo_phrase
+    recommended_use: Particularly expressive, rounded melodic contrasts; sparse breath-length phrases; light delay/reverb only if appropriate. Present as a separate
+      instrument from trumpet.
+    avoid_when: Advertising sampled dynamic crossfades or mute articulations (there are none); expecting natural expressive changes from one velocity layer.
+    registers: unknown
+    density: sparse
+    capabilities:
+      note_range: unknown
+      articulations: no mute articulations; no dynamic crossfades
+      tuning: unknown
+      stereo: unknown
+      dynamics: one dynamic layer; each note individually sampled per the creator
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: not tempo-labelled
+      polyphony: unknown
+    defaults: null
+- package_id: ivyaudio.piano-in-162
+  section: '9.9'
+  display_name: Character grand piano with room/mic perspective package
+  summary: Grand piano with room and microphone perspective (earlier specification candidate).
+  publisher: Ivy Audio
+  upstream_names:
+  - Piano in 162
+  resource_kind: unknown
+  engine:
+    candidates: []
+    selected: null
+    note: 'Format and engine not verified; no engine is selected. Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free
+      source version, licence, archive and technical behaviour during catalogue integration; block if unavailable.'
+  acquisition:
+    route: unresolved
+    unattended: false
+    official_page: https://ivyaudio.com/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: 'No official artifact URL is known: current vendor distribution/edition and exact licence require verification (previous research noted torrent-only
+      access); no guessed link, no mirror.'
+  licence:
+    claimed: unknown
+    evidence_url: null
+    attribution: null
+    commercial_use: unverified
+    redistribution: unverified
+    shared_use: unverified
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: Licence not verified by the document.  No guessed link and no mirror.
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Not inspected; size, format and layout unknown.
+  sources:
+  - source_id: ivyaudio.piano-in-162.main
+    display_name: Character grand piano with room/mic perspective
+    summary: Grand piano with room and microphone perspective (earlier specification candidate).
+    upstream_names:
+    - Piano in 162
+    family: acoustic_piano
+    tonal: tonal
+    character:
+    - room
+    - character
+    roles:
+    - piano_voice
+    recommended_use: 'Role: character grand piano; Osiris, KW and Salamander cover the immediate piano range.'
+    avoid_when: 'No official artifact URL is known: current vendor distribution/edition and exact licence require verification (previous research noted torrent-only
+      access); no guessed link, no mirror.'
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: 'Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free source version, licence, archive and technical behaviour
+      during catalogue integration; block if unavailable.'
+  notes: 'Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free source version, licence, archive and technical behaviour
+    during catalogue integration; block if unavailable.'
+- package_id: sfzinstruments.dave-choir
+  section: '9.9'
+  display_name: Wordless choir sampled vowel package
+  summary: Wordless sampled-vowel choir (existing specification candidate; previous research identified SFZ single-velocity mapping).
+  publisher: SFZ Instruments catalogue
+  upstream_names:
+  - Dave Choir
+  resource_kind: sfz
+  engine:
+    candidates:
+    - sfizz
+    - Sforzando
+    selected: null
+    note: 'Format and engine not verified; no engine is selected. Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free
+      source version, licence, archive and technical behaviour during catalogue integration; block if unavailable.'
+  acquisition:
+    route: unresolved
+    unattended: false
+    official_page: https://sfzinstruments.github.io/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: 'No official artifact URL is known: exact source, licence, actual range and looping are not verified in the document.'
+  licence:
+    claimed: unknown
+    evidence_url: null
+    attribution: null
+    commercial_use: unverified
+    redistribution: unverified
+    shared_use: unverified
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: Licence not verified by the document.  No guessed link and no mirror.
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Not inspected; size, format and layout unknown.
+  sources:
+  - source_id: sfzinstruments.dave-choir.main
+    display_name: Wordless choir sampled vowel
+    summary: Wordless sampled-vowel choir (existing specification candidate; previous research identified SFZ single-velocity mapping).
+    upstream_names:
+    - Dave Choir
+    family: choir_voice
+    tonal: tonal
+    character:
+    - wordless
+    - vowel
+    roles:
+    - choir_pad
+    recommended_use: 'Role: wordless choir.'
+    avoid_when: 'No official artifact URL is known: exact source, licence, actual range and looping are not verified in the document.'
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: 'Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free source version, licence, archive and technical behaviour
+      during catalogue integration; block if unavailable.'
+  notes: 'Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free source version, licence, archive and technical behaviour
+    during catalogue integration; block if unavailable.'
+- package_id: virtualplaying.virtual-playing-orchestra
+  section: '9.9'
+  display_name: Orchestral instrument (named actual source) package
+  summary: Orchestral sample library (existing specification candidate); the document names no individual instrument.
+  publisher: Virtual Playing Orchestra
+  upstream_names:
+  - Virtual Playing Orchestra
+  resource_kind: unknown
+  engine:
+    candidates: []
+    selected: null
+    note: 'Format and engine not verified; no engine is selected. Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free
+      source version, licence, archive and technical behaviour during catalogue integration; block if unavailable.'
+  acquisition:
+    route: unresolved
+    unattended: false
+    official_page: https://virtualplaying.com/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: 'No official artifact URL is known: individual constituent sample provenance and licence must be verified.'
+  licence:
+    claimed: unknown
+    evidence_url: null
+    attribution: null
+    commercial_use: unverified
+    redistribution: unverified
+    shared_use: unverified
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: Licence not verified by the document.  No guessed link and no mirror.
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Not inspected; size, format and layout unknown.
+  sources:
+  - source_id: virtualplaying.virtual-playing-orchestra.main
+    display_name: Orchestral instrument (named actual source)
+    summary: Orchestral sample library (existing specification candidate); the document names no individual instrument.
+    upstream_names:
+    - Virtual Playing Orchestra
+    family: other
+    tonal: unknown
+    character:
+    - orchestral
+    roles:
+    - orchestral_voice
+    recommended_use: 'Role: orchestral instrument, named by actual constituent source; avoid unnecessary duplicates.'
+    avoid_when: 'No official artifact URL is known: individual constituent sample provenance and licence must be verified.'
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: 'Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free source version, licence, archive and technical behaviour
+      during catalogue integration; block if unavailable.'
+  notes: 'Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free source version, licence, archive and technical behaviour
+    during catalogue integration; block if unavailable.'
+- package_id: pianobook.box-violin-harmonics
+  section: '9.9'
+  display_name: Fragile bowed violin harmonics package
+  summary: Bowed violin harmonics as a fragile texture (SFZ reported previously, unconfirmed).
+  publisher: Pianobook
+  upstream_names:
+  - Box Violin Harmonics
+  resource_kind: unknown
+  engine:
+    candidates:
+    - sfizz
+    selected: null
+    note: 'Format and engine not verified; no engine is selected. Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free
+      source version, licence, archive and technical behaviour during catalogue integration; block if unavailable.'
+  acquisition:
+    route: unresolved
+    unattended: false
+    official_page: https://www.pianobook.co.uk/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: 'No official artifact URL is known: exact download, terms and format need confirmation (SFZ reported previously). The official page recorded is
+      only the Pianobook site.'
+  licence:
+    claimed: unknown
+    evidence_url: null
+    attribution: null
+    commercial_use: unverified
+    redistribution: unverified
+    shared_use: unverified
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: Licence not verified by the document.  No guessed link and no mirror.
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Not inspected; size, format and layout unknown.
+  sources:
+  - source_id: pianobook.box-violin-harmonics.main
+    display_name: Fragile bowed violin harmonics
+    summary: Bowed violin harmonics as a fragile texture (SFZ reported previously, unconfirmed).
+    upstream_names:
+    - Box Violin Harmonics
+    family: strings
+    tonal: tonal
+    character:
+    - fragile
+    - bowed
+    - harmonic
+    roles:
+    - texture
+    recommended_use: 'Role: bowed violin harmonics, fragile texture.'
+    avoid_when: 'No official artifact URL is known: exact download, terms and format need confirmation (SFZ reported previously). The official page recorded is only
+      the Pianobook site.'
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: 'Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free source version, licence, archive and technical behaviour
+      during catalogue integration; block if unavailable.'
+  notes: 'Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free source version, licence, archive and technical behaviour
+    during catalogue integration; block if unavailable.'
+- package_id: pianobook.silentium-glaciei
+  section: '9.9'
+  display_name: Glacial sustained ambience package
+  summary: Cold sustained ambience (discovery record).
+  publisher: Pianobook
+  upstream_names:
+  - Silentium Glaciei
+  resource_kind: unknown
+  engine:
+    candidates: []
+    selected: null
+    note: 'Format and engine not verified; no engine is selected. Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free
+      source version, licence, archive and technical behaviour during catalogue integration; block if unavailable.'
+  acquisition:
+    route: unresolved
+    unattended: false
+    official_page: https://www.pianobook.co.uk/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: 'No official artifact URL is known: exact free format, licence and download are not confirmed. The official page recorded is only the Pianobook
+      site.'
+  licence:
+    claimed: unknown
+    evidence_url: null
+    attribution: null
+    commercial_use: unverified
+    redistribution: unverified
+    shared_use: unverified
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: Licence not verified by the document.  No guessed link and no mirror.
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Not inspected; size, format and layout unknown.
+  sources:
+  - source_id: pianobook.silentium-glaciei.main
+    display_name: Glacial sustained ambience
+    summary: Cold sustained ambience (discovery record).
+    upstream_names:
+    - Silentium Glaciei
+    family: ambient_texture
+    tonal: unknown
+    character:
+    - glacial
+    - sustained
+    roles:
+    - atmosphere
+    recommended_use: 'Role: glacial sustained ambience.'
+    avoid_when: 'No official artifact URL is known: exact free format, licence and download are not confirmed. The official page recorded is only the Pianobook site.'
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: 'Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free source version, licence, archive and technical behaviour
+      during catalogue integration; block if unavailable.'
+  notes: 'Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free source version, licence, archive and technical behaviour
+    during catalogue integration; block if unavailable.'
+- package_id: pianobook.mellora
+  section: '9.9'
+  display_name: Soft bowed piano texture package
+  summary: Soft bowed piano texture (discovery record).
+  publisher: Pianobook
+  upstream_names:
+  - Mellora
+  resource_kind: unknown
+  engine:
+    candidates: []
+    selected: null
+    note: 'Format and engine not verified; no engine is selected. Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free
+      source version, licence, archive and technical behaviour during catalogue integration; block if unavailable.'
+  acquisition:
+    route: unresolved
+    unattended: false
+    official_page: https://www.pianobook.co.uk/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: 'No official artifact URL is known: the free/lite edition and its capabilities must be verified. The official page recorded is only the Pianobook
+      site.'
+  licence:
+    claimed: unknown
+    evidence_url: null
+    attribution: null
+    commercial_use: unverified
+    redistribution: unverified
+    shared_use: unverified
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: Licence not verified by the document.  No guessed link and no mirror.
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Not inspected; size, format and layout unknown.
+  sources:
+  - source_id: pianobook.mellora.main
+    display_name: Soft bowed piano texture
+    summary: Soft bowed piano texture (discovery record).
+    upstream_names:
+    - Mellora
+    family: processed_piano
+    tonal: tonal
+    character:
+    - soft
+    - bowed
+    roles:
+    - texture
+    recommended_use: 'Role: soft bowed piano texture.'
+    avoid_when: 'No official artifact URL is known: the free/lite edition and its capabilities must be verified. The official page recorded is only the Pianobook
+      site.'
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: 'Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free source version, licence, archive and technical behaviour
+      during catalogue integration; block if unavailable.'
+  notes: 'Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free source version, licence, archive and technical behaviour
+    during catalogue integration; block if unavailable.'
+- package_id: pianobook.discord-choir
+  section: '9.9'
+  display_name: Layered vocal atmosphere package
+  summary: Layered vocal atmosphere (discovery record).
+  publisher: Pianobook
+  upstream_names:
+  - Discord Choir
+  resource_kind: unknown
+  engine:
+    candidates: []
+    selected: null
+    note: 'Format and engine not verified; no engine is selected. Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free
+      source version, licence, archive and technical behaviour during catalogue integration; block if unavailable.'
+  acquisition:
+    route: unresolved
+    unattended: false
+    official_page: https://www.pianobook.co.uk/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: 'No official artifact URL is known: exact edition and provenance are not confirmed. The official page recorded is only the Pianobook site.'
+  licence:
+    claimed: unknown
+    evidence_url: null
+    attribution: null
+    commercial_use: unverified
+    redistribution: unverified
+    shared_use: unverified
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: Licence not verified by the document.  No guessed link and no mirror.
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Not inspected; size, format and layout unknown.
+  sources:
+  - source_id: pianobook.discord-choir.main
+    display_name: Layered vocal atmosphere
+    summary: Layered vocal atmosphere (discovery record).
+    upstream_names:
+    - Discord Choir
+    family: choir_voice
+    tonal: unknown
+    character:
+    - layered
+    - vocal
+    roles:
+    - atmosphere
+    recommended_use: 'Role: layered vocal atmosphere.'
+    avoid_when: 'No official artifact URL is known: exact edition and provenance are not confirmed. The official page recorded is only the Pianobook site.'
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: 'Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free source version, licence, archive and technical behaviour
+      during catalogue integration; block if unavailable.'
+  notes: 'Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free source version, licence, archive and technical behaviour
+    during catalogue integration; block if unavailable.'
+- package_id: karoryfer.272-merry-orks
+  section: '9.9'
+  display_name: Harsh female growled vocal accents package
+  summary: Specialist raw female growled vocal textures (not the proprietary Marie Ork voice bank).
+  publisher: Karoryfer Samples
+  upstream_names:
+  - 272 Merry Orks
+  resource_kind: sfz
+  engine:
+    candidates:
+    - sfizz
+    - Sforzando
+    selected: null
+    note: 'Format and engine not verified; no engine is selected. Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free
+      source version, licence, archive and technical behaviour during catalogue integration; block if unavailable.'
+  acquisition:
+    route: official_versioned_archive
+    unattended: true
+    official_page: https://shop.karoryfer.com/pages/free-samples
+    artifact_url: https://github.com/sfzinstruments/karoryfer.272-merry-orks/releases/download/v1.001/Karoryfer.272_Merry_Orks.v1.001.zip
+    version: v1.001
+    expected_digest: null
+    instructions: Fetch the official GitHub release archive only during authorised preparation; the official release URL given in the document is recorded; exact
+      package, sample content and usable articulation are unconfirmed.
+  licence:
+    claimed: CC0-1.0 (publisher catalogue)
+    evidence_url: https://shop.karoryfer.com/pages/free-samples
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: claimed_permitted
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Licence not verified by the document. Document: CC0 publisher catalogue. No guessed link and no mirror.'
+  install:
+    archive_type: zip
+    expected_bytes: null
+    notes: Not inspected; size, format and layout unknown.
+  sources:
+  - source_id: karoryfer.272-merry-orks.main
+    display_name: Harsh female growled vocal accents
+    summary: Specialist raw female growled vocal textures (not the proprietary Marie Ork voice bank).
+    upstream_names:
+    - 272 Merry Orks
+    family: choir_voice
+    tonal: non_tonal
+    character:
+    - harsh
+    - growled
+    - vocal
+    roles:
+    - vocal_accent
+    recommended_use: 'Role: harsh vocal accents; confirm exact package, sample content, usable articulation and coexistence with the real vocalist.'
+    avoid_when: the official release URL given in the document is recorded; exact package, sample content and usable articulation are unconfirmed.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: 'Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free source version, licence, archive and technical behaviour
+      during catalogue integration; block if unavailable.'
+  notes: 'Document: initial discovery record, not an approved or confirmed source adapter; resolve exact free source version, licence, archive and technical behaviour
+    during catalogue integration; block if unavailable.'
+completeness:
+- section: '7.1'
+  name: Horse Pulse pizzicato pulse
+  kind: source
+  id: karoryfer.horse-pulse.pizzicato-pulse
+  note: five pizzicato techniques are one curated group until actual mappings are inspected
+- section: '7.1'
+  name: Horse Pulse percussive FX
+  kind: source
+  id: karoryfer.horse-pulse.percussive-fx
+  note: null
+- section: '7.1'
+  name: Horse Pulse
+  kind: package
+  id: karoryfer.horse-pulse
+  note: null
+- section: '7.2'
+  name: Bobobo drums
+  kind: source
+  id: karoryfer.gogodze-phu-vol-i.bobobo-drums
+  note: null
+- section: '7.2'
+  name: Cajón — resonant strike
+  kind: source
+  id: karoryfer.gogodze-phu-vol-i.cajon-strike
+  note: null
+- section: '7.2'
+  name: Cajón — sustained finger roll
+  kind: source
+  id: karoryfer.gogodze-phu-vol-i.cajon-finger-roll
+  note: null
+- section: '7.2'
+  name: Gogodze Phu Vol I
+  kind: package
+  id: karoryfer.gogodze-phu-vol-i
+  note: null
+- section: '7.3'
+  name: Oversized mallet drum impacts
+  kind: source
+  id: karoryfer.big-rusty-drums.oversized-mallet-impacts
+  note: null
+- section: '7.3'
+  name: Rusty brushed drum texture
+  kind: source
+  id: karoryfer.big-rusty-drums.rusty-brushed-texture
+  note: null
+- section: '7.3'
+  name: Drum-shell and mechanical percussion
+  kind: source
+  id: karoryfer.big-rusty-drums.shell-and-mechanical-percussion
+  note: null
+- section: '7.3'
+  name: Metal stack and cymbal accents
+  kind: source
+  id: karoryfer.big-rusty-drums.metal-stack-cymbal-accents
+  note: null
+- section: '7.3'
+  name: Actual conventional mappings
+  kind: source
+  id: karoryfer.big-rusty-drums.conventional-kit-mappings
+  note: null
+- section: '7.3'
+  name: Big Rusty Drums
+  kind: package
+  id: karoryfer.big-rusty-drums
+  note: null
+- section: '7.4'
+  name: Swirly Drums brushed drums
+  kind: source
+  id: karoryfer.swirly-drums.brushed-drums-subtle-percussion
+  note: null
+- section: '7.4'
+  name: Swirly Drums
+  kind: package
+  id: karoryfer.swirly-drums
+  note: null
+- section: '7.5'
+  name: Bowed cymbal
+  kind: source
+  id: 99sounds.percussa-toolbox.bowed-cymbal-swell
+  note: null
+- section: '7.5'
+  name: Thunder tube
+  kind: source
+  id: 99sounds.percussa-toolbox.thunder-tube-rumble
+  note: null
+- section: '7.5'
+  name: Ocean drum
+  kind: source
+  id: 99sounds.percussa-toolbox.ocean-drum-wave
+  note: null
+- section: '7.5'
+  name: Chimes
+  kind: source
+  id: 99sounds.percussa-toolbox.chimes-delicate-metal
+  note: null
+- section: '7.5'
+  name: Rain stick
+  kind: source
+  id: 99sounds.percussa-toolbox.rain-stick-granular
+  note: null
+- section: '7.5'
+  name: Metallic and other percussion hits
+  kind: source
+  id: 99sounds.percussa-toolbox.metallic-percussion-hits
+  note: null
+- section: '7.5'
+  name: Percussa Toolbox
+  kind: package
+  id: 99sounds.percussa-toolbox
+  note: null
+- section: '7.6'
+  name: Dark Engine distorted percussion
+  kind: source
+  id: 99sounds.dark-engine.distorted-electronic-percussion
+  note: null
+- section: '7.6'
+  name: Dark Engine feedback recordings
+  kind: source
+  id: 99sounds.dark-engine.analog-feedback-texture
+  note: null
+- section: '7.6'
+  name: Dark Engine
+  kind: package
+  id: 99sounds.dark-engine
+  note: null
+- section: '7.7'
+  name: Digital Malfunctions loops
+  kind: source
+  id: 99sounds.digital-malfunctions.glitch-loops
+  note: null
+- section: '7.7'
+  name: Digital Malfunctions
+  kind: package
+  id: 99sounds.digital-malfunctions
+  note: null
+- section: '7.7'
+  name: VCSL gongs, frame drums, timpani, tubular bells, anvil, brake drum and ocean drum (section 6.9)
+  kind: reference
+  id: null
+  note: 'Document: part of this category but already catalogued from section 6.9; the physical package is not duplicated here'
+- section: '9.1'
+  name: Hell Drones evolving dark synth drones
+  kind: source
+  id: pianobook.hell-drones.evolving-dark-drones
+  note: null
+- section: '9.1'
+  name: Hell Evolutions
+  kind: source
+  id: pianobook.hell-drones.hell-evolutions-string-like
+  note: null
+- section: '9.1'
+  name: Chatter
+  kind: source
+  id: pianobook.hell-drones.chatter-movement
+  note: null
+- section: '9.1'
+  name: Hell Drones
+  kind: package
+  id: pianobook.hell-drones
+  note: null
+- section: '9.2'
+  name: Felted Piano
+  kind: source
+  id: decentsamples.felt-and-fog-free.intimate-felted-upright
+  note: only when included in the free download
+- section: '9.2'
+  name: EP Ambient
+  kind: source
+  id: decentsamples.felt-and-fog-free.ambient-electric-piano
+  note: only when included in the free download
+- section: '9.2'
+  name: The Fog
+  kind: source
+  id: decentsamples.felt-and-fog-free.time-stretched-fog
+  note: only when included in the free download
+- section: '9.2'
+  name: Octave Swarm and Minimal Swarm
+  kind: source
+  id: decentsamples.felt-and-fog-free.slow-repeating-piano-texture
+  note: two upstream layers, one display group until inspected
+- section: '9.2'
+  name: Glass
+  kind: source
+  id: decentsamples.felt-and-fog-free.glass-resonances
+  note: only when included in the free download
+- section: '9.2'
+  name: Felt & Fog — Free Edition
+  kind: package
+  id: decentsamples.felt-and-fog-free
+  note: null
+- section: '9.2'
+  name: Felt & Fog full product ($39)
+  kind: excluded
+  id: null
+  note: 'Document: choose the free edition, not the $39 full product (paid upgrades are ineligible)'
+- section: '9.3'
+  name: Choir of the Fallen (instrument)
+  kind: source
+  id: pianobook.choir-of-the-fallen.low-throat-singing-texture
+  note: null
+- section: '9.3'
+  name: Choir of the Fallen
+  kind: package
+  id: pianobook.choir-of-the-fallen
+  note: null
+- section: '9.4'
+  name: Antique Harmonium (instrument)
+  kind: source
+  id: pianobook.antique-harmonium.breathing-reed-organ
+  note: null
+- section: '9.4'
+  name: Antique Harmonium
+  kind: package
+  id: pianobook.antique-harmonium
+  note: null
+- section: '9.5'
+  name: Winter Voices frozen vocal textures
+  kind: source
+  id: pianobook.winter-voices.frozen-human-vocal-textures
+  note: null
+- section: '9.5'
+  name: Winter Voices layered wordless choir
+  kind: source
+  id: pianobook.winter-voices.layered-wordless-choir-atmosphere
+  note: null
+- section: '9.5'
+  name: Winter Voices
+  kind: package
+  id: pianobook.winter-voices
+  note: null
+- section: '9.6'
+  name: Beyond the Strings (instrument)
+  kind: source
+  id: pianobook.beyond-the-strings.twisted-bass-string-atmosphere
+  note: null
+- section: '9.6'
+  name: Beyond the Strings
+  kind: package
+  id: pianobook.beyond-the-strings
+  note: null
+- section: '9.7'
+  name: Some Voices - Voices
+  kind: source
+  id: pianobook.some-voices.voices
+  note: null
+- section: '9.7'
+  name: Some Voices - Enigma
+  kind: source
+  id: pianobook.some-voices.enigma
+  note: null
+- section: '9.7'
+  name: Some Voices - Angels in the Sky
+  kind: source
+  id: pianobook.some-voices.angels-in-the-sky
+  note: null
+- section: '9.7'
+  name: Some Voices - Memories
+  kind: source
+  id: pianobook.some-voices.memories
+  note: null
+- section: '9.7'
+  name: Some Voices - Studer Echo
+  kind: source
+  id: pianobook.some-voices.studer-echo
+  note: null
+- section: '9.7'
+  name: Some Voices
+  kind: package
+  id: pianobook.some-voices
+  note: null
+- section: '9.8'
+  name: Dusty Flugelhorn (instrument)
+  kind: source
+  id: pianobook.dusty-flugelhorn.warm-solo-flugelhorn
+  note: null
+- section: '9.8'
+  name: Dusty Flugelhorn
+  kind: package
+  id: pianobook.dusty-flugelhorn
+  note: null
+- section: '9.9'
+  name: Ivy Audio Piano in 162 source
+  kind: source
+  id: ivyaudio.piano-in-162.main
+  note: null
+- section: '9.9'
+  name: Ivy Audio Piano in 162
+  kind: package
+  id: ivyaudio.piano-in-162
+  note: discovery record
+- section: '9.9'
+  name: Dave Choir source
+  kind: source
+  id: sfzinstruments.dave-choir.main
+  note: null
+- section: '9.9'
+  name: Dave Choir
+  kind: package
+  id: sfzinstruments.dave-choir
+  note: discovery record
+- section: '9.9'
+  name: Virtual Playing Orchestra source
+  kind: source
+  id: virtualplaying.virtual-playing-orchestra.main
+  note: null
+- section: '9.9'
+  name: Virtual Playing Orchestra
+  kind: package
+  id: virtualplaying.virtual-playing-orchestra
+  note: discovery record
+- section: '9.9'
+  name: Box Violin Harmonics source
+  kind: source
+  id: pianobook.box-violin-harmonics.main
+  note: null
+- section: '9.9'
+  name: Box Violin Harmonics
+  kind: package
+  id: pianobook.box-violin-harmonics
+  note: discovery record
+- section: '9.9'
+  name: Silentium Glaciei source
+  kind: source
+  id: pianobook.silentium-glaciei.main
+  note: null
+- section: '9.9'
+  name: Silentium Glaciei
+  kind: package
+  id: pianobook.silentium-glaciei
+  note: discovery record
+- section: '9.9'
+  name: Mellora source
+  kind: source
+  id: pianobook.mellora.main
+  note: null
+- section: '9.9'
+  name: Mellora
+  kind: package
+  id: pianobook.mellora
+  note: discovery record
+- section: '9.9'
+  name: Discord Choir source
+  kind: source
+  id: pianobook.discord-choir.main
+  note: null
+- section: '9.9'
+  name: Discord Choir
+  kind: package
+  id: pianobook.discord-choir
+  note: discovery record
+- section: '9.9'
+  name: Karoryfer 272 Merry Orks source
+  kind: source
+  id: karoryfer.272-merry-orks.main
+  note: null
+- section: '9.9'
+  name: Karoryfer 272 Merry Orks
+  kind: package
+  id: karoryfer.272-merry-orks
+  note: discovery record
+- section: '9.9'
+  name: Marie Ork proprietary voice bank
+  kind: excluded
+  id: null
+  note: 'Document: 272 Merry Orks is not the Marie Ork proprietary voice bank (explicitly excluded from the Karoryfer free-library CC0 statement)'
+- section: '9'
+  name: Optional additional catalogues
+  kind: reference
+  id: null
+  note: 'Document: Pianobook and similar catalogues are not blanket-download sources'

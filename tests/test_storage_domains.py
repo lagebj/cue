@@ -173,9 +173,9 @@ class BothDomainsTests(unittest.TestCase):
         self.assertEqual(self.d.admit(D.CREATIVE, r).reasons, (D.CATEGORY_NOT_IN_DOMAIN,))
 
     def test_reservations_are_independent_per_filesystem(self):
-        a = self.d.admit(D.CREATIVE, req('instruments', 150 * GiB))
+        a = self.d.admit(D.CREATIVE, req('synthesis', 150 * GiB))
         self.assertTrue(a.ok)
-        self.assertFalse(self.d.admit(D.CREATIVE, req('instruments', 30 * GiB)).ok)          # creative pending is counted ...
+        self.assertFalse(self.d.admit(D.CREATIVE, req('synthesis', 30 * GiB)).ok)          # creative pending is counted ...
         self.assertTrue(self.d.admit(D.PERFORMANCE, req('published', 20 * GiB)).ok)          # ... and does not touch performance
         self.assertEqual(self.d.health(D.PERFORMANCE).pending, 20 * GiB)
         self.assertEqual(self.d.health(D.CREATIVE).pending, 150 * GiB)
@@ -893,7 +893,7 @@ class IsolationTests(unittest.TestCase):
         for base, _, files in os.walk(os.path.join(ROOT, 'cue')):
             for f in files:
                 path = os.path.join(base, f)
-                if f.endswith('.py') and os.path.relpath(path, ROOT) not in ('cue/storage/domains.py', 'cue/storage_host.py'):
+                if f.endswith('.py') and os.path.relpath(path, ROOT) not in ('cue/storage/domains.py', 'cue/storage_host.py', 'cue/resources/manager.py'):   # the management-only resource package (D-CR-10)
                     with open(path) as fh:
                         t = fh.read()
                     if 'storage.domains' in t or 'storage import domains' in t:

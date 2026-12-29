@@ -146,7 +146,7 @@ class GoldenArchiveTests(GoldenBase):
                     self.assertEqual(ident, e['identity'])                       # export reconstruction identity
                     for s in m.songs:                                              # structural fingerprints
                         self.assertEqual(list(FP.song_fingerprints(m.library, s.song_id)), e['fingerprints'][s.song_id])
-                    self.assertNotIn('timing', dir(m))
+                    self.assertEqual((m.format, m.timing, m.stated), (1, None, ()))         # a format 1 manifest carries no timing, ever
                 finally:
                     v.close()
 

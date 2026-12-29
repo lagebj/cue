@@ -1,7 +1,6 @@
-"""V4T T3 staged delivery: until archive format 2 is written, read and restored (T5), a performance that pins timing is never exported,
-never half-exported as a format 1 archive and never reported as a complete backup. A structurally viable FUTURE export is not evidence
-that this release implements it. Production service interfaces on a real temporary store; the medium is a directory behind a fake media
-system, so this is no hardware evidence."""
+"""V4T T3 staged delivery, delivered by T5: a performance that pins timing is exported only as a format 2 archive that carries its pinned
+documents, never half-exported as a format 1 archive and never reported as a complete backup without them. Production service interfaces on a
+real temporary store; the medium is a directory behind a fake media system, so this is no hardware evidence."""
 import os
 import unittest
 
@@ -42,26 +41,26 @@ class Base(unittest.TestCase):
 
 
 class PinnedPerformanceTests(Base):
-    def test_a_performance_export_of_the_pinned_build_is_refused_whether_named_active_or_newest(self):
-        e = self.refused(lambda: self.plan('performance', setlist_id='both', build_id=self.pinned))
-        self.assertEqual(e.detail['build_id'], self.pinned)
-        self.refused(lambda: self.plan('performance', setlist_id='both'))                        # the newest published build is the pinned one
+    def test_a_performance_export_of_the_pinned_build_is_a_format_2_archive_whether_named_active_or_newest(self):
+        for kw in ({'build_id': self.pinned}, {}):                                   # named, and the newest published build is the pinned one
+            plan = self.plan('performance', setlist_id='both', **kw)
+            self.assertEqual((plan['executable'], plan['format'], plan['timing']['published_pins']), (True, 2, 1))
         with timing_supported():
             self.st.activate(self.pinned, idle=True)
-        self.refused(lambda: self.plan('performance', setlist_id='both'))                        # the active one is the pinned one
+        self.assertEqual(self.plan('performance', setlist_id='both')['format'], 2)         # the active one is the pinned one
         self.nothing_produced()
 
-    def test_a_full_export_of_the_pinned_build_is_refused_too(self):
-        self.refused(lambda: self.plan('full', setlist_id='both', build_id=self.pinned))
+    def test_a_full_export_of_the_pinned_build_is_format_2_and_carries_the_pins_and_the_scope_separately(self):
+        plan = self.plan('full', setlist_id='both', build_id=self.pinned)
+        self.assertEqual((plan['executable'], plan['format'], plan['timing']['published_pins'], plan['timing']['coverage_scope']), (True, 2, 1, 1))
         self.nothing_produced()
 
-    def test_no_plan_ever_becomes_executable_by_omitting_the_pins(self):
+    def test_no_plan_omits_the_pins_of_the_build_it_names(self):
         for profile in ('performance', 'full'):
-            with self.assertRaises(ServiceError):
-                self.life.service.plan_backup(profile, self.life.media_id, setlist_id='both', build_id=self.pinned)
-        self.assertEqual(self.life.service._plans, {})
+            plan = self.life.service.plan_backup(profile, self.life.media_id, setlist_id='both', build_id=self.pinned)
+            self.assertEqual(plan['timing']['published_pins'], 1)
 
-    def test_the_worker_refuses_a_confirmation_for_the_pinned_build_before_the_first_write(self):
+    def test_the_worker_refuses_a_confirmation_reviewed_for_another_build(self):
         plan = self.plan('performance', setlist_id='both', build_id=self.plain)                  # reviewed for the plain build
         self.assertTrue(plan['executable'])
         with self.assertRaises(ServiceError) as c:                                                # the same identity cannot be re-aimed
@@ -69,7 +68,7 @@ class PinnedPerformanceTests(Base):
         self.assertIn(c.exception.code, (PLAN_STALE, SELECTION_INVALID))
         self.nothing_produced()
 
-    def test_the_store_itself_refuses_an_attempt_for_a_build_that_pins_timing(self):
+    def test_the_store_refuses_an_attempt_for_a_pinned_build_whose_closure_lacks_the_pinned_documents(self):
         song = self.st.catalog.library.songs[0]
         closure = sorted(a.digest.value for a in self.st.catalog.library.assets)[:1]
         with self.assertRaises(StoreError) as c:
@@ -88,12 +87,10 @@ class PinnedPerformanceTests(Base):
                                         clock='reliable', build_id=b)
             self.st.end_attempt(att['attempt'], status='cancelled')
 
-    def test_a_refusal_fabricates_no_receipt_and_creates_no_reclamation_authority(self):
-        self.refused(lambda: self.life.backup('performance', setlist_id='both', build_id=self.pinned))
-        self.nothing_produced()
-        with self.assertRaises(StoreError):
-            self.st.archive_songs(['alpha'], idle=True, expected_generation=self.t.gen)
-        self.assertEqual(self.st.snapshot().receipts, ())
+    def test_the_pinned_backup_writes_a_verified_format_2_archive_and_a_receipt_that_covers_the_pins(self):
+        plan, tx = self.life.backup('performance', setlist_id='both', build_id=self.pinned)
+        self.assertEqual((tx['result']['outcome'], tx['result']['format'], tx['result']['evidence']), ('verified', 2, 'recorded'))
+        self.assertEqual(len(self.life.archives()), 1)
 
 
 class TimingIndependentUnchangedTests(Base):

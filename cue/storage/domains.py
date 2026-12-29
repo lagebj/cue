@@ -514,6 +514,45 @@ class StorageDomains:
             return DomainDecision(False, (STORAGE_DOMAIN_CHANGED,), {'domain': domain, 'state': now.state, 'cause': now.reason})
         return DomainDecision(True, (), {}, Reservation(domain, auth.name, st.device, st.generation, d.token, auth.ledger))
 
+    def probe(self, domain: str, requests, retained: bool = False) -> DomainDecision:
+        """READ-ONLY planning twin of `admit` (D-CR-10): would these requests be admitted TOGETHER right now, by the very same refusals and the very
+        same ledger decision, with nothing reserved afterwards. A domain that is not usable, a category the domain does not hold or an inconsistent
+        authority refuses exactly as `admit` does; nothing is rerouted."""
+        view = self._view(domain) if domain in DOMAINS else None
+        reqs = list(requests)
+        if view is None:
+            return DomainDecision(False, (STORAGE_DOMAIN_UNKNOWN,), {'domain': domain})
+        for r in reqs or [None]:
+            why = self._refusal(domain, r, retained, view) if r is not None else None
+            if why:
+                detail = {'domain': domain}
+                if domain == CREATIVE:
+                    detail.update(state=view[0].state, cause=view[0].reason)
+                return DomainDecision(False, (why,), detail)
+        d = self.authority(domain).ledger.probe(reqs)
+        return DomainDecision(d.ok, d.reasons, dict(d.detail))
+
+    def creative_root(self) -> tuple:
+        """(directory, None) ONLY when the creative filesystem is an INDEPENDENT, currently verified one, else (None, reason). The authority a writer of
+        creative material must ask immediately before it creates or writes anything (ADR 0044: a fresh reading is not permission to write): the
+        domain must be `available` (a deliberately shared creative path is refused here, so creative resources can never land on the system SSD) and the
+        directory must still be the mount point of the filesystem the domain was admitted on. Blocking filesystem identity probe: call at a write
+        boundary, never on the playback path."""
+        view = self._view(CREATIVE)
+        st, fault = view
+        if fault or st.state != AVAILABLE:
+            return None, STORAGE_AUTHORITY_INCONSISTENT if fault else STORAGE_DOMAIN_UNSAFE if st.state == UNSAFE else STORAGE_DOMAIN_UNAVAILABLE
+        auth = self.authority(CREATIVE)
+        try:
+            ident = self.probes.identify(auth.path)
+        except OSError:
+            return None, STORAGE_DOMAIN_UNAVAILABLE
+        with self._perf_lock:
+            perf_dev = self._perf_ident.dev if self._perf_ident else None
+        if not ident.mount_point or ident.dev != st.device or ident.dev == perf_dev or perf_dev is None:
+            return None, STORAGE_DOMAIN_CHANGED
+        return auth.path, None
+
     def admit_many(self, requests: Mapping[str, Request], retained=()) -> MultiAdmission:
         """All-or-none reservation of every affected filesystem (the future contract of a cross-filesystem operation; nothing
         here moves data). Fixed order; the first refusal, a domain that changed while the others were being admitted, or an

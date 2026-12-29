@@ -41,7 +41,8 @@ def from_block(block) -> RC.ExportTiming:
                       for n, e in enumerate(e for e in block['candidates'] if e['song_id'] == sid))
         obs = tuple(TR.ObservationRecord(e['digest'], e['run_id'], 3000 + n) for n, e in enumerate(e for e in block['observations'] if e['song_id'] == sid))
         w = block['working'].get(sid)
-        songs[sid] = TR.TimingSong(obs, cands, revs, dict(w['cues']) if w else {}, w['candidate_id'] if w else None)
+        ctx = {k: TR.parse_context(c) for k, c in (w.get('context') or {}).items()} if w else {}      # D-T5-6: the context is part of the association
+        songs[sid] = TR.TimingSong(obs, cands, revs, dict(w['cues']) if w else {}, w['candidate_id'] if w else None, ctx)
     pins = tuple(RC.Pin(p['song_id'], p['revision_id'], p['revision_digest'],
                         next(r['profile_digest'] for r in block['profiles'] if r['revision_id'] == p['revision_id'])) for p in block['pins'])
     return RC.ExportTiming(songs, pins, ())

@@ -387,25 +387,30 @@ class RestoreTests(unittest.TestCase):
         l = Lifecycle(media_dir=self.src.media_dir, reserve=1 << 60)
         self.addCleanup(l.cleanup)
         plan = l.service.plan_restore(l.media_id, self.name)
-        l.service.start_restore(plan['plan'], l.media_id, self.name)
-        tx = l.service.status()['transaction']
-        self.assertEqual((tx['state'], tx['error']['code']), ('failed', S.ADMISSION_REFUSED))
+        # PR 39 F05: what the destination would refuse is known at PLANNING (the store's own admission, projected read-only), so the plan is not
+        # offered as executable and names the binding constraint; nothing is written either way
+        self.assertFalse(plan['executable'])
+        self.assertEqual({r['reason'] for r in plan['admission']['refused']}, {'STORAGE_REFUSED'})
+        with self.assertRaises(ServiceError) as cm:
+            l.service.start_restore(plan['plan'], l.media_id, self.name)
+        self.assertEqual(cm.exception.code, S.SELECTION_INVALID)
         self.assertEqual(l.r.store.snapshot().library.songs, ())
+        self.assertEqual(l.r.store.snapshot().pending, ())
 
     def test_an_unsupported_newer_archive_is_refused_with_an_update_message(self):
         import json, hashlib
         p = os.path.join(self.src.media_dir, self.name, 'manifest.json')
         doc = json.load(open(p))
-        doc['format'] = 2
+        doc['format'] = A.LATEST_FORMAT + 1                      # T5: format 2 is now supported; a format newer than this release is not
         data = json.dumps(doc).encode()
         open(p, 'wb').write(data)
         open(os.path.join(self.src.media_dir, self.name, 'COMPLETE'), 'wb').write(json.dumps(
-            {'format': 1, 'manifest_sha256': hashlib.sha256(data).hexdigest(), 'manifest_bytes': len(data)}).encode())
+            {'format': A.LATEST_FORMAT + 1, 'manifest_sha256': hashlib.sha256(data).hexdigest(), 'manifest_bytes': len(data)}).encode())
         l = self.fresh()
         with self.assertRaises(ServiceError) as cm:
             l.service.plan_restore(l.media_id, self.name)
         self.assertEqual(cm.exception.code, S.ARCHIVE_UNSUPPORTED)
-        self.assertIn('Update Cue', cm.exception.message)
+        self.assertIn('update Cue', cm.exception.message)
 
     def test_a_restored_song_reports_unsupported_required_capabilities_instead_of_ignoring_them(self):
         src = Lifecycle()

@@ -36,10 +36,17 @@ class ProvenanceExportTests(RestoreFixture):
 
     def test_every_scope_and_profile_carries_the_provenance(self):
         for profile, sel in (('performance', {'entity_ids': ['s1']}), ('full', {'entity_ids': ['s1']}),
-                             ('full', {'entity_ids': ['s1', 's2']}), ('performance', {'setlist_id': 'show', 'build_id': self.bid}),
+                             ('full', {'entity_ids': ['s1', 's2']}),
                              ('performance', {'setlist_id': 'show', 'build_id': self.cap_bid}), ('full', {'setlist_id': 'show'})):
             with self.subTest(profile=profile, sel=sel):
                 self.assert_carries(self.export(profile, **sel))
+
+    def test_a_performance_export_of_an_older_build_carries_only_that_builds_own_semantics(self):
+        """D-T5-7 (PR 39 third remediation F09; supersedes the earlier expectation that the older build's export inherited the newer build's
+        capability): the published performance's own approved requirements are immutable and take precedence over any inheritance."""
+        m = self.export('performance', setlist_id='show', build_id=self.bid)
+        self.assertNotIn('future_capability', m.required)
+        self.assertEqual(dict(m.reserved), {})
 
     def test_the_reproduced_cross_library_loss_is_refused_before_any_mutation(self):
         _, tx = self.src.backup('full', entity_ids=['s1'])

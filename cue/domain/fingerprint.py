@@ -35,7 +35,7 @@ def _hash(doc) -> str:
     return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
-def song_fingerprints(lib, song_id: str, timing=None) -> tuple:
+def song_fingerprints(lib, song_id: str, timing=None, provenance=None) -> tuple:
     """(playback, editable) for one song of `lib`.
 
     * playback: the song's identity, label and its LATEST published revision (what a performance export reconstructs).
@@ -56,6 +56,11 @@ def song_fingerprints(lib, song_id: str, timing=None) -> tuple:
         play_doc['timing'] = play_t
     if full_t is not None:
         full_doc['timing'] = full_t
+    if provenance is not None and (provenance[0] or provenance[1]):
+        # D-T5-5 / F06: the capability provenance a COMPLETE (Full) archive of the song must carry and restore: unsupported required names and
+        # reserved metadata. Absent for a song without any, so every earlier fingerprint is unchanged byte for byte. A playback fingerprint never
+        # includes it (a Performance archive reconstructs the immutable performance, not the song's provenance).
+        full_doc['provenance'] = {'required': sorted(provenance[0]), 'reserved': {k: provenance[1][k] for k in sorted(provenance[1])}}
     return _hash(play_doc), _hash(full_doc)
 
 

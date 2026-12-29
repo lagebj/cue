@@ -46,7 +46,7 @@ class IsolationTests(unittest.TestCase):
             if rel.split(os.sep)[0] in FAMILY:
                 continue
             names = imports(p)
-            if rel in (os.path.join('store', 'timing_ops.py'), os.path.join('store', 'timing_pins.py')):
+            if rel in (os.path.join('store', 'timing_ops.py'), os.path.join('store', 'timing_pins.py'), os.path.join('store', 'store.py')):
                 names -= ALLOWED_STORE_EDGE         # V4T T2/T3: the ONE documented edge (the shared viability evaluator; see ADR 0043)
             if any(n.split('.')[:2] in (['cue', f] for f in FAMILY) for n in names):
                 offenders.append(rel)

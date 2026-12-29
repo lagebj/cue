@@ -333,7 +333,12 @@ class TimingOps:
             required, reserved = self._inherited_capabilities(list(ids), cat, projected)      # the capability provenance a Full export carries
         except StoreError as e:
             raise V.NotEvaluable(f'capability provenance is unknown ({e.code})') from e
-        return V.measure(cat.library, ids, sizes, cat.timing, store_id=self.store_id, required=required, reserved=reserved)
+        try:
+            per_song = {sid: self._inherited_capabilities([sid], cat, projected) for sid in dict.fromkeys(ids)}   # D-T5-5: carried PER SONG (Full)
+        except StoreError as e:
+            raise V.NotEvaluable(f'capability provenance is unknown ({e.code})') from e
+        return V.measure(cat.library, ids, sizes, cat.timing if cat.timing is not None else None, store_id=self.store_id, required=required,
+                         reserved=reserved, per_song=per_song if cat.timing is not None else None)
 
     def _refuse_not_viable(self, scope: str, verdict, **extra) -> StoreError:
         return StoreError(E.BACKUP_NOT_VIABLE, 'the projected retained state could not be backed up within the confirmed bounds; '
@@ -516,16 +521,17 @@ class TimingOps:
             self._structure_known(song_id, song, obs)
             seq = cat.generation + 1
             docs = {odigest: odata}
-            cands, work, cur = ts.candidates, ts.working, ts.current
+            cands, work, cur, ctx = ts.candidates, ts.working, ts.current, ts.context
             if candidate is not None:
                 rec, cdata, cdigest, w = self._new_candidate(ts, song, candidate, based_on, working, seq)
                 if cdigest == odigest:
                     raise _refuse('DUPLICATE_DOCUMENT', 'a candidate and an observation cannot be one document')
                 docs[cdigest] = cdata
                 cands, work, cur = ts.candidates + (rec,), MappingProxyType(w), rec.candidate_id
+                ctx = MappingProxyType(TR.context_of(song, cat.library, w))      # D-T5-6: captured WHEN the association is established
             elif candidate is None and (working is not None or based_on is not None):
                 raise _refuse('CANDIDATE_MISSING', 'a working association needs the candidate it belongs to')
-            new_song = TR.TimingSong(ts.observations + (TR.ObservationRecord(odigest, obs.run.run_id, seq),), cands, ts.revisions, work, cur)
+            new_song = TR.TimingSong(ts.observations + (TR.ObservationRecord(odigest, obs.run.run_id, seq),), cands, ts.revisions, work, cur, ctx)
             TR._check_song(new_song, song_id)
             new = self._with_timing(cat.timing.with_song(song_id, new_song), docs)
             return self._commit_timing('observe', new, docs, song_id=song_id)
@@ -542,7 +548,8 @@ class TimingOps:
             song = self._song(song_id)
             ts = cat.timing.song(song_id)
             rec, cdata, cdigest, w = self._new_candidate(ts, song, candidate, based_on, working, cat.generation + 1)
-            new_song = TR.TimingSong(ts.observations, ts.candidates + (rec,), ts.revisions, MappingProxyType(w), rec.candidate_id)
+            new_song = TR.TimingSong(ts.observations, ts.candidates + (rec,), ts.revisions, MappingProxyType(w), rec.candidate_id,
+                                     MappingProxyType(TR.context_of(song, cat.library, w)))       # D-T5-6: captured WHEN the association is established
             TR._check_song(new_song, song_id)
             docs = {cdigest: cdata}
             return self._commit_timing('candidate', self._with_timing(cat.timing.with_song(song_id, new_song), docs), docs, song_id=song_id)
@@ -614,7 +621,7 @@ class TimingOps:
             prev = ts.current_approved
             rec = TR.RevisionRecord(L.new_id(), len(ts.revisions) + 1, rdigest, pdigest, cat.generation + 1, 'approved',
                                     prev.revision_id if prev else None)
-            new_song = TR.TimingSong(ts.observations, ts.candidates, ts.revisions + (rec,), ts.working, ts.current)
+            new_song = TR.TimingSong(ts.observations, ts.candidates, ts.revisions + (rec,), ts.working, ts.current, ts.context)
             TR._check_song(new_song, song_id)
             docs = {pdigest: pdata, rdigest: rdata}
             return self._commit_timing('approve', self._with_timing(cat.timing.with_song(song_id, new_song), docs), docs, song_id=song_id)
@@ -638,7 +645,7 @@ class TimingOps:
                 raise _refuse('ALREADY_RETIRED', 'the revision is already retired')
             revs = tuple(TR.RevisionRecord(x.revision_id, x.index, x.revision_digest, x.profile_digest, x.seq,
                                            'retired' if x is r else x.state, x.supersedes) for x in ts.revisions)
-            new_song = TR.TimingSong(ts.observations, ts.candidates, revs, ts.working, ts.current)
+            new_song = TR.TimingSong(ts.observations, ts.candidates, revs, ts.working, ts.current, ts.context)
             return self._commit_timing('retire', self._with_timing(cat.timing.with_song(song_id, new_song), {}), {}, song_id=song_id)
 
     def return_to_revision(self, song_id: str, revision_id: str, *, song_revision_id: str, mode, authorised, idle,
@@ -671,7 +678,7 @@ class TimingOps:
             prev = ts.current_approved
             rec = TR.RevisionRecord(L.new_id(), len(ts.revisions) + 1, old.revision_digest, old.profile_digest, cat.generation + 1,
                                     'approved', prev.revision_id if prev else None)
-            new_song = TR.TimingSong(ts.observations, ts.candidates, ts.revisions + (rec,), ts.working, ts.current)
+            new_song = TR.TimingSong(ts.observations, ts.candidates, ts.revisions + (rec,), ts.working, ts.current, ts.context)
             TR._check_song(new_song, song_id)
             return self._commit_timing('approve', self._with_timing(cat.timing.with_song(song_id, new_song), {}), {}, song_id=song_id)
 
@@ -698,7 +705,7 @@ class TimingOps:
                 keep = tuple(o for o in ts.observations if o.digest != observation)
                 if len(keep) == len(ts.observations):
                     raise _refuse('OBSERVATION_UNKNOWN', 'that observation is not retained', E.TIMING_UNKNOWN)
-                new_song = TR.TimingSong(keep, ts.candidates, ts.revisions, ts.working, ts.current)
+                new_song = TR.TimingSong(keep, ts.candidates, ts.revisions, ts.working, ts.current, ts.context)
             else:
                 keep = tuple(c for c in ts.candidates if c.candidate_id != candidate_id)
                 if len(keep) == len(ts.candidates):
@@ -706,7 +713,7 @@ class TimingOps:
                 was_current = ts.current == candidate_id
                 # ADR 0043 D6: an older candidate never becomes the working candidate by the removal of the current one
                 new_song = TR.TimingSong(ts.observations, keep, ts.revisions, MappingProxyType({}) if was_current else ts.working,
-                                         None if was_current else ts.current)
+                                         None if was_current else ts.current, MappingProxyType({}) if was_current else ts.context)
             TR._check_song(new_song, song_id)
             out = self._commit_timing('discard', self._with_timing(cat.timing.with_song(song_id, new_song), {}), {}, song_id=song_id)
         self._after_removal()

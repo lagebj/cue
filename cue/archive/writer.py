@@ -23,15 +23,17 @@ import stat
 from dataclasses import dataclass
 from typing import Callable, Mapping
 
+from ..domain import capabilities as CAP
 from ..domain import manifest as M
+from ..domain import reconstruction as RC
 from ..store import fsio
+from . import capacity as CAP_
 from . import reader
 from . import schema as A
+from . import timing_block as TB
 from .schema import ArchiveError, bad
 
 NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)
-PER_CHUNK_OVERHEAD = 4096 + 128        # directory entry and allocation slack per chunk file (measured conservatively)
-FIXED_OVERHEAD = 64 << 10              # manifest, marker, directories
 
 
 @dataclass(frozen=True)
@@ -58,6 +60,43 @@ class ExportSource:
     def closure(self) -> tuple:
         return tuple(sorted({d for s in self.songs for d in s.assets}))
 
+    @property
+    def format(self) -> int:
+        return format_of(self)
+
+
+class Unrepresentable(ValueError):
+    """No archive representation can carry this export faithfully (D-T5-7, F13). Raised by `format_of`; the backup service refuses before anything is written."""
+
+
+def build_semantics_differ(source: 'ExportSource') -> bool:
+    """F13: an archive has two capability scopes. What restoring EVERYTHING it carries needs (`required`, `reserved`: derived from every revision it holds,
+    stated or inherited provenance, the timing dependency) and what the immutable published performance inside it requires (`build`). A format 1 archive has
+    ONE list, which a restore applies to the build; so the two scopes can share it only when they are the same. This is the one authoritative comparison,
+    from the content of the export and nothing else, and it names no particular capability."""
+    b = source.build
+    if b is None or b.required is None or source.profile != 'full':
+        return False                 # a Performance archive carries nothing but the performance: its one list IS the performance's requirement
+    return set(source.required or A.required_capabilities(source.library)) != set(b.required) or dict(source.reserved or {}) != dict(b.reserved or {})
+
+
+def format_of(source: 'ExportSource') -> int:
+    """THE lowest-compatible-format rule (ADR 0043 section 4.3, D-T5-7), from the AUTHORITATIVE content of the export and from nothing else: format 2 exactly
+    when the export carries timing records, pins, a coverage scope or independently retained provenance, or when the published performance it carries has
+    semantics that differ from what the archive as a whole requires (F13: format 2 states them separately); otherwise format 1, byte for byte as V4.3
+    wrote it, whatever the store's own format is. An opaque legacy `adaptive_timing` declaration is not timing content and never makes a format 2 archive.
+    An export that format 1 cannot carry faithfully and that has no format 2 representation (`timing` is None) is `Unrepresentable`, never silently
+    written as format 1."""
+    t = source.timing
+    distinct = build_semantics_differ(source)
+    if t is None:
+        if distinct:
+            raise Unrepresentable('the published performance has capability semantics that differ from what the archive carrying it requires')
+        return A.FORMAT
+    held = any(ts is not None and not ts.empty for ts in t.songs.values())
+    independent = any(n or r for n, r in (t.provenance or {}).values())      # D-T5-5: independently retained song provenance exists in format 2 only
+    return A.FORMAT_TIMING if held or t.pins or t.scope or independent or distinct else A.FORMAT
+
 
 @dataclass(frozen=True)
 class ExportResult:
@@ -71,12 +110,23 @@ class ExportResult:
     format: int = A.FORMAT
 
 
-def estimate(source: ExportSource, chunk_size: int) -> dict:
-    """What the medium must hold: payload bytes plus per-chunk and fixed overhead. Pure."""
-    data = sum(source.sizes[d] for d in source.closure())
-    chunks = sum(max(1, -(-source.sizes[d] // chunk_size)) if source.sizes[d] else 0 for d in source.closure())
-    return {'payload_bytes': data, 'chunks': chunks,
-            'required_bytes': data + chunks * PER_CHUNK_OVERHEAD + FIXED_OVERHEAD}
+def estimate(source: ExportSource, chunk_size: int, allocation=None) -> dict:
+    """What the medium must hold, ALLOCATION-AWARE (`archive.capacity`): every chunk file, timing document, the manifest and the completion marker
+    rounded up to the destination's allocation unit, plus directories and slack. `allocation` is the confirmed `capacity.Allocation`; None is the
+    documented conservative assumption, never a small default. Pure."""
+    closure = source.closure()
+    sizes = {d: source.sizes[d] for d in closure}
+    return CAP_.estimate(sizes, chunk_size, manifest_bytes(source, chunk_size), allocation or CAP_.resolve(None))
+
+
+def manifest_bytes(source: ExportSource, chunk_size: int) -> int:
+    """The serialised length of the manifest that will be written for `source`, measured on the actual document and with the exact arithmetic of the
+    chunk lists (`viability.chunk_list_bytes`), never assumed."""
+    from . import viability as VB
+    closure = source.closure()
+    doc = manifest_document(source, {d: {'size': source.sizes[d], 'chunks': []} for d in closure}, '0' * 8 + '-0000-4000-8000-' + '0' * 12,
+                            '2000-01-01T00:00:00Z', 'unreliable')
+    return len(fsio.dumps(doc)) + sum(VB.chunk_list_bytes(source.sizes[d], chunk_size) for d in closure)
 
 
 def effective_chunk_size(target, requested: int) -> int:
@@ -101,26 +151,48 @@ def _map_oserror(e: OSError, target, stage: str, partial) -> ArchiveError:
     return ArchiveError(A.IO_FAILED, f'the medium reported an error: {e.strerror or e}', stage=stage, partial=partial)
 
 
+def _build_caps(build) -> dict:
+    """Format 2 (T5 F02): the capability semantics of the immutable published performance itself, never inferred from the archive's aggregate."""
+    if build.required is None or build.stated is None:
+        raise ValueError('a format 2 archive of a published build must state the performance\'s own capability semantics')
+    return {'required': sorted(build.required), 'stated': sorted(build.stated), 'reserved': {k: build.reserved[k] for k in sorted(build.reserved or {})}}
+
+
 def manifest_document(source: ExportSource, assets: dict, export_id: str, created, clock) -> dict:
     songs = []
     for s in source.songs:
         songs.append({'song_id': s.song_id, 'label': s.label, 'revision_id': s.revision_id,
                       'revision_index': s.revision_index, 'assets': list(s.assets)})
     closure = list(source.closure())
-    return {'format': A.FORMAT, 'kind': A.KIND, 'profile': source.profile,
+    fmt = format_of(source)
+    required = list(source.required or A.required_capabilities(source.library))
+    caps = {'required': required, 'reserved': dict(source.reserved or {})}
+    extra = {}
+    if fmt == A.FORMAT_TIMING:
+        # D-T4-2: stated or inherited names and the names derived from the timing dependency are kept apart; adaptive_timing is DERIVED only
+        if CAP.ADAPTIVE_TIMING not in required:
+            required = sorted(set(required) | {CAP.ADAPTIVE_TIMING})
+        caps = {'required': required, 'stated': sorted(source.stated or ()), 'reserved': dict(source.reserved or {}),
+                'songs': {sid: {'required': sorted(n), 'reserved': {k: r[k] for k in sorted(r)}}
+                          for sid, (n, r) in sorted((source.timing.provenance or {}).items()) if n or r}}
+        t = source.timing
+        songs_t = {sid: ts for sid, ts in t.songs.items() if ts is not None and not ts.empty}
+        extra = {'timing': TB.block(songs_t, [(p.song_id, p.revision_id, p.revision_digest) for p in RC.declared_pins(t.pins)]),
+                 'coverage': TB.coverage_block(t.scope) if source.profile == 'full' else None}
+    return {'format': fmt, 'kind': A.KIND, 'profile': source.profile, **extra,
             'export': {'id': export_id, 'created': created, 'clock': clock},
             'writer': {'application': A.APPLICATION, 'version': source.version},
             'scope': {'kind': source.scope, 'setlist_id': source.setlist_id},
             'library': M.dump_manifest(source.library), 'songs': songs,
             'gains': {k: dict(v) for k, v in (source.gains or {}).items()},
-            'capabilities': {'required': list(source.required or A.required_capabilities(source.library)),
-                             'reserved': dict(source.reserved or {})},
+            'capabilities': caps,
             'creative': dict(source.creative or {}),
             'assets': assets,
             'build': None if source.build is None else {
                 'build_id': source.build.build_id, 'setlist_id': source.build.setlist_id,
                 'library_generation': source.build.library_generation, 'policy': dict(source.build.policy),
-                'entries': [list(e) for e in source.build.entries]},
+                'entries': [list(e) for e in source.build.entries],
+                **(_build_caps(source.build) if fmt == A.FORMAT_TIMING else {})},
             'receipt': {'export_id': export_id, 'profile': source.profile,
                         'songs': {s.song_id: s.revision_index for s in source.songs}, 'closure': closure}}
 
@@ -212,7 +284,7 @@ def prove_durable(target, root, fault=lambda name: None, name=None, sealed=None)
 
 def export(source: ExportSource, target, name: str, *, export_id: str, created: str | None = None,
            clock: str = 'unavailable', chunk_size: int = A.CHUNK_MAX, fault=fsio.no_fault, cancel=None,
-           progress=None) -> ExportResult:
+           progress=None, allocation=None) -> ExportResult:
     """Write `source` to `target` as archive `name`. Raises ArchiveError (stable code, `stage`, `partial`); returns an
     ExportResult only for an archive that was verified from the medium and renamed to its final name."""
     if not A.valid_name(name):
@@ -229,7 +301,8 @@ def export(source: ExportSource, target, name: str, *, export_id: str, created: 
     missing = [d for d in closure if d not in source.sizes]
     if missing or not closure:
         raise bad(A.SOURCE_MISSING, 'the selection has no complete dependency closure')
-    est = estimate(source, size)
+    # the SAME estimator as planning. `allocation` is the assumption the operator confirmed; with none, the target's own report, then the documented assumption
+    est = estimate(source, size, allocation or CAP_.resolve(getattr(target, 'allocation_unit', lambda: None)()))
     if est['chunks'] > A.MAX_CHUNKS or len(closure) > A.MAX_ASSETS:
         raise bad(A.LIMIT_EXCEEDED, 'the selection is larger than one archive may be')
     free = target.free_bytes()
@@ -293,11 +366,23 @@ def export(source: ExportSource, target, name: str, *, export_id: str, created: 
                 raise
             raise ArchiveError(A.VERIFICATION_FAILED, 'a chunk read back from the medium does not match what was written',
                                {'reason': e.code}, stage='verifying', partial=name + A.PARTIAL) from e
+        if got.timing is not None:              # the timing documents read back are VALID timing knowledge, not merely bytes that hash
+            try:
+                problems = reader.read_timing(reader.ArchiveView(name, partial, got, mdigest, mbytes, got.format),
+                                              guard=lambda: check('verifying'), cancel=cancel).problems
+            except ArchiveError as e:
+                if e.code in (A.CANCELLED, A.TARGET_REMOVED, A.IO_FAILED):
+                    raise
+                raise ArchiveError(A.VERIFICATION_FAILED, 'a timing document read back from the medium is not valid', {'reason': e.code},
+                                   stage='verifying', partial=name + A.PARTIAL) from e
+            if problems:
+                raise ArchiveError(A.VERIFICATION_FAILED, 'a timing document is not valid timing knowledge', {'songs': sorted(problems)[:16]},
+                                   stage='verifying', partial=name + A.PARTIAL)
         fault('archive.verified')
         # completion marker LAST, then the single rename
         stage = 'completing'
         check('completing')
-        marker = fsio.dumps({'format': A.FORMAT, 'manifest_sha256': mdigest, 'manifest_bytes': mbytes})
+        marker = fsio.dumps({'format': doc['format'], 'manifest_sha256': mdigest, 'manifest_bytes': mbytes})
         fsio.write_file(os.path.join(partial, A.COMPLETE), marker, fault, 'archive.complete', 0o644)
         fault('archive.complete.written')
         fsio.fsync_dir(partial)
@@ -329,7 +414,7 @@ def export(source: ExportSource, target, name: str, *, export_id: str, created: 
     prove_durable(target, root, fault, name, sealed)
     exported = total + mbytes + len(marker)
     return ExportResult(name, mdigest, mbytes, exported, len(closure), sum(len(a['chunks']) for a in assets.values()),
-                        closure)
+                        closure, doc['format'])
 
 
 def _write_asset(source, digest, partial, chunk_size, fault, check, tick) -> dict:

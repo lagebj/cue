@@ -201,6 +201,24 @@ class Ledger:
             self._pending[token] = (req.category, req.final_bytes, req.peak_bytes, req.staging_category)
             return Decision(True, (), {}, token)
 
+    def probe(self, requests) -> Decision:
+        """Would these requests be admitted TOGETHER, in order, right now? The very decision `admit` makes for each (one `_decide`), judged against
+        what the earlier ones would hold, with nothing left reserved afterwards: planning asks, execution reserves (PR 39 F05)."""
+        with self._lock:
+            added = []
+            try:
+                for req in requests:
+                    d = self._decide(req)
+                    if not d.ok:
+                        return d
+                    token = next(self._ids)
+                    self._pending[token] = (req.category, req.final_bytes, req.peak_bytes, req.staging_category)
+                    added.append(token)
+                return Decision(True)
+            finally:
+                for t in added:
+                    self._pending.pop(t, None)
+
     def expand(self, token: int, req: Request) -> Decision:
         """Grow an admitted reservation (an operation that turned out to need more). Admitted like new work, the
         old reservation excluded; refused growth leaves the old reservation untouched."""

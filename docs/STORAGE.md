@@ -245,3 +245,17 @@ Implemented as software: the archive (ADR 0037, `cue/archive/`), persistent evid
 ### PR 30 remediation (V4.3)
 
 The store gained, without changing format 1: fingerprints on receipts (strictly validated, `receipts/`), published-build `capabilities` (`required`, opaque `reserved`) with `restore_build`, `playback_support` (an unknown required capability restricts readiness), and `settle_unrecorded`; `end_attempt` releases the in-process claim and the intent on every path. Details and limits: [BACKUP-AND-RESTORE](BACKUP-AND-RESTORE.md), "PR 30 remediation".
+
+**T5 (ADR 0043; owner-assigned 2026-12-29; software evidence only):** archive format 2 carries timing records and documents; restore into a format 2 store consumes catalog generations so the strict per-list record ordering of T2 is kept (recorded as an exposed design choice in ADR 0043). Dual-SSD domain boundaries are unchanged: restored documents are objects of category `timing` under the existing admission; no new store file, pointer or database.
+
+**PR 39 remediation (software evidence only).** Destination capacity of an archive is allocation-aware (`cue/archive/capacity.py`): per-file rounding to the volume's reported allocation unit, else the documented 128 KiB assumption (T0), plus directories and slack; one estimator for planning, grouping, confirmation, preflight and execution. Restore planning projects the destination with the store's own admission rules (`Store.project_restore`, read-only, `Ledger.probe`). A catalog generation consumed by a restore is a monotonic durable state identifier (D-T5-1). Real FAT32 and exFAT allocation (A42, A46) and SSD power loss and ENOSPC (A21, A22) remain NOT RUN.
+
+## Creative sound-resource ceiling (ADR 0045, owner decision CR-04)
+
+The downloaded sound-resource category (`instruments`, creative filesystem only) has a ceiling of **50 GiB (53,687,091,200 bytes)**, previously 10 GiB. It is a maximum, never a preallocation, and it is not the creative filesystem reserve (10 GiB, ADR 0044), which is unchanged. It counts downloaded, installed, retained-version, staging and awaiting-extraction bytes once each; renderer binaries and AI models keep separate accounting. Nothing is evicted automatically; lowering the ceiling below use needs explicit operator resolution.
+
+## Creative sound-resource admission (D-CR-10)
+
+`StorageDomains.probe(domain, requests)` is the read-only twin of `admit` (same refusals, no reservation) and `StorageDomains.creative_root()` returns the creative directory only while the domain is `available` and its identity is verified (never `shared`, never the performance device); resource management reads and writes its state only through it, so a missing mount cannot cause a write to the system filesystem. See ADR 0045.
+
+Provisioning reservations go through `StorageDomains.admit` for bytes the issuing manager re-derives from its registered plan, never from caller-held amounts (F14).

@@ -1,0 +1,2822 @@
+# Catalogue section 6: piano, acoustic strings, brass and unusual instruments (transcribed from the owner document; nothing here is verified or installed).
+schema: 1
+packages:
+- package_id: sfzinstruments.osiris-piano
+  section: '6.1'
+  display_name: Quiet intimate grand piano package
+  summary: Softly recorded Yamaha C2 SFZ/FLAC grand piano with mic-position and pedal/noise variants (0.x release).
+  publisher: sfzinstruments (Osiris Piano repository)
+  upstream_names:
+  - Osiris Piano
+  - Osiris_Piano_0925
+  resource_kind: sfz
+  engine:
+    candidates: &id001
+    - sfizz
+    - sforzando
+    selected: null
+    note: SFZ/sfizz is an investigation candidate, not an accepted engine decision; Sforzando is a compatibility/creative-rendering candidate only (offline operation, licence, headless invocation and isolation are unqualified). No engine is selected by the catalogue. FLAC decoding support must be confirmed.
+  acquisition:
+    route: official_direct_archive
+    unattended: true
+    official_page: https://github.com/sfzinstruments/Osiris_Piano
+    artifact_url: https://github.com/sfzinstruments/Osiris_Piano/releases/download/v0.925/Osiris_Piano_0925.zip
+    version: v0.925
+    expected_digest: null
+    instructions: Fetch the v0.925 ZIP from the official release URL during authorised preparation only; the repository and manual are the reference. Extract the full directory, check the manual/programs and sample decoding. Select and label mic and pedal variants only after qualification.
+  licence:
+    claimed: CC0
+    evidence_url: null
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: Document states CC0; no evidence URL is given for this package. Version is a 0.x release, not presumed production-ready.
+  install:
+    archive_type: zip
+    expected_bytes: null
+    notes: Extract full directory preserving paths. Document reports roughly 460 MB compressed samples (earlier research, not measured); expected_bytes left null.
+  sources:
+  - source_id: sfzinstruments.osiris-piano.quiet-grand
+    display_name: Quiet intimate grand piano
+    summary: Soft, close Yamaha C2 grand for sparse melodies and isolated notes.
+    upstream_names:
+    - Osiris Piano
+    family: acoustic_piano
+    tonal: tonal
+    character:
+    - soft
+    - intimate
+    - sparse
+    roles:
+    - sparse_melody
+    - isolated_notes
+    - pedal_detail
+    recommended_use: Sparse, soft melodies, simple isolated notes, silence between phrases; use pedal/noise variants for detail. Complements rather than imitates a full grand piano.
+    avoid_when: Aggressive transient enhancement; do not flatten the real dynamics.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: multiple mic positions and pedal/noise variants (exact variant names to be verified)
+      tuning: unknown
+      stereo: unknown
+      dynamics: two velocity layers (recorded softly)
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Yamaha C2. Damper/pedal and release behaviour must be verified. Mic/pedal variants are not exposed as separate sources until qualified.
+- package_id: freepats.salamander-grand-piano
+  section: '6.2'
+  display_name: Expressive full-range grand piano package
+  summary: FreePats edition of the Salamander Grand Piano (Yamaha C5, 16 velocity layers, release noises and resonance).
+  publisher: FreePats (Alexander Holm, Salamander Grand Piano)
+  upstream_names:
+  - Salamander Grand Piano
+  - Salamander Grand Piano V3+2020-06-02
+  - FreePats acoustic grand piano
+  resource_kind: sfz
+  engine:
+    candidates:
+    - sfizz
+    - sforzando
+    - sf2
+    selected: null
+    note: SFZ/sfizz is an investigation candidate, not an accepted engine decision; Sforzando is a compatibility/creative-rendering candidate only (offline operation, licence, headless invocation and isolation are unqualified). No engine is selected by the catalogue. SF2 (296 MiB) is an optional comparison, not an automatic lossy substitute. FLAC vs WAV renderer support must be evaluated; ARIA-specific extensions in the SFZ must be checked.
+  acquisition:
+    route: manual_acquisition
+    unattended: false
+    official_page: https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html
+    artifact_url: null
+    version: V3+2020-06-02
+    expected_digest: null
+    instructions: The document gives the FreePats page with download options but no direct artifact URL. Obtain the named high-quality edition (Salamander Grand Piano V3+2020-06-02; options 707 MiB SFZ/FLAC, 1.18 GiB SFZ/WAV, 394 MiB lower-resolution WAV, 296 MiB SF2) by hand from that page; no casual repack. Preserve paths and release sample regions.
+  licence:
+    claimed: CC BY 3.0 (FreePats edition)
+    evidence_url: https://freepats.zenvoid.org/
+    attribution: Alexander Holm (Salamander Grand Piano); preserve attribution including edits when applicable
+    commercial_use: unverified
+    redistribution: unverified
+    shared_use: unverified
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: Document states the FreePats edition is CC BY 3.0 and requires attribution; permission fields are not stated individually and stay unverified.
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Archive type depends on the chosen edition (FLAC/WAV SFZ and SF2 options); not stated. Sizes by option are in the instructions; expected_bytes left null because the edition is not chosen.
+  sources:
+  - source_id: freepats.salamander-grand-piano.expressive-grand
+    display_name: Expressive full-range grand piano
+    summary: Yamaha C5 grand with 16 velocity layers, release noises and resonance for natural dynamic contrast.
+    upstream_names:
+    - Salamander Grand Piano
+    - Salamander Grand Piano V3+2020-06-02
+    family: acoustic_piano
+    tonal: tonal
+    character:
+    - expressive
+    - natural
+    - full_range
+    roles:
+    - melodic_contrast
+    - dynamic_swell
+    - sparse_melody
+    recommended_use: Natural contrasting piano, expressive swells and dynamic melodic passages; higher velocity range than the Osiris piano. Use sparse phrases; preserve attack/release and velocity sensitivity.
+    avoid_when: Heavy use of the lower register without care. If an engine version has known rendering failures, reproduce with test fixtures and pin a working version, never silent patch substitution.
+    registers: Full-range grand; lower register to be used cautiously
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: 16 velocity layers
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: release noises and resonance (24-bit/48 kHz Yamaha C5)
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: 24-bit/48 kHz. Exact release controls and ARIA-specific extensions must be checked.
+- package_id: freepats.upright-piano-kw
+  section: '6.3'
+  display_name: Intimate living-room upright piano package
+  summary: 'FreePats Upright Piano KW: Kawai upright recorded in a living room, stereo, two velocity layers.'
+  publisher: FreePats
+  upstream_names:
+  - Upright Piano KW
+  - UprightPianoKW-SFZ+FLAC-20220221
+  resource_kind: sfz
+  engine:
+    candidates: *id001
+    selected: null
+    note: SFZ/sfizz is an investigation candidate, not an accepted engine decision; Sforzando is a compatibility/creative-rendering candidate only (offline operation, licence, headless invocation and isolation are unqualified). No engine is selected by the catalogue. FLAC support and loop behaviour must be confirmed.
+  acquisition:
+    route: official_direct_archive
+    unattended: true
+    official_page: https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html
+    artifact_url: https://freepats.zenvoid.org/Piano/UprightPianoKW/UprightPianoKW-SFZ%2BFLAC-20220221.7z
+    version: '20220221'
+    expected_digest: null
+    instructions: Fetch the high-quality SFZ/FLAC 7z (stated as 32 MiB) from the official URL during authorised preparation only; WAV/SF2 alternatives are on the FreePats piano page. Extract the 7z preserving the directory; confirm FLAC support and loop behaviour. Choose the high-quality stereo edition rather than small/bright variants unless audition supports an additional role.
+  licence:
+    claimed: CC0
+    evidence_url: https://freepats.zenvoid.org/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: Document states FreePats Upright Piano KW is CC0; exact archive not inspected.
+  install:
+    archive_type: 7z
+    expected_bytes: null
+    notes: Extract 7z preserving directory. Document states 32 MiB; expected_bytes left null (an approximate figure, not a measured size).
+  sources:
+  - source_id: freepats.upright-piano-kw.living-room-upright
+    display_name: Intimate living-room upright piano
+    summary: Stereo Kawai upright recorded in a living room, raw and personal.
+    upstream_names:
+    - Upright Piano KW
+    - Kawai upright (living room)
+    family: acoustic_piano
+    tonal: tonal
+    character:
+    - intimate
+    - raw
+    - personal
+    roles:
+    - interlude
+    - sparse_detail
+    - melodic_contrast
+    recommended_use: Raw and personal interludes and sparse acoustic detail; contrasts with the grand piano rather than duplicating it. Shape dynamics by velocity, not constant peak-normalization.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: stereo
+      dynamics: two velocity layers
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: bass notes contain loops
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Small/bright variants are not catalogued; use only if audition supports an additional role.
+- package_id: karoryfer.bigcat-cello
+  section: '6.4'
+  display_name: Karoryfer x Bigcat solo cello package
+  summary: Recorded solo cello with bowed velocity and mod-wheel versions, staccato, scripted marcato, pizzicato and unison variants.
+  publisher: Karoryfer Samples
+  upstream_names:
+  - Karoryfer x Bigcat Cello
+  - Karoryfer_Bigcat_cello.v1.001
+  resource_kind: sfz
+  engine:
+    candidates:
+    - sforzando
+    - sfizz
+    selected: null
+    note: SFZ/sfizz is an investigation candidate, not an accepted engine decision; Sforzando is a compatibility/creative-rendering candidate only (offline operation, licence, headless invocation and isolation are unqualified). No engine is selected by the catalogue. Sforzando 1.845+ is the stated intended player. The separate Kontakt scripts are not required and are not consumable here.
+  acquisition:
+    route: official_direct_archive
+    unattended: true
+    official_page: https://github.com/sfzinstruments/karoryfer-bigcat.cello
+    artifact_url: https://github.com/sfzinstruments/karoryfer-bigcat.cello/releases/download/v1.001/Karoryfer_Bigcat_cello.v1.001.zip
+    version: v1.001
+    expected_digest: null
+    instructions: Fetch the v1.001 ZIP from the official release URL during authorised preparation only; repository holds the instructions. Retain Programs, Samples and the original "Karoryfer x bigcat cello.bank.xml"; test plain SFZ and compare if needed. Check keyswitches, expression, mono/poly mapping and actual articulations.
+  licence:
+    claimed: CC0-1.0 (SFZ/WAV; repository licence plus provider explicit commercial use)
+    evidence_url: https://shop.karoryfer.com/pages/free-samples
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Document: SFZ/WAV CC0; the separate Kontakt scripts are under their own terms and are not required (excluded).'
+  install:
+    archive_type: zip
+    expected_bytes: null
+    notes: Keep the Programs and Samples folders and the bank.xml unchanged. Size not stated; expected_bytes left null.
+  sources:
+  - source_id: karoryfer.bigcat-cello.solo-bowed
+    display_name: Solo bowed cello
+    summary: Recorded solo cello, bowed sustains with velocity-controlled attack.
+    upstream_names:
+    - Karoryfer x Bigcat Cello
+    - bowed velocity version
+    family: cello_bass
+    tonal: tonal
+    character:
+    - mournful
+    - bowed
+    - restrained
+    roles:
+    - counter_melody
+    - single_note_sustain
+    - harmonic_support
+    recommended_use: Mournful restrained counter-melodies, single-note bowed sustains, cello harmonic support.
+    avoid_when: Unqualified legato (never present a scripted attack as sampled legato); excessive unison synthetic thickness.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: sustained; unison variants (actual set to be verified)
+      tuning: unknown
+      stereo: unknown
+      dynamics: bowed velocity version
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+  - source_id: karoryfer.bigcat-cello.expressive-sustained
+    display_name: Expressive sustained cello
+    summary: Mod-wheel version where CC1 shapes volume and brightness of sustained notes.
+    upstream_names:
+    - Karoryfer x Bigcat Cello
+    - mod-wheel version
+    family: cello_bass
+    tonal: tonal
+    character:
+    - expressive
+    - mournful
+    - evolving
+    roles:
+    - sustained_swell
+    - harmonic_support
+    recommended_use: Slow CC1 changes on sustained notes (if verified) for gradual swell and brightness movement.
+    avoid_when: Unqualified legato; excessive unison synthetic thickness.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: CC1 (mod wheel) maps to volume/brightness (provider documented; to be verified on the installed release)
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults:
+      status: proposal
+      proposal: Try slow CC1 changes with sustained notes, only after the CC1 mapping is verified on the installed release.
+  - source_id: karoryfer.bigcat-cello.plucked
+    display_name: Plucked cello
+    summary: Pizzicato cello for occasional short accents.
+    upstream_names:
+    - Karoryfer x Bigcat Cello
+    - pizzicato
+    family: cello_bass
+    tonal: tonal
+    character:
+    - plucked
+    - dry
+    - sparse
+    roles:
+    - occasional_accent
+    recommended_use: Occasional pizzicato accents.
+    avoid_when: Unqualified legato.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: pizzicato
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Staccato and the scripted marcato (staccato plus sustain combined; velocity controls staccato and marcato attack) and the four/eight-voice unison variants are further articulations of this package; the document names them but gives no separate display names, so they are recorded here and in capabilities, not as invented sources.
+- package_id: karoryfer.meatbass
+  section: '6.5'
+  display_name: Folk-style acoustic double bass package
+  summary: 'Karoryfer Meatbass: folk/pop-orientated double bass, distinct from orchestral library bass.'
+  publisher: Karoryfer Samples
+  upstream_names:
+  - Meatbass
+  - Karoryfer.Meatbass.v1.001
+  resource_kind: sfz
+  engine:
+    candidates: *id001
+    selected: null
+    note: SFZ/sfizz is an investigation candidate, not an accepted engine decision; Sforzando is a compatibility/creative-rendering candidate only (offline operation, licence, headless invocation and isolation are unqualified). No engine is selected by the catalogue.
+  acquisition:
+    route: official_direct_archive
+    unattended: true
+    official_page: https://shop.karoryfer.com/pages/free-samples
+    artifact_url: https://github.com/sfzinstruments/karoryfer.meatbass/releases/download/v1.001/Karoryfer.Meatbass.v1.001.zip
+    version: v1.001
+    expected_digest: null
+    instructions: Fetch the v1.001 ZIP from the official release URL during authorised preparation only; the provider catalogue page is the reference. Keep the release intact; verify playing modes, root pitches and dynamics.
+  licence:
+    claimed: CC0-1.0 (publisher states CC0 for its free libraries)
+    evidence_url: https://shop.karoryfer.com/pages/free-samples
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Document: publisher states CC0 for its free libraries; Karoryfer free-samples statement and the downloaded file must be rechecked. No exact artifact has been inspected. Exact articulations not stated.'
+  install:
+    archive_type: zip
+    expected_bytes: null
+    notes: Keep release intact. Size not stated; expected_bytes null.
+  sources:
+  - source_id: karoryfer.meatbass.acoustic-bass
+    display_name: Acoustic double bass, plucked character
+    summary: Folk/pop-style acoustic double bass for short accents; actual articulations to be confirmed.
+    upstream_names:
+    - Meatbass
+    family: cello_bass
+    tonal: tonal
+    character:
+    - acoustic
+    - folk
+    - plucked
+    roles:
+    - short_accent
+    - quiet_transition
+    recommended_use: Short acoustic accents and quieter transitional movements.
+    avoid_when: Sustained low-end reinforcement while live bass is active; never a substitute for bass guitar.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Display name states plucked character as the document does ("confirm actual articulations"); articulation and sample quality must be qualified.
+- package_id: karoryfer.war-tuba
+  section: '6.6'
+  display_name: Rough solo tuba package
+  summary: 'Karoryfer War Tuba: characteristic folk/punk tuba, over 1,000 samples.'
+  publisher: Karoryfer Samples
+  upstream_names:
+  - War Tuba
+  - Karoryfer_War_Tuba_v1002
+  resource_kind: sfz
+  engine:
+    candidates: *id001
+    selected: null
+    note: SFZ/sfizz is an investigation candidate, not an accepted engine decision; Sforzando is a compatibility/creative-rendering candidate only (offline operation, licence, headless invocation and isolation are unqualified). No engine is selected by the catalogue.
+  acquisition:
+    route: official_direct_archive
+    unattended: true
+    official_page: https://shop.karoryfer.com/pages/free-samples
+    artifact_url: https://github.com/sfzinstruments/karoryfer.war-tuba/releases/download/v1.002/Karoryfer_War_Tuba_v1002.zip
+    version: v1.002
+    expected_digest: null
+    instructions: Fetch the v1.002 ZIP from the official release URL during authorised preparation only; keep the archive intact; compare articulations/velocity and authentic low-brass sustain/release before exposing.
+  licence:
+    claimed: CC0-1.0 (publisher states CC0 for its free libraries)
+    evidence_url: https://shop.karoryfer.com/pages/free-samples
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Document: publisher states CC0 for its free libraries; Karoryfer free-samples statement and the downloaded file must be rechecked. No exact artifact has been inspected. Over 1,000 samples per provider.'
+  install:
+    archive_type: zip
+    expected_bytes: null
+    notes: Keep archive intact. Size not stated; expected_bytes null.
+  sources:
+  - source_id: karoryfer.war-tuba.rough-tuba
+    display_name: Rough low brass, solo tuba
+    summary: Gritty folk/punk solo tuba for occasional colossal low-brass accents.
+    upstream_names:
+    - War Tuba
+    family: brass
+    tonal: tonal
+    character:
+    - rough
+    - low
+    - ominous
+    roles:
+    - low_brass_accent
+    - processional_harmony
+    recommended_use: Occasional colossal low-brass accent, ominous processional harmony; breath and physical phrase lengths matter.
+    avoid_when: Competing with fundamental bass and kick; forced constant sub layer.
+    registers: Low brass
+    density: Low density
+    capabilities:
+      note_range: unknown
+      articulations: unknown (to be compared before exposing)
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults:
+      status: proposal
+      proposal: Low density; no forced constant sub layer.
+- package_id: karoryfer.bear-sax
+  section: '6.7'
+  display_name: Dark baritone saxophone package
+  summary: 'Karoryfer Bear Sax: samples of a 1926 Conn baritone saxophone.'
+  publisher: Karoryfer Samples
+  upstream_names:
+  - Bear Sax
+  - Karoryfer.Bear_Sax.v1.004
+  resource_kind: sfz
+  engine:
+    candidates: *id001
+    selected: null
+    note: SFZ/sfizz is an investigation candidate, not an accepted engine decision; Sforzando is a compatibility/creative-rendering candidate only (offline operation, licence, headless invocation and isolation are unqualified). No engine is selected by the catalogue.
+  acquisition:
+    route: official_direct_archive
+    unattended: true
+    official_page: https://shop.karoryfer.com/pages/free-samples
+    artifact_url: https://github.com/sfzinstruments/karoryfer.bear-sax/releases/download/v1.004/Karoryfer.Bear_Sax.v1.004.zip
+    version: v1.004
+    expected_digest: null
+    instructions: Fetch the v1.004 ZIP from the official release URL during authorised preparation only; verify included playable articulations, register, dynamic layers and legato/attack behaviour; never invent a growl articulation.
+  licence:
+    claimed: CC0-1.0 (publisher states CC0 for its free libraries)
+    evidence_url: https://shop.karoryfer.com/pages/free-samples
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Document: publisher states CC0 for its free libraries; Karoryfer free-samples statement and the downloaded file must be rechecked. No exact artifact has been inspected. 1926 Conn baritone sax.'
+  install:
+    archive_type: zip
+    expected_bytes: null
+    notes: Size not stated; expected_bytes null.
+  sources:
+  - source_id: karoryfer.bear-sax.baritone-sax
+    display_name: Dark baritone saxophone
+    summary: Breathy, distant 1926 Conn baritone sax for textural detail and low-register interludes.
+    upstream_names:
+    - Bear Sax
+    - 1926 Conn baritone sax
+    family: woodwind_reed
+    tonal: tonal
+    character:
+    - dark
+    - breathy
+    - distant
+    roles:
+    - melodic_detail
+    - textural_detail
+    - low_register_interlude
+    recommended_use: Breathy, distant melodic or textural detail, low-register interludes; preserve attacks and breath gaps.
+    avoid_when: Heavy use in the occupied guitar midrange.
+    registers: Low register
+    density: Sparse
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+- package_id: sgossner.vsco2-ce
+  section: '6.8'
+  display_name: Orchestral instruments (VSCO 2 Community Edition)
+  summary: Free SFZ/WAV release of authentic orchestral acoustic recordings, exposed as individual instruments.
+  publisher: Versilian / Sam Gossner (VSCO 2 CE)
+  upstream_names:
+  - VS Chamber Orchestra 2 Community Edition
+  - VSCO 2 CE
+  - VSCO2 CE
+  resource_kind: sfz
+  engine:
+    candidates: *id001
+    selected: null
+    note: SFZ/sfizz is an investigation candidate, not an accepted engine decision; Sforzando is a compatibility/creative-rendering candidate only (offline operation, licence, headless invocation and isolation are unqualified). No engine is selected by the catalogue. Some programs may need a curated open mapping; do not install a separate GM approximation.
+  acquisition:
+    route: manual_acquisition
+    unattended: false
+    official_page: https://github.com/sgossner/VSCO-2-CE/releases/tag/1.1.0
+    artifact_url: null
+    version: 1.1.0
+    expected_digest: null
+    instructions: The document names the 1.1.0 GitHub release page and tells the operator to download the SFZ release asset from it; no asset URL is given, so none is recorded. The repository is archived (preserve the verified version reference). Use the free release, not the optional paid Pulse downloader key. Preserve structure; validate actual files and instrument coverage; resolve standard mappings and actual mute articulations.
+  licence:
+    claimed: CC0 / public-domain dedication
+    evidence_url: https://github.com/sgossner/VSCO-2-CE
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Document: CC0 / public-domain dedication; verify the exact release, not a third-party repack. Mapping quality, ranges, dynamics and articulations are unverified.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Archive type of the SFZ release asset is not stated. Size not stated; expected_bytes null. Preserve release structure.
+  sources:
+  - source_id: sgossner.vsco2-ce.open-trumpet
+    display_name: Open trumpet, solo brass
+    summary: Open (unmuted) solo trumpet for mournful motifs and spacious countermelodies.
+    upstream_names:
+    - VSCO2 CE trumpet
+    - Open trumpet
+    family: brass
+    tonal: tonal
+    character:
+    - mournful
+    - open
+    - spacious
+    roles:
+    - motif
+    - countermelody
+    recommended_use: Mournful motifs and spacious countermelodies; verify open sampled sustain, attacks and real range.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Document lists no exact range, dynamics or articulation facts for this instrument; verify on the installed release.
+  - source_id: sgossner.vsco2-ce.harmon-trumpet
+    display_name: Harmon-muted trumpet, distant brass
+    summary: 'Genuine recorded Harmon mute on trumpet: distant, mournful brass.'
+    upstream_names:
+    - VSCO2 CE Harmon-muted trumpet
+    - Harmon mute trumpet
+    family: brass
+    tonal: tonal
+    character:
+    - muted
+    - distant
+    - mournful
+    roles:
+    - muted_brass
+    - countermelody
+    recommended_use: 'Essential core requirement: authentic sampled mute, never filtered open trumpet. Check exact register and velocity/loop limitations.'
+    avoid_when: Substituting a filtered open trumpet for it.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Example original CC0 recorded sustain (Freesound, sgossner sound 374045) is referenced by the document. Document lists no exact range, dynamics or articulation facts for this instrument; verify on the installed release.
+  - source_id: sgossner.vsco2-ce.straight-mute-trumpet
+    display_name: Straight-muted trumpet, focused brass
+    summary: 'Genuine recorded straight mute: tense, pointed trumpet detail.'
+    upstream_names:
+    - VSCO2 CE straight-muted trumpet
+    - Straight mute trumpet
+    family: brass
+    tonal: tonal
+    character:
+    - muted
+    - tense
+    - pointed
+    roles:
+    - muted_brass
+    - tense_detail
+    recommended_use: Core sampled mute for tense, more pointed detail.
+    avoid_when: Substituting a filtered open trumpet for it.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Example original CC0 recorded sustain (Freesound, sgossner sound 374133) is referenced by the document. Document lists no exact range, dynamics or articulation facts for this instrument; verify on the installed release.
+  - source_id: sgossner.vsco2-ce.french-horn
+    display_name: French horn, warm orchestral brass
+    summary: Warm French horn for long restrained supporting swells.
+    upstream_names:
+    - VSCO2 CE French horn
+    - French horn
+    family: brass
+    tonal: tonal
+    character:
+    - warm
+    - restrained
+    - orchestral
+    roles:
+    - supporting_swell
+    recommended_use: Long restrained supporting swells.
+    avoid_when: Heroic cinematic cliches; sharp competition with vocals.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Document lists no exact range, dynamics or articulation facts for this instrument; verify on the installed release.
+  - source_id: sgossner.vsco2-ce.solo-cello
+    display_name: Orchestral solo cello
+    summary: Solo orchestral cello, a distinct colour only if it differs from the Karoryfer cello.
+    upstream_names:
+    - VSCO2 CE solo cello
+    - Solo cello
+    family: cello_bass
+    tonal: tonal
+    character:
+    - orchestral
+    - bowed
+    roles:
+    - complementary_colour
+    recommended_use: Complement as a distinct orchestral colour only if audition meaningfully differs from the Karoryfer cello.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Document lists no exact range, dynamics or articulation facts for this instrument; verify on the installed release.
+  - source_id: sgossner.vsco2-ce.cello-ensemble
+    display_name: Orchestral cello section
+    summary: Cello ensemble (section) colour.
+    upstream_names:
+    - VSCO2 CE cello ensemble
+    - Cello ensemble
+    family: cello_bass
+    tonal: tonal
+    character:
+    - orchestral
+    - bowed
+    - ensemble
+    roles:
+    - complementary_colour
+    recommended_use: Complement as a distinct orchestral colour only if audition meaningfully differs from the Karoryfer cello.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Document lists no exact range, dynamics or articulation facts for this instrument; verify on the installed release.
+  - source_id: sgossner.vsco2-ce.violin
+    display_name: Orchestral solo violin
+    summary: Violin for slow sustained harmony and upper-register contrast.
+    upstream_names:
+    - VSCO2 CE violin
+    - Violin
+    family: strings
+    tonal: tonal
+    character:
+    - orchestral
+    - bowed
+    - high
+    roles:
+    - sustained_harmony
+    - upper_contrast
+    recommended_use: Slow sustained harmony, upper-register contrast; verify real strings and articulations.
+    avoid_when: unknown
+    registers: Upper register
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Document lists no exact range, dynamics or articulation facts for this instrument; verify on the installed release.
+  - source_id: sgossner.vsco2-ce.viola
+    display_name: Orchestral viola
+    summary: Viola for slow sustained harmony in the middle register.
+    upstream_names:
+    - VSCO2 CE viola
+    - Viola
+    family: strings
+    tonal: tonal
+    character:
+    - orchestral
+    - bowed
+    roles:
+    - sustained_harmony
+    recommended_use: Slow sustained harmony; verify real strings and articulations.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Document lists no exact range, dynamics or articulation facts for this instrument; verify on the installed release.
+  - source_id: sgossner.vsco2-ce.string-ensemble
+    display_name: Orchestral string ensemble
+    summary: String ensemble for slow sustained harmony.
+    upstream_names:
+    - VSCO2 CE string ensemble
+    - String ensemble
+    family: strings
+    tonal: tonal
+    character:
+    - orchestral
+    - bowed
+    - ensemble
+    roles:
+    - sustained_harmony
+    - upper_contrast
+    recommended_use: Slow sustained harmony, upper-register contrast; verify real strings and articulations.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Document lists no exact range, dynamics or articulation facts for this instrument; verify on the installed release.
+  - source_id: sgossner.vsco2-ce.double-bass
+    display_name: Orchestral bowed double bass
+    summary: Low bowed orchestral double bass colour.
+    upstream_names:
+    - VSCO2 CE double bass
+    - Orchestral double bass
+    family: cello_bass
+    tonal: tonal
+    character:
+    - orchestral
+    - bowed
+    - low
+    roles:
+    - low_bowed_colour
+    recommended_use: Low bowed colour.
+    avoid_when: Automatic reinforcement of the live bass.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Document lists no exact range, dynamics or articulation facts for this instrument; verify on the installed release.
+- package_id: sgossner.vcsl
+  section: '6.9'
+  display_name: Versilian community instruments (VCSL)
+  summary: Large free CC0 SFZ/WAV library of lightweight, professionally recorded instruments; curated into individually described sources.
+  publisher: Versilian Studios / Sam Gossner (VCSL)
+  upstream_names:
+  - Versilian Community Sample Library
+  - VCSL
+  resource_kind: sfz
+  engine:
+    candidates: *id001
+    selected: null
+    note: SFZ/sfizz is an investigation candidate, not an accepted engine decision; Sforzando is a compatibility/creative-rendering candidate only (offline operation, licence, headless invocation and isolation are unqualified). No engine is selected by the catalogue. Not all instruments are suitable for realistic solo simulation.
+  acquisition:
+    route: manual_acquisition
+    unattended: false
+    official_page: https://versilian-studios.com/vcsl/
+    artifact_url: null
+    version: SFZ 1.2.2
+    expected_digest: null
+    instructions: Obtain the full free official release by hand from the official direct download page (https://versilian-studios.com/vcsl/); SFZ v1.2.2 releases are at https://github.com/sgossner/VCSL/releases and the instrument list and author notes are in the repository https://github.com/sgossner/VCSL. No artifact URL is recorded because the document gives only pages. Use the free direct archive, not the optional $2.50 Pulse key. During initial setup curate and qualify relevant instruments; register actual mappings, selected mic/articulation variants and per-instrument footprint. Preserve original bytes/mappings; do not silently delete samples from the shared package.
+  licence:
+    claimed: CC0 / public-domain dedication
+    evidence_url: https://versilian-studios.com/vcsl/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Document: CC0 / public-domain dedication; verify the exact release and sample metadata, not a third-party repack.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: 'Document: roughly 4-5 GB (approximate; expected_bytes null). Archive type not stated. One package, stored once; sources share it.'
+  sources:
+  - source_id: sgossner.vcsl.pipe-organ
+    display_name: Pipe organ, sustained church resonance
+    summary: Real pipe organ for architectural harmonic depth and solemnity.
+    upstream_names:
+    - VCSL pipe organ
+    family: organ_harmonium
+    tonal: tonal
+    character:
+    - solemn
+    - resonant
+    - architectural
+    roles:
+    - harmonic_depth
+    - slow_chords
+    recommended_use: Architectural harmonic depth and solemnity, slow chord changes.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Actual mapping name, note range, velocity layers and availability in the installed release are unverified; catalogued but disabled/unavailable until qualified. The document gives a package-level statement that typical articulations have one round robin and two to three velocity layers.
+  - source_id: sgossner.vcsl.renaissance-organ
+    display_name: Renaissance organ
+    summary: Renaissance-style organ for solemn, slow harmonic depth.
+    upstream_names:
+    - VCSL Renaissance organ
+    family: organ_harmonium
+    tonal: tonal
+    character:
+    - solemn
+    - resonant
+    roles:
+    - harmonic_depth
+    - slow_chords
+    recommended_use: Architectural harmonic depth and solemnity, slow chord changes.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Actual mapping name, note range, velocity layers and availability in the installed release are unverified; catalogued but disabled/unavailable until qualified. The document gives a package-level statement that typical articulations have one round robin and two to three velocity layers.
+  - source_id: sgossner.vcsl.bowed-psaltery
+    display_name: Bowed psaltery, fragile resonant strings
+    summary: Thin organic high bowed textures and sustained pitch surfaces.
+    upstream_names:
+    - VCSL bowed psaltery
+    family: strings
+    tonal: tonal
+    character:
+    - fragile
+    - thin
+    - organic
+    - resonant
+    roles:
+    - high_texture
+    - sustained_surface
+    recommended_use: Thin organic high textures, sustained pitch surfaces.
+    avoid_when: unknown
+    registers: High
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Actual mapping name, note range, velocity layers and availability in the installed release are unverified; catalogued but disabled/unavailable until qualified. The document gives a package-level statement that typical articulations have one round robin and two to three velocity layers.
+  - source_id: sgossner.vcsl.plucked-psaltery
+    display_name: Plucked psaltery
+    summary: Thin, sparse plucked strings.
+    upstream_names:
+    - VCSL plucked psaltery
+    family: harp_plucked
+    tonal: tonal
+    character:
+    - thin
+    - organic
+    - plucked
+    roles:
+    - sparse_pluck
+    recommended_use: Sparse plucks.
+    avoid_when: unknown
+    registers: High
+    density: Sparse
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Actual mapping name, note range, velocity layers and availability in the installed release are unverified; catalogued but disabled/unavailable until qualified. The document gives a package-level statement that typical articulations have one round robin and two to three velocity layers.
+  - source_id: sgossner.vcsl.didgeridoo
+    display_name: Didgeridoo, breath-driven drone
+    summary: Primitive textured breath-driven drone.
+    upstream_names:
+    - VCSL didgeridoo
+    family: organic_drone
+    tonal: tonal
+    character:
+    - primitive
+    - textured
+    - breath_driven
+    roles:
+    - drone
+    recommended_use: Primitive textured drones; note range and authentic articulation matter.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Actual mapping name, note range, velocity layers and availability in the installed release are unverified; catalogued but disabled/unavailable until qualified. The document gives a package-level statement that typical articulations have one round robin and two to three velocity layers.
+  - source_id: sgossner.vcsl.grand-piano
+    display_name: Acoustic grand piano (VCSL variant)
+    summary: Grand piano variant of VCSL; keep only if musically distinct from the other pianos.
+    upstream_names:
+    - VCSL acoustic grand piano
+    family: acoustic_piano
+    tonal: tonal
+    character:
+    - acoustic
+    roles:
+    - melodic_contrast
+    recommended_use: Keep only musically distinct variants, explicitly identify differences; compare with the Osiris, Salamander and Upright KW pianos.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Actual mapping name, note range, velocity layers and availability in the installed release are unverified; catalogued but disabled/unavailable until qualified. The document gives a package-level statement that typical articulations have one round robin and two to three velocity layers.
+  - source_id: sgossner.vcsl.upright-piano
+    display_name: Acoustic upright piano (VCSL variant)
+    summary: Upright piano variant of VCSL; keep only if musically distinct from the other pianos.
+    upstream_names:
+    - VCSL acoustic upright piano
+    family: acoustic_piano
+    tonal: tonal
+    character:
+    - acoustic
+    roles:
+    - melodic_contrast
+    recommended_use: Keep only musically distinct variants, explicitly identify differences; compare with the Osiris, Salamander and Upright KW pianos.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Actual mapping name, note range, velocity layers and availability in the installed release are unverified; catalogued but disabled/unavailable until qualified. The document gives a package-level statement that typical articulations have one round robin and two to three velocity layers.
+  - source_id: sgossner.vcsl.harp
+    display_name: Harp, plucked resonance
+    summary: Sparse, distant plucked harp with natural decay.
+    upstream_names:
+    - VCSL harp
+    family: harp_plucked
+    tonal: tonal
+    character:
+    - distant
+    - resonant
+    - plucked
+    roles:
+    - harmonic_detail
+    recommended_use: Sparse, distant harmonic detail; natural decay and releases.
+    avoid_when: unknown
+    registers: unknown
+    density: Sparse
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Actual mapping name, note range, velocity layers and availability in the installed release are unverified; catalogued but disabled/unavailable until qualified. The document gives a package-level statement that typical articulations have one round robin and two to three velocity layers.
+  - source_id: sgossner.vcsl.tuned-glass
+    display_name: Tuned glass, eerie high pings
+    summary: Wine-glass tones with eerie high overtones and shimmering isolated pings.
+    upstream_names:
+    - VCSL tuned glass
+    - VCSL wine glasses
+    family: tuned_percussion
+    tonal: tonal
+    character:
+    - eerie
+    - shimmering
+    - high
+    roles:
+    - isolated_ping
+    recommended_use: Eerie high overtones, shimmering isolated pings.
+    avoid_when: unknown
+    registers: High
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Actual mapping name, note range, velocity layers and availability in the installed release are unverified; catalogued but disabled/unavailable until qualified. The document gives a package-level statement that typical articulations have one round robin and two to three velocity layers.
+  - source_id: sgossner.vcsl.mbira
+    display_name: Mbira, delicate metal tongue plucks
+    summary: Delicate metal-tongue plucks for low-density hypnotic pulses.
+    upstream_names:
+    - VCSL mbira
+    family: tuned_percussion
+    tonal: tonal
+    character:
+    - delicate
+    - metallic
+    - hypnotic
+    roles:
+    - pulse
+    - accent
+    recommended_use: Low-density hypnotic pulses/accents, original rhythmic context.
+    avoid_when: unknown
+    registers: unknown
+    density: Low
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Actual mapping name, note range, velocity layers and availability in the installed release are unverified; catalogued but disabled/unavailable until qualified. The document gives a package-level statement that typical articulations have one round robin and two to three velocity layers.
+  - source_id: sgossner.vcsl.kalimba
+    display_name: Kalimba, delicate metal tongue plucks
+    summary: Delicate metal-tongue plucks for low-density hypnotic pulses.
+    upstream_names:
+    - VCSL kalimba
+    family: tuned_percussion
+    tonal: tonal
+    character:
+    - delicate
+    - metallic
+    - hypnotic
+    roles:
+    - pulse
+    - accent
+    recommended_use: Low-density hypnotic pulses/accents, original rhythmic context.
+    avoid_when: unknown
+    registers: unknown
+    density: Low
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Actual mapping name, note range, velocity layers and availability in the installed release are unverified; catalogued but disabled/unavailable until qualified. The document gives a package-level statement that typical articulations have one round robin and two to three velocity layers.
+  - source_id: sgossner.vcsl.gong
+    display_name: Gong, resonant metallic swell
+    summary: Resonant metallic gong for occasional sustained tension.
+    upstream_names:
+    - VCSL gong
+    family: resonant_percussion
+    tonal: unknown
+    character:
+    - resonant
+    - metallic
+    - tense
+    roles:
+    - tension
+    - impact_release
+    recommended_use: Occasional sustained tension, impact/release line.
+    avoid_when: unknown
+    registers: unknown
+    density: Occasional
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Actual mapping name, note range, velocity layers and availability in the installed release are unverified; catalogued but disabled/unavailable until qualified. The document gives a package-level statement that typical articulations have one round robin and two to three velocity layers.
+  - source_id: sgossner.vcsl.brake-drum
+    display_name: Brake drum, metallic strike
+    summary: Hard metallic strike for industrial accents.
+    upstream_names:
+    - VCSL brake drum
+    family: industrial_mechanical
+    tonal: non_tonal
+    character:
+    - metallic
+    - hard
+    - industrial
+    roles:
+    - industrial_accent
+    recommended_use: Industrial accents without duplicating drum-kit patterns.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Actual mapping name, note range, velocity layers and availability in the installed release are unverified; catalogued but disabled/unavailable until qualified. The document gives a package-level statement that typical articulations have one round robin and two to three velocity layers. Tonal classification is inferred from the instrument type; not stated by the document.
+  - source_id: sgossner.vcsl.anvil
+    display_name: Anvil, hard metal impact
+    summary: Hard metal impact for industrial accents.
+    upstream_names:
+    - VCSL anvil
+    family: industrial_mechanical
+    tonal: non_tonal
+    character:
+    - metallic
+    - hard
+    - industrial
+    roles:
+    - industrial_accent
+    recommended_use: Industrial accents without duplicating drum-kit patterns.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Actual mapping name, note range, velocity layers and availability in the installed release are unverified; catalogued but disabled/unavailable until qualified. The document gives a package-level statement that typical articulations have one round robin and two to three velocity layers. Tonal classification is inferred from the instrument type; not stated by the document.
+  - source_id: sgossner.vcsl.flexatone
+    display_name: Flexatone, unstable pitched metal
+    summary: Wobbling pitched metal with unpredictable resonances.
+    upstream_names:
+    - VCSL flexatone
+    family: resonant_percussion
+    tonal: unknown
+    character:
+    - unstable
+    - metallic
+    - disquieting
+    roles:
+    - unsettling_movement
+    recommended_use: Disquieting movement and unpredictable resonances; confirm tonal usability.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Actual mapping name, note range, velocity layers and availability in the installed release are unverified; catalogued but disabled/unavailable until qualified. The document gives a package-level statement that typical articulations have one round robin and two to three velocity layers.
+  - source_id: sgossner.vcsl.frame-drum
+    display_name: Frame drum, ritual hand percussion
+    summary: Organic hand-played frame drum for asymmetric accents.
+    upstream_names:
+    - VCSL frame drum
+    family: drums_percussion
+    tonal: non_tonal
+    character:
+    - organic
+    - ritualistic
+    roles:
+    - accent
+    recommended_use: Organic asymmetric accents; not a quantized replacement for the live drummer.
+    avoid_when: Quantized replacement for the live drummer.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Actual mapping name, note range, velocity layers and availability in the installed release are unverified; catalogued but disabled/unavailable until qualified. The document gives a package-level statement that typical articulations have one round robin and two to three velocity layers. Tonal classification is inferred from the instrument type; not stated by the document.
+  - source_id: sgossner.vcsl.timpani
+    display_name: Timpani, orchestral tuned drum
+    summary: Orchestral tuned drum for sparse monumental accents.
+    upstream_names:
+    - VCSL timpani
+    family: tuned_percussion
+    tonal: tonal
+    character:
+    - monumental
+    - low
+    - dramatic
+    roles:
+    - accent
+    recommended_use: Sparse monumental accents and low drama.
+    avoid_when: unknown
+    registers: Low
+    density: Sparse
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Actual mapping name, note range, velocity layers and availability in the installed release are unverified; catalogued but disabled/unavailable until qualified. The document gives a package-level statement that typical articulations have one round robin and two to three velocity layers.
+  - source_id: sgossner.vcsl.tubular-bells
+    display_name: Tubular bells, long metallic notes
+    summary: Long metallic bell notes for solemn harmonic punctuation.
+    upstream_names:
+    - VCSL tubular bells
+    family: tuned_percussion
+    tonal: tonal
+    character:
+    - solemn
+    - metallic
+    - long_decay
+    roles:
+    - punctuation
+    recommended_use: Solemn harmonic punctuations; preserve tails.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Actual mapping name, note range, velocity layers and availability in the installed release are unverified; catalogued but disabled/unavailable until qualified. The document gives a package-level statement that typical articulations have one round robin and two to three velocity layers.
+  - source_id: sgossner.vcsl.ocean-drum
+    display_name: Ocean drum, wave-like percussion
+    summary: Wave-like rolling percussion, non-tonal movement.
+    upstream_names:
+    - VCSL ocean drum
+    family: drums_percussion
+    tonal: non_tonal
+    character:
+    - wave_like
+    - organic
+    roles:
+    - quiet_movement
+    recommended_use: Non-tonal movement in quiet sections and between phrases.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Actual mapping name, note range, velocity layers and availability in the installed release are unverified; catalogued but disabled/unavailable until qualified. The document gives a package-level statement that typical articulations have one round robin and two to three velocity layers.
+- package_id: cabled-mess.yale-harmonium
+  section: '6.10'
+  display_name: Harmonium reed-organ samples (Yale)
+  summary: Individual harmonium note recordings and drones (WAV) from a Freesound pack; no ready-made SFZ.
+  publisher: cabled_mess (Freesound; original recording by Donya Quick)
+  upstream_names:
+  - Yale harmonium samples
+  - cabled_mess pack 29512
+  resource_kind: wav
+  engine:
+    candidates:
+    - sfizz
+    selected: null
+    note: The package is raw WAV with no SFZ asserted; an auditable CC0 SFZ mapping is to be generated after verification (document refers to its section 11.3). sfizz is an investigation candidate only; no engine is selected.
+  acquisition:
+    route: operator_assisted_checkout
+    unattended: false
+    official_page: https://freesound.org/people/cabled_mess/packs/29512/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: 'Free account-based download from the Freesound pack page, by an operator on a connected preparation computer (no credential automation). Related references: original recording https://freesound.org/people/donyaquick/sounds/330410/ and an example individual CC0 note https://freesound.org/people/cabled_mess/sounds/523878/. Verify per-file licence, note identity/pitch, duration and drone labels; prepare loops with tested crossfades where sustain is required; generate an auditable CC0 SFZ mapping. No fake infinite sustain where a loop is not validated.'
+  licence:
+    claimed: CC0 on inspected individual recordings
+    evidence_url: https://freesound.org/people/cabled_mess/packs/29512/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Document: inspected individual files CC0; check the originals and every required note before automatic mapping.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Individual WAV files; archive format of the pack download not stated. Checked notes are mono 96 kHz/16-bit. Size not stated; expected_bytes null.
+  sources:
+  - source_id: cabled-mess.yale-harmonium.notes
+    display_name: Harmonium, breathing reed-organ notes
+    summary: Individual sustained harmonium notes with irregular reed character.
+    upstream_names:
+    - Yale harmonium samples
+    - cabled_mess harmonium notes
+    family: organ_harmonium
+    tonal: tonal
+    character:
+    - sombre
+    - breathing
+    - reed
+    - ritualistic
+    roles:
+    - slow_harmony
+    - breathing_texture
+    - cathedral_atmosphere
+    recommended_use: Slow sombre reed harmonies, breathing underlying texture, ritual/cathedral atmospheres. Add subtle dynamic motion; retain irregular reed character.
+    avoid_when: Mixing into an occupied live-bass range.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: mono 96 kHz/16-bit on the checked notes
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: no loop validated; loops with tested crossfades must be prepared where sustain is required
+      tempo: unknown
+      polyphony: unknown
+    defaults:
+      status: proposal
+      proposal: Subtle dynamic motion; keep the irregular reed character; mix away from the live bass if occupied.
+    notes: Per-file licence, note identity/pitch and duration must be verified; actual samples may differ from placeholder names.
+  - source_id: cabled-mess.yale-harmonium.drones
+    display_name: Harmonium drones
+    summary: Sustained harmonium drone recordings, kept separate from the individual notes.
+    upstream_names:
+    - Yale harmonium drones
+    - cabled_mess harmonium drone labels
+    family: organ_harmonium
+    tonal: tonal
+    character:
+    - sombre
+    - sustained
+    - reed
+    roles:
+    - drone
+    - breathing_texture
+    recommended_use: Breathing underlying texture; mix away from live bass if occupied.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: no loop validated; verify duration and drone labels
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Per-file licence, note identity/pitch and duration must be verified; actual samples may differ from placeholder names. Document says notes and drones are separate; which files are drones is to be determined from the pack.
+- package_id: freepats.tubular-bells
+  section: '6.11'
+  display_name: FreePats tubular bells
+  summary: FreePats tubular bells (edited VCSL sources) in SFZ/FLAC, SFZ/WAV and SF2 editions; high-quality SFZ has randomized layers.
+  publisher: FreePats
+  upstream_names:
+  - FreePats Tubular Bells
+  - tubular-bells
+  resource_kind: sfz
+  engine:
+    candidates:
+    - sfizz
+    - sforzando
+    - sf2
+    selected: null
+    note: SFZ/sfizz is an investigation candidate, not an accepted engine decision; Sforzando is a compatibility/creative-rendering candidate only (offline operation, licence, headless invocation and isolation are unqualified). No engine is selected by the catalogue. SF2 (9.2 MiB) and compact alternatives are used only if needed and never silently.
+  acquisition:
+    route: manual_acquisition
+    unattended: false
+    official_page: https://freepats.zenvoid.org/ChromaticPercussion/tubular-bells.html
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: 'Obtain from the official FreePats page by hand; the document gives no direct artifact URL. Editions: SFZ/FLAC 13 MiB, SFZ/WAV 18 MiB, SF2 9.2 MiB. Prefer the full SFZ mapping; verify randomized layers and decays.'
+  licence:
+    claimed: CC0 (edited VCSL sources)
+    evidence_url: https://freepats.zenvoid.org/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: Document states CC0; sources are edited VCSL. Exact archive not inspected.
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Several editions with different archive formats; not stated. Sizes in the instructions are as stated (approximate); expected_bytes null.
+  sources:
+  - source_id: freepats.tubular-bells.tubular-bells
+    display_name: Tubular bells, resonant tuned metal
+    summary: Resonant tuned metal bell notes for structural transitions and funereal accents.
+    upstream_names:
+    - FreePats Tubular Bells
+    family: tuned_percussion
+    tonal: tonal
+    character:
+    - resonant
+    - funereal
+    - metallic
+    roles:
+    - structural_accent
+    - funereal_accent
+    recommended_use: Single notes at structural transitions, funereal accents, exposed metallic resonance. Preserve natural tails and validate headroom.
+    avoid_when: Long repeated lines.
+    registers: unknown
+    density: Sparse (single notes)
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: randomized layers in the high-quality SFZ variants
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+- package_id: freepats.pipe-organ
+  section: '6.12'
+  display_name: FreePats pipe organ (emulation)
+  summary: Sampled church-organ emulation (sampled from software Aeolus, not acoustic pipe recordings).
+  publisher: FreePats
+  upstream_names:
+  - FreePats Pipe Organ
+  - pipe-organ
+  resource_kind: sfz
+  engine:
+    candidates:
+    - sfizz
+    - sforzando
+    - sf2
+    selected: null
+    note: SFZ/sfizz is an investigation candidate, not an accepted engine decision; Sforzando is a compatibility/creative-rendering candidate only (offline operation, licence, headless invocation and isolation are unqualified). No engine is selected by the catalogue. Native Aeolus is a possible separate synthesis investigation, not claimed here.
+  acquisition:
+    route: manual_acquisition
+    unattended: false
+    official_page: https://freepats.zenvoid.org/Organ/pipe-organ.html
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Obtain from the official FreePats page by hand (SFZ/WAV or SF2, stated as 13 MiB); no direct artifact URL is given. Choose SFZ or SF2 based on the qualified engine.
+  licence:
+    claimed: CC0
+    evidence_url: https://freepats.zenvoid.org/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: Document states CC0; exact archive not inspected.
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: SFZ/WAV or SF2 edition; archive type not stated. 13 MiB stated (approximate); expected_bytes null.
+  sources:
+  - source_id: freepats.pipe-organ.church-organ
+    display_name: Church-organ emulation, sampled
+    summary: Sampled emulation of a church organ for slow harmonic support (not real pipe recordings).
+    upstream_names:
+    - FreePats Pipe Organ
+    - Aeolus samples
+    family: organ_harmonium
+    tonal: tonal
+    character:
+    - solemn
+    - emulated
+    - architectural
+    roles:
+    - harmonic_support
+    - architectural_depth
+    recommended_use: Slow harmonic support and architectural depth with restrained chords, low gain and controlled low end; clearly label as emulation. Compare with the VCSL real pipe-organ candidates.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults:
+      status: proposal
+      proposal: Restrained chords at low gain with controlled low end.
+    notes: Sampled from software Aeolus, so it adds no expression beyond the sampled bank.
+- package_id: versilian.etherealwinds-harp-ii-ce
+  section: '6.13'
+  display_name: Etherealwinds Harp II Community Edition
+  summary: Celtic lever harp SFZ/WAV (255 samples, chromatic stereo) with extra raw effects and vocals in the free edition.
+  publisher: Versilian Studios
+  upstream_names:
+  - Etherealwinds Harp II Community Edition
+  - Etherealwinds Harp II CE
+  resource_kind: sfz
+  engine:
+    candidates: *id001
+    selected: null
+    note: SFZ/sfizz is an investigation candidate, not an accepted engine decision; Sforzando is a compatibility/creative-rendering candidate only (offline operation, licence, headless invocation and isolation are unqualified). No engine is selected by the catalogue.
+  acquisition:
+    route: manual_acquisition
+    unattended: false
+    official_page: https://versilian-studios.com/etherealwinds-harp/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Obtain the CE SFZ/WAV edition by hand from the official page (it also holds the manual); no artifact URL is given. Not the old Windows VST or the paid full edition. Verify licence/attribution and the included articulations; do not assume the full paid articulations.
+  licence:
+    claimed: CC BY 4.0 (publisher; not CC0)
+    evidence_url: https://versilian-studios.com/etherealwinds-harp/
+    attribution: Attribution and change notices as applicable (exact required text to be taken from the publisher)
+    commercial_use: unverified
+    redistribution: unverified
+    shared_use: unverified
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: Document states CC BY 4.0, not CC0; permission fields are not stated individually and stay unverified.
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: 'Document: around 400 MB installed (approximate; expected_bytes null). Archive type not stated.'
+  sources:
+  - source_id: versilian.etherealwinds-harp-ii-ce.lever-harp
+    display_name: Celtic lever harp, natural plucked strings
+    summary: Natural plucked lever harp with a normal sustain patch.
+    upstream_names:
+    - Etherealwinds Harp II CE
+    - Etherealwinds Harp
+    family: harp_plucked
+    tonal: tonal
+    character:
+    - delicate
+    - natural
+    - plucked
+    roles:
+    - sparse_pluck
+    - harmonic_ping
+    - soft_motion
+    recommended_use: Delicate plucks in intervals of silence, harmonic pings and soft contrasting motion; natural release.
+    avoid_when: Dense playing.
+    registers: unknown
+    density: Restrained
+    capabilities:
+      note_range: chromatic (exact range unknown)
+      articulations: normal sustain patch
+      tuning: unknown
+      stereo: stereo
+      dynamics: two velocity layers
+      controllers: unknown
+      round_robins: two
+      sustain_release: natural release (to be verified)
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: 255 samples. Full paid articulations are not assumed.
+  - source_id: versilian.etherealwinds-harp-ii-ce.raw-effects
+    display_name: Harp-edition raw sound effects
+    summary: Additional raw effects shipped in the free edition.
+    upstream_names:
+    - Etherealwinds Harp II CE raw effects
+    family: sound_design_one_shots
+    tonal: unknown
+    character:
+    - raw
+    roles:
+    - effect_accent
+    recommended_use: unknown
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Document says only that additional raw effects are in the free edition; separately described if used. Contents, pitch and count unknown.
+  - source_id: versilian.etherealwinds-harp-ii-ce.raw-vocals
+    display_name: Harp-edition raw vocal phrases
+    summary: Additional raw vocal phrases shipped in the free edition.
+    upstream_names:
+    - Etherealwinds Harp II CE raw vocals
+    family: choir_voice
+    tonal: unknown
+    character:
+    - raw
+    - vocal
+    roles:
+    - vocal_accent
+    recommended_use: unknown
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Document says only that additional raw vocals are in the free edition; separately described if used. Contents and count unknown.
+- package_id: freepats.hang-handpan
+  section: '6.14'
+  display_name: Hang/handpan, resonant steel notes (FreePats edition, to be identified)
+  summary: Individual FreePats candidate whose exact edition is not yet identified. Resonant steel handpan notes with a restricted scale.
+  publisher: FreePats
+  upstream_names:
+  - Hang/handpan
+  resource_kind: unknown
+  engine:
+    candidates:
+    - sfizz
+    selected: null
+    note: Resource kind and engine mapping unknown until the exact edition is identified; sfizz is an investigation candidate only and no engine is selected.
+  acquisition:
+    route: unresolved
+    unattended: false
+    official_page: null
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: 'No official artifact URL is known: the document points only to the FreePats instrument catalogue (https://freepats.zenvoid.org/) and requires inspecting the exact per-item download and licence before registering acquisition.'
+  licence:
+    claimed: unknown
+    evidence_url: null
+    attribution: null
+    commercial_use: unverified
+    redistribution: unverified
+    shared_use: unverified
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: The document names this target but no concrete edition, URL, version, size or licence; the exact FreePats edition must be identified and its licence checked individually (no assumption that the whole FreePats catalogue is CC0). Licence permissions are unverified.
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Install details unknown until the edition is identified; expected_bytes null.
+  sources:
+  - source_id: freepats.hang-handpan.hang-handpan
+    display_name: Hang/handpan, resonant steel notes
+    summary: Resonant steel handpan notes with a restricted scale.
+    upstream_names:
+    - Hang/handpan
+    family: tuned_percussion
+    tonal: tonal
+    character:
+    - resonant
+    - metallic
+    roles:
+    - tonal_percussion_accent
+    recommended_use: Non-standard tonal percussion and accents; preserve the actual available notes.
+    avoid_when: Auto-transposition beyond intent.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: The document names this target but no concrete edition, URL, version, size or licence; the exact FreePats edition must be identified and its licence checked individually (no assumption that the whole FreePats catalogue is CC0). Verify the actual restricted scale/note availability; do not auto-transpose beyond intent.
+- package_id: freepats.timpani
+  section: '6.14'
+  display_name: Timpani, tuned percussion (FreePats edition, to be identified)
+  summary: Individual FreePats candidate whose exact edition is not yet identified. Tuned timpani (FreePats edition).
+  publisher: FreePats
+  upstream_names:
+  - Timpani
+  resource_kind: unknown
+  engine:
+    candidates:
+    - sfizz
+    selected: null
+    note: Resource kind and engine mapping unknown until the exact edition is identified; sfizz is an investigation candidate only and no engine is selected.
+  acquisition:
+    route: unresolved
+    unattended: false
+    official_page: null
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: 'No official artifact URL is known: the document points only to the FreePats instrument catalogue (https://freepats.zenvoid.org/) and requires inspecting the exact per-item download and licence before registering acquisition.'
+  licence:
+    claimed: unknown
+    evidence_url: null
+    attribution: null
+    commercial_use: unverified
+    redistribution: unverified
+    shared_use: unverified
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: The document names this target but no concrete edition, URL, version, size or licence; the exact FreePats edition must be identified and its licence checked individually (no assumption that the whole FreePats catalogue is CC0). Licence permissions are unverified.
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Install details unknown until the edition is identified; expected_bytes null.
+  sources:
+  - source_id: freepats.timpani.timpani
+    display_name: Timpani, tuned percussion
+    summary: Tuned timpani (FreePats edition).
+    upstream_names:
+    - Timpani
+    family: tuned_percussion
+    tonal: tonal
+    character:
+    - tuned
+    - drum
+    roles:
+    - tonal_percussion_accent
+    recommended_use: Non-standard tonal percussion and accents; preserve actual available notes.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: The document names this target but no concrete edition, URL, version, size or licence; the exact FreePats edition must be identified and its licence checked individually (no assumption that the whole FreePats catalogue is CC0). Overlaps the VCSL timpani; to be compared.
+- package_id: freepats.tuned-glass
+  section: '6.14'
+  display_name: Tuned glass, fragile notes (FreePats edition, to be identified)
+  summary: Individual FreePats candidate whose exact edition is not yet identified. Fragile tuned glass notes.
+  publisher: FreePats
+  upstream_names:
+  - Tuned glass
+  resource_kind: unknown
+  engine:
+    candidates:
+    - sfizz
+    selected: null
+    note: Resource kind and engine mapping unknown until the exact edition is identified; sfizz is an investigation candidate only and no engine is selected.
+  acquisition:
+    route: unresolved
+    unattended: false
+    official_page: null
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: 'No official artifact URL is known: the document points only to the FreePats instrument catalogue (https://freepats.zenvoid.org/) and requires inspecting the exact per-item download and licence before registering acquisition.'
+  licence:
+    claimed: unknown
+    evidence_url: null
+    attribution: null
+    commercial_use: unverified
+    redistribution: unverified
+    shared_use: unverified
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: The document names this target but no concrete edition, URL, version, size or licence; the exact FreePats edition must be identified and its licence checked individually (no assumption that the whole FreePats catalogue is CC0). Licence permissions are unverified.
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Install details unknown until the edition is identified; expected_bytes null.
+  sources:
+  - source_id: freepats.tuned-glass.tuned-glass
+    display_name: Tuned glass, fragile notes
+    summary: Fragile tuned glass notes.
+    upstream_names:
+    - Tuned glass
+    family: tuned_percussion
+    tonal: tonal
+    character:
+    - fragile
+    - glassy
+    roles:
+    - tonal_percussion_accent
+    recommended_use: Non-standard tonal percussion and accents; preserve actual available notes.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: The document names this target but no concrete edition, URL, version, size or licence; the exact FreePats edition must be identified and its licence checked individually (no assumption that the whole FreePats catalogue is CC0). Overlaps the VCSL tuned glass; to be compared.
+- package_id: freepats.world-hand-percussion
+  section: '6.14'
+  display_name: World hand percussion, hand-played accents (FreePats edition, to be identified)
+  summary: Individual FreePats candidate whose exact edition is not yet identified. Hand percussion from world traditions (exact instruments unknown).
+  publisher: FreePats
+  upstream_names:
+  - World hand percussion
+  resource_kind: unknown
+  engine:
+    candidates:
+    - sfizz
+    selected: null
+    note: Resource kind and engine mapping unknown until the exact edition is identified; sfizz is an investigation candidate only and no engine is selected.
+  acquisition:
+    route: unresolved
+    unattended: false
+    official_page: null
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: 'No official artifact URL is known: the document points only to the FreePats instrument catalogue (https://freepats.zenvoid.org/) and requires inspecting the exact per-item download and licence before registering acquisition.'
+  licence:
+    claimed: unknown
+    evidence_url: null
+    attribution: null
+    commercial_use: unverified
+    redistribution: unverified
+    shared_use: unverified
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: The document names this target but no concrete edition, URL, version, size or licence; the exact FreePats edition must be identified and its licence checked individually (no assumption that the whole FreePats catalogue is CC0). Licence permissions are unverified.
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Install details unknown until the edition is identified; expected_bytes null.
+  sources:
+  - source_id: freepats.world-hand-percussion.world-hand-percussion
+    display_name: World hand percussion, hand-played accents
+    summary: Hand percussion from world traditions (exact instruments unknown).
+    upstream_names:
+    - World hand percussion
+    family: drums_percussion
+    tonal: unknown
+    character:
+    - hand_played
+    roles:
+    - accent
+    recommended_use: Accents; preserve actual available instruments.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: The document names this target but no concrete edition, URL, version, size or licence; the exact FreePats edition must be identified and its licence checked individually (no assumption that the whole FreePats catalogue is CC0). Included instruments are not named by the document.
+- package_id: freepats.bowed-synth-pad
+  section: '6.14'
+  display_name: Bowed-string synth pad, gentle evolving (FreePats edition, to be identified)
+  summary: Individual FreePats candidate whose exact edition is not yet identified. Gentle evolving synthesised bowed pad (synthesis-based, not an acoustic sample substitute).
+  publisher: FreePats
+  upstream_names:
+  - Bowed synth pad
+  resource_kind: unknown
+  engine:
+    candidates:
+    - sfizz
+    selected: null
+    note: Resource kind and engine mapping unknown until the exact edition is identified; sfizz is an investigation candidate only and no engine is selected.
+  acquisition:
+    route: unresolved
+    unattended: false
+    official_page: null
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: 'No official artifact URL is known: the document points only to the FreePats instrument catalogue (https://freepats.zenvoid.org/) and requires inspecting the exact per-item download and licence before registering acquisition.'
+  licence:
+    claimed: unknown
+    evidence_url: null
+    attribution: null
+    commercial_use: unverified
+    redistribution: unverified
+    shared_use: unverified
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: The document names this target but no concrete edition, URL, version, size or licence; the exact FreePats edition must be identified and its licence checked individually (no assumption that the whole FreePats catalogue is CC0). Licence permissions are unverified.
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Install details unknown until the edition is identified; expected_bytes null.
+  sources:
+  - source_id: freepats.bowed-synth-pad.bowed-synth-pad
+    display_name: Bowed-string synth pad, gentle evolving
+    summary: Gentle evolving synthesised bowed pad (synthesis-based, not an acoustic sample substitute).
+    upstream_names:
+    - Bowed synth pad
+    family: sampled_synth
+    tonal: tonal
+    character:
+    - gentle
+    - evolving
+    - bowed
+    roles:
+    - pad
+    recommended_use: Gentle evolving pads; synthesis-based strings are not acoustic sample substitutes.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: The document names this target but no concrete edition, URL, version, size or licence; the exact FreePats edition must be identified and its licence checked individually (no assumption that the whole FreePats catalogue is CC0). Avoid generic GM catch-all.
+- package_id: freepats.choir-synth-pad
+  section: '6.14'
+  display_name: Choir-like synth pad, gentle evolving (FreePats edition, to be identified)
+  summary: Individual FreePats candidate whose exact edition is not yet identified. Gentle evolving synthesised choir pad (synthesis-based, not an acoustic sample substitute).
+  publisher: FreePats
+  upstream_names:
+  - Choir synth pad
+  resource_kind: unknown
+  engine:
+    candidates:
+    - sfizz
+    selected: null
+    note: Resource kind and engine mapping unknown until the exact edition is identified; sfizz is an investigation candidate only and no engine is selected.
+  acquisition:
+    route: unresolved
+    unattended: false
+    official_page: null
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: 'No official artifact URL is known: the document points only to the FreePats instrument catalogue (https://freepats.zenvoid.org/) and requires inspecting the exact per-item download and licence before registering acquisition.'
+  licence:
+    claimed: unknown
+    evidence_url: null
+    attribution: null
+    commercial_use: unverified
+    redistribution: unverified
+    shared_use: unverified
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: The document names this target but no concrete edition, URL, version, size or licence; the exact FreePats edition must be identified and its licence checked individually (no assumption that the whole FreePats catalogue is CC0). Licence permissions are unverified.
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Install details unknown until the edition is identified; expected_bytes null.
+  sources:
+  - source_id: freepats.choir-synth-pad.choir-synth-pad
+    display_name: Choir-like synth pad, gentle evolving
+    summary: Gentle evolving synthesised choir pad (synthesis-based, not an acoustic sample substitute).
+    upstream_names:
+    - Choir synth pad
+    family: sampled_synth
+    tonal: tonal
+    character:
+    - gentle
+    - evolving
+    - choral
+    roles:
+    - pad
+    recommended_use: Gentle evolving pads; synthesis-based choir is not an acoustic sample substitute.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: The document names this target but no concrete edition, URL, version, size or licence; the exact FreePats edition must be identified and its licence checked individually (no assumption that the whole FreePats catalogue is CC0). Avoid generic GM catch-all.
+- package_id: freepats.sweep-pad
+  section: '6.14'
+  display_name: Sweeping synth pad, gentle evolving (FreePats edition, to be identified)
+  summary: Individual FreePats candidate whose exact edition is not yet identified. Gentle evolving sweeping synth pad.
+  publisher: FreePats
+  upstream_names:
+  - Sweep pad
+  resource_kind: unknown
+  engine:
+    candidates:
+    - sfizz
+    selected: null
+    note: Resource kind and engine mapping unknown until the exact edition is identified; sfizz is an investigation candidate only and no engine is selected.
+  acquisition:
+    route: unresolved
+    unattended: false
+    official_page: null
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: 'No official artifact URL is known: the document points only to the FreePats instrument catalogue (https://freepats.zenvoid.org/) and requires inspecting the exact per-item download and licence before registering acquisition.'
+  licence:
+    claimed: unknown
+    evidence_url: null
+    attribution: null
+    commercial_use: unverified
+    redistribution: unverified
+    shared_use: unverified
+    modification: unverified
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: The document names this target but no concrete edition, URL, version, size or licence; the exact FreePats edition must be identified and its licence checked individually (no assumption that the whole FreePats catalogue is CC0). Licence permissions are unverified.
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Install details unknown until the edition is identified; expected_bytes null.
+  sources:
+  - source_id: freepats.sweep-pad.sweep-pad
+    display_name: Sweeping synth pad, gentle evolving
+    summary: Gentle evolving sweeping synth pad.
+    upstream_names:
+    - Sweep pad
+    family: sampled_synth
+    tonal: tonal
+    character:
+    - gentle
+    - evolving
+    - sweeping
+    roles:
+    - pad
+    recommended_use: Gentle evolving pads.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: The document names this target but no concrete edition, URL, version, size or licence; the exact FreePats edition must be identified and its licence checked individually (no assumption that the whole FreePats catalogue is CC0). Avoid generic GM catch-all.
+completeness:
+- section: '6.1'
+  name: Osiris Piano
+  kind: package
+  id: sfzinstruments.osiris-piano
+  note: null
+- section: '6.1'
+  name: Quiet intimate grand piano
+  kind: source
+  id: sfzinstruments.osiris-piano.quiet-grand
+  note: null
+- section: '6.2'
+  name: Salamander Grand Piano
+  kind: package
+  id: freepats.salamander-grand-piano
+  note: null
+- section: '6.2'
+  name: Expressive full-range grand piano
+  kind: source
+  id: freepats.salamander-grand-piano.expressive-grand
+  note: null
+- section: '6.3'
+  name: Upright Piano KW
+  kind: package
+  id: freepats.upright-piano-kw
+  note: null
+- section: '6.3'
+  name: Intimate living-room upright piano
+  kind: source
+  id: freepats.upright-piano-kw.living-room-upright
+  note: null
+- section: '6.4'
+  name: Karoryfer x Bigcat Cello
+  kind: package
+  id: karoryfer.bigcat-cello
+  note: null
+- section: '6.4'
+  name: Solo bowed cello
+  kind: source
+  id: karoryfer.bigcat-cello.solo-bowed
+  note: null
+- section: '6.4'
+  name: Expressive sustained cello
+  kind: source
+  id: karoryfer.bigcat-cello.expressive-sustained
+  note: null
+- section: '6.4'
+  name: Plucked cello
+  kind: source
+  id: karoryfer.bigcat-cello.plucked
+  note: null
+- section: '6.5'
+  name: Meatbass
+  kind: package
+  id: karoryfer.meatbass
+  note: null
+- section: '6.5'
+  name: Acoustic double bass, plucked character
+  kind: source
+  id: karoryfer.meatbass.acoustic-bass
+  note: null
+- section: '6.6'
+  name: War Tuba
+  kind: package
+  id: karoryfer.war-tuba
+  note: null
+- section: '6.6'
+  name: Rough low brass, solo tuba
+  kind: source
+  id: karoryfer.war-tuba.rough-tuba
+  note: null
+- section: '6.7'
+  name: Bear Sax
+  kind: package
+  id: karoryfer.bear-sax
+  note: null
+- section: '6.7'
+  name: Dark baritone saxophone
+  kind: source
+  id: karoryfer.bear-sax.baritone-sax
+  note: null
+- section: '6.8'
+  name: VS Chamber Orchestra 2 Community Edition
+  kind: package
+  id: sgossner.vsco2-ce
+  note: null
+- section: '6.8'
+  name: Open trumpet, solo brass
+  kind: source
+  id: sgossner.vsco2-ce.open-trumpet
+  note: null
+- section: '6.8'
+  name: Harmon-muted trumpet, distant brass
+  kind: source
+  id: sgossner.vsco2-ce.harmon-trumpet
+  note: null
+- section: '6.8'
+  name: Straight-muted trumpet, focused brass
+  kind: source
+  id: sgossner.vsco2-ce.straight-mute-trumpet
+  note: null
+- section: '6.8'
+  name: French horn, warm orchestral brass
+  kind: source
+  id: sgossner.vsco2-ce.french-horn
+  note: null
+- section: '6.8'
+  name: Orchestral solo cello
+  kind: source
+  id: sgossner.vsco2-ce.solo-cello
+  note: null
+- section: '6.8'
+  name: Orchestral cello section
+  kind: source
+  id: sgossner.vsco2-ce.cello-ensemble
+  note: null
+- section: '6.8'
+  name: Orchestral solo violin
+  kind: source
+  id: sgossner.vsco2-ce.violin
+  note: null
+- section: '6.8'
+  name: Orchestral viola
+  kind: source
+  id: sgossner.vsco2-ce.viola
+  note: null
+- section: '6.8'
+  name: Orchestral string ensemble
+  kind: source
+  id: sgossner.vsco2-ce.string-ensemble
+  note: null
+- section: '6.8'
+  name: Orchestral bowed double bass
+  kind: source
+  id: sgossner.vsco2-ce.double-bass
+  note: null
+- section: '6.8'
+  name: Low woodwind / other brass - instrument name
+  kind: reference
+  id: null
+  note: Document gestures at unnamed further low woodwind and brass instruments of VSCO2 CE ("identify and describe each actual instrument"); no instrument is named, so none is invented. To be enumerated on inspection of the installed release.
+- section: '6.8'
+  name: Orchestral tuned percussion / organ - instrument name
+  kind: reference
+  id: null
+  note: Document gestures at unnamed tuned percussion and organ instruments of VSCO2 CE ("only expose verified included instruments"; overlap with VCSL to be resolved explicitly); none is named, so none is invented.
+- section: '6.8'
+  name: Optional paid Pulse downloader key
+  kind: excluded
+  id: null
+  note: 'Not used: the free SFZ release is the eligible edition.'
+- section: '6.9'
+  name: Versilian Community Sample Library
+  kind: package
+  id: sgossner.vcsl
+  note: null
+- section: '6.9'
+  name: Pipe organ, sustained church resonance
+  kind: source
+  id: sgossner.vcsl.pipe-organ
+  note: null
+- section: '6.9'
+  name: Renaissance organ
+  kind: source
+  id: sgossner.vcsl.renaissance-organ
+  note: null
+- section: '6.9'
+  name: Bowed psaltery, fragile resonant strings
+  kind: source
+  id: sgossner.vcsl.bowed-psaltery
+  note: null
+- section: '6.9'
+  name: Plucked psaltery
+  kind: source
+  id: sgossner.vcsl.plucked-psaltery
+  note: null
+- section: '6.9'
+  name: Didgeridoo, breath-driven drone
+  kind: source
+  id: sgossner.vcsl.didgeridoo
+  note: null
+- section: '6.9'
+  name: Acoustic grand piano (VCSL variant)
+  kind: source
+  id: sgossner.vcsl.grand-piano
+  note: null
+- section: '6.9'
+  name: Acoustic upright piano (VCSL variant)
+  kind: source
+  id: sgossner.vcsl.upright-piano
+  note: null
+- section: '6.9'
+  name: Harp, plucked resonance
+  kind: source
+  id: sgossner.vcsl.harp
+  note: null
+- section: '6.9'
+  name: Tuned glass, eerie high pings
+  kind: source
+  id: sgossner.vcsl.tuned-glass
+  note: null
+- section: '6.9'
+  name: Mbira, delicate metal tongue plucks
+  kind: source
+  id: sgossner.vcsl.mbira
+  note: null
+- section: '6.9'
+  name: Kalimba, delicate metal tongue plucks
+  kind: source
+  id: sgossner.vcsl.kalimba
+  note: null
+- section: '6.9'
+  name: Gong, resonant metallic swell
+  kind: source
+  id: sgossner.vcsl.gong
+  note: null
+- section: '6.9'
+  name: Brake drum, metallic strike
+  kind: source
+  id: sgossner.vcsl.brake-drum
+  note: null
+- section: '6.9'
+  name: Anvil, hard metal impact
+  kind: source
+  id: sgossner.vcsl.anvil
+  note: null
+- section: '6.9'
+  name: Flexatone, unstable pitched metal
+  kind: source
+  id: sgossner.vcsl.flexatone
+  note: null
+- section: '6.9'
+  name: Frame drum, ritual hand percussion
+  kind: source
+  id: sgossner.vcsl.frame-drum
+  note: null
+- section: '6.9'
+  name: Timpani, orchestral tuned drum
+  kind: source
+  id: sgossner.vcsl.timpani
+  note: null
+- section: '6.9'
+  name: Tubular bells, long metallic notes
+  kind: source
+  id: sgossner.vcsl.tubular-bells
+  note: null
+- section: '6.9'
+  name: Ocean drum, wave-like percussion
+  kind: source
+  id: sgossner.vcsl.ocean-drum
+  note: null
+- section: '6.9'
+  name: Other actual bowed harmonics, tuned percussion, acoustic variants
+  kind: reference
+  id: null
+  note: Document gestures at further useful VCSL instruments ("include useful distinct capabilities ... catalogued but disabled/unavailable if not qualified") without naming them; none is invented. Enumerate on inspection of the installed release.
+- section: '6.9'
+  name: Optional $2.50 Pulse key
+  kind: excluded
+  id: null
+  note: 'Not used: the free direct archive is the eligible edition.'
+- section: '6.10'
+  name: Yale harmonium samples
+  kind: package
+  id: cabled-mess.yale-harmonium
+  note: null
+- section: '6.10'
+  name: Harmonium, breathing reed-organ notes
+  kind: source
+  id: cabled-mess.yale-harmonium.notes
+  note: null
+- section: '6.10'
+  name: Harmonium drones
+  kind: source
+  id: cabled-mess.yale-harmonium.drones
+  note: null
+- section: '6.10'
+  name: Donya Quick original recording
+  kind: reference
+  id: null
+  note: 'Provenance reference: original recording the pack derives from (Freesound donyaquick sound 330410); check originals; not a separate acquisition.'
+- section: '6.11'
+  name: FreePats Tubular Bells
+  kind: package
+  id: freepats.tubular-bells
+  note: null
+- section: '6.11'
+  name: Tubular bells, resonant tuned metal
+  kind: source
+  id: freepats.tubular-bells.tubular-bells
+  note: null
+- section: '6.12'
+  name: FreePats Pipe Organ
+  kind: package
+  id: freepats.pipe-organ
+  note: null
+- section: '6.12'
+  name: Church-organ emulation, sampled
+  kind: source
+  id: freepats.pipe-organ.church-organ
+  note: null
+- section: '6.12'
+  name: Native Aeolus synthesis
+  kind: reference
+  id: null
+  note: Optional separate investigation of native Aeolus as a distinct synthesis capability; not an entry here and not an engine decision.
+- section: '6.13'
+  name: Etherealwinds Harp II Community Edition
+  kind: package
+  id: versilian.etherealwinds-harp-ii-ce
+  note: null
+- section: '6.13'
+  name: Celtic lever harp, natural plucked strings
+  kind: source
+  id: versilian.etherealwinds-harp-ii-ce.lever-harp
+  note: null
+- section: '6.13'
+  name: Harp-edition raw sound effects
+  kind: source
+  id: versilian.etherealwinds-harp-ii-ce.raw-effects
+  note: null
+- section: '6.13'
+  name: Harp-edition raw vocal phrases
+  kind: source
+  id: versilian.etherealwinds-harp-ii-ce.raw-vocals
+  note: null
+- section: '6.13'
+  name: Old Windows VST / paid full edition
+  kind: excluded
+  id: null
+  note: 'Not eligible: only the free CE SFZ/WAV edition is used.'
+- section: '6.14'
+  name: FreePats instrument catalogue
+  kind: reference
+  id: null
+  note: Discovery reference for per-item downloads; not a single whole-site package. Each item needs its exact download and licence inspected before acquisition is registered.
+- section: '6.14'
+  name: Hang/handpan
+  kind: package
+  id: freepats.hang-handpan
+  note: null
+- section: '6.14'
+  name: Hang/handpan, resonant steel notes
+  kind: source
+  id: freepats.hang-handpan.hang-handpan
+  note: null
+- section: '6.14'
+  name: Timpani
+  kind: package
+  id: freepats.timpani
+  note: null
+- section: '6.14'
+  name: Timpani, tuned percussion
+  kind: source
+  id: freepats.timpani.timpani
+  note: null
+- section: '6.14'
+  name: Tuned glass
+  kind: package
+  id: freepats.tuned-glass
+  note: null
+- section: '6.14'
+  name: Tuned glass, fragile notes
+  kind: source
+  id: freepats.tuned-glass.tuned-glass
+  note: null
+- section: '6.14'
+  name: World hand percussion
+  kind: package
+  id: freepats.world-hand-percussion
+  note: null
+- section: '6.14'
+  name: World hand percussion, hand-played accents
+  kind: source
+  id: freepats.world-hand-percussion.world-hand-percussion
+  note: null
+- section: '6.14'
+  name: Bowed synth pad
+  kind: package
+  id: freepats.bowed-synth-pad
+  note: null
+- section: '6.14'
+  name: Bowed-string synth pad, gentle evolving
+  kind: source
+  id: freepats.bowed-synth-pad.bowed-synth-pad
+  note: null
+- section: '6.14'
+  name: Choir synth pad
+  kind: package
+  id: freepats.choir-synth-pad
+  note: null
+- section: '6.14'
+  name: Choir-like synth pad, gentle evolving
+  kind: source
+  id: freepats.choir-synth-pad.choir-synth-pad
+  note: null
+- section: '6.14'
+  name: Sweep pad
+  kind: package
+  id: freepats.sweep-pad
+  note: null
+- section: '6.14'
+  name: Sweeping synth pad, gentle evolving
+  kind: source
+  id: freepats.sweep-pad.sweep-pad
+  note: null
+- section: '6.4'
+  name: Kontakt scripts (Bigcat cello)
+  kind: excluded
+  id: null
+  note: Separate scripts under their own terms; not required and not consumable by the SFZ engines.

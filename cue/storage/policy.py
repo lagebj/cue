@@ -162,12 +162,16 @@ class Category:
 
 # Technical categories of ADR 0020 and their operator-facing names (docs/STORAGE.md). Future categories are
 # registered with `Policy.with_category`; none needs an instrument, synthesis engine or model to exist.
+# Owner decision CR-04 (2026-12-29, ADR 0045): the downloaded creative sound-resource ceiling is 50 GiB, up from the earlier 10 GiB figure. A ceiling,
+# never a preallocation; it is NOT the creative filesystem reserve (10 GiB, ADR 0044), which stays distinct and unchanged.
+SOUND_RESOURCE_CEILING_BYTES = 50 * (1 << 30)          # 53,687,091,200
+
 DEFAULT_CATEGORIES = (
     Category('usb_cache', 'Imported audio', 'appliance'),
     Category('created', 'Created songs and cues', 'operator'),
     Category('creative_working', 'Working drafts and retained takes', 'operator'),
     Category('published', 'Published performances', 'operator'),
-    Category('instruments', 'Instrument library', 'operator'),
+    Category('instruments', 'Instrument library', 'operator', ceiling=SOUND_RESOURCE_CEILING_BYTES),   # the sound-resource category (ADR 0045)
     Category('synthesis', 'Synthesis assets', 'operator'),
     Category('models', 'AI models', 'operator'),
     Category('timing', 'Timing knowledge', 'operator', ceiling=1 << 30),     # V4T T2: a ceiling, never a reservation (ADR 0043 section 7)

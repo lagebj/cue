@@ -146,6 +146,7 @@ class RawDevice:
     marker_bytes: bytes | None = None
     has_archives: bool = False                  # at least one directory archive with a completion marker
     free_bytes: int | None = None
+    allocation_unit: int | None = None          # the volume's reported allocation unit (bytes), when the system can state it (PR 39 F04)
     diskseq: str | None = None                  # kernel disk sequence number: unique per device INSTANCE (never reused)
     devt: str | None = None                     # 'major:minor' of the whole disk (may be reused by a replacement)
     import_active: bool = False                 # the disk carries a mount under the configured import root

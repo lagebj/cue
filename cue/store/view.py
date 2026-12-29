@@ -9,6 +9,7 @@ from ..domain import fingerprint as FP
 from ..domain import reconstruction as RC
 from ..storage import inventory as I
 from . import errors as E
+from . import timing_records as TR
 from .store import Snapshot
 
 # Problems that mean the retention graph is NOT fully understood: no reclaimable figure may then be offered.
@@ -107,6 +108,24 @@ def _retained_by_roots(snap: Snapshot) -> dict:
     return out
 
 
+def _song_provenance(snap: Snapshot, song_id: str) -> tuple:
+    """The capability provenance that applies to a song NOW (D-T5-5, F06): the unsupported required names and reserved metadata of every retained
+    build that includes it plus what the song itself retains. A conflict between two sources is not provenance anybody can restore, so it is
+    represented by a value no archive can carry (coverage is then conservatively withheld). Pure, from the snapshot."""
+    names, reserved, conflict = set(), {}, False
+    sources = [(n, r) for b, (n, r) in snap.build_provenance.items() if song_id in snap.build_songs.get(b, ())]
+    tc = getattr(snap, 'timing', None)
+    if tc is not None and song_id in tc.provenance:
+        sources.append((tc.provenance[song_id].names, tc.provenance[song_id].reserved))
+    for n, r in sources:
+        names.update(n)
+        for k, v in r.items():
+            if k in reserved and reserved[k] != v:
+                conflict = True
+            reserved[k] = v
+    return (tuple(sorted(names)) + (('!conflict',) if conflict else ()), reserved)
+
+
 def inventory_from_snapshot(snap: Snapshot) -> I.Inventory | None:
     """The logical inventory of retained material the V4.1 contracts review, derived from the SAME retention graph as
     physical collection: songs with the digests they hold; every published build as a retained performance (the active
@@ -145,10 +164,13 @@ def inventory_from_snapshot(snap: Snapshot) -> I.Inventory | None:
         # re-obtainable from a USB import, so removing it unbacked needs the separate acknowledgement (ADR 0020)
         extra = FP.has_editable_material(lib, s.song_id)
         made = extra or bool(all_t) or any(snap.objects[d].category == 'created' for d in raw if d in snap.objects)
-        pfp, efp = FP.song_fingerprints(lib, s.song_id, timing)
+        unrecon = ts is not None and TR.association_status(ts, s, lib)['state'] == TR.UNRECONSTRUCTABLE
+        prov_now = _song_provenance(snap, s.song_id)
+        bound = bool(prov_now[0] or prov_now[1])
+        pfp, efp = FP.song_fingerprints(lib, s.song_id, timing, prov_now if bound else None)
         songs.append(I.SongEntry(s.song_id, s.label or s.song_id, len(s.revisions), assets, made, s.draft is not None,
                                  bool(raw & pinned), bool(raw & held_by_txn), False, pfp, efp, extra,
-                                 bool(ts is not None and not ts.empty), frozenset(edit_t), frozenset(play_t)))
+                                 bool(ts is not None and not ts.empty), frozenset(edit_t), frozenset(play_t), bound, unrecon))
     sls = []
     # every published build is a retained performance whose songs are those it pinned, regardless of what the editable
     # setlists say now: active and previous with their role, every other one as another retained performance

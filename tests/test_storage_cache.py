@@ -18,7 +18,7 @@ class CacheKeysKeepTheirMeaningTests(Rig):
         pol = Policy.from_cache(c)
         cat = pol.categories['usb_cache']
         self.assertEqual((pol.reserve_bytes, cat.ceiling, cat.item_ceiling), (3 * MIB, 20 * MIB, 8 * MIB))
-        self.assertTrue(all(x.ceiling is None for k, x in pol.categories.items() if k not in ('usb_cache', 'timing')))   # none approved but ADR 0043's
+        self.assertTrue(all(x.ceiling is None for k, x in pol.categories.items() if k not in ('usb_cache', 'timing', 'instruments')))   # none approved but ADR 0043's and ADR 0045's (50 GiB)
         self.assertEqual(pol.categories['timing'].ceiling, 1 << 30)       # a ceiling, never a reservation
 
     def test_the_cache_and_the_shared_rule_refuse_for_the_same_reasons_in_the_same_words(self):

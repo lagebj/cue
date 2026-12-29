@@ -59,6 +59,14 @@ class SongEntry:
     editable_digests: frozenset = frozenset()
     # the digests of the playback scope's pinned documents (T4 F03): playback obligations, distinct from the editable ones above
     playback_timing: frozenset = frozenset()
+    # D-T5-5 / F06: the song carries applicable capability provenance (an unsupported required capability or reserved metadata of a retained build
+    # that includes it, or retained by the song itself). Its Full fingerprint then BINDS that provenance, so only a Full receipt whose archive carries
+    # exactly this provenance (and can restore it) establishes coverage of it; a changed provenance makes an older receipt stale. A song without
+    # provenance fingerprints exactly as in V4.3.
+    provenance_bound: bool = False
+    # T5 F03: the song's working timing association has no faithfully reconstructable musical meaning (ambiguous or in no retained structure), so a
+    # Full archive of it is refused on restore as a unit; such an archive reconstructs nothing of the song
+    association_unreconstructable: bool = False
 
 
 @dataclass(frozen=True)
@@ -182,6 +190,7 @@ def coverage(inv: Inventory, song: SongEntry) -> dict:
     needs_editable = song.has_editable or any(role == EDITABLE for role in song.assets.values()) or bool(song.editable_digests)
     full_digests = set(song.assets) | set(song.editable_digests)
     changed = False
+    unrecoverable = False
     best = None                                          # (rank, receipt_id, covered digests, playback_ok, editable_ok)
     held = set()                                         # REPORTING only: digests held by ANY matching verified receipt (never an authority)
     for r in inv.receipts:
@@ -189,6 +198,9 @@ def coverage(inv: Inventory, song: SongEntry) -> dict:
             continue
         if r.songs[song.song_id] != song.revision:
             changed = True
+            continue
+        if song.association_unreconstructable and r.profile == 'full':
+            unrecoverable = True                         # the Full archive's song is refused on restore: it is not a backup of it
             continue
         got = set(r.closure) & set(song.assets)
         if structural:
@@ -207,19 +219,20 @@ def coverage(inv: Inventory, song: SongEntry) -> dict:
         held |= got
         # a receipt that genuinely covers more is never displaced by one that merely holds more digests (T4 F03): completeness, then
         # playback, then editing, then size. Evidence is still never combined.
-        rank = (play_ok and (edit_ok or not needs_editable), play_ok, edit_ok, len(got))
+        rank = (play_ok and (edit_ok or not (needs_editable or song.provenance_bound)), play_ok, edit_ok, len(got))
         if best is None or rank > best[0]:
             best = (rank, r.receipt_id, got, play_ok, edit_ok)
     if best is None:
         return {'state': CHANGED if changed else NOT_BACKED_UP, 'receipt': None,
-                'unbacked_roles': _unbacked(False, False, needs_editable, _timing_missing(song, False, False)),
-                'covers_editing': not needs_editable,
+                'unbacked_roles': _unbacked(False, False, needs_editable, _timing_missing(song, False, False), song.provenance_bound),
+                'covers_editing': not needs_editable, 'unrecoverable': unrecoverable,
                 'covered': frozenset(), 'covered_any': frozenset(held)}
     _, rid, covered, play_ok, edit_ok = best
-    unbacked = _unbacked(play_ok, edit_ok, needs_editable, _timing_missing(song, play_ok, edit_ok))
+    unbacked = _unbacked(play_ok, edit_ok, needs_editable, _timing_missing(song, play_ok, edit_ok), song.provenance_bound)
     state = BACKED_UP if not unbacked else PARTLY_BACKED_UP if covered else CHANGED if changed else NOT_BACKED_UP
     return {'state': state, 'receipt': rid, 'unbacked_roles': unbacked,
-            'covers_editing': EDITABLE not in unbacked, 'covered': frozenset(covered), 'covered_any': frozenset(held)}
+            'covers_editing': EDITABLE not in unbacked, 'unrecoverable': unrecoverable,
+            'covered': frozenset(covered), 'covered_any': frozenset(held)}
 
 
 TIMING = 'timing'
@@ -232,11 +245,15 @@ def _timing_missing(song: SongEntry, play_ok: bool, edit_ok: bool) -> bool:
     return (bool(song.playback_timing) and not play_ok) or (bool(song.editable_digests) and not edit_ok)
 
 
-def _unbacked(play_ok: bool, edit_ok: bool, needs_editable: bool, timing_missing: bool = False) -> tuple:
+PROVENANCE = 'provenance'
+
+
+def _unbacked(play_ok: bool, edit_ok: bool, needs_editable: bool, timing_missing: bool = False, provenance_bound: bool = False) -> tuple:
     """Roles no verified backup reconstructs. The structural fingerprints carry the timing component (V4T T4), so a receipt that does not bind
     the song's timing state cannot establish `play_ok` or `edit_ok`; the TIMING role names that an actual timing obligation is unmet."""
     return tuple(r for r, missing in ((EDITABLE, needs_editable and not edit_ok), (PLAYBACK, not play_ok),
-                                      (TIMING, timing_missing)) if missing)
+                                      (TIMING, timing_missing),
+                                      (PROVENANCE, provenance_bound and not edit_ok and not needs_editable)) if missing)
 
 
 def song_states(inv: Inventory, song: SongEntry) -> tuple:

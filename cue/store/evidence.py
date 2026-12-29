@@ -299,3 +299,32 @@ def compaction_victims(docs) -> list:
 
 def ident(d) -> str:
     return getattr(d, 'receipt_id', None) or getattr(d, 'restore_id', None) or d.tombstone_id
+
+
+# -- archived-identity verdict (PR 40 F13/F15) ---------------------------------------------------------------------------------------------
+HISTORY_COMPLETE, HISTORY_UNREADABLE, HISTORY_UNCONFIRMED = 'complete', 'unreadable', 'unconfirmed'
+
+
+def archived_identity_verdict(history: str, tombstones, receipts, export_id: str, sid: str) -> str | None:
+    """May the archive `export_id` be restored under the song identity `sid`? None only when the archival history POSITIVELY establishes it (no
+    archival of the identity on a complete history, or exactly the archive that recovered the latest archival). Otherwise a stable reason, and
+    the restore is offered only as an independent copy. Pure: the service (planning, execution) and the store (commit) both call it.
+    `history` is HISTORY_COMPLETE only when every evidence document was readable and durable: unreadable or unconfirmed evidence could be a
+    NEWER archival, so even a readable older tombstone is not authoritative then."""
+    if history == HISTORY_UNREADABLE:
+        return 'ARCHIVE_EVIDENCE_UNREADABLE'
+    if history == HISTORY_UNCONFIRMED:
+        return 'ARCHIVE_EVIDENCE_UNCONFIRMED'
+    mine = [t for t in tombstones if not t.summary and t.song_id == sid]
+    if mine:
+        t = max(mine, key=lambda x: x.seq)
+        exp = t.archive_export_id
+        if exp is None and t.backed_by:
+            r = next((r for r in receipts if r.receipt_id == t.backed_by), None)
+            exp = r.export_id if r is not None else None
+        if exp is None:
+            return 'ARCHIVED_STATE_UNPROVEN'
+        return None if exp == export_id else 'ARCHIVED_SONG_NEWER_STATE_EXISTS'
+    if any(t.summary for t in tombstones):
+        return 'ARCHIVE_HISTORY_COMPACTED'
+    return None

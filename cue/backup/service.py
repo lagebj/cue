@@ -1235,19 +1235,8 @@ class BackupService:
         reason, and the restore is offered only as an independent copy. Absence of evidence is never read as safety once history was compacted."""
         if snap is None or snap.timing is None:
             return None                     # a store that never crossed the timing transition keeps its V4.3 behaviour exactly
-        tombs = [t for t in snap.tombstones if not t.summary and t.song_id == sid]
-        if tombs:
-            t = max(tombs, key=lambda x: x.seq)
-            exp = t.archive_export_id
-            if exp is None and t.backed_by:
-                r = next((r for r in snap.receipts if r.receipt_id == t.backed_by), None)
-                exp = r.export_id if r is not None else None
-            if exp is None:
-                return 'ARCHIVED_STATE_UNPROVEN'
-            return None if exp == manifest.export_id else 'ARCHIVED_SONG_NEWER_STATE_EXISTS'
-        if any(t.summary for t in snap.tombstones):
-            return 'ARCHIVE_HISTORY_COMPACTED'
-        return None
+        return EV.archived_identity_verdict(getattr(snap, 'evidence_history', EV.HISTORY_COMPLETE), snap.tombstones, snap.receipts,
+                                            manifest.export_id, sid)
 
     @staticmethod
     def _mapping(manifest: A.Manifest, local: Library, selected, conflict, snap=None):
@@ -1689,9 +1678,11 @@ class BackupService:
             job.cancellable = False                              # the transactional commit is not interrupted
             t_songs, t_docs, rmap, hist, spec, omitted = inp.t_songs, inp.t_docs, inp.rmap, inp.hist, inp.spec, inp.omitted
             try:
+                as_is = [r['song'] for r in todo if r['action'] == 'restore']
                 self.store.commit_library(sources=asrc, edit=edit, expected_generation=snap.generation, category='created',
                                           restored_build=spec,
-                                          timing_restore=inp.timing_restore)
+                                          timing_restore=inp.timing_restore,
+                                          archive_identity={'export_id': m.export_id, 'songs': as_is} if as_is else None)
             except ArchiveError as e:
                 if e.code == A.CANCELLED:
                     return {'ok': True, 'outcome': 'cancelled', 'note': 'Nothing was restored.'}
@@ -1904,9 +1895,14 @@ class BackupService:
         frozen = self._freeze(inv, snap, steps, plan)
         removed_by_prefix: dict = {}
         done, gen = [], generation
-        sel_bytes = sel_docs = retained = pending = unrelated_b = unrelated_o = 0
         stopped = None
-        failure = False
+        # F16: ONE operation-wide physical accounting. The baseline is taken once, before the first mutation, over the unique documents of the whole
+        # reviewed selection; intermediate per-step observations are never summed into a claim (a document awaiting cleanup after step 1 may be gone after
+        # step 2). The final state is classified once, below, from the filesystem and the roots as they are when the operation ends.
+        alloc = lambda d: fsio.physical_bytes(self.store.objects.path(d)) if os.path.exists(self.store.objects.path(d)) else None
+        baseline = {d: alloc(d) for h, *_ in steps for d in frozen[h]['digests']}
+        freed_b = freed_o = failures = 0
+        last_rep, rep_lost = None, False
         for n, (h, sid, kind, ref) in enumerate(steps):
             if n:                       # between steps: the SAME facts, recomputed from the live snapshot; a loss stops the sequence honestly
                 snap = self.store.snapshot()
@@ -1925,7 +1921,6 @@ class BackupService:
                     stopped = REVIEW_STALE_CODE
                     break
             digests = list(frozen[h]['digests'])                # the REVIEWED documents, never the live membership
-            before = {d: fsio.physical_bytes(self.store.objects.path(d)) if os.path.exists(self.store.objects.path(d)) else 0 for d in digests}
             out: dict = {}
             try:
                 if kind == 'reset':
@@ -1950,35 +1945,46 @@ class BackupService:
             gen = cat.generation
             done.append(h)
             removed_by_prefix[sid] = removed_by_prefix.get(sid, frozenset()) | frozen[h]['members']
-            after = self.store.snapshot()
-            rep = out.get('report')
-            got_b = 0
-            for d in digests:
-                present = os.path.exists(self.store.objects.path(d))
-                if not present:
-                    got_b += before[d]
-                    sel_docs += 1
-                elif d in after.roots:
-                    retained += 1                        # still named by another root (shared): correctly kept, never promised
-                else:
-                    pending += 1                         # unreferenced but still on disk: awaiting cleanup
-            sel_bytes += got_b
+            rep = last_rep = out.get('report')
             if rep is not None:
-                unrelated_b += max(0, rep.bytes_freed - got_b)
-                unrelated_o += max(0, rep.objects_removed - sum(1 for d in digests if not os.path.exists(self.store.objects.path(d))))
-                failure = failure or bool(rep.cleanup_refused or rep.collection_refused)
+                freed_b += rep.bytes_freed
+                freed_o += rep.objects_removed
+                failures += bool(rep.cleanup_refused or rep.collection_refused)    # a failure that OCCURRED; whether it is still unresolved is decided below
             else:
-                failure = True
+                failures += 1
+                rep_lost = True
+            now_roots = self.store.snapshot().roots
+            if any(alloc(d) is not None and d not in now_roots for d in digests):
+                failures += 1                                 # a selected document was still awaiting cleanup right after this step (diagnostic only)
+        # ---- final reconciliation (read-only; never another mutation, never a redefined selection)
+        after = self.store.snapshot()
+        committed = {d for h in done for d in frozen[h]['digests']}          # unique digests of the committed prefix only
+        sel_bytes = sel_docs = retained = pending = 0
+        for d in sorted(committed):
+            if baseline.get(d) is None:
+                continue                                  # absent before the operation: never counted as reclaimed, retained or pending
+            if alloc(d) is None:
+                sel_bytes += baseline[d]
+                sel_docs += 1
+            elif d in after.roots:
+                retained += 1                             # still named by another root (a shared document, or one the uncommitted remainder keeps)
+            else:
+                pending += 1                              # unreferenced but still on disk: an unresolved cleanup obligation of THIS selection
+        unrelated_b = max(0, freed_b - sel_bytes)         # whatever else the recovery freed is attributed to maintenance, never to the selection
+        unrelated_o = max(0, freed_o - sel_docs)
+        diag = {'cleanup_failures_during_execution': failures,
+                'unrelated_cleanup_outstanding': bool(last_rep is not None and (last_rep.cleanup_refused or last_rep.collection_refused) and not pending),
+                'recovery_report_missing': rep_lost}
         est = plan.freed_bytes
         outcome = 'removed' if not stopped and len(done) == len(steps) else ('partly_removed' if done else 'refused')
         res = self._removal_result(done, [h for h in ids if h not in done], plan, est, sel_bytes, sel_docs, retained, pending,
-                                   outcome, stopped, unrelated_b, failure or bool(pending), unrelated_o)
+                                   outcome, stopped, unrelated_b, bool(pending), unrelated_o, diag)
         res['approved_revisions_removed'] = sum(1 for (h, _s, k, _r) in steps if k == 'revision' and h in done)
         return res
 
     @staticmethod
     def _removal_result(done, not_done, plan, est, got_bytes, docs, retained, pending, outcome, stopped, unrelated_b, cleanup_problem,
-                        unrelated_o=0) -> dict:
+                        unrelated_o=0, diagnostics=None) -> dict:
         committed = bool(done)
         full = outcome == 'removed'
         return {'ok': full, 'outcome': outcome, 'starts_audio': False,
@@ -1991,6 +1997,7 @@ class BackupService:
                 'cleanup': {'failed': bool(cleanup_problem), 'reason': 'CLEANUP_FAILED' if cleanup_problem else None},
                 'unrelated_maintenance': {'bytes': unrelated_b, 'objects': unrelated_o,
                                           'note': 'abandoned or unrooted material the general recovery also removed; not part of this selection'},
+                'diagnostics': diagnostics or {},       # F16: what happened DURING execution; never the current state (that is `physical` and `cleanup`)
                 'approved_revisions_removed': 0, 'performances_changed': 0}
 
     # -- media preparation ---------------------------------------------------------------------------------------------------------------
@@ -2082,6 +2089,8 @@ def _store_code(e: StoreError) -> tuple:
         return (NOT_IDLE, 'the appliance is not safely idle', {})
     if c == E.TIMING_BACKUP_UNSUPPORTED:
         return (SELECTION_INVALID, e.message, {'reason': c, 'songs': e.detail.get('songs', [])})
+    if c == E.ARCHIVED_IDENTITY_REFUSED:       # F15: the evidence changed between the review and the commit; a new plan offers the copy
+        return (PLAN_STALE, 'the archival history changed or cannot be read; review the restore again', {'reasons': e.detail.get('reasons', [])})
     if c == E.ARCHIVAL_REFUSED:
         return (ASSET_REFERENCED, 'a retention root keeps this material', {'reasons': e.detail.get('reasons', [])})
     if c in (E.COMMIT_UNCERTAIN, E.STORE_UNRECONCILED, E.STORE_UNAVAILABLE, E.INTEGRITY_FAILED):

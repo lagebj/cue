@@ -32,3 +32,8 @@ All existing protections are unchanged: setlist dependencies, published, active,
 ## Second remediation (PR 40, F13; no change of the decision)
 
 An absent live song is not necessarily an unused identity. After a complete archival the archival tombstone names the archive that recovered it (its export identity, kept beyond the receipt's compaction). Restoring that archive recovers the exact archived state under the established identity; restoring any older archive of the same identity is offered only as an independent copy, so removed revisions are never resurrected into the archived lineage. Evidence is bounded: when tombstones are compacted a single summary tombstone remains and every identity is then restored as a copy (absence of a tombstone is no longer proof that an identity was never archived); a genuinely clean appliance holds no summary and restores under the archive's own identities. See ADR 0043 "PR 40 second remediation record".
+
+
+### Final remediation (PR 40, F15)
+
+The archived-identity protection holds only while the archival history is trustworthy. Unreadable or unconfirmed evidence (it could be a newer archival) makes every identity restore as an independent copy; compaction replaces individual tombstones by the summary only once the summary is durable. The same verdict is re-applied by the store at the restore commit. See ADR 0043 "PR 40 final remediation record".

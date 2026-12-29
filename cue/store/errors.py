@@ -32,6 +32,7 @@ IO_FAILED = 'IO_FAILED'                       # a filesystem operation failed be
 DESTRUCTIVE_TRANSITION = 'DESTRUCTIVE_TRANSITION'   # an ordinary library edit would remove or rewrite retained material
 LIMIT_EXCEEDED = 'LIMIT_EXCEEDED'             # a document would exceed a bound or schema rule enforced when the store is read
 EVIDENCE_FAILED = 'EVIDENCE_FAILED'           # backup evidence could not be persisted (V4.3): the external archive, if any, is unaffected
+ARCHIVED_IDENTITY_REFUSED = 'ARCHIVED_IDENTITY_REFUSED'   # F15: restoring under an original song identity is not proven safe (reasons and songs in detail)
 ARCHIVAL_REFUSED = 'ARCHIVAL_REFUSED'         # an explicit archival would release a retention root (reasons in detail)
 ATTEMPT_UNKNOWN = 'ATTEMPT_UNKNOWN'
 TIMING_NOT_ENABLED = 'TIMING_NOT_ENABLED'     # a timing operation on a format 1 store: the explicit one-way transition has not been made (ADR 0043 4.1)

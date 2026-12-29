@@ -219,6 +219,11 @@ def refusal(code: str, message: str = '') -> dict:
 # implements no backup, recovery, retention or storage policy of its own.
 # --------------------------------------------------------------------------------------------------------------------------------------
 _REASONS = {
+    'ARCHIVED_SONG_NEWER_STATE_EXISTS': ('destination', 'This song was archived from a newer state; this older archive is restored only as an independent copy, so removed revisions do not return.'),
+    'ARCHIVED_STATE_UNPROVEN': ('destination', 'This appliance cannot prove which archive recovered this song, so the archive is restored only as an independent copy.'),
+    'ARCHIVE_HISTORY_COMPACTED': ('destination', 'Older archival history was summarised, so this song is restored only as an independent copy.'),
+    'ARCHIVE_EVIDENCE_UNREADABLE': ('destination', 'Part of this appliance\'s archival history cannot be read, so this song is restored only as an independent copy.'),
+    'ARCHIVE_EVIDENCE_UNCONFIRMED': ('destination', 'A record of an earlier archival is not yet confirmed durable, so this song is restored only as an independent copy.'),
     'TIMING_NOT_ENABLED': ('destination', 'Timing storage must be enabled on this appliance before this song can be restored; nothing was changed.'),
     'TIMING_DOCUMENT_INVALID': ('archive', 'A timing document in the archive is not valid, so this song is not restored.'),
     'TIMING_UNSUPPORTED': ('archive', 'The archive holds timing knowledge this release does not support, so this song is not restored.'),

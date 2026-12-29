@@ -101,6 +101,7 @@ class Snapshot:
     build_capabilities: object = field(default_factory=lambda: MappingProxyType({}))   # build_id -> (unsupported required capabilities, pinned timing revisions)
     build_timing: object = field(default_factory=lambda: MappingProxyType({}))   # build_id -> ({song_id: song revision_id}, pins) for builds that PIN timing (T4)
     build_provenance: object = field(default_factory=lambda: MappingProxyType({}))   # build_id -> (provenance names, has reserved metadata) (T5 F01)
+    evidence_history: str = 'complete'   # F15: 'complete' | 'unreadable' (a document, entry or the directory cannot be read) | 'unconfirmed' (a tombstone not confirmed durable)
 
 
 @dataclass
@@ -208,6 +209,7 @@ class Store(TimingOps, TimingPins):
         self._evidence: dict = {}              # id -> Receipt | RestoreRecord | Tombstone (history; never a retention root)
         self._intent_raw: dict = {}            # txn -> the exact bytes of the intent as last validated or written by this store (F14)
         self._durable_residue: set = set()     # txns whose commit was CONFIRMED durable but whose intent could not be cleared (resolved residue)
+        self._evidence_unreadable: int = 0     # F15: evidence entries that could not be read at the last load (never silently cleared)
         self._evidence_uncertain: set = set()  # ids visible but not confirmed durable: never count as coverage
         self._active_exports: dict = {}        # txn -> receipt id of an export running in THIS process
         self._support: dict = {}       # build_id -> (manifest sha256, playback support): immutable, so cacheable
@@ -733,7 +735,7 @@ class Store(TimingOps, TimingPins):
             MappingProxyType(songs_of),
             MappingProxyType({rec.build_id: self.readiness(rec.build_id) for rec in (cat.builds if cat else ())}),
             self._uncertain is not None, rcpts, rest, tombs, evseq, cat.timing if cat else None, MappingProxyType(capab),
-            MappingProxyType(timing_of), MappingProxyType(prov_of))
+            MappingProxyType(timing_of), MappingProxyType(prov_of), self._evidence_history())
 
     # -- readable published builds ---------------------------------------------------------------------------------
     def _load_build(self, build_id: str):
@@ -1118,7 +1120,7 @@ class Store(TimingOps, TimingPins):
     def commit_library(self, *, sources=(), edit: Callable | None = None, pins_add=(), pins_remove=(),
                        extensions=None, expected_generation: int | None = None, category: str = 'created',
                        max_object_bytes: int = L.MAX_OBJECT_BYTES, restored_build: dict | None = None,
-                       timing_restore: dict | None = None) -> S.Catalog:
+                       timing_restore: dict | None = None, archive_identity: dict | None = None) -> S.Catalog:
         """The one transaction that changes the retained library: retain audio (`sources`), apply a domain edit
         `edit(library, new_assets) -> library` (create, rename, publish a song revision, reorder a setlist, ... all through
         the domain model), pin or unpin digests, add or extend extension roots. Returns the new committed catalog.
@@ -1139,6 +1141,11 @@ class Store(TimingOps, TimingPins):
             self._check_generation(expected_generation)
             if not self.shared.ledger.policy.categories.get(category):
                 raise StoreError(E.STORAGE_REFUSED, 'unknown storage category', {'reasons': ['CATEGORY_UNKNOWN']})
+            if archive_identity:                                       # F15: the store's own last word, under its mutex, on the CURRENT evidence
+                bad = self._archived_identity_refusals(archive_identity['export_id'], archive_identity['songs'])
+                if bad:
+                    raise StoreError(E.ARCHIVED_IDENTITY_REFUSED, 'a song identity restored as-is is not proven safe by the archival history',
+                                     {'reasons': sorted(set(bad.values())), 'songs': sorted(bad)})
             tr = self._plan_timing_restore(cat, timing_restore)        # T5: validated before anything is written; None for a plain restore
             srcs = self._plan_sources(sources, cat)
             modes, final_novel, temp_extra, repairs = self._plan_writes(srcs, cat)
@@ -2221,18 +2228,21 @@ class Store(TimingOps, TimingPins):
         return tuple(plan)
 
     # -- backup and archival evidence (V4.3) ------------------------------------------------------------------------
-    def _load_evidence(self) -> None:
-        """Read every evidence document (bounded, strict, never following links). History only: an unreadable document is
-        reported (EVIDENCE_UNREADABLE) and simply does not count; it never blocks collection because it names nothing
-        the store must keep."""
-        docs, d = {}, self._p(L.RECEIPTS)
+    def _scan_evidence(self):
+        """Read every evidence document (bounded, strict, never following links): (docs, problems, unreadable count). History only: an unreadable
+        document is reported (EVIDENCE_UNREADABLE) and does not count as coverage; it never blocks collection because it names nothing the store
+        must keep. F15: it is COUNTED, because an unreadable document could be a newer archival; the unreadable history is never taken as empty."""
+        docs, problems, bad, d = {}, [], 0, self._p(L.RECEIPTS)
         try:
             names = sorted(os.listdir(d))
         except FileNotFoundError:
             names = []
+        except OSError as e:
+            problems.append(Problem(E.EVIDENCE_UNREADABLE, 'receipts', getattr(e, 'strerror', None) or 'the evidence directory cannot be listed'))
+            return docs, problems, 1
         if len(names) > 4 * (EV.KEEP_VERIFIED + EV.KEEP_RESTORES + EV.KEEP_TOMBSTONES + EV.KEEP_FAILED):
-            self._problems.append(Problem(E.EVIDENCE_UNREADABLE, 'receipts', 'too many evidence entries; not read'))
-            names = []
+            problems.append(Problem(E.EVIDENCE_UNREADABLE, 'receipts', 'too many evidence entries; not read'))
+            return docs, problems, 1
         for n in names:
             p = os.path.join(d, n)
             try:
@@ -2240,9 +2250,46 @@ class Store(TimingOps, TimingPins):
                     raise StoreError(E.STORE_CORRUPT, 'unexpected entry')
                 docs[n[:-5]] = EV.decode(fsio.parse_json(fsio.read_bounded(p, EV.MAX_DOC_BYTES)), self.store_id, n[:-5])
             except (StoreError, OSError) as e:
-                self._problems.append(Problem(E.EVIDENCE_UNREADABLE, f'receipts/{n[:40]}', getattr(e, 'message', str(e))))
+                bad += 1
+                problems.append(Problem(E.EVIDENCE_UNREADABLE, f'receipts/{n[:40]}', getattr(e, 'message', str(e))))
+        return docs, problems, bad
+
+    def _load_evidence(self) -> None:
+        docs, problems, bad = self._scan_evidence()
+        self._problems.extend(problems)
+        self._evidence_unreadable = bad
         self._evidence = docs
         self._evidence_uncertain &= set(docs)
+
+    def _evidence_history(self) -> str:
+        """F15: is the archival history trustworthy enough to prove that a song identity was never archived? (see `EV.archived_identity_verdict`)"""
+        if self._evidence_unreadable:
+            return EV.HISTORY_UNREADABLE
+        if any(isinstance(self._evidence.get(i), EV.Tombstone) for i in self._evidence_uncertain):
+            return EV.HISTORY_UNCONFIRMED
+        return EV.HISTORY_COMPLETE
+
+    def check_archived_identities(self, export_id: str, song_ids) -> dict:
+        """F15: the authoritative last word on restoring `song_ids` under their ORIGINAL identities from the archive `export_id`. Evaluated against
+        the evidence as it is now: the directory is read again (evidence changes without advancing the catalog generation) and the same pure
+        verdict as restore planning is applied. {song_id: stable reason} of the identities that may not be reused (empty when all may)."""
+        with self._mutex:
+            return self._archived_identity_refusals(export_id, song_ids)
+
+    def _archived_identity_refusals(self, export_id: str, song_ids) -> dict:
+        if self.catalog is None or self.catalog.timing is None:
+            return {}                                       # a store that never crossed the timing transition keeps its V4.3 behaviour
+        docs, _, bad = self._scan_evidence()
+        history = EV.HISTORY_UNREADABLE if (bad or self._evidence_unreadable) else self._evidence_history()
+        gen = self.catalog.generation
+        tombs = [d for d in docs.values() if isinstance(d, EV.Tombstone) and d.effective_generation <= gen]
+        rcpts = [d for d in self._evidence.values() if isinstance(d, EV.Receipt)] + [d for d in docs.values() if isinstance(d, EV.Receipt)]
+        out = {}
+        for sid in song_ids:
+            why = EV.archived_identity_verdict(history, tombs, rcpts, export_id, sid)
+            if why is not None:
+                out[sid] = why
+        return out
 
     def _evidence_view(self) -> tuple:
         """(evidence_seq, receipts, restores, tombstones) for the snapshot. A receipt whose durability is unconfirmed is
@@ -2293,12 +2340,15 @@ class Store(TimingOps, TimingPins):
         self._evidence_uncertain.discard(ident)
 
     def _compact_evidence(self) -> None:
-        """Bounded history (ADR 0031). Best effort and total: a failure leaves more history, never less evidence."""
+        """Bounded history (ADR 0031). Best effort and total: a failure leaves more history, never less evidence. F15: individual tombstones are
+        dropped ONLY after the summary that replaces them is durably established; a failed or unconfirmed summary write drops nothing; the previous
+        summary is dropped only after the new one is durable."""
         try:
             victims = EV.compaction_victims(self._evidence.values())
             dropped = [self._evidence[v] for v in victims if isinstance(self._evidence.get(v), EV.Tombstone) and not self._evidence[v].summary]
             if dropped and self.catalog is not None and self.catalog.timing is not None:   # F13 (timing stores; a legacy store keeps its V4.3 evidence exactly)
-                self._write_tombstone_summary(max(d.seq for d in dropped))
+                if not self._write_tombstone_summary(max(d.seq for d in dropped)):
+                    return                                  # not confirmed durable: keep EVERYTHING (more evidence, never less)
                 victims = EV.compaction_victims(self._evidence.values())
             for v in victims:
                 try:
@@ -2313,13 +2363,23 @@ class Store(TimingOps, TimingPins):
         except Exception as e:
             self._note_cleanup_failure('receipts', e if isinstance(e, OSError) else OSError(str(e)))
 
-    def _write_tombstone_summary(self, floor: int) -> None:
+    def _write_tombstone_summary(self, floor: int) -> bool:
         """The ONE summary tombstone: compaction dropped individual archival tombstones up to `floor`. It carries no song and no identity; it makes
-        restore planning conservative (an unseen song identity is restored as a copy) because absence of a tombstone is no longer proof of absence."""
+        restore planning conservative (an unseen song identity is restored as a copy) because absence of a tombstone is no longer proof of absence.
+        True only when the summary is durable (the rename happened AND the directory synchronisation is confirmed); an unconfirmed summary is
+        confirmed again here, and while it is not, nothing it would replace may be dropped."""
         old = [d for d in self._evidence.values() if isinstance(d, EV.Tombstone) and d.summary]
         t = EV.Tombstone(L.new_id(), self._next_seq(), 'compacted-history', 'archival history compacted', 0, 0, None, None,
                          old[-1].clock if old else 'unavailable', None, True)
-        self._put_evidence(t, EV.encode_tombstone(t, self.store_id))
+        durable = self._put_evidence(t, EV.encode_tombstone(t, self.store_id))
+        if not durable:
+            try:
+                fsio.fsync_dir(self._p(L.RECEIPTS))
+                self._evidence_uncertain.discard(t.tombstone_id)
+                durable = True
+            except OSError:
+                durable = False
+        return durable
 
     def _small_admission(self, nbytes: int, extra: int = 0):
         n = L.alloc(nbytes)
@@ -2616,9 +2676,13 @@ class Store(TimingOps, TimingPins):
                 txn, sdir = self._begin_in(adm)
                 try:
                     self._write_intent(S.Intent(txn, 'archive', before[0], before[1], gone_digests), sdir, 'intent')
+                    durable_all = True
                     for t, d in zip(tombs, tomb_data):
                         written.append(t.tombstone_id)
-                        self._put_evidence(t, d)
+                        durable_all = self._put_evidence(t, d) and durable_all
+                    if not durable_all:                      # F15: the tombstones must be durable BEFORE the catalog commit makes them effective
+                        fsio.fsync_dir(self._p(L.RECEIPTS))  # an OSError here is a PRE-commit failure: the tombstones are dropped, nothing committed
+                        self._evidence_uncertain.difference_update(written)
                     adm.recheck(0, L.alloc(len(data)) + 2 * L.ALLOC_BLOCK)
                     self.fault('archive.catalog.before')
                     self._commit_point(self._p(L.CATALOG), data, sdir, 'catalog')

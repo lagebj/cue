@@ -693,3 +693,32 @@ An independent review of e8fbeda found six further defects. The accepted decisio
 **Compatibility.** Evidence documents gain optional fields only (`Tombstone.archive_export_id`, `Tombstone.summary`, `Receipt.build_id`), written ONLY by a store that has crossed the timing transition (a store the frozen V4.3 reader can open still writes exactly the V4.3 evidence, proved by `test_t5_second_f08_compat`, and keeps the V4.3 restore planning), so every earlier document is unchanged and still decodes; an older reader that meets one of the new fields refuses it as invalid evidence rather than misreading it. No catalog or archive format changed in this round (format 3 now also carries a lineage-only song).
 
 **Remaining software limitations.** (1) Restoration under an archived identity is decided at planning and re-derived at execution by the service; the store's `commit_library` does not know which archive a restore came from, so it is not an independent last word (the plan identity binds the decision; a changed history makes the plan stale). (2) A bulk removal of several approved revisions under ONE Full receipt completes only its first revision (each removal changes the song state the receipt covers); the operator backs up again between removals. (3) Evidence retained before this change has no `archive_export_id`; the covering receipt, while it exists, supplies it, otherwise the identity restores as a copy only. Hardware qualification remains NOT RUN.
+
+
+## PR 40 final remediation record (2026-12-29; F15 and F16; no new owner decision)
+
+| Finding | Root cause | Correction | Files | Regression tests |
+|---|---|---|---|---|
+| F15 fail-open restore when archival evidence is unreadable | an unreadable evidence document was only logged and the history was then read as EMPTY, so an identity with no readable tombstone looked unused; compaction also dropped individual tombstones without checking that the replacement summary was durable, and the archival tombstones' durability was not confirmed before the catalog commit | unreadable (document, stray entry, unlistable or over-bound directory) and unconfirmed history are explicit states (`evidence_history`: complete / unreadable / unconfirmed, visible after restart); the one pure verdict `archived_identity_verdict` is used by planning, execution AND the store commit (`commit_library(archive_identity=)`, re-reading the evidence under the store mutex, so evidence changes that do not advance the generation are caught); under unreadable or unconfirmed history every identity restores only as an independent copy (or is skipped), even when an older tombstone is readable; compaction drops nothing unless the summary is durable and replaces the old summary only after the new one is; archival tombstones are confirmed durable before the catalog commits | `cue/store/evidence.py`, `store.py`, `errors.py`, `cue/backup/service.py`, `presentation.py` | `test_backup_archived_identity_evidence` (20) |
+| F16 batch reclamation reported per step | per-step observations were summed: a document awaiting cleanup after step 1 and reclaimed by step 2's recovery was counted pending, and its bytes became "unrelated maintenance" | one baseline of the reviewed selection's unique documents before the first mutation, one read-only reconciliation of the final state (removed, retained by a root, pending, already absent), unrelated maintenance = what the recoveries freed beyond the selection; `cleanup` and `physical` describe the CURRENT obligation; the history of failures that occurred is a `diagnostics` entry only | `cue/backup/service.py` | `test_storage_timing_removal_accounting` (17) |
+
+### Reproductions (same script on c043027 and on this branch)
+
+```
+== BEFORE c043027
+F15: restart problems=['EVIDENCE_UNREADABLE'] history=n/a (no such state)
+F15: plan from backup A: action=restore reason=None
+F15: original identity 'alpha' recreated=True; revisions under it=[1, 2]; independent copies=0
+F16: on disk afterwards: [False, False] (False = absent)
+F16: reclaimed_bytes=4096 documents_removed=1 awaiting_cleanup=1 unrelated_bytes=4096 physical=pending cleanup={'failed': True, 'reason': 'CLEANUP_FAILED'}
+== AFTER HEAD
+F15: restart problems=['EVIDENCE_UNREADABLE'] history=unreadable
+F15: plan from backup A: action=copy reason=ARCHIVE_EVIDENCE_UNREADABLE
+F15: original identity 'alpha' recreated=False; revisions under it=-; independent copies=1
+F16: on disk afterwards: [False, False] (False = absent)
+F16: reclaimed_bytes=8192 documents_removed=2 awaiting_cleanup=0 unrelated_bytes=0 physical=complete cleanup={'failed': False, 'reason': None}
+```
+
+**Operator-visible changes.** `inspect.restore_plan` rows may state `ARCHIVE_EVIDENCE_UNREADABLE` or `ARCHIVE_EVIDENCE_UNCONFIRMED` (restored as an independent copy; a store-level `ARCHIVED_IDENTITY_REFUSED` between review and commit is reported as `PLAN_STALE`). A removal result gains an additive `diagnostics` object (`cleanup_failures_during_execution`, `unrelated_cleanup_outstanding`, `recovery_report_missing`); `physical`, `cleanup` and `selection` now describe the final state of the whole operation. No other contract changed.
+
+**Limitations.** Unreadable evidence is never repaired or deleted automatically: while an entry cannot be read, restores of archives on that appliance are offered as copies (the operator can still recover everything; removing or restoring the damaged entry and restarting returns the history to complete). The archived-identity check still depends on evidence the store itself wrote; a medium-only restore onto an appliance whose evidence directory was wiped entirely is indistinguishable from a clean appliance. Software, simulated-medium and fault-injection (real process death at evidence boundaries) verification only; hardware, USB, FAT32/exFAT, power-loss, ENOSPC and clean-appliance acceptance (A117, A21, A22) are NOT RUN.

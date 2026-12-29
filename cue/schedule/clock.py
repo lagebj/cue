@@ -27,7 +27,7 @@ from collections import deque
 from dataclasses import dataclass
 from enum import Enum
 
-from cue.domain.timing import CandidateProfile, TEMPO_MBPM, VerifiedApprovedMeaning, VerifiedPublishedPin, document_digest, song_revision_structure
+from cue.domain.timing import CandidateProfile, TimingError, TEMPO_MBPM, VerifiedApprovedMeaning, VerifiedPublishedPin, document_digest, song_revision_structure
 
 from .beatmap import TEMPO_BOUNDS, BeatMap
 
@@ -183,14 +183,37 @@ def _meaning_of(verified):
 
 @dataclass(frozen=True)
 class ApprovedContext:
-    """The ACTUAL song context an approved timing meaning was verified against: the song, the exact published revision and that revision's
-    cues in order. A `VerifiedApprovedMeaning` is portable and names no song, and a caller's song label proves nothing; this narrow value is
-    built only by `approved_context`, which checks the meaning's portable structure against the library's own song revision, so the
-    song/cue association comes from the library and never from a label or from a setlist position. No persistence, no management."""
+    """The ACTUAL song context an approved timing meaning was verified against. A `VerifiedApprovedMeaning` is portable and names no song, and a
+    caller's label proves nothing, so this value holds the authoritative immutable inputs (the library, the song, the exact published revision and
+    the verified meaning) and DERIVES everything else from them: the cue identities and their order are read from that revision, never stored.
+    Its invariant is checked on EVERY construction, `dataclasses.replace` included: the pin's song is this song, and the portable structure of
+    this exact song revision is the verified meaning's structure. An inconsistent context therefore cannot exist. Restore-style identity
+    remapping stays valid because only the portable structure is compared. No persistence, no management, no cryptography: an internal
+    integrity requirement."""
+    library: object
     song_id: str
     song_revision_id: str
-    cue_ids: tuple                  # the cue identities of that revision, in order: the position IN THE SONG REVISION is the cue ordinal
     verified: object                # the VerifiedPublishedPin or VerifiedApprovedMeaning
+
+    def __post_init__(self):
+        meaning, pin = _meaning_of(self.verified)
+        if meaning is None:
+            raise ValueError('APPROVED_UNVERIFIED: a verified published pin or approved meaning is required')
+        if pin is not None and pin.song_id != self.song_id:
+            raise ValueError('SONG_CONTEXT_MISMATCH: the pin belongs to another song')
+        try:
+            structure = song_revision_structure(self.library, self.song_id, self.song_revision_id)
+        except TimingError as e:
+            raise ValueError(f'SONG_CONTEXT_MISMATCH: the library holds no such song revision ({e})') from e
+        if structure != meaning.structure or meaning.revision.context.cue_count != structure.cue_count:
+            raise ValueError('SONG_CONTEXT_MISMATCH: the meaning was not verified against this song revision')
+
+    @property
+    def cue_ids(self) -> tuple:
+        """The cue identities of the exact song revision, in order: the position IN THE SONG REVISION is the cue ordinal."""
+        song = next(x for x in self.library.songs if x.song_id == self.song_id)
+        rev = next(x for x in song.revisions if x.revision_id == self.song_revision_id)
+        return tuple(c.cue_id for c in rev.cues)
 
     @property
     def meaning(self):
@@ -213,23 +236,14 @@ class ApprovedContext:
         return self.meaning.profile
 
     def ordinal_of(self, cue_id):
-        return self.cue_ids.index(cue_id) if cue_id in self.cue_ids and self.cue_ids.count(cue_id) == 1 else None
+        ids = self.cue_ids
+        return ids.index(cue_id) if ids.count(cue_id) == 1 else None
 
 
 def approved_context(library, song_id: str, song_revision_id: str, verified) -> ApprovedContext:
     """Bind a verified approved meaning (published pin or unpublished) to a song revision of the library. Refuses (ValueError with a stable
     code first) a meaning that is not verified, a pin of another song, and a meaning whose portable structure is not that revision's."""
-    meaning, pin = _meaning_of(verified)
-    if meaning is None:
-        raise ValueError('APPROVED_UNVERIFIED: a verified published pin or approved meaning is required')
-    if pin is not None and pin.song_id != song_id:
-        raise ValueError('SONG_CONTEXT_MISMATCH: the pin belongs to another song')
-    structure = song_revision_structure(library, song_id, song_revision_id)
-    if structure != meaning.structure or meaning.revision.context.cue_count != structure.cue_count:
-        raise ValueError('SONG_CONTEXT_MISMATCH: the meaning was not verified against this song revision')
-    song = next(x for x in library.songs if x.song_id == song_id)
-    rev = next(x for x in song.revisions if x.revision_id == song_revision_id)
-    return ApprovedContext(song_id, song_revision_id, tuple(c.cue_id for c in rev.cues), verified)
+    return ApprovedContext(library, song_id, song_revision_id, verified)
 
 
 def prior_from_approved(verified, passage_key: str, *, song_id: str | None = None, age_days: int = 0) -> TimingPrior:

@@ -292,14 +292,69 @@ class F16ApprovedProfileIdentityTests(unittest.TestCase):
         self.assertEqual(self.refusal(p, pin_only), 'PRIOR_ASSOCIATION_UNVERIFIED')
         self.assertEqual(self.refusal(p, VERIFIED, cue=None), 'PRIOR_CUE_UNKNOWN')
 
-    def test_contradictory_association_information_is_refused(self):
-        p = prior()
-        short = dataclasses.replace(VERIFIED, cue_ids=('c1',))                                  # the revision has 2 cues
-        dup = dataclasses.replace(VERIFIED, cue_ids=('c1', 'c1'))
-        self.assertEqual(self.refusal(p, short), 'PRIOR_ASSOCIATION_CONTRADICTORY')
-        self.assertEqual(self.refusal(p, dup), 'PRIOR_ASSOCIATION_CONTRADICTORY')
-        other_song = dataclasses.replace(VERIFIED, song_id='beta')
-        self.assertEqual(self.refusal(p, other_song), 'PRIOR_WRONG_SONG')
+    def test_contradictory_association_information_cannot_be_constructed(self):
+        """F17 (supersedes the cardinality-only checks): the cue list is DERIVED from the authoritative song revision, never stored, and the
+        invariant is re-checked on every construction, `dataclasses.replace` included."""
+        with self.assertRaises(TypeError):
+            dataclasses.replace(VERIFIED, cue_ids=tuple(reversed(VERIFIED.cue_ids)))           # reordered cue identities: not a field at all
+        with self.assertRaises(TypeError):
+            dataclasses.replace(VERIFIED, cue_ids=('c1',))
+        with self.assertRaises(ValueError):
+            dataclasses.replace(VERIFIED, song_id='beta')                                      # contradictory song identity
+        unpublished = approved_context(self.LIB, 'alpha', 'r1', VERIFIED.meaning)
+        with self.assertRaises(ValueError):
+            dataclasses.replace(unpublished, song_id='beta')                                   # relabelled unpublished context
+        with self.assertRaises(ValueError):
+            dataclasses.replace(unpublished, song_revision_id='r2')                            # contradictory revision identity (another structure)
+        with self.assertRaises(ValueError):
+            dataclasses.replace(VERIFIED, song_revision_id='r2')
+        with self.assertRaises(ValueError):
+            dataclasses.replace(unpublished, song_revision_id='no-such-revision')
+        with self.assertRaises(ValueError):
+            approved_context(self.LIB, 'alpha', 'r1', object())                                # nothing verified
+        self.assertEqual(VERIFIED.cue_ids, ('c1', 'c2'))                                       # the valid, unchanged context is intact
+        self.assertEqual(dataclasses.replace(VERIFIED).cue_ids, ('c1', 'c2'))
+
+    def test_a_same_length_substitution_of_a_cue_identity_is_derived_not_claimed(self):
+        from cue.domain.model import Cue
+        lib2 = TR.with_song_revision(self.LIB, 'alpha', 'r1', lambda r: dataclasses.replace(r, cues=(dataclasses.replace(r.cues[0], cue_id='z1'),) + r.cues[1:]))
+        ctx = approved_context(lib2, 'alpha', 'r1', VERIFIED.meaning)                          # same portable structure: the same meaning verifies
+        self.assertEqual(ctx.cue_ids, ('z1', 'c2'))
+        p = prior_from_approved(ctx, 'p1')
+        self.assertIsNone(self.refusal(p, ctx, mode=TimingMode.REHEARSAL, cue='z1'))           # the authoritative revision decides ...
+        self.assertEqual(self.refusal(p, ctx, mode=TimingMode.REHEARSAL, cue='c1'), 'PRIOR_CUE_UNKNOWN')   # ... c1 is no cue of it
+        self.assertEqual(self.refusal(prior(), VERIFIED, cue='z1'), 'PRIOR_CUE_UNKNOWN')
+
+    def test_portable_identity_remapping_stays_valid_for_published_and_unpublished_contexts(self):
+        remapped = TR.remapped()                                                                # every identity new, the same musical structure
+        rsong, rrev = remapped.songs[0].song_id, remapped.songs[0].revisions[0].revision_id
+        for source in (VERIFIED.verified, VERIFIED.meaning):
+            if source is VERIFIED.verified:
+                with self.assertRaises(ValueError):
+                    approved_context(remapped, rsong, rrev, source)                             # a PIN names its own song: a restored copy has another
+                continue
+            ctx = approved_context(remapped, rsong, rrev, source)                               # the portable meaning verifies against the restored copy
+            self.assertEqual(ctx.cue_ids, ('x-c1', 'x-c2'))
+            self.assertIsNone(self.refusal(prior_from_approved(ctx, 'p1'), ctx, mode=TimingMode.REHEARSAL, song=rsong, cue='x-c1'))
+            self.assertEqual(self.refusal(prior_from_approved(ctx, 'p1'), ctx, mode=TimingMode.REHEARSAL, song=rsong, cue='x-c2'), 'PRIOR_PASSAGE_UNASSOCIATED')
+            self.assertEqual(self.refusal(prior_from_approved(ctx, 'p1'), ctx, mode=TimingMode.REHEARSAL, song='alpha', cue='c1'), 'PRIOR_WRONG_SONG')
+
+    def test_integrated_go_the_unaltered_contexts_decide_and_forged_ones_never_reach_admission(self):
+        """Before (5f1a480): a reordered cue list let the p1 prior start playing at cue c2; a relabelled unpublished context started a beta rehearsal."""
+        items = [adaptive('p1', P_, opening=Opening(prior_allowed=True))]
+        plan2, _ = timed_plan(items, cue_id='c2')                                                 # the second cue of the revision (admission is the authority)
+        adm, rt = admit_timing(plan2, env(prior=prior(), verified=VERIFIED), Purpose.SIMULATION)
+        self.assertEqual(adm.prior_refusal, 'PRIOR_PASSAGE_UNASSOCIATED')                         # the authoritative order refuses the cue
+        pb, eng, plan = harness(items, environment=env(prior=prior(), verified=VERIFIED))         # cue c1: the same prior legitimately serves
+        self.assertTrue(pb.go().started)
+        self.assertEqual(pb.last_timing_admission.openings[0][1], 'start')
+        unpublished = approved_context(self.LIB, 'alpha', 'r1', VERIFIED.meaning)
+        plan, data = timed_plan([adaptive('p1', P_, opening=Opening(prior_allowed=True))], song='beta', cue_id='bc1')
+        for forged in (lambda: dataclasses.replace(unpublished, song_id='beta'), lambda: dataclasses.replace(VERIFIED, cue_ids=('c2', 'c1'))):
+            with self.assertRaises((ValueError, TypeError)):
+                forged()
+        adm, rt = admit_timing(plan, env(TimingMode.REHEARSAL, prior=prior_from_approved(unpublished, 'p1'), verified=unpublished), Purpose.SIMULATION)
+        self.assertEqual(adm.prior_refusal, 'PRIOR_WRONG_SONG')
 
     def test_whole_song_knowledge_is_whole_song_only_and_never_a_fallback_for_a_cue(self):
         whole = verified(passage='p0')

@@ -184,11 +184,8 @@ def decode(doc, generation: int, song_ids) -> TimingCatalog:
         working = {}
         for key, v in w.items():
             _exact(v, ('cue_id',), 'a working association')
-            cue = v['cue_id']
-            if (key not in _KEY_OK or not (cue is None or (isinstance(cue, str) and not bad_id(cue)))
-                    or (key == 'p0') != (cue is None)):
-                raise _corrupt('a working association is invalid')
-            working[key] = cue
+            working[key] = v['cue_id']
+        check_working(working)
         song = TimingSong(tuple(obs), tuple(cands), tuple(revs), MappingProxyType(dict(sorted(working.items(), key=lambda kv: T._knum(kv[0])))),
                           rec['current'])
         _check_song(song, sid)
@@ -203,6 +200,49 @@ def decode(doc, generation: int, song_ids) -> TimingCatalog:
     if (problem := bounds_problem(tc)) is not None:
         raise _corrupt('the timing section exceeds a confirmed limit', constraint=problem)
     return tc
+
+
+def check_working(working) -> None:
+    """The one definition of a valid working association: known passage keys, a cue id (or None for the song-level key `p0` only)."""
+    for key, cue in working.items():
+        if (key not in _KEY_OK or not (cue is None or (isinstance(cue, str) and not bad_id(cue))) or (key == 'p0') != (cue is None)):
+            raise _corrupt('a working association is invalid')
+
+
+def check_export_song(s: TimingSong, sid: str, profile: str) -> None:
+    """The referential integrity of the timing records ONE export carries (T4 PR 38 F05); `StoreError(STORE_CORRUPT)` when invalid. The
+    same semantics as the catalog, applied to the part of it the profile reconstructs:
+
+    * `full`: the complete retained state, so every relationship resolves INSIDE the export (`_check_song`: ordering, uniqueness, supersession
+      to an earlier carried revision, candidate lineage to a carried revision, the current candidate and the working association together),
+      consecutive revision indexes, valid passage keys.
+    * `performance`: only the immutable revisions a published build pins. A revision's `index` and `supersedes` are historical provenance
+      of the store it came from and need not resolve inside the archive; the immutable relationships are already committed by the revision
+      document. Identities, digests, states and uniqueness are still validated; observations, candidates and working state must be absent.
+
+    A state outside `STATES`, an invalid identity or digest, a duplicate, or a dangling reference is never accepted because its digests are
+    otherwise correct."""
+    for r in s.revisions:
+        if not is_uuid(r.revision_id) or not is_sha(r.revision_digest) or not is_sha(r.profile_digest) or r.state not in STATES \
+                or not (r.supersedes is None or is_uuid(r.supersedes)) or type(r.index) is not int or r.index < 1:
+            raise _corrupt('a revision record is invalid', song=sid)
+    for c in s.candidates:
+        if not is_uuid(c.candidate_id) or not is_sha(c.digest) or not (c.based_on is None or is_uuid(c.based_on)):
+            raise _corrupt('a candidate record is invalid', song=sid)
+    for o in s.observations:
+        if not is_sha(o.digest) or not is_uuid(o.run_id):
+            raise _corrupt('an observation record is invalid', song=sid)
+    if profile == 'full':
+        _check_song(s, sid)
+        if [r.index for r in s.revisions] != list(range(1, len(s.revisions) + 1)):
+            raise _corrupt('revision indexes are not consecutive', song=sid)
+        check_working(s.working)
+        return
+    ids = [r.revision_id for r in s.revisions]
+    if len(set(ids)) != len(ids) or len({r.index for r in s.revisions}) != len(ids):
+        raise _corrupt('duplicate logical revision', song=sid)
+    if s.candidates or s.observations or s.working or s.current:
+        raise _corrupt('a performance export carries no working material', song=sid)
 
 
 def _check_song(s: TimingSong, sid: str) -> None:

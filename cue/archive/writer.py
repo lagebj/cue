@@ -53,6 +53,7 @@ class ExportSource:
     version: str = '1'
     build: object = None                # schema.BuildInfo of the published build exported (F03), or None
     stated: tuple | None = None         # prospective format 2 only (T5): the names STATED or INHERITED (`capabilities.stated`); None = not known
+    timing: object = None               # `archive.reconstruction.ExportTiming` of an export with ACTUAL timing content, else None (T4: identity only; T5 writes it)
 
     def closure(self) -> tuple:
         return tuple(sorted({d for s in self.songs for d in s.assets}))

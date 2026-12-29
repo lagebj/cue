@@ -177,6 +177,14 @@ An owner **product direction** of 2026-12-27, recorded as requirements, and the 
 
 **ADR 0043 T3 second remediation (PR 37, findings F06 to F08; T3 only).** No decision changed and no new owner decision is claimed: D-T3-1 to D-T3-4 above remain proposed for owner confirmation. F06 completed the shared timing-document integrity contract (one observation and propagation for every entry point; confirmed damage, unavailable verification and build-specific meaning kept apart), F07 made persisted capability lists validate in a safe order, and F08 made the pure viability evaluator measure the `capabilities.stated` provenance of the prospective format 2 manifest. The format 2 writer, reader and restore that must honour it remain T5; T4 to T6 stay unauthorised.
 
+**ADR 0043 T4 authorisation (owner, 2026-12-28; PR 37 merged as 1a74586).** The owner authorised **T4 only** by assignment: timing-aware backup coverage, structural fingerprints, export reconstruction identity and the PR 37 integrity-reporting carry-forward (a confirmed finding is never downgraded by a later inconclusive verification). No ADR changes status; T5, T6, deployment and any activation of adaptive timing in Performance are not authorised. D-T3-1 to D-T3-4 remain **proposed**, not confirmed by this assignment. Open owner questions are recorded in the ADR 0043 "T4 implementation record" (Full-export playback scope; stated provenance of a non-build export).
+
+**ADR 0043 T4 remediation (PR 38, findings F01 to F04).** Dependency completeness of the reconstruction identity, preservation of confirmed damage in structural recovery, correct editable-obligation semantics and snapshot immutability; no architecture changed. Recommended by the independent review and **not confirmed by the owner** (all remain proposed): D-T4-1 (explicit playback coverage scope for Full exports, separate from build pins), D-T4-2 (capability provenance of non-build exports), and the acceptance of D-T3-1 to D-T3-4. See the ADR 0043 "T4 remediation record".
+
+**ADR 0043 T4 second remediation (PR 38, finding F05).** Bidirectional reconstruction completeness (exact per-song closure, record referential integrity, pin validation before normalisation, authoritative source binding). No decision changed. The six recommended decisions (D-T3-1 to D-T3-4, D-T4-1, D-T4-2) remain **proposed**: no explicit owner confirmation is on record; owner approval is still required.
+
+**ADR 0043 T4 final remediation (PR 38, findings F06 and F07).** Authoritative source scope binding and one timing document role per digest; the T5 working-association restoration requirements are recorded, with owner question O-T5-1 exposed. The six recommended decisions remain **proposed**: no explicit owner confirmation is on record.
+
 ## Items not carried by an ADR
 
 | Item | Why | Where |

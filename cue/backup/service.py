@@ -20,11 +20,13 @@ import queue
 import threading
 import time
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Callable
 
 from ..archive import reader as R
 from ..archive import performance as PF
 from ..archive import schema as A
+from ..domain import reconstruction as RC
 from ..archive import viability as VB
 from ..archive import writer as W
 from ..archive.schema import ArchiveError
@@ -40,12 +42,14 @@ from ..store import evidence as EV
 from ..store import fsio
 from ..store import layout as L
 from ..store import schema as SS
+from ..store import timing_records as TR
 from ..store import view as V
 from ..store.errors import StoreError
 from ..store.store import AssetSource
 
 # Stable refusal codes of this service. They are the controller's reason codes (cue/controller/codes.py).
 SELECTION_INVALID = 'SELECTION_INVALID'
+SOURCE_SCOPE_INCONSISTENT = 'SOURCE_SCOPE_INCONSISTENT'     # PR 38 F06: the source is not the selection it was made from (a reason, under SELECTION_INVALID)
 LIBRARY_UNAVAILABLE = 'CAPABILITY_UNAVAILABLE'
 MEDIA_UNAVAILABLE, MEDIA_NOT_ELIGIBLE, MEDIA_NOT_PREPARED, MEDIA_BUSY, MEDIA_CHANGED = (
     'MEDIA_UNAVAILABLE', 'MEDIA_NOT_ELIGIBLE', 'MEDIA_NOT_PREPARED', 'MEDIA_BUSY', 'MEDIA_CHANGED')
@@ -387,13 +391,131 @@ class BackupService:
             raise ServiceError(PLAN_STALE, 'the published build changed before the export began')
 
     @staticmethod
-    def _fingerprints(lib, profile, ids) -> list:
-        """What the archive will reconstruct, fingerprinted from the library the export was derived from (F02)."""
+    def _inconsistent(why) -> 'ServiceError':
+        return ServiceError(SELECTION_INVALID, 'the timing facts of this export are inconsistent; no complete backup is possible',
+                            {'reason': E.TIMING_IDENTITY_INCONSISTENT, 'why': str(why)})
+
+    @staticmethod
+    def _check_records(profile, timing) -> None:
+        """Referential integrity of the timing records an export carries, by the store's own definition (`check_export_song`), profile-aware."""
+        held = {sid: ts for sid, ts in sorted((timing.songs if timing is not None else {}).items()) if ts is not None and not ts.empty}
+        for sid, ts in held.items():
+            try:
+                TR.check_export_song(ts, sid, profile)
+            except StoreError as e:
+                raise BackupService._inconsistent(e.message) from e
+        clash = TR.role_conflict(SimpleNamespace(songs=held))      # PR 38 F07: the store's own invariant over the WHOLE selected timing state
+        if clash is not None:
+            raise BackupService._inconsistent(f'one content digest is declared as incompatible timing document kinds: {clash[:12]}')
+
+    @staticmethod
+    def _fingerprints(lib, profile, ids, timing=None) -> list:
+        """What the archive will reconstruct, fingerprinted from the library the export was derived from (F02). `timing` is the export's
+        `ExportTiming` (None for an export without actual timing content: the V4.3 fingerprints exactly). Records are validated first."""
+        BackupService._check_records(profile, timing)
         out = []
         for i in ids:
-            play, full = FP.song_fingerprints(lib, i)
+            try:
+                comps = RC.song_components(profile, timing, i)
+            except RC.TimingIdentityError as e:
+                raise BackupService._inconsistent(e) from e
+            play, full = FP.song_fingerprints(lib, i, comps)
             out.append((i, play, full if profile == 'full' else None))
         return out
+
+    @staticmethod
+    def _identity(profile, export_id, scope, setlist_id, songs, library, build, gains, required, reserved, timing=None) -> str:
+        """The ONE call of `export_identity` for an intended source and for a verified manifest alike (PR 38 F05): VALIDATE first (the exact
+        per-song closure against the one canonical audio closure plus the declared timing, the records' referential integrity, pins,
+        completeness), canonicalise second, hash third. No identity exists for a representation that is invalid or incomplete, whichever
+        side it comes from, so two matching invalid representations never reconcile."""
+        try:
+            audio = {x.song_id: set(A.song_closure(library, x.song_id, profile)) for x in songs}
+            closures = {x.song_id: set(x.assets) for x in songs}
+            RC.check_closures(closures, audio, timing)
+            BackupService._check_records(profile, timing)
+            comp = RC.export_component(profile, timing, required, closures, build)
+        except RC.TimingIdentityError as e:
+            raise BackupService._inconsistent(e) from e
+        except KeyError as e:
+            raise BackupService._inconsistent(f'the exported songs and their content cannot be resolved: {e}') from e
+        return FP.export_identity(profile, export_id, scope, setlist_id, songs, library, build, gains, required, reserved, comp)
+
+    @staticmethod
+    def _authoritative_scope(snap, profile, scope, setlist_id, ids, pb) -> tuple:
+        """(unique song ids in order, setlist occurrences or None) of the AUTHORITATIVE selection, derived from the immutable published build,
+        the unpublished setlist of the snapshot or the operator's song selection, and never from the source being checked (PR 38 F06). A
+        published build's scope is its own setlist as published (`pb.snapshot`, cross-checked against its pinned entries): it may differ from the
+        current editable setlist. The occurrences of a setlist may repeat a song; the reconstruction records are the unique songs."""
+        if pb is not None:
+            sl = pb.snapshot.setlists[0] if pb.snapshot is not None and len(pb.snapshot.setlists) == 1 else None
+            if sl is None or sl.setlist_id != pb.setlist_id or pb.setlist_id != setlist_id:
+                raise BackupService._inconsistent('the published build does not carry its own setlist')
+            order = list(dict.fromkeys(sl.songs))
+            if order != list(dict.fromkeys(e.song_id for e in pb.build.entries)):
+                raise BackupService._inconsistent('the published build and its setlist name different songs')
+            return order, tuple(sl.songs)
+        if scope == 'setlist':
+            try:
+                sl = snap.library.setlist(setlist_id)
+            except (KeyError, StopIteration, AttributeError):
+                raise BackupService._inconsistent('the selected setlist is not retained') from None
+            return list(dict.fromkeys(sl.songs)), tuple(sl.songs)
+        return list(ids), None
+
+    @staticmethod
+    def _bind_source(snap, src: W.ExportSource, profile, scope, setlist_id, ids, pb=None) -> None:
+        """Bind an intended source to the selection it claims to represent (PR 38 F06), then to the timing of the store (`_bind_timing`).
+        The expected song scope comes from the authority (`_authoritative_scope`): a source cannot define the scope its own completeness is
+        judged against. The source must carry exactly those songs, once each and in order, as its library's songs and (for a setlist) the
+        setlist with its exact occurrences, and the identity of the build it was derived from. Applied at planning, at confirmation and
+        before the first write, from the snapshot the plan was made from."""
+        want, occurrences = BackupService._authoritative_scope(snap, profile, scope, setlist_id, ids, pb)
+        got = [x.song_id for x in src.songs]
+        lib = src.library
+        if src.profile != profile or src.scope != scope or src.setlist_id != (setlist_id if scope == 'setlist' else None):
+            raise BackupService._scope_mismatch('the source is not of the selected profile, scope and setlist')
+        if got != want or sorted(x.song_id for x in lib.songs) != sorted(want):
+            raise BackupService._scope_mismatch('the source omits, adds, duplicates or reorders songs relative to the authoritative selection')
+        if scope == 'setlist':
+            if len(lib.setlists) != 1 or lib.setlists[0].setlist_id != setlist_id or tuple(lib.setlists[0].songs) != occurrences:
+                raise BackupService._scope_mismatch('the source does not carry the selected setlist with its exact song occurrences')
+        elif lib.setlists:
+            raise BackupService._scope_mismatch('a song export carries no setlist')
+        if (src.build is None) != (pb is None) or (pb is not None and (src.build.build_id != pb.build_id or tuple(
+                (e.song_id, e.revision.revision_id) for e in pb.build.entries) != tuple(tuple(x) for x in src.build.entries))):
+            raise BackupService._scope_mismatch('the source is not derived from the selected immutable published build')
+        BackupService._bind_timing(snap, src, pb, want)
+
+    @staticmethod
+    def _scope_mismatch(why) -> 'ServiceError':
+        return ServiceError(SELECTION_INVALID, 'the export does not represent the selection it was made from',
+                            {'reason': SOURCE_SCOPE_INCONSISTENT, 'why': str(why)})
+
+    @staticmethod
+    def _bind_timing(snap, src: W.ExportSource, pb=None, ids=None) -> None:
+        """The intended source must represent its AUTHORITATIVE timing (PR 38 F05, F06). A Performance export of a published build carries
+        exactly that build's pins and the immutable revisions they name, never the current working profile, a newer revision or another
+        build's pins; a Full export carries the complete retained timing state of the AUTHORITATIVE song scope `ids` (never the songs the
+        source itself lists). A source that omits a required record together with its document is internally consistent but is not what the
+        store holds: refused. A verified manifest is judged by the facts it carries (`_identity`); a source is additionally bound here."""
+        tc = getattr(snap, 'timing', None)
+        ids = [x.song_id for x in src.songs] if ids is None else list(ids)
+        songs, pins, stated = {}, (), ()
+        try:
+            if pb is not None and pb.pins:
+                pins, stated = RC.pins_of(pb.pins), tuple(pb.stated)
+                if src.profile == 'performance':
+                    songs = {p.song_id: TR.TimingSong(revisions=(tc.song(p.song_id).revision(p.revision_id),)) for p in pins}
+                    if any(r is None for ts in songs.values() for r in ts.revisions):
+                        raise KeyError('a pinned revision is not retained')
+            if src.profile == 'full' and tc is not None:
+                songs = {sid: tc.song(sid) for sid in ids if not tc.song(sid).empty}
+        except (KeyError, AttributeError) as e:
+            raise BackupService._inconsistent(f'the authoritative timing of the source cannot be resolved: {e}') from e
+        expected = RC.ExportTiming(songs, pins, stated)
+        if not RC.same_timing(expected, src.timing, stated=bool(pins)):
+            raise BackupService._inconsistent('the source does not represent the timing of the store it was selected from')
 
     def _store_opener(self, digest: str):
         path = self.store.objects.path(digest)
@@ -435,6 +557,7 @@ class BackupService:
         d = self._target_facts(media_id)
         src = self.build_source(snap, profile, scope, ids, setlist_id, pb=pb)
         self._guard_timing(snap, src, pb)
+        self._bind_source(snap, src, profile, scope, setlist_id, ids if scope == 'songs' else None, pb)
         missing = [x for x in src.closure() if x not in src.sizes]
         if missing:
             raise ServiceError(SELECTION_INVALID, 'the selection names content the library does not hold')
@@ -530,6 +653,7 @@ class BackupService:
                 self._same_build(plan, pb)
             src = self.build_source(snap, profile, scope, ids, setlist_id, pb=pb)
             self._guard_timing(snap, src, pb)
+            self._bind_source(snap, src, profile, scope, setlist_id, ids if scope == 'songs' else None, pb)
             when, clock = self.clock()
             export_id = L.new_id()
             self.fault('backup.before_attempt')
@@ -538,9 +662,9 @@ class BackupService:
                     profile=profile, scope=scope, setlist_id=setlist_id,
                     songs=[(s.song_id, s.revision_index, s.revision_id) for s in src.songs], closure=src.closure(),
                     export_id=export_id, media_id=target.media_id, media_label=target.label, clock=clock,
-                    fingerprints=self._fingerprints(src.library, profile, [s.song_id for s in src.songs]),
-                    identity=FP.export_identity(profile, export_id, src.scope, src.setlist_id, src.songs, src.library, src.build,
-                                                src.gains, src.required, src.reserved),
+                    fingerprints=self._fingerprints(src.library, profile, [s.song_id for s in src.songs], src.timing),
+                    identity=self._identity(profile, export_id, src.scope, src.setlist_id, src.songs, src.library, src.build,
+                                            src.gains, src.required, src.reserved, src.timing),
                     expected_generation=snap.generation, expected_selection=snap.selection_seq,
                     build_id=None if pb is None else pb.build_id)
             except StoreError as e:
@@ -705,7 +829,9 @@ class BackupService:
             target.release()
 
     @staticmethod
-    def _matches_attempt(r, m: A.Manifest) -> bool:
+    def _matches_attempt(r, m: A.Manifest, timing=None) -> bool:
+        """`timing`: the `ExportTiming` the verified manifest reconstructs. A format 1 manifest carries none (None); the format 2 reader of T5
+        supplies it. A timing-aware attempt is therefore never matched by a manifest that cannot show its timing."""
         if m.profile != r.profile or {(s.song_id, s.revision_index, s.revision_id) for s in m.songs} != set(r.songs):
             return False
         if sorted({d for s in m.songs for d in s.assets}) != list(r.closure):
@@ -716,13 +842,20 @@ class BackupService:
             return False
         if m.export_id != r.export_id or r.identity is None:
             return False                  # a receipt without a complete semantic identity is never inferred recoverable
-        if r.identity != FP.export_identity(m.profile, m.export_id, m.scope, m.setlist_id, m.songs, m.library, m.build,
-                                            m.gains, m.required, m.reserved):
-            return False                  # same audio and structure, different arrangement or approved semantics
+        try:
+            theirs = BackupService._identity(m.profile, m.export_id, m.scope, m.setlist_id, m.songs, m.library, m.build, m.gains,
+                                             m.required, m.reserved, timing)
+        except ServiceError:
+            return False                  # contradictory timing facts in the manifest: never inferred recoverable
+        if r.identity != theirs:
+            return False                  # same audio and structure, different arrangement, approved semantics or timing state
         want = {i: (p, e) for i, p, e in r.fingerprints}
-        for s in m.songs:
-            play, full = FP.song_fingerprints(m.library, s.song_id)
-            if want.get(s.song_id) != (play, full if m.profile == 'full' else None):
+        try:
+            got = BackupService._fingerprints(m.library, m.profile, [s.song_id for s in m.songs], timing)
+        except ServiceError:
+            return False
+        for (sid, play, full) in got:
+            if want.get(sid) != (play, full):
                 return False
         return True
 

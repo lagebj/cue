@@ -525,7 +525,7 @@ Feature: Setlist export, archival and restoration
     When the evidence is reconciled
     Then each case is refused, no verified receipt, no backup coverage and no reclamation authority is established
 
-  @status:planned @spec:A117 @adr:0043 @adr:0037
+  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_export_identity_timing.TimingIndependentTests.test_a_timing_independent_identity_is_the_v43_identity_byte_for_byte @test:tests.test_export_identity_timing.TimingIndependentTests.test_an_opaque_legacy_adaptive_timing_declaration_establishes_no_timing_content @test:tests.test_export_identity_timing.TimingIndependentTests.test_timing_support_in_the_store_changes_no_timing_independent_identity @test:tests.test_backup_timing_coverage.FingerprintTests.test_a_song_without_timing_keeps_its_fingerprints_byte_for_byte @test:tests.test_backup_timing_coverage.CoverageTests.test_a_valid_legacy_playback_receipt_keeps_its_meaning_for_unchanged_playback_material @test:tests.test_backup_timing_coverage.CoverageTests.test_a_legacy_full_receipt_never_becomes_full_timing_aware_coverage
   Scenario: Timing-independent exports keep the V4.3 fingerprint and reconstruction identity
     Given verified format 1 receipts and a timing-independent export from a format 2 store
     When fingerprints, identities and coverage are evaluated
@@ -629,3 +629,23 @@ Feature: Setlist export, archival and restoration
     Given a published build that pins an approved timing revision and a release that writes only archive format 1
     When a Performance or Full backup of that build is planned, confirmed, started or attempted directly at the store
     Then it is refused at every stage before any write, no plan becomes executable by omitting the pins, no receipt, archive, partial archive or reclamation authority results, and timing-independent backups and restores are unchanged
+
+  # ---- V4T T4 final remediation (PR 38): authoritative scope, one role per digest, and the T5 working-association requirement ----
+
+  @status:implemented @spec:A117 @adr:0043 @test:tests.test_backup_authoritative_scope.Pinned.test_the_review_reproduction_a_full_export_without_its_second_song_and_that_songs_timing @test:tests.test_backup_authoritative_scope.Pinned.test_a_performance_export_without_one_selected_song @test:tests.test_backup_authoritative_scope.Pinned.test_an_export_introducing_an_unselected_song @test:tests.test_backup_authoritative_scope.Pinned.test_duplicate_song_reconstruction_records @test:tests.test_backup_authoritative_scope.Pinned.test_repeated_song_occurrences_keep_occurrences_and_unique_records_distinct @test:tests.test_backup_authoritative_scope.Pinned.test_an_older_build_is_bound_to_its_own_scope_not_to_the_current_editable_setlist @test:tests.test_backup_authoritative_scope.Independent.test_a_published_build_export_that_omits_a_song_is_refused_at_planning_and_nothing_is_written @test:tests.test_backup_authoritative_scope.Independent.test_a_song_selection_that_omits_or_adds_a_song_or_duplicates_a_record_is_refused @test:tests.test_backup_authoritative_scope.Independent.test_confirmation_and_the_first_write_revalidate_the_scope @test:tests.test_backup_authoritative_scope.Independent.test_a_selection_changed_between_planning_and_execution_is_refused
+  Scenario: An intended export is bound to the authoritative selection and never defines its own scope
+    Given a published build, an unpublished setlist or an operator song selection, and a source that omits a selected song with its timing records, adds an unselected song or duplicates a song record
+    When the backup is planned, confirmed or started
+    Then the expected songs come from the immutable build, the snapshot setlist or the operator selection, the source is refused before any attempt, receipt or write, and repeated setlist occurrences stay distinct from unique reconstruction records
+
+  @status:implemented @spec:A117 @adr:0043 @test:tests.test_export_document_roles.IncompatibleRoleTests.test_an_observation_and_a_profile_sharing_a_digest @test:tests.test_export_document_roles.IncompatibleRoleTests.test_a_profile_and_an_immutable_revision_document_sharing_a_digest @test:tests.test_export_document_roles.IncompatibleRoleTests.test_incompatible_roles_declared_across_different_exported_songs @test:tests.test_export_document_roles.IncompatibleRoleTests.test_matching_malformed_intent_and_manifest_do_not_reconcile_even_with_a_valid_historical_intent @test:tests.test_export_document_roles.LegitimateSharingTests.test_same_kind_content_shared_across_songs_is_legitimate @test:tests.test_export_document_roles.LegitimateSharingTests.test_the_same_profile_bytes_referenced_by_distinct_logical_revisions
+  Scenario: A content digest has one timing document role in an export
+    Given a selected timing state in which one digest is declared as an observation, a candidate, a profile or an immutable revision document in incompatible ways, within one song or across songs
+    When its reconstruction identity is calculated or an attempted export is reconciled
+    Then it is refused as inconsistent by the store's own role invariant, matching malformed intent and manifest do not reconcile, and legitimate same-kind sharing and distinct logical revisions of identical bytes are unaffected
+
+  @status:planned @spec:A117 @adr:0043
+  Scenario: Restoring a working association never silently adopts, substitutes or drops timing knowledge
+    Given a Full archive whose working association refers to a cue that no longer exists in the song structure the archive carries
+    When a timing-aware restore is planned and applied
+    Then a valid historical association is told apart from malformed state by the timing documents and their portable musical structure, applicable cue identities are remapped faithfully, a stale association is never adopted as valid for the current structure and no other cue is substituted, nothing is dropped merely to finish, material that cannot be reconstructed faithfully is refused conservatively with the reason, approved timing meaning and published pins are preserved, and no restored candidate is approved and no restored build is activated

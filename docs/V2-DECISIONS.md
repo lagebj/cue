@@ -183,6 +183,8 @@ An owner **product direction** of 2026-12-27, recorded as requirements, and the 
 
 **ADR 0043 T4 second remediation (PR 38, finding F05).** Bidirectional reconstruction completeness (exact per-song closure, record referential integrity, pin validation before normalisation, authoritative source binding). No decision changed. The six recommended decisions (D-T3-1 to D-T3-4, D-T4-1, D-T4-2) remain **proposed**: no explicit owner confirmation is on record; owner approval is still required.
 
+**ADR 0043 T4 final remediation (PR 38, findings F06 and F07).** Authoritative source scope binding and one timing document role per digest; the T5 working-association restoration requirements are recorded, with owner question O-T5-1 exposed. The six recommended decisions remain **proposed**: no explicit owner confirmation is on record.
+
 ## Items not carried by an ADR
 
 | Item | Why | Where |

@@ -204,7 +204,7 @@ class ProfileSpecificTests(Base):
 
 class AuthoritativeBindingTests(Base):
     def bind(self, src, pb):
-        BS._bind_timing(self.r.store.snapshot(), src, pb)
+        BS._bind_source(self.r.store.snapshot(), src, src.profile, src.scope, pb.setlist_id, None, pb)
 
     def test_a_source_that_represents_its_authoritative_build_is_bound(self):
         self.bind(self.source(), self.r.pb(self.bid))

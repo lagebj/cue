@@ -140,6 +140,7 @@ class Receipt:
     exported_bytes: int = 0
     media_safe_to_remove: bool | None = None
     fps: Mapping | None = None          # song_id -> (playback_fp, editable_fp | None): the structure the archive carries
+    build_id: str | None = None         # the published build a Performance export carries (F14); None for a song archive
 
     @property
     def verified(self) -> bool:
@@ -217,6 +218,17 @@ def protections(inv: Inventory, song: SongEntry) -> tuple:
         if p not in seen:
             seen.append(p)
     return tuple(seen)
+
+
+def build_coverage(inv: Inventory, build_id: str) -> dict:
+    """PR 40 F14: is THIS immutable published performance recoverable? Only a verified export that carries exactly this build says so. A song-only
+    archive carries no build, a collection of song archives is never a performance, and receipts are judged one at a time (never combined).
+    Returns {'receipt', 'profile'} of the newest such receipt, or both None."""
+    hit = None
+    for r in inv.receipts:                      # receipts are in evidence order: the last verified match is the newest
+        if r.verified and r.build_id == build_id:
+            hit = r
+    return {'receipt': hit.receipt_id if hit else None, 'profile': hit.profile if hit else None, 'covered': hit is not None}
 
 
 def coverage(inv: Inventory, song: SongEntry) -> dict:

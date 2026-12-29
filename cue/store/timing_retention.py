@@ -102,19 +102,44 @@ def song_state(snap, song_id: str) -> str:
 
 
 def _recovery_view(inv, entry) -> dict:
-    """Obligations are reported independently (F01): `state` is the overall recovery of the song (complete song recovery), never a substitute
-    for `covers_playback` (playback scope and its pinned approved revisions, satisfiable by a verified Performance backup), `covers_editing`
-    (editable material, working timing knowledge and unpinned revisions; Full only) and `by_profile` (which kinds of verified backup cover
-    playback). Each is judged on one receipt; receipts are never combined."""
+    """Recovery obligations are reported INDEPENDENTLY (F01, F14) and every name says what it proves; all of them come from `inventory.coverage` (the
+    one rule, one receipt at a time, never combined):
+
+    * `covers_playback`: a verified applicable backup covers the song's playback material and its applicable timing obligations. It does NOT
+      mean the song is completely recoverable and it says nothing about any published performance.
+    * `complete_song_recovery`: ONE verified Full backup covers the complete CURRENT retained song state (editable material, working timing
+      knowledge, every approved revision, association, provenance). An older Full archive that still covers playback never makes this true.
+    * `covers_editing`: the same Full evidence for editable material and working timing knowledge (`working_timing_recovery` is its alias for clients).
+    * `playback_covered_by_archive_profile`: which kinds of verified archive cover PLAYBACK (a statement about playback, never about completeness).
+    * published performances are separate (`published_performances.builds[]`, from `inventory.build_coverage`): only a verified archive of that exact
+      build proves it; a song archive never does.
+    """
     rc = TRV.recovery(inv, entry)
     return {'state': rc['state'], 'complete_song_recovery': rc['state'] == TRV.FULL,
             'covers_playback': rc['covers_playback'], 'covers_editing': rc['covers_editing'],
-            'performance_coverage': rc['by_profile'].get('performance') is not None,
-            'full_coverage': rc['by_profile'].get('full') is not None,
-            'obligations': {'playback': rc['covers_playback'], 'published_performance': rc['covers_playback'],
+            'working_timing_recovery': rc['covers_editing'],
+            'playback_covered_by_archive_profile': {'performance': rc['by_profile'].get('performance') is not None,
+                                                    'full': rc['by_profile'].get('full') is not None},
+            'obligations': {'song_playback': rc['covers_playback'], 'complete_song_recovery': rc['state'] == TRV.FULL,
                             'editable_material': rc['covers_editing'], 'working_timing_knowledge': rc['covers_editing'],
-                            'approved_revisions': 'per_revision'},
+                            'approved_revisions': 'per_revision', 'published_performances': 'per_build'},
             'not_covered': list(rc['unbacked']), 'archive_kind': rc['profile']}
+
+
+def _build_rows(snap, inv, sid, pinned) -> list:
+    """The retained published performances that contain the song, each with its OWN recoverability (F14): a verified archive that carries exactly
+    that build (`inventory.build_coverage`). Bounded; the count of the rest is stated."""
+    from ..storage import inventory as I
+    using = {b for (s, _), bs in pinned.items() if s == sid for b in bs}
+    rows = []
+    for rec in snap.builds:
+        if sid not in snap.build_songs.get(rec.build_id, ()):
+            continue
+        cov = I.build_coverage(inv, rec.build_id) if inv is not None else {'covered': False, 'receipt': None, 'profile': None}
+        rows.append({'build': rec.build_id, 'active': rec.build_id == snap.active, 'previous': rec.build_id == snap.previous,
+                     'uses_timing': rec.build_id in using, 'recoverable': bool(cov['covered']), 'covered_by_archive_profile': cov['profile'],
+                     'recovery_evidence': cov['receipt']})
+    return rows[:16]
 
 
 def _size(snap, d) -> int:
@@ -161,6 +186,11 @@ def _revision_rows(snap, inv, entry, sid, ts, pinned, scope, rc) -> list:
             reasons.append(SHARES_PINNED_DOCUMENTS)
         playback = r.revision_id in in_scope
         covered = None if rc is None else (rc['covers_playback'] if playback else rc['covers_editing'])
+        from ..storage import inventory as I
+        full_ok = rc is not None and TRV.revision_protection(inv, sid, {f'sha256:{d}' if not d.startswith('sha256:') else d
+                                                                         for d in (r.revision_digest, r.profile_digest)},
+                                                              rc['editing_receipt']) is None
+        perf_ok = any(I.build_coverage(inv, b)['covered'] for b in builds) if inv is not None else False
         sup = by_id.get(r.supersedes) if r.supersedes else None
         rows.append({
             'revision_id': r.revision_id, 'revision': r.index, 'state': r.state, 'current': r is cur,
@@ -170,7 +200,10 @@ def _revision_rows(snap, inv, entry, sid, ts, pinned, scope, rc) -> list:
             'protected': True, 'protected_because': reasons,
             'stored_bytes': _size(snap, r.revision_digest) + _size(snap, r.profile_digest),
             'backup': None if rc is None else {'obligation': 'playback' if playback else 'editing', 'covered': bool(covered),
-                                               'recovery': rc['state']},
+                                               'recovery': rc['state'],
+                                               # F14: this logical revision, judged independently per kind of archive (ADR 0043)
+                                               'covered_by_full_archive': bool(full_ok),
+                                               'covered_by_performance_archive': bool(perf_ok)},
             # An approved revision is NEVER removed automatically. `removal` states ELIGIBILITY under the accepted rules (ADR 0046): retired or
             # superseded, not current, pinned by no retained build, one verified Full backup of the song as it is now, and an explicit reviewed,
             # separately confirmed removal. Whether the appliance can perform it is the provider's `management` overlay, not this view's claim.
@@ -246,7 +279,8 @@ def song_row(snap, inv, sid, label, ts, pinned, build_info) -> dict:
                         'removes_approved_knowledge': False, 'preselected': False}},
         'approved': {'count': len(ts.revisions), 'limit': LIM['revisions'], 'current_revision': (ts.current_approved.index if ts.current_approved else None),
                      'revisions': _revision_rows(snap, inv, entry, sid, ts, pinned, scope, rc)},
-        'published_performances': {'using_timing': len({b for (s, _), bs in pinned.items() if s == sid for b in bs}),
+        'published_performances': {'builds': _build_rows(snap, inv, sid, pinned),
+                                   'using_timing': len({b for (s, _), bs in pinned.items() if s == sid for b in bs}),
                                    'pinned_revisions': sum(1 for r in ts.revisions if (sid, r.revision_id) in pinned),
                                    'active': any(snap.active in bs for (s, _), bs in pinned.items() if s == sid),
                                    'previous': any(snap.previous in bs for (s, _), bs in pinned.items() if s == sid)},

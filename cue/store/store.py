@@ -2362,7 +2362,7 @@ class Store(TimingOps, TimingPins):
             rid = L.new_id()
             doc = EV.Receipt(rid, self._next_seq(), EV.STARTED, profile, scope, setlist_id, tuple(songs), digests,
                              export_id, media_id, media_label, None, 0, None, clock,
-                             None, None, tuple(tuple(f) for f in fingerprints), identity)
+                             None, None, tuple(tuple(f) for f in fingerprints), identity, build_id)
             data = EV.encode_receipt(doc, self.store_id)
             self._check_readable(data, lambda d, sid: EV.decode(d, sid, rid), self.store_id)
             txn = L.new_id()

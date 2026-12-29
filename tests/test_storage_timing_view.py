@@ -287,8 +287,7 @@ class ObligationCoverage(unittest.TestCase):
         self.assertEqual(b['state'], 'partial')                                            # complete song recovery is NOT achieved
         self.assertTrue(b['covers_playback'])                                              # but playback is covered by a verified Performance backup
         self.assertFalse(b['covers_editing'])
-        self.assertTrue(b['performance_coverage'])
-        self.assertFalse(b['full_coverage'])
+        self.assertEqual(b['playback_covered_by_archive_profile'], {'performance': True, 'full': False})
         self.assertFalse(b['complete_song_recovery'])
         rev = self.row()['approved']['revisions'][0]
         self.assertEqual((rev['backup']['obligation'], rev['backup']['covered']), ('playback', True))
@@ -297,7 +296,7 @@ class ObligationCoverage(unittest.TestCase):
         rec = self.r.approved('alpha', 2)
         self.r.publish(self.r.pin(rec))
         b = self.row()['backup']
-        self.assertEqual((b['covers_playback'], b['covers_editing'], b['performance_coverage']), (False, False, False))
+        self.assertEqual((b['covers_playback'], b['covers_editing'], b['playback_covered_by_archive_profile']['performance']), (False, False, False))
         self.assertFalse(self.row()['approved']['revisions'][0]['backup']['covered'])
 
     def test_different_receipts_cover_different_obligations_without_a_complete_claim(self):
@@ -306,10 +305,11 @@ class ObligationCoverage(unittest.TestCase):
         self.a.export('performance', setlist_id='both', build_id=bid)
         self.a.export('full', entity_ids=['alpha'])
         b = self.row()['backup']
-        self.assertTrue(b['performance_coverage'] and b['full_coverage'] and b['complete_song_recovery'])
+        self.assertEqual(b['playback_covered_by_archive_profile'], {'performance': True, 'full': True})
+        self.assertTrue(b['complete_song_recovery'])
         self.r.observe(8, song='alpha')                                                    # the Full backup is now stale, the Performance one is not
         b = self.row()['backup']
-        self.assertTrue(b['covers_playback'] and b['performance_coverage'])
+        self.assertTrue(b['covers_playback'] and b['playback_covered_by_archive_profile']['performance'])
         self.assertFalse(b['covers_editing'] or b['complete_song_recovery'])
 
     def test_equal_bytes_under_another_logical_identity_are_not_covered_by_the_old_receipt(self):

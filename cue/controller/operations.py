@@ -139,7 +139,7 @@ _INTS = {'position': (0, 1000)}
 _BOOLS = ('enabled', 'foreground')
 _NAMES = ('name',)
 _IDS = ('draft_id', 'session_id', 'slot_id', 'capture_id', 'take_id', 'layer_id', 'instrument_id', 'profile_id',
-        'candidate_id', 'job_id', 'route_id', 'song_id', 'setlist_id', 'build_id', 'asset_id', 'proposal_id', 'material_id',
+        'candidate_id', 'job_id', 'route_id', 'song_id', 'setlist_id', 'build_id', 'asset_id', 'proposal_id', 'material_id', 'cursor',
         'cue_id', 'strategy_id', 'effect_id', 'replacement_id', 'receipt_id', 'review_id', 'media_id', 'archive_id')
 _ID_LISTS = {'job_ids': 16, 'cue_ids': 16, 'candidate_ids': 4, 'entity_ids': 16}
 FIELDS = frozenset(_ENUMS) | frozenset(_NUMBERS) | frozenset(_INTS) | frozenset(_BOOLS) | frozenset(_NAMES) \
@@ -200,6 +200,7 @@ def _build():
     add('inspect', 'inspect.catalogue inspect.registry inspect.layers inspect.context inspect.sessions '
                    'inspect.library inspect.storage', optional=['draft_id'])
     add('inspect', 'inspect.storage_entities')
+    add('inspect', 'inspect.timing_retention', optional=['cursor', 'song_id'])
     add('inspect', 'inspect.storage_review', ['disposition', 'entity_ids'])
     add('inspect', 'inspect.backup_review', ['receipt_id'])
     add('reclaim', 'storage.archive', ['entity_ids', 'review_id'], [], expects=('domain',), confirm=True)

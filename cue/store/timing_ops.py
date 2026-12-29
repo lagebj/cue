@@ -22,6 +22,7 @@ import io
 import os
 from types import MappingProxyType
 
+from ..domain import reconstruction as RC
 from ..domain import timing as T
 from ..archive import viability as V
 from ..domain.model import ID_PATTERN
@@ -424,12 +425,18 @@ class TimingOps:
                 raise self._refuse_not_viable('song', verdict, song_id=sid, cause='BUILD_PROVENANCE', before_measure=b.as_dict(),
                                               projected_measure=a.as_dict(), limits=dict(V.LIMITS))
 
-    def _after_removal(self) -> None:
-        """Working documents that no root names any more are ordinary unreferenced objects: collected by the existing recovery
-        (which refuses to collect at all unless every root is understood). Total: it can only leave residue behind."""
+    def _after_removal(self, outcome: dict | None = None) -> None:
+        """Working documents that no root names any more are ordinary unreferenced objects: collected by the existing recovery (which refuses
+        to collect at all unless every root is understood). Total: it can only leave residue behind. `outcome` (optional, owned by the caller)
+        receives THIS call's recovery report (`report`) or the error that stopped it (`error`): the operation-specific result, never shared
+        mutable state. Which of the caller's documents were really removed is the caller's to establish from the objects themselves."""
         try:
-            self.recover()
+            rep = self.recover()
+            if outcome is not None:
+                outcome['report'] = rep
         except Exception as e:
+            if outcome is not None:
+                outcome['error'] = type(e).__name__
             self._note_cleanup_failure('timing collection', e)
 
     def _with_timing(self, new_timing: TR.TimingCatalog, docs: dict, removed=()) -> S.Catalog:
@@ -468,7 +475,7 @@ class TimingOps:
             if (why := self._understood()) or self.state == 'unavailable':
                 raise _refuse('ROOTS_NOT_UNDERSTOOD', 'a retention root is not understood: ' + str(why))
             new = S.Catalog(cat.store_id, cat.generation + 1, cat.library, cat.objects, cat.builds, cat.pins, cat.extensions,
-                            TR.TimingCatalog())
+                            TR.TimingCatalog(archival=TR.ArchivalLedger()))      # F17: a store born at the transition has a complete, empty archival history
             return self._commit_timing('commit', new, {}, check_timing=False)
 
     # ------------------------------------------------------------------------------------------------------------
@@ -531,7 +538,7 @@ class TimingOps:
                 ctx = MappingProxyType(TR.context_of(song, cat.library, w))      # D-T5-6: captured WHEN the association is established
             elif candidate is None and (working is not None or based_on is not None):
                 raise _refuse('CANDIDATE_MISSING', 'a working association needs the candidate it belongs to')
-            new_song = TR.TimingSong(ts.observations + (TR.ObservationRecord(odigest, obs.run.run_id, seq),), cands, ts.revisions, work, cur, ctx)
+            new_song = TR.canonical(TR.TimingSong(ts.observations + (TR.ObservationRecord(odigest, obs.run.run_id, seq),), cands, ts.revisions, work, cur, ctx, ts.lineage))
             TR._check_song(new_song, song_id)
             new = self._with_timing(cat.timing.with_song(song_id, new_song), docs)
             return self._commit_timing('observe', new, docs, song_id=song_id)
@@ -548,8 +555,8 @@ class TimingOps:
             song = self._song(song_id)
             ts = cat.timing.song(song_id)
             rec, cdata, cdigest, w = self._new_candidate(ts, song, candidate, based_on, working, cat.generation + 1)
-            new_song = TR.TimingSong(ts.observations, ts.candidates + (rec,), ts.revisions, MappingProxyType(w), rec.candidate_id,
-                                     MappingProxyType(TR.context_of(song, cat.library, w)))       # D-T5-6: captured WHEN the association is established
+            new_song = TR.canonical(TR.TimingSong(ts.observations, ts.candidates + (rec,), ts.revisions, MappingProxyType(w), rec.candidate_id,
+                                     MappingProxyType(TR.context_of(song, cat.library, w)), ts.lineage))       # D-T5-6: captured WHEN the association is established
             TR._check_song(new_song, song_id)
             docs = {cdigest: cdata}
             return self._commit_timing('candidate', self._with_timing(cat.timing.with_song(song_id, new_song), docs), docs, song_id=song_id)
@@ -619,9 +626,10 @@ class TimingOps:
             T.verify_approved_meaning(revision_bytes=rdata, expected_revision_digest=rdigest, profile_lookup=lambda d: pdata if d == pdigest else None,
                                       library=cat.library, song_id=song_id, song_revision_id=song_revision_id)
             prev = ts.current_approved
-            rec = TR.RevisionRecord(L.new_id(), len(ts.revisions) + 1, rdigest, pdigest, cat.generation + 1, 'approved',
+            rec = TR.RevisionRecord(L.new_id(), ts.next_index, rdigest, pdigest, cat.generation + 1, 'approved',
                                     prev.revision_id if prev else None)
-            new_song = TR.TimingSong(ts.observations, ts.candidates, ts.revisions + (rec,), ts.working, ts.current, ts.context)
+            new_song = TR.canonical(TR.TimingSong(ts.observations, ts.candidates, ts.revisions + (rec,), ts.working, ts.current, ts.context,
+                                     TR.advance_lineage(ts.lineage, rec.index)))
             TR._check_song(new_song, song_id)
             docs = {pdigest: pdata, rdigest: rdata}
             return self._commit_timing('approve', self._with_timing(cat.timing.with_song(song_id, new_song), docs), docs, song_id=song_id)
@@ -645,7 +653,7 @@ class TimingOps:
                 raise _refuse('ALREADY_RETIRED', 'the revision is already retired')
             revs = tuple(TR.RevisionRecord(x.revision_id, x.index, x.revision_digest, x.profile_digest, x.seq,
                                            'retired' if x is r else x.state, x.supersedes) for x in ts.revisions)
-            new_song = TR.TimingSong(ts.observations, ts.candidates, revs, ts.working, ts.current, ts.context)
+            new_song = TR.canonical(TR.TimingSong(ts.observations, ts.candidates, revs, ts.working, ts.current, ts.context, ts.lineage))
             return self._commit_timing('retire', self._with_timing(cat.timing.with_song(song_id, new_song), {}), {}, song_id=song_id)
 
     def return_to_revision(self, song_id: str, revision_id: str, *, song_revision_id: str, mode, authorised, idle,
@@ -676,17 +684,80 @@ class TimingOps:
                 raise StoreError(E.TIMING_STALE, 'the earlier revision does not apply to that song revision',
                                  {'reason': e.code}) from e
             prev = ts.current_approved
-            rec = TR.RevisionRecord(L.new_id(), len(ts.revisions) + 1, old.revision_digest, old.profile_digest, cat.generation + 1,
+            rec = TR.RevisionRecord(L.new_id(), ts.next_index, old.revision_digest, old.profile_digest, cat.generation + 1,
                                     'approved', prev.revision_id if prev else None)
-            new_song = TR.TimingSong(ts.observations, ts.candidates, ts.revisions + (rec,), ts.working, ts.current, ts.context)
+            new_song = TR.canonical(TR.TimingSong(ts.observations, ts.candidates, ts.revisions + (rec,), ts.working, ts.current, ts.context,
+                                     TR.advance_lineage(ts.lineage, rec.index)))
             TR._check_song(new_song, song_id)
             return self._commit_timing('approve', self._with_timing(cat.timing.with_song(song_id, new_song), {}), {}, song_id=song_id)
+
+    # ------------------------------------------------------------------------------------------------------------
+    # removal of ONE approved revision (ADR 0046 / D-T6-1): explicit, reviewed, MANAGEMENT only, never automatic
+    # ------------------------------------------------------------------------------------------------------------
+    def _revision_recovery_protection(self, song_id: str, r, covered_by) -> str | None:
+        from ..storage import timing_review as TRV
+        from . import view as V
+        inv = V.inventory_from_snapshot(self._snapshot)
+        return TRV.revision_protection(inv, song_id, {f'sha256:{r.revision_digest}' if not r.revision_digest.startswith('sha256:') else r.revision_digest,
+                                                       f'sha256:{r.profile_digest}' if not r.profile_digest.startswith('sha256:') else r.profile_digest},
+                                       covered_by)
+
+    def remove_revision(self, song_id: str, revision_id: str, *, reviewed, covered_by, mode, authorised, idle, expected_generation,
+                        outcome: dict | None = None) -> S.Catalog:
+        """Remove ONE approved timing revision record that is not the song's current approved revision and that no retained build pins. The
+        revision keeps its number in history: nothing is renumbered, no later revision receives it, and no `supersedes` or candidate
+        provenance is rewritten. If a retained record names the removed revision, an explicit marker says it was removed on purpose; the song's
+        lineage high-water mark guarantees the number is never reused and the revision cannot return by a later restore. The documents become
+        ordinary unreferenced objects collected by the existing, root-understanding recovery (shared documents stay while any root names them).
+
+        `reviewed` is the exact [revision digest, profile digest] pair the operator reviewed; a changed pair is refused (TIMING_STALE).
+        `covered_by` names the verified Full receipt the review rested on. PR 40 F10: it is a CLAIM, never a bypass: under the store mutex (the
+        same lock every evidence write takes, so no receipt can change between this check and the commit, with or without a generation change) the
+        one coverage evaluator must find that very receipt to be the song's CURRENT verified Full recovery covering this revision's documents; any
+        other receipt, a Performance archive, a stale or unrecoverable one, or none refuses. The store also refuses everything it can know itself:
+        the current revision, any retained build that pins it, a pending transaction."""
+        _mode(mode, ('management',), 'removing an approved timing revision')
+        _authorised(authorised)
+        with self._mutex, self.shared.writers:
+            if not self._idle(idle):
+                raise StoreError(E.NOT_IDLE, 'the appliance is not safely idle')
+            self._need_timing(expected_generation)
+            self._song(song_id)
+            if self._intents:
+                raise _refuse('TRANSACTION_PENDING', 'a storage transaction is pending; it must settle first', E.TIMING_STALE)
+            cat = self.catalog
+            ts = cat.timing.song(song_id)
+            r = ts.revision(revision_id) if type(revision_id) is str else None
+            if r is None:
+                raise _refuse('REVISION_UNKNOWN', 'the revision is not retained', E.TIMING_UNKNOWN)
+            if not isinstance(reviewed, (list, tuple)) or sorted(reviewed) != sorted({r.revision_digest, r.profile_digest}):
+                raise _refuse('REVIEW_STALE', 'the revision is not what the operator reviewed', E.TIMING_STALE)
+            if r is ts.current_approved:
+                raise _refuse('CURRENT_APPROVED_REVISION', 'the current approved revision is never removed')
+            for _bid, (_entries, pins) in self.snapshot().build_timing.items():
+                if any(p.song_id == song_id and p.revision_id == revision_id for p in RC.pins_of(pins)):
+                    raise _refuse('PINNED_BY_RETAINED_BUILD', 'a retained published performance uses this revision')
+            why = self._revision_recovery_protection(song_id, r, covered_by)
+            if why:
+                raise _refuse(why, 'a verified Full backup of the song as it is now must cover this approved revision')
+            keep = tuple(x for x in ts.revisions if x is not r)
+            old = ts.lineage
+            allocated = ts.next_index
+            marks = {m.revision_id: m for m in (old.removed if old else ())}
+            marks[r.revision_id] = TR.RemovedRevision(r.revision_id, r.index, cat.generation + 1)
+            named = {x.supersedes for x in keep if x.supersedes} | {c.based_on for c in ts.candidates if c.based_on}
+            lineage = TR.Lineage(allocated, tuple(sorted((m for k, m in marks.items() if k in named), key=lambda m: m.index)))
+            new_song = TR.canonical(TR.TimingSong(ts.observations, ts.candidates, keep, ts.working, ts.current, ts.context, lineage))
+            TR._check_song(new_song, song_id)
+            out = self._commit_timing('discard', self._with_timing(cat.timing.with_song(song_id, new_song), {}), {}, song_id=song_id)
+        self._after_removal(outcome)
+        return out
 
     # ------------------------------------------------------------------------------------------------------------
     # discard and reset: working data only
     # ------------------------------------------------------------------------------------------------------------
     def discard(self, song_id: str, *, observation: str | None = None, candidate_id: str | None = None, mode, authorised, idle,
-                expected_generation) -> S.Catalog:
+                expected_generation, outcome: dict | None = None) -> S.Catalog:
         """Remove ONE working record (an observation by digest, or a candidate version by id). Never an approved revision. If the
         current candidate goes, the working association goes with it (no dangling association survives). The documents become
         ordinary unreferenced objects, collected only by the existing, root-understanding recovery."""
@@ -705,21 +776,21 @@ class TimingOps:
                 keep = tuple(o for o in ts.observations if o.digest != observation)
                 if len(keep) == len(ts.observations):
                     raise _refuse('OBSERVATION_UNKNOWN', 'that observation is not retained', E.TIMING_UNKNOWN)
-                new_song = TR.TimingSong(keep, ts.candidates, ts.revisions, ts.working, ts.current, ts.context)
+                new_song = TR.canonical(TR.TimingSong(keep, ts.candidates, ts.revisions, ts.working, ts.current, ts.context, ts.lineage))
             else:
                 keep = tuple(c for c in ts.candidates if c.candidate_id != candidate_id)
                 if len(keep) == len(ts.candidates):
                     raise _refuse('CANDIDATE_UNKNOWN', 'that candidate is not retained', E.TIMING_UNKNOWN)
                 was_current = ts.current == candidate_id
                 # ADR 0043 D6: an older candidate never becomes the working candidate by the removal of the current one
-                new_song = TR.TimingSong(ts.observations, keep, ts.revisions, MappingProxyType({}) if was_current else ts.working,
-                                         None if was_current else ts.current, MappingProxyType({}) if was_current else ts.context)
+                new_song = TR.canonical(TR.TimingSong(ts.observations, keep, ts.revisions, MappingProxyType({}) if was_current else ts.working,
+                                         None if was_current else ts.current, MappingProxyType({}) if was_current else ts.context, ts.lineage))
             TR._check_song(new_song, song_id)
             out = self._commit_timing('discard', self._with_timing(cat.timing.with_song(song_id, new_song), {}), {}, song_id=song_id)
-        self._after_removal()
+        self._after_removal(outcome)
         return out
 
-    def reset(self, song_id: str, *, reviewed, mode, authorised, idle, expected_generation) -> S.Catalog:
+    def reset(self, song_id: str, *, reviewed, mode, authorised, idle, expected_generation, outcome: dict | None = None) -> S.Catalog:
         """Remove ALL working timing data of one song (observations, candidate versions, working association). `reviewed` is the
         exact set of working document digests the operator reviewed; a changed set is refused (TIMING_STALE). Approved revisions
         are never removed, and the store stays format 2."""
@@ -737,7 +808,7 @@ class TimingOps:
                 raise _refuse('REVIEW_STALE', 'the working data is not what the operator reviewed', E.TIMING_STALE)
             if not current:
                 raise _refuse('NOTHING_TO_RESET', 'there is no working timing data to remove')
-            new_song = TR.TimingSong((), (), ts.revisions, MappingProxyType({}), None)
+            new_song = TR.canonical(TR.TimingSong((), (), ts.revisions, MappingProxyType({}), None, lineage=ts.lineage))
             out = self._commit_timing('reset', self._with_timing(cat.timing.with_song(song_id, new_song), {}), {}, song_id=song_id)
-        self._after_removal()
+        self._after_removal(outcome)
         return out

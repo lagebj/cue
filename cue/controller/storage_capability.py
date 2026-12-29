@@ -14,10 +14,11 @@ cannot change under it) and is never a foreground (creative) activity. Nothing h
 from typing import Mapping
 
 from ..storage import review as R
+from ..storage import timing_review as TRV
 from ..storage.view import StorageView
 from .core import CapabilityProvider, Handled
 
-INSPECTIONS = ('inspect.storage', 'inspect.storage_entities', 'inspect.storage_review', 'inspect.backup_review')
+INSPECTIONS = ('inspect.storage', 'inspect.storage_entities', 'inspect.storage_review', 'inspect.backup_review', 'inspect.timing_retention')
 LIBRARY_INSPECTION = 'inspect.library'
 BACKUP_OPS = ('storage.reconcile', 'inspect.media', 'inspect.archives', 'inspect.backup_plan', 'inspect.restore_plan', 'inspect.backup_status',
               'inspect.transaction', 'media.prepare', 'media.release', 'storage.backup', 'storage.restore',
@@ -52,8 +53,9 @@ def _reason(code: str) -> str:
 
 
 class StorageProvider(CapabilityProvider):
-    def __init__(self, view: StorageView, executor=None, library=None, backup=None):
+    def __init__(self, view: StorageView, executor=None, library=None, backup=None, timing_page=None):
         self.view = view
+        self.timing_page = timing_page   # callable(cursor, song_id) -> the bounded `inspect.timing_retention` page of ONE snapshot; None: not served
         self.backup = backup         # None: no backup, restore or media capability exists
         self.executor = executor or (ArchiveExecutor(backup) if backup is not None else None)
         self.observe_timeout = 2.0   # seconds the device scan may take before the request is refused (F06)
@@ -64,8 +66,20 @@ class StorageProvider(CapabilityProvider):
             return self.backup is not None
         # F07: `reclaim_remove` (removal that is not an archival) has no durable representation in the production executor
         if row == 'reclaim_remove':
-            return self.executor is not None and not isinstance(self.executor, ArchiveExecutor)
+            return self.timing_removal_available() or (self.executor is not None and not isinstance(self.executor, ArchiveExecutor))
         return row == 'inspect' or (row == 'reclaim' and self.executor is not None)
+
+    def timing_removal_available(self) -> bool:
+        """Whether the appliance can actually perform a reviewed removal of working timing data: it runs as a storage job of the attached backup
+        service (never inside the arbitration lock). Without that service the review is still readable and nothing is offered as executable."""
+        return self.backup is not None and getattr(self.backup.store.snapshot(), 'timing', None) is not None
+
+    def removal_capabilities(self) -> dict:
+        """What is AVAILABLE here (an operational capability), as distinct from what the retained material is ELIGIBLE for and what can be
+        admitted RIGHT NOW. Each removal is its own capability: attaching one never makes another supported."""
+        generic = self.executor is not None and not isinstance(self.executor, ArchiveExecutor)
+        return {'working_timing_removal': self.timing_removal_available(), 'approved_revision_removal': self.timing_removal_available(),
+                'song_archival': self.executor is not None, 'draft_removal': generic}
 
     def foreground_active(self) -> bool:
         """A running storage transaction keeps the appliance not idle: no mode change or other idle-only operation may start
@@ -139,9 +153,29 @@ class StorageProvider(CapabilityProvider):
             return self.view.review(payload['disposition'], list(payload['entity_ids']))
         if operation == 'inspect.backup_review':
             return self.view.backup(payload['receipt_id'])
+        if operation == 'inspect.timing_retention':
+            return None if self.timing_page is None else self.timing_page(payload.get('cursor'), payload.get('song_id'))
         if operation == LIBRARY_INSPECTION and self.library is not None:
-            return self.library()     # an immutable snapshot of the durable library: no I/O, no lock
+            return self._library_with_capabilities()     # an immutable snapshot of the durable library: no I/O, no lock
         return None
+
+    def _library_with_capabilities(self) -> dict:
+        """The library view with what THIS appliance can actually do about its retention. A row's `working.removal.eligible` says the retained
+        material satisfies the retention, protection and recovery rules; `management.capabilities` says whether an executor exists here;
+        `management.executable_now` says whether a request could be admitted this moment (a storage transaction is not running and the
+        appliance is idle). Three different questions; the view never answers one with another."""
+        lib = dict(self.library())
+        t = lib.get('timing')
+        if isinstance(t, dict):
+            caps = self.removal_capabilities()
+            busy = bool(self.backup is not None and self.backup.busy())
+            idle = bool(self.backup is not None and self.backup.idle())
+            lib['timing'] = {**t, 'management': {
+                'capabilities': caps, 'transaction_active': busy,
+                'executable_now': {'working_timing_removal': bool(caps['working_timing_removal'] and not busy and idle),
+                                   'approved_revision_removal': bool(caps['approved_revision_removal'] and not busy and idle)},
+                'wiring': 'storage job of the backup service' if caps['working_timing_removal'] else 'not attached: removal is not offered'}}
+        return lib
 
     def _prepare_backup_op(self, op: str, p: Mapping):
         b = self.backup
@@ -173,14 +207,14 @@ class StorageProvider(CapabilityProvider):
         except Exception as e:
             if not getattr(e, 'is_refusal', False):
                 raise
-            return {'_refused': _reason(e.code), '_message': e.message}
+            return {'_refused': _reason(e.code), '_message': e.message, '_result': self.backup.refusal_result(e) if self.backup is not None else None}
 
     def _handle_backup_op(self, op: str, p: Mapping, prepared) -> Handled:
         b = self.backup
         if prepared is None:
             return Handled('rejected', 'CAPABILITY_UNAVAILABLE')
         if '_refused' in prepared:
-            return Handled('rejected', prepared['_refused'], prepared.get('_message', ''))
+            return Handled('rejected', prepared['_refused'], prepared.get('_message', ''), prepared.get('_result'))
         try:
             if op.startswith('inspect.'):
                 return Handled('accepted', None, 'Read-only storage information.', prepared)
@@ -213,13 +247,32 @@ class StorageProvider(CapabilityProvider):
             return self._handle_backup_op(operation, payload, prepared)
         if operation in INSPECTIONS or (operation == LIBRARY_INSPECTION and self.library is not None):
             if prepared is None:      # a review or receipt the appliance does not hold
-                return Handled('rejected', 'SELECTION_INVALID')
+                return Handled('rejected', 'CAPABILITY_UNAVAILABLE' if operation == 'inspect.timing_retention' else 'SELECTION_INVALID')
+            if isinstance(prepared, dict) and prepared.get('refused'):
+                return Handled('rejected', prepared['refused'], prepared.get('detail', ''))
             return Handled('accepted', None, 'Read-only storage information.', prepared)
-        if operation in ('storage.archive', 'storage.remove') and self.executor is not None:
+        if operation in ('storage.archive', 'storage.remove') and (self.executor is not None or self.timing_removal_available()):
             op = R.ARCHIVE if operation == 'storage.archive' else R.REMOVE
             inv = self.view._inventory()
             if inv is None:
                 return Handled('rejected', 'CAPABILITY_UNAVAILABLE')
+            timing = TRV.is_timing_selection(payload.get('entity_ids'))
+            if timing and op == R.REMOVE:
+                # a reviewed removal of working timing data is a STORAGE JOB: admission only here, the slow work runs outside the lock
+                why = R.revalidate(inv, op, list(payload['entity_ids']), payload['review_id'], acknowledged=True)
+                if why:
+                    return Handled('rejected', why)
+                try:
+                    r = self.backup.start_timing_removal(list(payload['entity_ids']), payload['review_id'])
+                except Exception as e:
+                    if not getattr(e, 'is_refusal', False):
+                        raise
+                    return Handled('rejected', _reason(e.code), e.message)
+                done = r.get('state') not in (None, 'running')
+                return Handled('accepted' if done else 'in_progress', None,
+                               'Started. Read the outcome with inspect.transaction.' if not done else 'Done.', r)
+            if op == R.REMOVE and self.executor is None:
+                return Handled('rejected', 'CAPABILITY_UNAVAILABLE')            # no executor for any other removal: refuse cleanly
             # The core owns the confirmation sequence (`confirmation_stages`): a request reaches this commit only after
             # every stage it needs was confirmed and consumed, so the acknowledgement is not a field a caller can set.
             why = R.revalidate(inv, op, list(payload['entity_ids']), payload['review_id'], acknowledged=True)
@@ -252,6 +305,19 @@ class StorageProvider(CapabilityProvider):
         p = None if inv is None else R.plan(inv, op, list(payload.get('entity_ids', ())))
         if p is None:
             return 'The selection could not be reviewed.'
+        if TRV.is_timing_selection(payload.get('entity_ids')) and any(i.kind == TRV.REVISION for i in p.items):
+            n = len(p.items)
+            return (f'{n} approved timing revision(s) would be PERMANENTLY removed from this appliance, estimated to free {p.freed_bytes} bytes '
+                    '(the result reports what was really freed). This is approved musical knowledge. The numbers are never reused, the current revision, '
+                    'every published performance, rehearsal data and rendered cues are not changed, and the revisions can be recovered only from the '
+                    'verified Full backup that covers them. Confirm the removal of approved knowledge.')
+        if TRV.is_timing_selection(payload.get('entity_ids')):
+            w = sum(1 for i in p.items)
+            text = (f'{w} item(s) of rehearsal and working timing data would be removed, estimated to free {p.freed_bytes} bytes '
+                    '(the result reports what was really freed). Approved timing revisions, published performances and rendered cues are not changed.')
+            if p.requires_acknowledgement:
+                text += ' Not covered by a verified Full backup of the song as it is now: ' + ', '.join(i.label for i in p.items if i.ack_required)[:200] + '.'
+            return text
         lost = sorted({x for i in p.items for x in i.capabilities_lost})
         unb = [i.label for i in p.items if i.unbacked_roles]
         text = f'{len(p.items)} item(s) would be removed locally, freeing {p.freed_bytes} bytes.'

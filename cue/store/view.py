@@ -10,6 +10,7 @@ from ..domain import reconstruction as RC
 from ..storage import inventory as I
 from . import errors as E
 from . import timing_records as TR
+from . import timing_retention as TRT
 from .store import Snapshot
 
 # Problems that mean the retention graph is NOT fully understood: no reclaimable figure may then be offered.
@@ -35,6 +36,26 @@ MAX_PROBLEMS = 8
 def _build_label(snap: Snapshot, rec) -> str:
     sl = next((s for s in snap.library.setlists if s.setlist_id == rec.setlist_id), None) if snap.library else None
     return sl.label if sl else rec.setlist_id
+
+
+_MEMO: tuple = (None, None)       # (snapshot, inventory), replaced as ONE value so a concurrent reader never pairs them wrongly
+
+
+def _inventory_of(snap: Snapshot):
+    """The inventory of a snapshot, derived once per snapshot (pure and in memory; a stale snapshot is never reused)."""
+    global _MEMO
+    memo = _MEMO
+    if memo[0] is not snap:
+        memo = _MEMO = (snap, inventory_from_snapshot(snap))
+    return memo[1]
+
+
+def timing_page_of(store):
+    """The bounded `inspect.timing_retention` page of ONE snapshot (the inventory is memoised per snapshot)."""
+    def page(cursor, song_id):
+        snap = store.snapshot()
+        return TRT.timing_page(snap, _inventory_of(snap), cursor=cursor, song_id=song_id)
+    return page
 
 
 def library_view(snap: Snapshot, capabilities: dict | None = None) -> dict:
@@ -69,7 +90,9 @@ def library_view(snap: Snapshot, capabilities: dict | None = None) -> dict:
                 'prepared': row['prepared'], 'playback_ready': row['playback_ready'],
                 'integrity': row['integrity'], 'not_ready_because': row['not_ready_because']}
     songs = [] if lib is None else [{'id': s.song_id, 'label': s.label, 'published_revisions': len(s.revisions),
-                                      'has_draft': s.draft is not None}
+                                      'has_draft': s.draft is not None,
+                                      # V4T T6: 'unavailable' (timing not enabled: nothing claimed), 'none' (no knowledge), 'knowledge' (see `timing`)
+                                      'timing': TRT.song_state(snap, s.song_id)}
                                      for s in sorted(lib.songs, key=lambda x: (x.label or '', x.song_id))]
     sls = [] if lib is None else [{'id': s.setlist_id, 'label': s.label, 'songs': len(s.songs)}
                                   for s in sorted(lib.setlists, key=lambda x: (x.label, x.setlist_id))]
@@ -87,6 +110,7 @@ def library_view(snap: Snapshot, capabilities: dict | None = None) -> dict:
         'retention': {'understood': retention_understood(snap)[0], 'uncertain_because': list(retention_understood(snap)[1])},
         'unreconciled_commit': snap.unreconciled,
         'pending_transactions': len(snap.pending),
+        'timing': TRT.timing_view(snap, _inventory_of(snap)),
         'capabilities': {'inspect': 'available', 'publish_build': 'unavailable', 'activate': 'unavailable',
                          'rollback': 'unavailable', 'export': 'unavailable', 'restore': 'unavailable',
                          'archive': 'unavailable', 'remove': 'unavailable', **(capabilities or {})},
@@ -181,7 +205,11 @@ def inventory_from_snapshot(snap: Snapshot) -> I.Inventory | None:
     for x in lib.setlists:
         sls.append(I.SetlistEntry(x.setlist_id, x.label, tuple(x.songs), None))
     live = {s.song_id for s in lib.songs}
-    for t in snap.tombstones:                              # an archived song is a record that holds no local bytes
+    seen_archived = set()
+    for t in sorted(snap.tombstones, key=lambda x: -x.seq):                              # an archived song is a record that holds no local bytes
+        if t.summary or t.song_id in seen_archived:        # the compaction summary names no song; the latest tombstone of a song speaks for it
+            continue
+        seen_archived.add(t.song_id)
         if t.song_id not in live:
             songs.append(I.SongEntry(t.song_id, t.label, t.revision_index, {}, True, archived=True))
     receipts = []
@@ -189,8 +217,9 @@ def inventory_from_snapshot(snap: Snapshot) -> I.Inventory | None:
         receipts.append(I.Receipt(r.receipt_id, {s: i for s, i, _ in r.songs}, r.profile,
                                   r.status if r.status in ('verified', 'failed', 'cancelled', 'unverified', 'interrupted')
                                   else 'unverified', frozenset(key(d) for d in r.closure), r.media_label,
-                                  r.exported_bytes, None, {sid: (p, e) for sid, p, e in r.fingerprints}))
-    return I.Inventory(snap.revision, stored, tuple(songs), tuple(sls), (), tuple(receipts), {}, _retained_by_roots(snap))
+                                  r.exported_bytes, None, {sid: (p, e) for sid, p, e in r.fingerprints}, r.build_id))
+    working, troots, trefs = TRT.working_inventory(snap, key)
+    return I.Inventory(snap.revision, stored, tuple(songs), tuple(sls), (), tuple(receipts), {}, _retained_by_roots(snap), working, troots, trefs)
 
 
 def storage_view(store, shared, cache_parts=None):

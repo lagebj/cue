@@ -92,6 +92,13 @@ class Measure:
         lim = dict(LIMITS, songs=songs_limit)
         return tuple(d for d in DIMENSIONS if self.get(d) > lim[d])
 
+    def excesses(self, songs_limit: int = SONGS_PER_ARCHIVE) -> tuple:
+        """Every violated dimension WITH its measurement: ({'dimension', 'measured', 'limit', 'excess'}, ...). The same evaluation as
+        `violations` (nothing is recomputed elsewhere); all simultaneous violations are preserved."""
+        lim = dict(LIMITS, songs=songs_limit)
+        return tuple({'dimension': d, 'measured': self.get(d), 'limit': lim[d], 'excess': self.get(d) - lim[d]}
+                     for d in DIMENSIONS if self.get(d) > lim[d])
+
     def as_dict(self) -> dict:
         out = {d: self.get(d) for d in DIMENSIONS}
         out.update(timing_references=self.timing_references, timing_records=self.timing_records,
@@ -168,7 +175,7 @@ def measure_source(src: W.ExportSource, timing_songs: dict | None = None, pins=(
         payload, biggest = sum(sizes.values()), max(sizes.values(), default=0)
         assets_n, gains_n = len(src.library.assets), len(src.gains or {})
         required = list(src.required or A.required_capabilities(src.library))
-        native = W.format_of(src) == A.FORMAT_TIMING       # T5: the export itself carries timing; the REAL writer document is measured
+        native = W.format_of(src) in A.TIMING_FORMATS       # T5: the export itself carries timing; the REAL writer document is measured
         if native and not timing_songs:
             timing_songs = {sid: ts for sid, ts in src.timing.songs.items() if ts is not None and not ts.empty}
         if timing_songs and TB.CAPABILITY not in required:

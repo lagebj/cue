@@ -85,6 +85,7 @@ class Receipt:
     partial: str | None = None       # name of the visibly incomplete archive left on the medium
     fingerprints: tuple = ()         # ((song_id, playback_fp, editable_fp | None), ...) structure the archive reconstructs
     identity: str | None = None      # sha256 of the approved performance (published build, gains, capabilities) it carries
+    build_id: str | None = None      # PR 40 F14: the published build this export carries, when it is a performance export of one (never inferred)
 
     @property
     def verified(self) -> bool:
@@ -115,6 +116,12 @@ class Tombstone:
     backed_by: str | None            # receipt that covered the song's current revision when it was archived
     completed: str | None
     clock: str
+    # PR 40 F13: which ARCHIVE recovers the archived state exactly. Receipts are compacted; the archive's own export identity is therefore kept here, so
+    # that restoring an OLDER archive of the same song identity is recognised as historical long after the receipt is gone. None on a legacy tombstone.
+    archive_export_id: str | None = None
+    # PR 40 F13: a single bounded SUMMARY tombstone stands for every tombstone compaction has dropped ("an unknown number of identities were archived here
+    # before"); it names no song. A destination holding it cannot prove that a song identity was never archived, so it restores that identity as a copy.
+    summary: bool = False
 
 
 def _songs_ok(v, restore=False):
@@ -150,7 +157,8 @@ def encode_receipt(r: Receipt, store_id: str) -> bytes:
         'songs': [list(s) for s in r.songs], 'closure': list(r.closure), 'export_id': r.export_id,
         'media_id': r.media_id, 'media_label': r.media_label, 'archive': r.archive,
         'exported_bytes': r.exported_bytes, 'completed': r.completed, 'clock': r.clock, 'failure': r.failure,
-        'partial': r.partial, 'fingerprints': [list(f) for f in r.fingerprints], 'export_identity': r.identity})
+        'partial': r.partial, 'fingerprints': [list(f) for f in r.fingerprints], 'export_identity': r.identity,
+        **({'build_id': r.build_id} if r.build_id is not None else {})})
 
 
 def encode_restore(r: RestoreRecord, store_id: str) -> bytes:
@@ -165,7 +173,8 @@ def encode_tombstone(t: Tombstone, store_id: str) -> bytes:
         'format': FORMAT, 'kind': KIND_TOMBSTONE, 'store_id': store_id, 'tombstone_id': t.tombstone_id, 'seq': t.seq,
         'song_id': t.song_id, 'label': t.label, 'revision_index': t.revision_index,
         'effective_generation': t.effective_generation, 'backed_by': t.backed_by, 'completed': t.completed,
-        'clock': t.clock})
+        'clock': t.clock, **({'archive_export_id': t.archive_export_id} if t.archive_export_id is not None else {}),
+        **({'summary': True} if t.summary else {})})
 
 
 def _check_format(doc):
@@ -190,7 +199,9 @@ def decode(doc: dict, store_id: str, name_id: str):
         doc.setdefault('export_identity', None)
         _exact(doc, ('format', 'kind', 'store_id', 'receipt_id', 'seq', 'status', 'profile', 'scope', 'setlist_id',
                      'songs', 'closure', 'export_id', 'media_id', 'media_label', 'archive', 'exported_bytes',
-                     'completed', 'clock', 'failure', 'partial', 'fingerprints', 'export_identity'), 'a receipt')
+                     'completed', 'clock', 'failure', 'partial', 'fingerprints', 'export_identity') + (('build_id',) if 'build_id' in doc else ()), 'a receipt')
+        if 'build_id' in doc and not is_uuid(doc['build_id']):
+            raise _bad('a receipt is invalid')
         arc = doc['archive']
         if arc is not None:
             _exact(arc, ('name', 'format', 'manifest_sha256', 'manifest_bytes'), 'a receipt archive')
@@ -216,7 +227,7 @@ def decode(doc: dict, store_id: str, name_id: str):
                        tuple((a, b, c) for a, b, c in doc['songs']), tuple(cl), doc['export_id'], doc['media_id'],
                        doc['media_label'], arc, doc['exported_bytes'], doc['completed'], doc['clock'],
                        doc['failure'], doc['partial'], tuple((a, b, c) for a, b, c in doc['fingerprints']),
-                       doc['export_identity'])
+                       doc['export_identity'], doc.get('build_id'))
     if kind == KIND_RESTORE:
         _exact(doc, ('format', 'kind', 'store_id', 'restore_id', 'seq', 'export_id', 'profile', 'manifest_sha256',
                      'songs', 'as_copy', 'completed', 'clock'), 'a restore record')
@@ -228,15 +239,18 @@ def decode(doc: dict, store_id: str, name_id: str):
         return RestoreRecord(name_id, doc['seq'], doc['export_id'], doc['profile'], doc['manifest_sha256'],
                              tuple((a, b, c) for a, b, c in doc['songs']), doc['as_copy'], doc['completed'], doc['clock'])
     if kind == KIND_TOMBSTONE:
-        _exact(doc, ('format', 'kind', 'store_id', 'tombstone_id', 'seq', 'song_id', 'label', 'revision_index',
-                     'effective_generation', 'backed_by', 'completed', 'clock'), 'a tombstone')
-        if (doc['tombstone_id'] != name_id or not is_uuid(name_id) or not _nat(doc['seq']) or doc['seq'] < 1
+        base = ('format', 'kind', 'store_id', 'tombstone_id', 'seq', 'song_id', 'label', 'revision_index',
+                'effective_generation', 'backed_by', 'completed', 'clock')
+        _exact(doc, base + tuple(k for k in ('archive_export_id', 'summary') if k in doc), 'a tombstone')
+        if (('archive_export_id' in doc and not is_uuid(doc['archive_export_id'])) or ('summary' in doc and doc['summary'] is not True)
+                or doc['tombstone_id'] != name_id or not is_uuid(name_id) or not _nat(doc['seq']) or doc['seq'] < 1
                 or bad_id(doc['song_id']) or not _text(doc['label'], 200) or not _nat(doc['revision_index'])
                 or not _nat(doc['effective_generation']) or not (doc['backed_by'] is None or is_uuid(doc['backed_by']))
                 or not _date(doc['completed']) or doc['clock'] not in CLOCKS):
             raise _bad('a tombstone is invalid')
         return Tombstone(name_id, doc['seq'], doc['song_id'], doc['label'], doc['revision_index'],
-                         doc['effective_generation'], doc['backed_by'], doc['completed'], doc['clock'])
+                         doc['effective_generation'], doc['backed_by'], doc['completed'], doc['clock'], doc.get('archive_export_id'),
+                         doc.get('summary', False))
     raise _bad('an evidence document of an unknown kind')
 
 
@@ -269,8 +283,10 @@ def compaction_victims(docs) -> list:
     victims += failed[:max(0, len(failed) - KEEP_FAILED)]
     restores = sorted((d for d in docs if isinstance(d, RestoreRecord)), key=lambda d: d.seq)
     victims += restores[:max(0, len(restores) - KEEP_RESTORES)]
-    tombs = sorted((d for d in docs if isinstance(d, Tombstone)), key=lambda d: d.seq)
+    tombs = sorted((d for d in docs if isinstance(d, Tombstone) and not d.summary), key=lambda d: d.seq)
     victims += tombs[:max(0, len(tombs) - KEEP_TOMBSTONES)]
+    summaries = sorted((d for d in docs if isinstance(d, Tombstone) and d.summary), key=lambda d: d.seq)
+    victims += summaries[:-1]                                                  # one summary only: the newest
     top = max((d.seq for d in docs), default=0)
     out, seen = [], set()
     for v in sorted(victims, key=lambda d: d.seq):
@@ -283,3 +299,42 @@ def compaction_victims(docs) -> list:
 
 def ident(d) -> str:
     return getattr(d, 'receipt_id', None) or getattr(d, 'restore_id', None) or d.tombstone_id
+
+
+# -- archived-identity verdict (PR 40 F13/F15) ---------------------------------------------------------------------------------------------
+HISTORY_COMPLETE, HISTORY_UNREADABLE, HISTORY_UNCONFIRMED = 'complete', 'unreadable', 'unconfirmed'
+
+
+def archived_identity_verdict(history: str, tombstones, receipts, export_id: str, sid: str, ledger=None) -> str | None:
+    """May the archive `export_id` be restored under the song identity `sid`? None only when the archival history POSITIVELY establishes it.
+    Otherwise a stable reason, and the restore is offered only as an independent copy. Pure: the service (planning, execution) and the store (commit)
+    both call it.
+    * `history` (the evidence documents) must be complete: unreadable or unconfirmed evidence could be a NEWER archival (F15).
+    * F17: when the catalog carries an archival `ledger` it is the AUTHORITY: it commits atomically with each archival and does not depend on the
+      evidence directory, so a lost, quarantined, replaced or compacted document cannot make an archived identity look unused. An identity is
+      restorable as itself only if the ledger names exactly this archive; an identity the ledger does not know is unused unless `truncated`.
+    * without a ledger (a store that predates it) the evidence documents alone decide, conservatively (the F13/F15 rules)."""
+    if history == HISTORY_UNREADABLE:
+        return 'ARCHIVE_EVIDENCE_UNREADABLE'
+    if history == HISTORY_UNCONFIRMED:
+        return 'ARCHIVE_EVIDENCE_UNCONFIRMED'
+    if ledger is not None:
+        e = ledger.entry(sid)
+        if e is not None:
+            if e[1] is None:
+                return 'ARCHIVED_STATE_UNPROVEN'
+            return None if e[1] == export_id else 'ARCHIVED_SONG_NEWER_STATE_EXISTS'
+        return 'ARCHIVE_HISTORY_COMPACTED' if ledger.truncated else None
+    mine = [t for t in tombstones if not t.summary and t.song_id == sid]
+    if mine:
+        t = max(mine, key=lambda x: x.seq)
+        exp = t.archive_export_id
+        if exp is None and t.backed_by:
+            r = next((r for r in receipts if r.receipt_id == t.backed_by), None)
+            exp = r.export_id if r is not None else None
+        if exp is None:
+            return 'ARCHIVED_STATE_UNPROVEN'
+        return None if exp == export_id else 'ARCHIVED_SONG_NEWER_STATE_EXISTS'
+    if any(t.summary for t in tombstones):
+        return 'ARCHIVE_HISTORY_COMPACTED'
+    return None

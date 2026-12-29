@@ -239,16 +239,16 @@ class DefensiveBackupGuardTests(Base):
         with self.assertRaises(StoreError) as c:
             self.r.store.archive_songs([SONG], idle=True, expected_generation=self.r.gen)
         self.assertEqual(c.exception.code, E.ARCHIVAL_REFUSED)
-        self.assertIn('HAS_TIMING_KNOWLEDGE', str(c.exception.detail))
+        self.assertIn('TIMING_KNOWLEDGE_NOT_COVERED_BY_FULL_BACKUP', str(c.exception.detail))   # D-T6-2 (was HAS_TIMING_KNOWLEDGE): without a verified Full receipt the store still refuses
         self.assertIn(SONG, [s.song_id for s in self.r.store.catalog.library.songs])
 
     def test_the_blocker_is_the_stores_own_last_word(self):
-        self.assertIn((SONG, 'HAS_TIMING_KNOWLEDGE'), self.r.store._archive_blockers([SONG]))
+        self.assertIn((SONG, 'TIMING_KNOWLEDGE_NOT_COVERED_BY_FULL_BACKUP'), self.r.store._archive_blockers([SONG]))
 
     def test_a_song_whose_timing_was_never_enabled_is_not_blocked(self):
         r = TimingRig()
         self.addCleanup(r.cleanup)
-        self.assertNotIn((SONG, 'HAS_TIMING_KNOWLEDGE'), r.store._archive_blockers([SONG]))
+        self.assertEqual([b for _, b in r.store._archive_blockers([SONG]) if b.startswith('TIMING_KNOWLEDGE')], [])
 
     def test_no_timing_survives_silently_a_restore_or_library_edit_that_would_replace_the_song(self):
         before = self.ts()

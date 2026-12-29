@@ -74,7 +74,7 @@ _ALL = (
     _r('storage', 'protocol',
        ('REVIEW_STALE', 'The reviewed selection no longer matches the appliance; review it again.'),
        ('SELECTION_INVALID', 'The selection is empty, too long, duplicated or names material the appliance does not hold.'),
-       ('BACKUP_ACKNOWLEDGEMENT_REQUIRED', 'Material is not covered by a verified backup of its current revision; acknowledge this separately.'),
+       ('BACKUP_ACKNOWLEDGEMENT_REQUIRED', 'This needs a separate acknowledgement: unbacked material, or approved musical knowledge to be removed.'),
        ('DESTRUCTIVE_CONFIRMATION_REQUIRED', 'Preparing this device erases its contents; confirm "Erase and prepare" for exactly this device.'),
        ('PLAN_STALE', 'What was reviewed no longer matches the appliance or the medium; review it again. Nothing was changed.'),
        ('TRANSACTION_ACTIVE', 'Another storage transaction is running.'),
@@ -92,6 +92,7 @@ _ALL = (
        ('MEDIA_READ_ONLY', 'The medium is read-only: it can be restored from but not backed up to.'),
        ('NO_PUBLISHED_BUILD', 'This setlist has no published build to back up; publish one first.'),
        ('EVIDENCE_NOT_RECORDED', 'The archive is complete but the appliance could not record it; it is not counted as a backup.'),
+       ('PERFORMANCE_SEMANTICS_UNREPRESENTABLE', 'This performance cannot be written exactly as approved by the archive format here; nothing was written.'),
        ('CAPABILITY_PROVENANCE', 'The musical requirements of this material could not be established or conflict; nothing was changed.'),
        ('STORAGE_UNRESPONSIVE', 'The storage or media subsystem did not answer in time; nothing was changed.')) +
     _r('revision', 'matrix',

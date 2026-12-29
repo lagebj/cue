@@ -22,7 +22,10 @@ from . import errors as E
 
 FORMAT = 1                          # the marker, selection, builds and ordinary intents (and every catalog that carries no timing)
 CATALOG_FORMAT_TIMING = 2           # a catalog that carries the `timing` section: reached only by the explicit one-way `enable_timing`
-CATALOG_FORMATS = (FORMAT, CATALOG_FORMAT_TIMING)
+CATALOG_FORMAT_LINEAGE = 3         # ADR 0046: a catalog in which some song's revision lineage has gaps (a revision was removed on purpose). Written ONLY then;
+                                   # a store that never removed a revision stays format 1 or 2 byte for byte. An older release refuses it as UNSUPPORTED_FORMAT
+                                   # ("update Cue; the data is preserved unchanged") instead of reading numbering it cannot explain as corruption or as ordinary.
+CATALOG_FORMATS = (FORMAT, CATALOG_FORMAT_TIMING, CATALOG_FORMAT_LINEAGE)
 BUILD_FORMAT_TIMING = 2             # a published build that carries the `timing` pin block (the lowest compatible format: no pin, format 1)
 TIMING_CATEGORY = 'timing'
 MAX_INTENT_BYTES = 1 << 20          # the read cap of one transaction intent (also bounds the export closure an intent may name)

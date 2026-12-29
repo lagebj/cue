@@ -45,7 +45,7 @@ class FormatTests(Base):
         before = json.loads(rd(os.path.join(r.root, 'catalog.json')))
         r.enable()
         after = json.loads(rd(os.path.join(r.root, 'catalog.json')))
-        self.assertEqual((after['format'], after['generation'], after['timing']), (2, before['generation'] + 1, {'songs': {}}))
+        self.assertEqual((after['format'], after['generation'], after['timing']), (2, before['generation'] + 1, {'songs': {}, 'archival': {'seq': 0, 'entries': [], 'truncated': False}}))   # F17: the transition establishes a complete, empty archival ledger (the only addition)
         for k in ('library', 'objects', 'builds', 'pins', 'extensions', 'store_id', 'kind'):
             self.assertEqual(after[k], before[k], k)
 

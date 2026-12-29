@@ -31,7 +31,7 @@ def backup_status(snap) -> dict:
     rows = []
     for s in sorted(inv.songs, key=lambda x: (x.label or '', x.song_id)):
         if s.archived:
-            t = next((t for t in snap.tombstones if t.song_id == s.song_id), None)
+            t = next((t for t in sorted(snap.tombstones, key=lambda x: -x.seq) if t.song_id == s.song_id and not t.summary), None)
             rows.append({'id': s.song_id, 'label': s.label, 'state': ARCHIVED if t and t.backed_by else REMOVED_UNBACKED,
                          'covered_by': t.backed_by if t else None})
             continue

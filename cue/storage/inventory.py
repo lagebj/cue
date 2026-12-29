@@ -89,6 +89,45 @@ class DraftEntry:
 
 
 @dataclass(frozen=True)
+class WorkingItem:
+    """V4T T6: ONE removable record of a song's WORKING timing data (a retained rehearsal observation or a candidate version). Approved
+    timing revisions are never working items: they are deliberately retained knowledge. `ref` is what the store operation needs (an
+    observation's digest or a candidate id); `own_root` is the retention root name this record alone contributes to its document, so that
+    what a removal really frees is decided from the authoritative derived roots (`Inventory.timing_roots`) and never from sizes."""
+    handle: str            # opaque, stable for the same record; the only identifier a management device ever sends
+    song_id: str
+    kind: str              # 'observation' | 'candidate'
+    ref: str
+    digest: str            # key into Inventory.assets
+    own_root: str
+    number: int            # 1-based position among the song's retained observations or candidate versions, oldest first
+    current: bool = False  # the current working candidate (removing it also clears the working association)
+    # ADR 0046 (D-T6-1): an APPROVED REVISION is also an item (`kind == 'revision'`, `number` is its stable revision number). It names TWO documents;
+    # the facts the review needs are carried here so that the review stays a pure function of the inventory.
+    digests: tuple = ()               # every document key of the record (a revision: its revision and profile documents); () means (digest,)
+    approved_current: bool = False    # the song's current approved revision (never removable)
+    pinned_by: tuple = ()             # retained builds that pin this revision, sorted
+    in_active: bool = False
+    in_previous: bool = False
+    candidates_based_on: int = 0      # working candidates that name this revision as their origin (kept, with explicit provenance)
+    state: str = ''                   # 'approved' | 'retired'
+
+
+@dataclass(frozen=True)
+class WorkingSong:
+    """The working timing data of one song and what is known about its recoverability, as the appliance decides it."""
+    song_id: str
+    label: str
+    items: tuple                      # WorkingItem, observations then candidates, oldest first
+    reset_handle: str                 # the handle of the song-level reset ('' when there is nothing to reset)
+    in_use: bool = False              # a pending transaction names the song
+    approved_revisions: int = 0       # retained approved revisions; informational: a reset never removes them
+    pinned_revisions: int = 0
+    association_cues: int = 0         # cues named by the working association, which a removal of the current candidate also clears
+    revisions: tuple = ()             # WorkingItem of kind 'revision' (ADR 0046), oldest first; selectable only through their own review
+
+
+@dataclass(frozen=True)
 class Receipt:
     """Evidence that an export finished and was verified, bound to exact song revisions and the asset closure it
     exported. A receipt is historical: it proves what was verified then, not that the medium still exists."""
@@ -101,6 +140,7 @@ class Receipt:
     exported_bytes: int = 0
     media_safe_to_remove: bool | None = None
     fps: Mapping | None = None          # song_id -> (playback_fp, editable_fp | None): the structure the archive carries
+    build_id: str | None = None         # the published build a Performance export carries (F14); None for a song archive
 
     @property
     def verified(self) -> bool:
@@ -117,6 +157,12 @@ class Inventory:
     receipts: tuple = ()
     measured_used: Mapping[str, int] = field(default_factory=dict)   # category -> measured bytes outside the assets
     retained: Mapping[str, tuple] = field(default_factory=dict)      # digest -> reasons some NON-entity root keeps it
+    working: tuple = ()                                              # V4T T6: WorkingSong, songs with removable working timing data
+    timing_roots: Mapping[str, tuple] = field(default_factory=dict)  # V4T T6: timing digest -> EVERY derived root name keeping it (authoritative)
+    timing_refs: Mapping[str, int] = field(default_factory=dict)     # ADR 0046: timing digest -> how many retained RECORDS (any song) name it
+
+    def working_song(self, song_id):
+        return next((w for w in self.working if w.song_id == song_id), None)
 
     def song(self, song_id):
         return next((s for s in self.songs if s.song_id == song_id), None)
@@ -174,6 +220,17 @@ def protections(inv: Inventory, song: SongEntry) -> tuple:
     return tuple(seen)
 
 
+def build_coverage(inv: Inventory, build_id: str) -> dict:
+    """PR 40 F14: is THIS immutable published performance recoverable? Only a verified export that carries exactly this build says so. A song-only
+    archive carries no build, a collection of song archives is never a performance, and receipts are judged one at a time (never combined).
+    Returns {'receipt', 'profile'} of the newest such receipt, or both None."""
+    hit = None
+    for r in inv.receipts:                      # receipts are in evidence order: the last verified match is the newest
+        if r.verified and r.build_id == build_id:
+            hit = r
+    return {'receipt': hit.receipt_id if hit else None, 'profile': hit.profile if hit else None, 'covered': hit is not None}
+
+
 def coverage(inv: Inventory, song: SongEntry) -> dict:
     """What verified backup evidence can RECONSTRUCT of the song as it is now (F02).
 
@@ -193,6 +250,10 @@ def coverage(inv: Inventory, song: SongEntry) -> dict:
     unrecoverable = False
     best = None                                          # (rank, receipt_id, covered digests, playback_ok, editable_ok)
     held = set()                                         # REPORTING only: digests held by ANY matching verified receipt (never an authority)
+    # T6 F01: each OBLIGATION is judged on its own, one receipt at a time (never combined into a complete claim): the receipt that by itself
+    # satisfies playback, and the receipt that by itself satisfies editing (the exact editable state, so also working and unpinned timing).
+    play_rid = edit_rid = None
+    by_profile = {'performance': None, 'full': None}
     for r in inv.receipts:
         if song.song_id not in r.songs or not r.verified:
             continue
@@ -217,6 +278,12 @@ def coverage(inv: Inventory, song: SongEntry) -> dict:
             play_ok = play_digests <= got
             edit_ok = set(song.assets) <= got
         held |= got
+        if play_ok and play_rid is None:
+            play_rid = r.receipt_id
+        if edit_ok and edit_rid is None:
+            edit_rid = r.receipt_id
+        if play_ok and by_profile.get(r.profile) is None:
+            by_profile[r.profile] = r.receipt_id
         # a receipt that genuinely covers more is never displaced by one that merely holds more digests (T4 F03): completeness, then
         # playback, then editing, then size. Evidence is still never combined.
         rank = (play_ok and (edit_ok or not (needs_editable or song.provenance_bound)), play_ok, edit_ok, len(got))
@@ -226,13 +293,15 @@ def coverage(inv: Inventory, song: SongEntry) -> dict:
         return {'state': CHANGED if changed else NOT_BACKED_UP, 'receipt': None,
                 'unbacked_roles': _unbacked(False, False, needs_editable, _timing_missing(song, False, False), song.provenance_bound),
                 'covers_editing': not needs_editable, 'unrecoverable': unrecoverable,
-                'covered': frozenset(), 'covered_any': frozenset(held)}
+                'covered': frozenset(), 'covered_any': frozenset(held),
+                'playback_receipt': play_rid, 'editing_receipt': edit_rid, 'by_profile': by_profile}
     _, rid, covered, play_ok, edit_ok = best
     unbacked = _unbacked(play_ok, edit_ok, needs_editable, _timing_missing(song, play_ok, edit_ok), song.provenance_bound)
     state = BACKED_UP if not unbacked else PARTLY_BACKED_UP if covered else CHANGED if changed else NOT_BACKED_UP
     return {'state': state, 'receipt': rid, 'unbacked_roles': unbacked,
             'covers_editing': EDITABLE not in unbacked, 'unrecoverable': unrecoverable,
-            'covered': frozenset(covered), 'covered_any': frozenset(held)}
+            'covered': frozenset(covered), 'covered_any': frozenset(held),
+            'playback_receipt': play_rid, 'editing_receipt': edit_rid, 'by_profile': by_profile}
 
 
 TIMING = 'timing'

@@ -2297,7 +2297,7 @@ class Store(TimingOps, TimingPins):
         try:
             victims = EV.compaction_victims(self._evidence.values())
             dropped = [self._evidence[v] for v in victims if isinstance(self._evidence.get(v), EV.Tombstone) and not self._evidence[v].summary]
-            if dropped:                          # F13: bounded history never silently turns into 'this identity was never archived'
+            if dropped and self.catalog is not None and self.catalog.timing is not None:   # F13 (timing stores; a legacy store keeps its V4.3 evidence exactly)
                 self._write_tombstone_summary(max(d.seq for d in dropped))
                 victims = EV.compaction_victims(self._evidence.values())
             for v in victims:
@@ -2362,7 +2362,8 @@ class Store(TimingOps, TimingPins):
             rid = L.new_id()
             doc = EV.Receipt(rid, self._next_seq(), EV.STARTED, profile, scope, setlist_id, tuple(songs), digests,
                              export_id, media_id, media_label, None, 0, None, clock,
-                             None, None, tuple(tuple(f) for f in fingerprints), identity, build_id)
+                             None, None, tuple(tuple(f) for f in fingerprints), identity,
+                             build_id if self.catalog.timing is not None else None)   # F14: only a timing store (a frozen V4.3 reader never opens one)
             data = EV.encode_receipt(doc, self.store_id)
             self._check_readable(data, lambda d, sid: EV.decode(d, sid, rid), self.store_id)
             txn = L.new_id()
@@ -2603,7 +2604,8 @@ class Store(TimingOps, TimingPins):
                 d = self._evidence.get(rid) if rid else None
                 return d.export_id if isinstance(d, EV.Receipt) else None
             tombs = [EV.Tombstone(L.new_id(), now_seq + k, i, by_song[i].label or i, len(by_song[i].revisions),
-                                  cat.generation + 1, covered_by.get(i), completed, clock, _export_of(covered_by.get(i))) for k, i in enumerate(ids)]
+                                  cat.generation + 1, covered_by.get(i), completed, clock,
+                                  _export_of(covered_by.get(i)) if cat.timing is not None else None) for k, i in enumerate(ids)]    # F13: timing stores only
             tomb_data = [EV.encode_tombstone(t, self.store_id) for t in tombs]
             data = S.encode_catalog(new_cat)
             self._check_readable(data, S.decode_catalog, self.store_id)

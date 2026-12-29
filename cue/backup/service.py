@@ -1233,8 +1233,8 @@ class BackupService:
         necessarily unused: it may have been archived locally, and an OLDER archive of it would resurrect removed revisions. None when safe (a
         previously unseen identity on an appliance whose archival history is complete, or THE archive that recovered the archival); otherwise a stable
         reason, and the restore is offered only as an independent copy. Absence of evidence is never read as safety once history was compacted."""
-        if snap is None:
-            return None
+        if snap is None or snap.timing is None:
+            return None                     # a store that never crossed the timing transition keeps its V4.3 behaviour exactly
         tombs = [t for t in snap.tombstones if not t.summary and t.song_id == sid]
         if tombs:
             t = max(tombs, key=lambda x: x.seq)

@@ -154,5 +154,25 @@ class Codec(unittest.TestCase):
         self.assertEqual(EV.decode(json.loads(EV.encode_tombstone(new, 'sid')), 'sid', new.tombstone_id).archive_export_id, new.archive_export_id)
 
 
+class LegacyStoresKeepV43Evidence(unittest.TestCase):
+    """A store that never crossed the timing transition writes exactly the V4.3 evidence (the frozen V4.3 reader must keep opening it), and its
+    restore planning keeps the V4.3 behaviour."""
+
+    def test_a_non_timing_archival_writes_a_legacy_tombstone(self):
+        from tests.test_store_evidence import Rig, songs_only
+        r = Rig()
+        self.addCleanup(r.cleanup)
+        songs_only(r)
+        self.assertIsNone(r.store.catalog.timing)
+        r.store.archive_songs(['s1'], idle=True)
+        (t,) = r.store.snapshot().tombstones
+        self.assertEqual((t.archive_export_id, t.summary), (None, False))
+        self.assertNotIn(b'archive_export_id', EV.encode_tombstone(t, r.store.store_id))
+        self.assertNotIn(b'summary', EV.encode_tombstone(t, r.store.store_id))
+        from cue.backup.service import BackupService
+        snap = r.store.snapshot()
+        self.assertIsNone(BackupService._archived_identity(snap, None, 's1'))      # no timing: the V4.3 restore behaviour is untouched
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -1,6 +1,6 @@
 # V4T-T6 handover: timing retention, reclamation and operator visibility
 
-Status: implemented in PR 40 (software evidence only), **remediated** after the independent review of the first commit (874105b). Decision records: [ADR 0043 "T6 implementation record" and "PR 40 remediation record"](adr/0043-timing-profile-persistence-and-archive-compatibility.md), [ADR 0046](adr/0046-individual-approved-timing-revision-removal-and-stable-lineage.md) (D-T6-1, Accepted 2026-12-29), [ADR 0047](adr/0047-timing-aware-complete-song-archival.md) (D-T6-2, Accepted 2026-12-29). Scenarios: `features/v2/assets-and-storage.feature` and `backup-and-archival.feature` (sections "V4T-T6").
+Status: implemented in PR 40 (software evidence only), **remediated twice**: after the independent review of the first commit (874105b; F01 to F08) and of e8fbeda (F09 to F14, below). Decision records: [ADR 0043 "T6 implementation record" and "PR 40 remediation record"](adr/0043-timing-profile-persistence-and-archive-compatibility.md), [ADR 0046](adr/0046-individual-approved-timing-revision-removal-and-stable-lineage.md) (D-T6-1, Accepted 2026-12-29), [ADR 0047](adr/0047-timing-aware-complete-song-archival.md) (D-T6-2, Accepted 2026-12-29). Scenarios: `features/v2/assets-and-storage.feature` and `backup-and-archival.feature` (sections "V4T-T6").
 
 ## Is T6 complete?
 
@@ -45,6 +45,41 @@ CASE4 waits while a 1.5s reclamation ran: {'inspect.status': 0.0, 'snapshot': 0.
 3. Grouped planning: before, one group the destination could not hold with `complete: True` beside `presentation.complete: False`; after, two groups that each fit, one meaning of `complete`.
 4. Lock: before, an unrelated `inspect.status` waited 1.21 s behind a 1.5 s reclamation; after, 0.00 s (the job runs outside the lock).
 
+## Second remediation (F09 to F14; review of e8fbeda)
+
+| ID | Root cause | Correction | Files | Regression tests |
+|---|---|---|---|---|
+| F09 | the job re-derived a confirmed reset's membership from the latest snapshot and adopted any new generation | the reviewed records, documents and association are frozen at admission (`_freeze`); a later snapshot only validates; only the generation this operation produced is accepted; a changed reset is refused entire | `cue/backup/service.py` | `test_storage_timing_integrity.F09` (8) |
+| F10 | the Full-backup rule lived only in the review; `remove_revision` trusted `authorised` | `remove_revision(covered_by=)` re-proves the one coverage evaluator under the store mutex; a claim never bypasses it; the reviewed receipt travels with the job | `cue/store/timing_ops.py`, `cue/storage/timing_review.py` | `F10` (13); `tests/removalrig.py` makes real evidence |
+| F11 | markers were compacted only by `remove_revision` | `timing_records.canonical` at every accepted mutation, before the strict validator | `cue/store/timing_records.py`, `timing_ops.py` | `test_store_timing_lineage_integrity` |
+| F12 | the archive block required a lineage to name a song with another record | a lineage names its song; lineage-only is retained state through backup, restore, archival | `cue/archive/timing_block.py` | `LineageOnly` (9) |
+| F13 | an absent live song was read as an unused identity | tombstones name the recovering archive; older archives restore as copies; one bounded summary tombstone when history is compacted | `cue/store/evidence.py`, `store.py`, `cue/backup/service.py` | `test_backup_archived_identity` (12) |
+| F14 | one flag stood for playback, performance and "full" coverage | separate obligations; per revision by Full and by Performance archive; per published build (`inventory.build_coverage`); receipts record the build they carry | `cue/storage/inventory.py`, `cue/store/timing_retention.py`, `evidence.py` | `test_storage_timing_recovery_obligations` (10) |
+
+### Before and after reproductions (same script on e8fbeda and on this branch)
+
+```
+== BEFORE e8fbeda
+F09: outcome=removed stopped_because=None observations of beta left=0 (2 = the unreviewed one survived)
+F10: direct store removal WITHOUT any backup evidence: REMOVED (revisions left=1)
+F11: discard of the last referencing candidate: STORE_CORRUPT
+F12: full backup of the lineage-only song: AssertionError  {'job': 'e4e7858b-d2fa-417b-9336-54c9443401a7', 'kind': 'backup', 'sta
+F13: older archive A restore plan action=restore reason=None; 'alpha' recreated under the archived identity=True; revisions of alpha=[1, 2]
+F14: song-only Full backup, one published build pinning the revision: obligations.published_performance=True; per-build recoverable=not reported
+== AFTER HEAD
+F09: outcome=partly_removed stopped_because=REVIEW_STALE observations of beta left=2 (2 = the unreviewed one survived)
+F10: direct store removal without any backup evidence: REFUSED FULL_BACKUP_REQUIRED (revisions left=2)
+F11: discard of the last referencing candidate: OK, marker=None, high-water mark=3
+F12: full backup of the lineage-only song: ok=True
+F12: restored on a clean store; next revision number = 2
+F13: older archive A restore plan action=copy reason=ARCHIVED_SONG_NEWER_STATE_EXISTS; 'alpha' recreated under the archived identity=False; revisions of alpha=-
+F14: song-only Full backup, one published build pinning the revision: obligations.published_performance=None; per-build recoverable=[False]
+```
+
+**Field changes V11 must use (T6-new fields, never released):** `backup.performance_coverage` and `backup.full_coverage` are gone; use `backup.playback_covered_by_archive_profile{performance, full}` (playback only), `backup.complete_song_recovery` (one verified Full backup of the whole current state), `backup.working_timing_recovery`, `backup.obligations{song_playback, complete_song_recovery, editable_material, working_timing_knowledge, approved_revisions:'per_revision', published_performances:'per_build'}`; per revision `backup.covered_by_full_archive` and `backup.covered_by_performance_archive`; per published build `published_performances.builds[]{build, active, previous, uses_timing, recoverable, covered_by_archive_profile, recovery_evidence}`. `inspect.restore_plan` rows may carry `reason` `ARCHIVED_SONG_NEWER_STATE_EXISTS`, `ARCHIVED_STATE_UNPROVEN` or `ARCHIVE_HISTORY_COMPACTED` (the identity is restored as an independent copy). A removal job may stop with `FULL_BACKUP_REQUIRED` or `REVIEW_STALE` and always reports the exact prefix.
+
+**Remaining software limitations.** The archived-identity decision is made by the service at planning and execution (the plan identity binds it); the store's `commit_library` is not told which archive a restore came from. One Full receipt covers one approved-revision removal (the removal changes the state the receipt covers), so removing several revisions needs a fresh Full backup between them. Hardware, USB media and clean-appliance restore (A117, A21, A22) are NOT RUN. T6 is complete in software; it is not hardware-qualified.
+
 ## Decisions as implemented (see the ADRs for the full record)
 
 - **Compatibility.** A store or archive that never removed a revision is byte-identical to before (catalog formats 1 and 2, archive formats 1 and 2, fingerprints, golden fixtures). Catalog format 3 and archive format 3 exist only with a lineage gap; an older release refuses them as unsupported without altering anything. A Performance archive never carries a lineage. A clash on restore is always a copy with a new song identity, so a removed revision is never resurrected into an existing lineage.
@@ -60,6 +95,7 @@ Existing tests were changed only where an accepted contract changed; each keeps 
 - `tests/test_storage_timing_view.py`: `removal.available` is `eligible`; the "no approved revision is ever offered" test became the D-T6-1 eligibility test.
 - `tests/test_archive_timing_adversarial.py`: format 3 is now a known format; format 4 is the first unsupported one; format 3 without a lineage is refused.
 - `tests/test_store_timing_pin_retention.py`, `tests/test_store_timing_admission.py`: `HAS_TIMING_KNOWLEDGE` became `TIMING_KNOWLEDGE_NOT_COVERED_BY_FULL_BACKUP` (D-T6-2); the refusal without a covering Full backup is still asserted. The separate library-edit guard (`SONG_REMOVED`, reason `HAS_TIMING_KNOWLEDGE`) is unchanged.
+- `tests/test_store_timing_lineage.py`, `tests/test_storage_timing_archival.py` (second remediation): removals now need a REAL verified Full backup (`tests/removalrig.py`); direct `remove_revision` calls pass the receipt it returns. `tests/test_storage_timing_view.py` uses the renamed coverage fields.
 - `tests/test_store_library.py`: the first unknown catalog format is now 4 (3 is the lineage catalog; a format 3 catalog without a lineage is refused as corrupt by `test_store_timing_lineage`).
 - Test doubles of `Measure` gained `excesses()`.
 
@@ -69,7 +105,7 @@ All of it is read-only data on **existing** operations plus one new read-only in
 
 - `inspect.library` field `timing` and `songs[].timing`: present `unavailable`, an empty section and an absent song differently; `more_via: inspect.timing_retention`; `removal_of_approved_revisions` (decision, `lineage: explicit_gaps`, `automatic: false`, `numbers_reused: false`, `requires`); `timing.management` (`capabilities`, `transaction_active`, `executable_now`, `wiring`).
 - `inspect.timing_retention` (optional `cursor`, `song_id`): pages of 32 songs; a malformed cursor is `SELECTION_INVALID`, a cursor from another generation `REVIEW_STALE` (restart from the first page).
-- Per song: `working` (`removal.eligible`, `reasons`, `reset_handle`, `association` with `stale`, `unreconstructable`, `ambiguous`, `contextual`, `structure_not_retained`), `approved.revisions[]` (`removal.eligible`, `reasons`, `handle`, `build_dependencies`, `candidate_dependencies`, `requires`), `backup` (`state`, `covers_playback`, `covers_editing`, `performance_coverage`, `full_coverage`, `complete_song_recovery`, `not_covered`), `storage`.
+- Per song: `working` (`removal.eligible`, `reasons`, `reset_handle`, `association` with `stale`, `unreconstructable`, `ambiguous`, `contextual`, `structure_not_retained`), `approved.revisions[]` (`removal.eligible`, `reasons`, `handle`, `build_dependencies`, `candidate_dependencies`, `requires`, `backup.covered_by_full_archive`, `backup.covered_by_performance_archive`), `backup` (see "Field changes" above), `published_performances.builds[]`, `storage`.
 - Reclamation: `inspect.storage_review` (disposition `remove`) with `tw-`, `tr-` or `tv-` handles (approved revisions are reviewed alone), then `storage.remove`; archival: disposition `archive` then `storage.archive`. MANAGEMENT only, two confirmation stages for approved-knowledge removal. The job result (`inspect.transaction`) states `outcome` (`removed`, `partly_removed`, `refused`), `selection` (estimated and actual bytes, documents removed, retained shared, awaiting cleanup), `physical`, `cleanup`, `unrelated_maintenance`, `stopped_because`, `approved_revisions_removed`.
 - Backup: `inspect.backup_plan` `presentation`, `recoverability_presentation` and, for a Full setlist that cannot be one archive or one destination, `grouped.presentation` (`groups[]`, `oversized_songs[]`, `songs_too_large_for_destination`, `complete`, `all_groups_fit_together`, `each_group_is_a_separate_approved_backup`, `capacity_rechecked_before_each_group`). Constraint codes: `ARCHIVE_LIMIT_<DIMENSION>`, `DESTINATION_TOO_SMALL`, `DESTINATION_SPACE_UNKNOWN`, `DESTINATION_UNUSABLE`, `NOT_RECOVERABLE_BY_THIS_ARCHIVE` (with per-song `CAPABILITY_PROVENANCE_NOT_CARRIED` or `_DIFFERS`), `PERFORMANCE_CANNOT_BE_SPLIT`, `PERFORMANCE_SEMANTICS_UNREPRESENTABLE` (a controller refusal with the full `result`). Message strings are not contractual; codes are.
 - Restore: `inspect.restore_plan` field `presentation` (`recovery.kind` `full_song_recovery` or `performance_recovery`, `format`, `carries_timing_records`, `lineage_gaps`, per song `outcome`, `refusal{code,kind,summary}`, `associations[]`, `revision_numbering[]` with `exact_reconstruction: false`, `reduced_selection`).

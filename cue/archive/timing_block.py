@@ -151,7 +151,9 @@ def parse(doc, profile: str) -> tuple:
     lins: dict = {}
     for r in lineage_rows:
         sid = r['song_id']
-        _need(isinstance(sid, str) and not bad_id(sid) and sid not in lins and sid in by, 'a lineage names an invalid, repeated or unknown song')
+        _need(isinstance(sid, str) and not bad_id(sid) and sid not in lins, 'a lineage names an invalid or repeated song')
+        mine(sid)                   # F12: a lineage-only song (no document at all, only its allocation high-water mark) is retained state in its own right;
+        #                             that the song is one the archive carries is checked against the manifest by the reader
         _need(type(r['next_index']) is int and 2 <= r['next_index'] <= TR.MAX_REVISION_INDEX and isinstance(r['removed'], list)
               and len(r['removed']) <= TR.MAX_REMOVED_MARKERS, 'a lineage is invalid')
         marks = []

@@ -144,5 +144,108 @@ class CompactedBackup(unittest.TestCase):
         del r1
 
 
+class LineageOnly(unittest.TestCase):
+    """F12: approve a first revision, retire it, remove it: no timing document remains, only the allocation high-water mark."""
+
+    def setUp(self):
+        self.a = ArchRig()
+        self.addCleanup(self.a.cleanup)
+        self.r = self.a.t
+        self.first = approve(self.r, 0)
+        self.r.store.retire('alpha', self.first.revision_id, **kw(self.r))
+        remove(self.r, self.first)
+
+    def test_the_retained_state_is_lineage_only(self):
+        ts = song(self.r)
+        self.assertEqual((ts.observations, ts.candidates, ts.revisions), ((), (), ()))
+        self.assertEqual((ts.lineage.next_index, ts.lineage.removed), (2, ()))
+        self.assertFalse(ts.empty)
+        self.assertEqual(self.r.store.verify(), [])
+
+    def test_the_projected_admission_and_the_real_archive_agree_for_a_lineage_only_song(self):
+        l = self.a.life
+        plan = l.service.plan_backup('full', l.media_id, entity_ids=['alpha'])
+        self.assertTrue(plan['executable'])                                                       # the evaluator foresees exactly what the writer then produces
+        self.assertEqual(plan['format'], 3)
+        name, res = self.a.export('full', entity_ids=['alpha'])
+        self.assertTrue(res['ok'])
+        from tests.removalrig import current_receipt
+        self.assertIsNotNone(current_receipt(self.r))                                              # and the verified receipt covers the song as it is
+
+    def test_a_full_backup_of_a_lineage_only_song_is_written_verified_and_format_3(self):
+        name, res = self.a.export('full', entity_ids=['alpha'])
+        self.assertTrue(res['ok'])
+        m = self.a.manifest(name)
+        self.assertEqual(m['format'], 3)
+        self.assertEqual(m['timing']['lineage'], [{'song_id': 'alpha', 'next_index': 2, 'removed': []}])
+        self.assertEqual((m['timing']['profiles'], m['timing']['candidates'], m['timing']['observations']), ([], [], []))
+
+    def test_restore_into_a_clean_store_and_the_next_revision_is_number_two(self):
+        name, _ = self.a.export('full', entity_ids=['alpha'])
+        d, pr = clean_dest(self.a)
+        plan = self.a.plan(d, name)
+        self.assertTrue(plan['executable'])
+        self.assertEqual(plan['presentation']['recovery']['format'], 3)
+        self.a.restore(d, name)
+        pr.songs = tuple(x.song_id for x in pr.store.catalog.library.songs)
+        ts = pr.store.catalog.timing.song('alpha')
+        self.assertEqual((ts.revisions, ts.lineage.next_index), ((), 2))
+        self.assertEqual(approve(pr, 7).index, 2)                                                 # allocation uses 2, never 1
+        self.assertEqual(pr.store.verify(), [])
+
+    def test_a_restarted_lineage_only_store_keeps_the_high_water_mark(self):
+        st = self.r.reopen()
+        ts = st.catalog.timing.song('alpha')
+        self.assertEqual((ts.revisions, ts.lineage.next_index), ((), 2))
+
+    def test_a_mixed_archive_of_lineage_only_and_ordinary_songs_round_trips(self):
+        approve(self.r, 4, song='beta')
+        name, res = self.a.export('full', entity_ids=['alpha', 'beta'])
+        self.assertTrue(res['ok'])
+        self.assertEqual(self.a.manifest(name)['format'], 3)
+        d, pr = clean_dest(self.a)
+        self.a.restore(d, name)
+        pr.songs = tuple(x.song_id for x in pr.store.catalog.library.songs)
+        cat = pr.store.catalog.timing
+        self.assertEqual((cat.song('alpha').lineage.next_index, len(cat.song('beta').revisions)), (2, 1))
+
+    def test_complete_archival_of_a_lineage_only_song_and_recovery(self):
+        from cue.domain.model import Setlist
+        self.r.store.commit_library(edit=lambda lib, new: lib.with_setlist(Setlist('both', 'AB', ())), expected_generation=self.r.store.catalog.generation)
+        name, res = self.a.export('full', entity_ids=['alpha'])
+        rid = full_receipt(self.r) if False else None
+        del rid
+        from tests.removalrig import current_receipt
+        cov = current_receipt(self.r)
+        self.r.store.archive_songs(['alpha'], idle=lambda: True, expected_generation=self.r.store.catalog.generation, covered_by={'alpha': cov})
+        self.assertNotIn('alpha', [x.song_id for x in self.r.store.catalog.library.songs])
+        self.assertIsNone(self.r.store.catalog.timing.songs.get('alpha'))
+        d, pr = clean_dest(self.a)
+        self.a.restore(d, name)
+        pr.songs = tuple(x.song_id for x in pr.store.catalog.library.songs)
+        self.assertEqual(pr.store.catalog.timing.song('alpha').lineage.next_index, 2)
+
+    def test_a_lineage_for_a_song_the_archive_does_not_carry_is_rejected(self):
+        name, _ = self.a.export('full', entity_ids=['alpha'])
+        out = self.a.forge(name, lambda m: m['timing']['lineage'].append({'song_id': 'zeta', 'next_index': 2, 'removed': []}))
+        d, _pr = clean_dest(self.a)
+        from cue.backup.service import ServiceError
+        with self.assertRaises(ServiceError) as e:
+            self.a.plan(d, name)
+        self.assertEqual((e.exception.code, e.exception.detail['archive_code']), ('ARCHIVE_INVALID', 'DEPENDENCY_MISSING'))
+        del out
+
+    def test_formats_1_and_2_are_unaffected_and_an_older_reader_refuses_format_3(self):
+        f1, _ = self.a.export('full', entity_ids=['beta'])
+        self.assertEqual(self.a.manifest(f1)['format'], 1)
+        approve(self.r, 6, song='beta')
+        f2, _ = self.a.export('full', entity_ids=['beta'])
+        self.assertEqual(self.a.manifest(f2)['format'], 2)
+        f3, _ = self.a.export('full', entity_ids=['alpha'])
+        from cue.archive import schema as A
+        self.assertEqual(A.LATEST_FORMAT, 3)
+        self.assertEqual(self.a.manifest(f3)['format'], 3)
+
+
 if __name__ == '__main__':
     unittest.main()

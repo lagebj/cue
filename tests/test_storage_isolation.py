@@ -36,9 +36,9 @@ class StorageIsolationTests(unittest.TestCase):
             if any(n == 'cue.storage' or n.startswith('cue.storage.') for n in imports(p)):
                 users.add(os.path.relpath(p, PKG))
         # V4.2 adds the durable store (not imported by any runtime module: tests/test_store_compat.py)
-        # V4.3: the backup lifecycle packages (cue/archive, cue/backup, cue/media) are management-only like the store and are
+        # V4.3: the backup lifecycle packages (cue/archive, cue/backup, cue/media) and the creative resource package (cue/resources, ADR 0045 D-CR-10: admission through the creative authority) are management-only like the store and are
         # imported by no V1 runtime module (tests/test_backup_isolation.py)
-        self.assertEqual({u for u in users if not u.startswith(tuple(d + os.sep for d in ('store', 'archive', 'backup', 'media')))},
+        self.assertEqual({u for u in users if not u.startswith(tuple(d + os.sep for d in ('store', 'archive', 'backup', 'media', 'resources')))},
                          {'cache.py', os.path.join('controller', 'storage_capability.py')})
 
     def test_the_cache_uses_only_the_pure_limit_rule(self):

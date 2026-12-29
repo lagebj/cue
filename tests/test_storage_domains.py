@@ -893,7 +893,7 @@ class IsolationTests(unittest.TestCase):
         for base, _, files in os.walk(os.path.join(ROOT, 'cue')):
             for f in files:
                 path = os.path.join(base, f)
-                if f.endswith('.py') and os.path.relpath(path, ROOT) not in ('cue/storage/domains.py', 'cue/storage_host.py'):
+                if f.endswith('.py') and os.path.relpath(path, ROOT) not in ('cue/storage/domains.py', 'cue/storage_host.py', 'cue/resources/manager.py'):   # the management-only resource package (D-CR-10)
                     with open(path) as fh:
                         t = fh.read()
                     if 'storage.domains' in t or 'storage import domains' in t:

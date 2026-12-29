@@ -253,3 +253,7 @@ The store gained, without changing format 1: fingerprints on receipts (strictly 
 ## Creative sound-resource ceiling (ADR 0045, owner decision CR-04)
 
 The downloaded sound-resource category (`instruments`, creative filesystem only) has a ceiling of **50 GiB (53,687,091,200 bytes)**, previously 10 GiB. It is a maximum, never a preallocation, and it is not the creative filesystem reserve (10 GiB, ADR 0044), which is unchanged. It counts downloaded, installed, retained-version, staging and awaiting-extraction bytes once each; renderer binaries and AI models keep separate accounting. Nothing is evicted automatically; lowering the ceiling below use needs explicit operator resolution.
+
+## Creative sound-resource admission (D-CR-10)
+
+`StorageDomains.probe(domain, requests)` is the read-only twin of `admit` (same refusals, no reservation) and `StorageDomains.creative_root()` returns the creative directory only while the domain is `available` and its identity is verified (never `shared`, never the performance device); resource management reads and writes its state only through it, so a missing mount cannot cause a write to the system filesystem. See ADR 0045.

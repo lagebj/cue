@@ -30,3 +30,9 @@ Unimplemented items are owned by later waves; none blocks the V4T work of this P
 ## Qualification workflow
 
 Per resource: source and licence evidence of the acquired archive, installed footprint, mapping inspection, short audition from authorised events, renderer and hardware evidence, then enablement. The eight tasks are recorded in the catalogue (`qualification_tasks`).
+
+## Lifecycle evidence and storage admission (third remediation, D-CR-9 and D-CR-10)
+
+Licence verification, integrity, technical qualification and audition approval are recorded per **exact artifact** (archive and content digests) and, for qualification, per renderer or adapter identity and version. A different artifact clears the previous evidence; an exact repair keeps it; uninstall clears it; operator enablement preferences always survive; evidence that does not match the installed artifact is inapplicable even if persisted. Catalogue-level licence claims never count as verification. The persisted state (schema 2) is strict and fails closed.
+
+Storage admission is the creative authority's own ledger (`StorageDomains.probe` for the read-only plan, `admit` for the reservation): the 50 GiB `instruments` ceiling counts installed bytes, retained versions, staged archives, extraction and pending reservations once, with the 10 GiB filesystem reserve separate. Unknown sizes or free space and any unavailable, unsafe, substituted or shared creative domain never fit, and nothing is created on the system filesystem. No acquisition or provisioning executor exists in this build (CR1).

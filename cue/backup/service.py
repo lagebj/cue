@@ -1236,7 +1236,7 @@ class BackupService:
         if snap is None or snap.timing is None:
             return None                     # a store that never crossed the timing transition keeps its V4.3 behaviour exactly
         return EV.archived_identity_verdict(getattr(snap, 'evidence_history', EV.HISTORY_COMPLETE), snap.tombstones, snap.receipts,
-                                            manifest.export_id, sid)
+                                            manifest.export_id, sid, snap.timing.archival)
 
     @staticmethod
     def _mapping(manifest: A.Manifest, local: Library, selected, conflict, snap=None):
@@ -1899,8 +1899,12 @@ class BackupService:
         # F16: ONE operation-wide physical accounting. The baseline is taken once, before the first mutation, over the unique documents of the whole
         # reviewed selection; intermediate per-step observations are never summed into a claim (a document awaiting cleanup after step 1 may be gone after
         # step 2). The final state is classified once, below, from the filesystem and the roots as they are when the operation ends.
-        alloc = lambda d: fsio.physical_bytes(self.store.objects.path(d)) if os.path.exists(self.store.objects.path(d)) else None
-        baseline = {d: alloc(d) for h, *_ in steps for d in frozen[h]['digests']}
+        def look(d):                                                    # F18: present / absent / unknown, never `exists`; and never able to raise past a commit
+            try:
+                return fsio.inspect_file(self.store.objects.path(d), self.store.objects.dir)
+            except Exception:
+                return fsio.UNKNOWN, 0, 'INSPECTION_ERROR'
+        baseline = {d: look(d) for h, *_ in steps for d in frozen[h]['digests']}
         freed_b = freed_o = failures = 0
         last_rep, rep_lost = None, False
         for n, (h, sid, kind, ref) in enumerate(steps):
@@ -1953,48 +1957,65 @@ class BackupService:
             else:
                 failures += 1
                 rep_lost = True
-            now_roots = self.store.snapshot().roots
-            if any(alloc(d) is not None and d not in now_roots for d in digests):
-                failures += 1                                 # a selected document was still awaiting cleanup right after this step (diagnostic only)
-        # ---- final reconciliation (read-only; never another mutation, never a redefined selection)
-        after = self.store.snapshot()
+            try:                                              # post-commit: an inspection problem can never undo what the metadata commit established
+                now_roots = self.store.snapshot().roots
+                if any(look(d)[0] != fsio.ABSENT and d not in now_roots for d in digests):
+                    failures += 1                             # a selected document was still awaiting cleanup (or unverifiable) right after this step
+            except Exception:
+                failures += 1
+        # ---- final reconciliation (read-only; never another mutation, never a redefined selection; never able to raise past the committed result)
         committed = {d for h in done for d in frozen[h]['digests']}          # unique digests of the committed prefix only
-        sel_bytes = sel_docs = retained = pending = 0
+        sel_bytes = sel_docs = retained = pending = unverified = unsized = 0
+        try:
+            after_roots = self.store.snapshot().roots
+        except Exception:
+            after_roots = None
         for d in sorted(committed):
-            if baseline.get(d) is None:
-                continue                                  # absent before the operation: never counted as reclaimed, retained or pending
-            if alloc(d) is None:
-                sel_bytes += baseline[d]
-                sel_docs += 1
-            elif d in after.roots:
+            b = baseline.get(d) or (fsio.UNKNOWN, 0, 'NO_BASELINE')
+            if b[0] == fsio.ABSENT:
+                continue                                  # confirmed absent before the operation: never counted as reclaimed, retained or pending
+            f = look(d)
+            if f[0] == fsio.ABSENT:
+                if b[0] == fsio.PRESENT:
+                    sel_bytes += b[1]
+                    sel_docs += 1
+                else:
+                    unsized += 1                          # now confirmed absent, but its size before is unknown: never an invented number
+            elif f[0] == fsio.PRESENT and after_roots is not None and d in after_roots:
                 retained += 1                             # still named by another root (a shared document, or one the uncommitted remainder keeps)
-            else:
+            elif f[0] == fsio.PRESENT and after_roots is not None:
                 pending += 1                              # unreferenced but still on disk: an unresolved cleanup obligation of THIS selection
-        unrelated_b = max(0, freed_b - sel_bytes)         # whatever else the recovery freed is attributed to maintenance, never to the selection
-        unrelated_o = max(0, freed_o - sel_docs)
+            else:
+                unverified += 1                           # unknown or unexpected state (or unknown roots): neither removed nor known to be pending
+        uncertain = bool(unverified or unsized)
+        unrelated_b = None if uncertain else max(0, freed_b - sel_bytes)      # bytes that may belong to an unverified selected document are never relabelled
+        unrelated_o = None if uncertain else max(0, freed_o - sel_docs)
         diag = {'cleanup_failures_during_execution': failures,
-                'unrelated_cleanup_outstanding': bool(last_rep is not None and (last_rep.cleanup_refused or last_rep.collection_refused) and not pending),
-                'recovery_report_missing': rep_lost}
+                'unrelated_cleanup_outstanding': bool(last_rep is not None and (last_rep.cleanup_refused or last_rep.collection_refused) and not pending and not unverified),
+                'recovery_report_missing': rep_lost,
+                'attribution': 'uncertain' if uncertain else 'exact',
+                'documents_unverified': unverified, 'documents_removed_size_unknown': unsized}
         est = plan.freed_bytes
         outcome = 'removed' if not stopped and len(done) == len(steps) else ('partly_removed' if done else 'refused')
         res = self._removal_result(done, [h for h in ids if h not in done], plan, est, sel_bytes, sel_docs, retained, pending,
-                                   outcome, stopped, unrelated_b, bool(pending), unrelated_o, diag)
+                                   outcome, stopped, unrelated_b, bool(pending), unrelated_o, diag, unverified)
         res['approved_revisions_removed'] = sum(1 for (h, _s, k, _r) in steps if k == 'revision' and h in done)
         return res
 
     @staticmethod
     def _removal_result(done, not_done, plan, est, got_bytes, docs, retained, pending, outcome, stopped, unrelated_b, cleanup_problem,
-                        unrelated_o=0, diagnostics=None) -> dict:
+                        unrelated_o=0, diagnostics=None, unverified=0) -> dict:
         committed = bool(done)
         full = outcome == 'removed'
         return {'ok': full, 'outcome': outcome, 'starts_audio': False,
                 'metadata': ('committed' if full else 'partly_committed') if committed else 'unchanged',
                 'removed': list(done), 'not_removed': list(not_done), 'stopped_because': stopped,
                 'selection': {'estimated_bytes': est, 'reclaimed_bytes': got_bytes, 'documents_removed': docs,
-                              'documents_retained_shared': retained, 'documents_awaiting_cleanup': pending,
+                              'documents_retained_shared': retained, 'documents_awaiting_cleanup': pending, 'documents_unverified': unverified,
                               'basis': 'allocated filesystem bytes of the selected documents that were physically removed'},
-                'physical': 'complete' if committed and not pending and not cleanup_problem else ('pending' if committed else 'unchanged'),
-                'cleanup': {'failed': bool(cleanup_problem), 'reason': 'CLEANUP_FAILED' if cleanup_problem else None},
+                'physical': ('unchanged' if not committed else 'pending' if (pending or cleanup_problem) else 'unverified' if unverified else 'complete'),
+                'cleanup': {'failed': bool(cleanup_problem or unverified),
+                            'reason': 'CLEANUP_FAILED' if cleanup_problem else ('PHYSICAL_STATE_UNVERIFIED' if unverified else None)},
                 'unrelated_maintenance': {'bytes': unrelated_b, 'objects': unrelated_o,
                                           'note': 'abandoned or unrooted material the general recovery also removed; not part of this selection'},
                 'diagnostics': diagnostics or {},       # F16: what happened DURING execution; never the current state (that is `physical` and `cleanup`)

@@ -80,6 +80,36 @@ F14: song-only Full backup, one published build pinning the revision: obligation
 
 **Remaining software limitations.** The archived-identity decision is made by the service at planning and execution (the plan identity binds it); the store's `commit_library` is not told which archive a restore came from. One Full receipt covers one approved-revision removal (the removal changes the state the receipt covers), so removing several revisions needs a fresh Full backup between them. Hardware, USB media and clean-appliance restore (A117, A21, A22) are NOT RUN. T6 is complete in software; it is not hardware-qualified.
 
+## Integrity remediation (F17 and F18; review of 08b14f1)
+
+| Finding | Root cause | Correction | Files | Regression tests |
+|---|---|---|---|---|
+| F17 loss of archival evidence resets identity protection | history completeness was inferred only from the evidence that remained readable, so a lost, replaced, recreated or quarantined evidence directory read as a complete, EMPTY history; `open` recreated a missing directory before the scanner could see it | the **archival ledger**: the authoritative, durable record of which identities were archived and by which archive, stored in the timing section of the catalog and committed ATOMICALLY with every archival (no ordering dependency on evidence writes; the catalog is the one commit point). It is created complete and empty by the explicit timing transition, advanced by each archival, bounded (512 identities; older ones are summarised by `truncated`, so an unseen identity is unprovable, never unused). Original-identity restore is proven only when the ledger names exactly this archive. A missing evidence directory is loss (visible as unreadable that session, never a clean empty history), and evidence unreadability keeps its F15 protection. A store that predates the ledger is never declared complete: it falls back to the F13/F15 evidence rules, and its first archival seeds the ledger from readable evidence, truncated unless that evidence is trustworthy | `cue/store/timing_records.py`, `store.py`, `timing_ops.py`, `evidence.py`, `cue/backup/service.py` | `test_backup_archival_ledger` (21 own tests; the F15 suite also re-runs under it) |
+| F18 inspection failure read as reclamation | `os.path.exists` returns False for EIO, EACCES, ESTALE and an unavailable parent, so the final accounting counted an unreadable document as removed | `fsio.inspect_file`: one `lstat` (never following links) giving present / absent / unknown / unexpected; ABSENT only when ENOENT AND the parent is positively a directory. Baseline, intermediate observations and final reconciliation all use it and none can raise past a metadata commit. Unknown or unexpected final state is neither removed nor pending: it is `unverified`; an unknown baseline invents no size; bytes that may belong to an unverified document are never relabelled as unrelated maintenance (`unrelated_maintenance` is null and `diagnostics.attribution` is `uncertain`) | `cue/store/fsio.py`, `cue/backup/service.py` | `test_storage_timing_inspection_failure` (15) |
+
+### Reproductions (same script on 08b14f1 and on this branch)
+
+```
+== BEFORE 08b14f1
+A  missing evidence directory: history=complete plan from backup A: action=restore reason=None; original identity recreated=True; removed revision 1 returned=True
+B  step 8: history after corruption=unreadable
+B  quarantined tombstone: history=complete plan from backup A: action=restore reason=None; original identity recreated=True; removed revision 1 returned=True
+C  inspection EIO: on disk afterwards=True (allocated 4096 bytes); reported: reclaimed_bytes=4096 documents_removed=1 awaiting_cleanup=0 unverified=n/a physical=complete cleanup={'failed': False, 'reason': None}
+== AFTER
+A  missing evidence directory: history=complete plan from backup A: action=copy reason=ARCHIVED_SONG_NEWER_STATE_EXISTS; original identity recreated=False; removed revision 1 returned=False
+B  step 8: history after corruption=unreadable
+B  quarantined tombstone: history=complete plan from backup A: action=copy reason=ARCHIVED_SONG_NEWER_STATE_EXISTS; original identity recreated=False; removed revision 1 returned=False
+C  inspection EIO: on disk afterwards=True (allocated 4096 bytes); reported: reclaimed_bytes=0 documents_removed=0 awaiting_cleanup=0 unverified=1 physical=unverified cleanup={'failed': True, 'reason': 'PHYSICAL_STATE_UNVERIFIED'}
+```
+
+**Why the state is now established positively.** Before, "complete" meant "I found nothing wrong", and "removed" meant "I could not find it". Now identity safety is proven by a record that was committed in the same atomic step as the archival and that the evidence directory cannot erase, and physical removal is proven only by a successful `lstat` that returned ENOENT under a verified parent directory. Anything else is stated as unknown.
+
+**Operator-visible changes.** `physical` may be `unverified` and `cleanup.reason` may be `PHYSICAL_STATE_UNVERIFIED`; `selection.documents_unverified` is additive; `unrelated_maintenance.bytes/objects` are null when attribution is uncertain (see `diagnostics.attribution`). Restore rows may state the existing reasons; a missing evidence directory reads `ARCHIVE_EVIDENCE_UNREADABLE` for that session. The Android display application does not consume the removal result (V11 is not started), so no Android change was needed; the ZenPad contract is documented here and in the controller protocol.
+
+**Compatibility.** The ledger is an optional key of the timing section (absent = byte-identical to before for every store that predates it); the explicit timing transition now writes the empty ledger (the one intended change to the transition's bytes, `test_store_timing_format` updated for exactly that key). Non-timing stores (frozen V4.3) are untouched.
+
+**Limitations.** (1) A pre-ledger timing store whose evidence was lost BEFORE its first archival cannot be proven: it is as safe as the F13/F15 evidence rules and becomes ledger-protected from its first archival. (2) The ledger is as trustworthy as the catalog (a catalog replaced by an older copy loses later archivals; the catalog's own integrity checks apply). (3) Software, simulated-medium and fault-injection (real process death at `archive.catalog.before`, `catalog.written`, `catalog.renamed`) verification only; hardware, real USB, FAT32/exFAT, power loss, real ENOSPC and clean-appliance acceptance (A117, A21, A22) are NOT RUN.
+
 ## Final remediation (F15 and F16; review of c043027)
 
 | Finding | Root cause | Correction | Files | Regression tests |

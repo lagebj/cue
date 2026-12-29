@@ -37,3 +37,8 @@ An absent live song is not necessarily an unused identity. After a complete arch
 ### Final remediation (PR 40, F15)
 
 The archived-identity protection holds only while the archival history is trustworthy. Unreadable or unconfirmed evidence (it could be a newer archival) makes every identity restore as an independent copy; compaction replaces individual tombstones by the summary only once the summary is durable. The same verdict is re-applied by the store at the restore commit. See ADR 0043 "PR 40 final remediation record".
+
+
+### Integrity remediation (PR 40, F17)
+
+Which identities were archived, and by which archive, is recorded in the catalog (the archival ledger) in the same atomic commit as the archival; the evidence directory is history and no longer the basis of identity protection. See ADR 0043 "PR 40 integrity remediation record".

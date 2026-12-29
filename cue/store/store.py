@@ -209,6 +209,7 @@ class Store(TimingOps, TimingPins):
         self._evidence: dict = {}              # id -> Receipt | RestoreRecord | Tombstone (history; never a retention root)
         self._intent_raw: dict = {}            # txn -> the exact bytes of the intent as last validated or written by this store (F14)
         self._durable_residue: set = set()     # txns whose commit was CONFIRMED durable but whose intent could not be cleared (resolved residue)
+        self._evidence_dir_missing = False
         self._evidence_unreadable: int = 0     # F15: evidence entries that could not be read at the last load (never silently cleared)
         self._evidence_uncertain: set = set()  # ids visible but not confirmed durable: never count as coverage
         self._active_exports: dict = {}        # txn -> receipt id of an export running in THIS process
@@ -303,6 +304,8 @@ class Store(TimingOps, TimingPins):
         for d in L.DIRS:                                       # layout safety: only plain directories
             k = fsio.kind(self._p(d))
             if k is None and d in (L.STAGING, L.PENDING, L.RECEIPTS):
+                if d == L.RECEIPTS:
+                    self._evidence_dir_missing = True          # F17: a recreated directory is never an empty HISTORY
                 os.mkdir(self._p(d), 0o700)
             elif k != 'dir' and not (k is None and d in (L.STAGING, L.PENDING, L.RECEIPTS)):
                 self._problems.append(Problem(E.UNSAFE_LAYOUT, d, 'not a plain directory'))
@@ -1464,7 +1467,7 @@ class Store(TimingOps, TimingPins):
             if sid in prov:
                 raise StoreError(E.TIMING_REFUSED, 'a restored song already retains capability provenance', {'reason': 'IDENTITY_TAKEN'})
             prov[sid] = p
-        tc = TR.TimingCatalog(MappingProxyType(dict(sorted(merged.items()))), MappingProxyType(dict(sorted(prov.items()))))
+        tc = TR.TimingCatalog(MappingProxyType(dict(sorted(merged.items()))), MappingProxyType(dict(sorted(prov.items()))), cat.timing.archival)
         if TR.role_conflict(tc) is not None:
             raise StoreError(E.TIMING_INVALID, 'a restored document would hold two incompatible roles', {'reason': 'ROLE_CONFLICT'})
         if (c := TR.bounds_problem(tc)) is not None:
@@ -2235,8 +2238,9 @@ class Store(TimingOps, TimingPins):
         docs, problems, bad, d = {}, [], 0, self._p(L.RECEIPTS)
         try:
             names = sorted(os.listdir(d))
-        except FileNotFoundError:
-            names = []
+        except FileNotFoundError:                    # F17: the directory exists from the first open on; a missing one is LOSS, never an empty history
+            problems.append(Problem(E.EVIDENCE_UNREADABLE, 'receipts', 'the evidence directory is missing'))
+            return docs, problems, 1
         except OSError as e:
             problems.append(Problem(E.EVIDENCE_UNREADABLE, 'receipts', getattr(e, 'strerror', None) or 'the evidence directory cannot be listed'))
             return docs, problems, 1
@@ -2256,6 +2260,9 @@ class Store(TimingOps, TimingPins):
 
     def _load_evidence(self) -> None:
         docs, problems, bad = self._scan_evidence()
+        if self._evidence_dir_missing:
+            problems.append(Problem(E.EVIDENCE_UNREADABLE, 'receipts', 'the evidence directory was missing and was recreated empty'))
+            bad += 1
         self._problems.extend(problems)
         self._evidence_unreadable = bad
         self._evidence = docs
@@ -2286,7 +2293,7 @@ class Store(TimingOps, TimingPins):
         rcpts = [d for d in self._evidence.values() if isinstance(d, EV.Receipt)] + [d for d in docs.values() if isinstance(d, EV.Receipt)]
         out = {}
         for sid in song_ids:
-            why = EV.archived_identity_verdict(history, tombs, rcpts, export_id, sid)
+            why = EV.archived_identity_verdict(history, tombs, rcpts, export_id, sid, self.catalog.timing.archival)
             if why is not None:
                 out[sid] = why
         return out
@@ -2362,6 +2369,22 @@ class Store(TimingOps, TimingPins):
                     pass
         except Exception as e:
             self._note_cleanup_failure('receipts', e if isinstance(e, OSError) else OSError(str(e)))
+
+    def _seed_ledger(self, cat) -> 'TR.ArchivalLedger':
+        """F17: the FIRST archival of a timing store whose archival history was never established (it predates the ledger). Seeded from the evidence that
+        is readable NOW; `truncated` unless that evidence is complete and trustworthy (unreadable, unconfirmed, a missing directory, a summary tombstone).
+        Nothing earlier can be proven: this is the only inference, made once, and stated (`truncated`) whenever it is not justified."""
+        gen = cat.generation
+        tombs = sorted((d for d in self._evidence.values() if isinstance(d, EV.Tombstone) and not d.summary and d.effective_generation <= gen),
+                       key=lambda d: d.seq)
+        rcpt = {d.receipt_id: d.export_id for d in self._evidence.values() if isinstance(d, EV.Receipt)}
+        cur = {}
+        for t in tombs:
+            cur[t.song_id] = (t.song_id, t.archive_export_id or (rcpt.get(t.backed_by) if t.backed_by else None), len(cur) + 1)
+        rows = sorted(cur.values(), key=lambda e: e[2])
+        led = TR.ArchivalLedger(len(rows), tuple(sorted(rows)),
+                                self._evidence_history() != EV.HISTORY_COMPLETE or any(isinstance(d, EV.Tombstone) and d.summary for d in self._evidence.values()))
+        return led
 
     def _write_tombstone_summary(self, floor: int) -> bool:
         """The ONE summary tombstone: compaction dropped individual archival tombstones up to `floor`. It carries no song and no identity; it makes
@@ -2651,6 +2674,13 @@ class Store(TimingOps, TimingPins):
                 raise StoreError(E.ARCHIVAL_REFUSED, 'the library would not be valid afterwards',
                                  {'reasons': ['LIBRARY_INVALID'], 'violations': [f'{v.code} {v.path}' for v in bad][:6]})
             new_timing = cat.timing.without_songs(ids) if cat.timing is not None else cat.timing       # D-T6-2: the archived songs' timing leaves with them
+            covered_by = dict(covered_by or {})
+            def _export_of(rid):                                 # the archive's own identity, kept beyond the receipt's compaction (F13)
+                d = self._evidence.get(rid) if rid else None
+                return d.export_id if isinstance(d, EV.Receipt) else None
+            if new_timing is not None:                           # F17: the ledger commits ATOMICALLY with the archival it describes (no evidence-ordering dependency)
+                led = new_timing.archival if new_timing.archival is not None else self._seed_ledger(cat)
+                new_timing = new_timing.with_archival(led.advance([(i, _export_of(covered_by.get(i))) for i in ids]))
             new_cat = S.Catalog(cat.store_id, cat.generation + 1, new_lib,
                                 MappingProxyType({d: cat.objects[d] for d in sorted(S.root_digests(S.Catalog(
                                     cat.store_id, 0, new_lib, MappingProxyType({}), cat.builds, cat.pins, cat.extensions, new_timing)))}),
@@ -2659,10 +2689,6 @@ class Store(TimingOps, TimingPins):
                                                       for i in ids))))
             before = (cat.generation, self.selection.seq if self.selection else 0)
             now_seq = self._next_seq()
-            covered_by = dict(covered_by or {})
-            def _export_of(rid):                                 # the archive's own identity, kept beyond the receipt's compaction (F13)
-                d = self._evidence.get(rid) if rid else None
-                return d.export_id if isinstance(d, EV.Receipt) else None
             tombs = [EV.Tombstone(L.new_id(), now_seq + k, i, by_song[i].label or i, len(by_song[i].revisions),
                                   cat.generation + 1, covered_by.get(i), completed, clock,
                                   _export_of(covered_by.get(i)) if cat.timing is not None else None) for k, i in enumerate(ids)]    # F13: timing stores only

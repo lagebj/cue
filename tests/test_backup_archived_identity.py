@@ -105,7 +105,11 @@ class Reproduction(Base):
         self.assertEqual(row['action'], 'copy')
 
     def test_missing_archival_evidence_after_history_was_summarised_forces_a_copy(self):
+        """A store that PREDATES the archival ledger (F17): the evidence documents alone decide, conservatively. (With a ledger the catalog decides:
+        see `test_backup_archival_ledger`.)"""
         self.archive(self.rid_b)
+        from dataclasses import replace
+        self.st.catalog = replace(self.st.catalog, timing=self.st.catalog.timing.with_archival(None))
         with self.st._mutex, self.st.shared.writers:
             for d in [d for d in self.st._evidence.values() if isinstance(d, EV.Tombstone)]:
                 self.st._drop_evidence(d.tombstone_id)                                         # the individual tombstone is gone ...

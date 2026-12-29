@@ -305,16 +305,26 @@ def ident(d) -> str:
 HISTORY_COMPLETE, HISTORY_UNREADABLE, HISTORY_UNCONFIRMED = 'complete', 'unreadable', 'unconfirmed'
 
 
-def archived_identity_verdict(history: str, tombstones, receipts, export_id: str, sid: str) -> str | None:
-    """May the archive `export_id` be restored under the song identity `sid`? None only when the archival history POSITIVELY establishes it (no
-    archival of the identity on a complete history, or exactly the archive that recovered the latest archival). Otherwise a stable reason, and
-    the restore is offered only as an independent copy. Pure: the service (planning, execution) and the store (commit) both call it.
-    `history` is HISTORY_COMPLETE only when every evidence document was readable and durable: unreadable or unconfirmed evidence could be a
-    NEWER archival, so even a readable older tombstone is not authoritative then."""
+def archived_identity_verdict(history: str, tombstones, receipts, export_id: str, sid: str, ledger=None) -> str | None:
+    """May the archive `export_id` be restored under the song identity `sid`? None only when the archival history POSITIVELY establishes it.
+    Otherwise a stable reason, and the restore is offered only as an independent copy. Pure: the service (planning, execution) and the store (commit)
+    both call it.
+    * `history` (the evidence documents) must be complete: unreadable or unconfirmed evidence could be a NEWER archival (F15).
+    * F17: when the catalog carries an archival `ledger` it is the AUTHORITY: it commits atomically with each archival and does not depend on the
+      evidence directory, so a lost, quarantined, replaced or compacted document cannot make an archived identity look unused. An identity is
+      restorable as itself only if the ledger names exactly this archive; an identity the ledger does not know is unused unless `truncated`.
+    * without a ledger (a store that predates it) the evidence documents alone decide, conservatively (the F13/F15 rules)."""
     if history == HISTORY_UNREADABLE:
         return 'ARCHIVE_EVIDENCE_UNREADABLE'
     if history == HISTORY_UNCONFIRMED:
         return 'ARCHIVE_EVIDENCE_UNCONFIRMED'
+    if ledger is not None:
+        e = ledger.entry(sid)
+        if e is not None:
+            if e[1] is None:
+                return 'ARCHIVED_STATE_UNPROVEN'
+            return None if e[1] == export_id else 'ARCHIVED_SONG_NEWER_STATE_EXISTS'
+        return 'ARCHIVE_HISTORY_COMPACTED' if ledger.truncated else None
     mine = [t for t in tombstones if not t.summary and t.song_id == sid]
     if mine:
         t = max(mine, key=lambda x: x.seq)

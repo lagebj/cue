@@ -10,7 +10,7 @@ Nothing here reads a document, interprets timing or learns anything: `cue.domain
 inconsistent record, and every record over a confirmed limit, is `STORE_CORRUPT` when read and `TIMING_BOUND_EXCEEDED` when
 proposed (the store refuses before the commit point), never silently accepted or trimmed."""
 import hashlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 
 from ..domain import timing as T
@@ -145,6 +145,7 @@ class SongProvenance:
 class TimingCatalog:
     songs: object = field(default_factory=lambda: MappingProxyType({}))        # song_id -> TimingSong (never an empty one)
     provenance: object = field(default_factory=lambda: MappingProxyType({}))   # song_id -> SongProvenance (D-T5-5; never an empty one)
+    archival: object = None                                                   # F17: ArchivalLedger, or None for a store whose archival history was never established
 
     def song(self, song_id: str) -> TimingSong:
         return self.songs.get(song_id) or TimingSong()
@@ -164,7 +165,7 @@ class TimingCatalog:
             d.pop(song_id, None)
         else:
             d[song_id] = song
-        return TimingCatalog(MappingProxyType(dict(sorted(d.items()))), self.provenance)
+        return replace(self, songs=MappingProxyType(dict(sorted(d.items()))))
 
     def with_provenance(self, song_id: str, prov: 'SongProvenance | None') -> 'TimingCatalog':
         d = dict(self.provenance)
@@ -172,14 +173,62 @@ class TimingCatalog:
             d.pop(song_id, None)
         else:
             d[song_id] = prov
-        return TimingCatalog(self.songs, MappingProxyType(dict(sorted(d.items()))))
+        return replace(self, provenance=MappingProxyType(dict(sorted(d.items()))))
 
     def without_songs(self, song_ids) -> 'TimingCatalog':
         """The timing records and the provenance of songs that leave the retained library are not kept (D-T6-2: the verified Full archive that covered
         them carries them, lineage included; a record may only name a retained song)."""
         gone = set(song_ids)
-        return TimingCatalog(MappingProxyType({k: v for k, v in self.songs.items() if k not in gone}),
-                             MappingProxyType({k: v for k, v in self.provenance.items() if k not in gone}))
+        return replace(self, songs=MappingProxyType({k: v for k, v in self.songs.items() if k not in gone}),
+                       provenance=MappingProxyType({k: v for k, v in self.provenance.items() if k not in gone}))
+
+    def with_archival(self, ledger) -> 'TimingCatalog':
+        return replace(self, archival=ledger)
+
+
+MAX_LEDGER_ENTRIES = 512                        # the bound of the archival ledger; beyond it the OLDEST identities are summarised by `truncated`
+
+
+@dataclass(frozen=True)
+class ArchivalLedger:
+    """F17: the durable, authoritative record of which song identities were archived, kept in the SAME atomic catalog commit that archived them. It does
+    not depend on the evidence directory (history that can be lost, quarantined or compacted): a missing or damaged document cannot make an archived
+    identity look unused. `entries` = the LATEST archival per identity as (song_id, export_id of the archive that recovered it or None, seq), sorted;
+    `seq` counts archivals ever committed; `truncated` says the bound dropped older identities (an unseen identity is then unprovable, never unused)."""
+    seq: int = 0
+    entries: tuple = ()
+    truncated: bool = False
+
+    def entry(self, song_id: str):
+        return next((e for e in self.entries if e[0] == song_id), None)
+
+    def advance(self, items) -> 'ArchivalLedger':
+        """`items`: ((song_id, export_id | None), ...) archived by ONE commit."""
+        cur, seq = {e[0]: e for e in self.entries}, self.seq
+        for sid, exp in items:
+            seq += 1
+            cur[sid] = (sid, exp, seq)
+        rows, trunc = sorted(cur.values(), key=lambda e: e[2]), self.truncated
+        if len(rows) > MAX_LEDGER_ENTRIES:
+            rows, trunc = rows[len(rows) - MAX_LEDGER_ENTRIES:], True
+        return ArchivalLedger(seq, tuple(sorted(rows)), trunc)
+
+
+def parse_ledger(doc, generation: int) -> ArchivalLedger:
+    _exact(doc, ('seq', 'entries', 'truncated'), 'the archival ledger')
+    if (not _natural(doc['seq']) or type(doc['truncated']) is not bool or not isinstance(doc['entries'], list)
+            or len(doc['entries']) > MAX_LEDGER_ENTRIES):
+        raise _corrupt('the archival ledger is invalid')
+    rows, ids = [], []
+    for e in doc['entries']:
+        if (not isinstance(e, list) or len(e) != 3 or not isinstance(e[0], str) or bad_id(e[0]) or not (e[1] is None or is_uuid(e[1]))
+                or not _natural(e[2]) or not 1 <= e[2] <= doc['seq']):
+            raise _corrupt('an archival ledger entry is invalid')
+        rows.append((e[0], e[1], e[2]))
+        ids.append(e[0])
+    if ids != sorted(ids) or len(set(ids)) != len(ids) or len({r[2] for r in rows}) != len(rows):
+        raise _corrupt('the archival ledger is not canonical')
+    return ArchivalLedger(doc['seq'], tuple(rows), doc['truncated'])
 
 
 def _corrupt(msg, **detail):
@@ -205,6 +254,8 @@ def encode(tc: TimingCatalog) -> dict:
                                      'removed': [{'revision_id': m.revision_id, 'index': m.index, 'generation': m.generation}
                                                  for m in s.lineage.removed]}
     out = {'songs': songs}
+    if tc.archival is not None:            # absent in every store whose archival history was never established: those bytes are unchanged
+        out['archival'] = {'seq': tc.archival.seq, 'entries': [list(e) for e in tc.archival.entries], 'truncated': tc.archival.truncated}
     if tc.provenance:                      # absent for every catalog without independently retained provenance: those bytes are unchanged
         out['provenance'] = {sid: {'required': list(p.names), 'reserved': {k: p.reserved[k] for k in sorted(p.reserved)}}
                              for sid, p in sorted(tc.provenance.items())}
@@ -296,8 +347,11 @@ def parse_lineage(doc, generation: int) -> Lineage:
 
 def decode(doc, generation: int, song_ids) -> TimingCatalog:
     """Strict. `song_ids`: the retained songs of the library (a record may only name a retained song)."""
-    if isinstance(doc, dict) and set(doc) == {'songs', 'provenance'}:
-        prov_doc = doc['provenance']
+    ledger = None
+    if isinstance(doc, dict) and set(doc) <= {'songs', 'provenance', 'archival'} and 'songs' in doc and len(doc) > 1:
+        prov_doc = doc.get('provenance', {})
+        if 'archival' in doc:
+            ledger = parse_ledger(doc['archival'], generation)
         doc = {'songs': doc['songs']}
     else:
         prov_doc = {}
@@ -372,7 +426,7 @@ def decode(doc, generation: int, song_ids) -> TimingCatalog:
         _exact(rec, ('required', 'reserved'), 'a song provenance')
         check_provenance(rec['required'], rec['reserved'])
         prov[sid] = SongProvenance(tuple(rec['required']), MappingProxyType(dict(rec['reserved'])))
-    tc = TimingCatalog(MappingProxyType(songs), MappingProxyType(prov))
+    tc = TimingCatalog(MappingProxyType(songs), MappingProxyType(prov), ledger)
     if role_conflict(tc) is not None:
         raise _corrupt('a content identity is recorded under two incompatible document kinds')
     if (problem := bounds_problem(tc)) is not None:

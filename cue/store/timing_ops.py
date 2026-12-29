@@ -475,7 +475,7 @@ class TimingOps:
             if (why := self._understood()) or self.state == 'unavailable':
                 raise _refuse('ROOTS_NOT_UNDERSTOOD', 'a retention root is not understood: ' + str(why))
             new = S.Catalog(cat.store_id, cat.generation + 1, cat.library, cat.objects, cat.builds, cat.pins, cat.extensions,
-                            TR.TimingCatalog())
+                            TR.TimingCatalog(archival=TR.ArchivalLedger()))      # F17: a store born at the transition has a complete, empty archival history
             return self._commit_timing('commit', new, {}, check_timing=False)
 
     # ------------------------------------------------------------------------------------------------------------

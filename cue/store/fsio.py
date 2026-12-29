@@ -248,6 +248,30 @@ def sha256_path(path: str) -> tuple[str, int]:
     return h.hexdigest(), n
 
 
+PRESENT, ABSENT, UNKNOWN, UNEXPECTED = 'present', 'absent', 'unknown', 'unexpected'
+
+
+def inspect_file(path: str, parent: str | None = None) -> tuple:
+    """F18: ONE consistent `lstat` (never following a link): (state, allocated bytes, detail).
+    PRESENT: a regular file, with its allocated bytes. ABSENT: ENOENT AND the parent directory is positively a directory (an authoritative
+    absence). UNKNOWN: any other error (EIO, EACCES, EPERM, ESTALE, ...) or a missing/unusable parent (the volume or directory is unavailable):
+    nothing is known. UNEXPECTED: a link or another object type where a regular file must be (never followed, never removed here).
+    `os.path.exists` is NOT used: it turns every inspection failure into 'absent'."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        try:
+            ok = stat.S_ISDIR(os.lstat(parent or os.path.dirname(path)).st_mode)
+        except OSError as e:
+            return UNKNOWN, 0, 'PARENT_' + (errno.errorcode.get(e.errno, 'ERROR'))
+        return (ABSENT, 0, None) if ok else (UNKNOWN, 0, 'PARENT_NOT_A_DIRECTORY')
+    except OSError as e:
+        return UNKNOWN, 0, errno.errorcode.get(e.errno, 'ERROR')
+    if stat.S_ISREG(st.st_mode):
+        return PRESENT, st.st_blocks * 512, None
+    return UNEXPECTED, 0, 'LINK' if stat.S_ISLNK(st.st_mode) else 'NOT_A_FILE'
+
+
 def physical_bytes(path: str) -> int:
     """Allocated bytes of a file or tree, never following links (the same measure the cache uses)."""
     total, stack = 0, [path]

@@ -386,12 +386,6 @@ class BackupService:
                     raise ServiceError(CAPABILITY_PROVENANCE, e.message, e.detail) from e
                 raise ServiceError(*_store_code(e)) from e
         per_song = {}
-        if pb is not None and src.profile == 'full' and getattr(self.store.snapshot(), 'timing', None) is None \
-                and (set(names) - set(pb.required) or any(pb.reserved.get(k) != v for k, v in reserved.items())):
-            raise ServiceError(PERFORMANCE_SEMANTICS_UNREPRESENTABLE,
-                               'newer retained builds add capability provenance to these songs and this store cannot keep it apart from the build; the format '
-                               'in use would change the published performance, so the export is refused (enable timing for a faithful Full export, or export '
-                               'the performance)', {'adds': sorted(set(names) - set(pb.required))})
         if src.profile == 'full' and getattr(self.store.snapshot(), 'timing', None) is not None:
             # D-T5-5: a Full export of a store that can represent it carries the provenance PER SONG, so a restore retains exactly each song's own
             # provenance independently of the builds that happen to be restored with it (and never gives it to a song that did not have it)
@@ -399,20 +393,32 @@ class BackupService:
             if per_song:
                 t = src.timing or RC.ExportTiming({}, (), (), ())
                 src = replace(src, timing=replace(t, provenance=per_song))
-        if not names and not reserved and src.timing is None:
+        if not names and not reserved and src.timing is None and not (pb is not None and W.build_semantics_differ(src)):
             return src
         try:
             merged = self.store._merge_reserved([('this build', dict(src.reserved or {})), ('retained builds', reserved)])
         except StoreError as e:
             raise ServiceError(CAPABILITY_PROVENANCE, e.message, e.detail) from e
         out = replace(src, required=tuple(sorted(set(src.required) | set(names))), reserved=merged)
-        if src.timing is not None:
+        if pb is not None and out.timing is None and W.build_semantics_differ(out):
+            # F13 / D-T5-7: the ONE representability decision. What the archive carries differs from what the immutable performance requires, and format 1
+            # has a single list. A store that can hold timing writes format 2 (which states the two scopes separately, with no timing content); a legacy
+            # store has no such representation, so the export is refused before anything is written, never narrowed, widened or merged.
+            if getattr(self.store.snapshot(), 'timing', None) is None:
+                raise ServiceError(PERFORMANCE_SEMANTICS_UNREPRESENTABLE,
+                                   'this export carries more than the published performance requires (other revisions, newer retained builds or reserved '
+                                   'metadata), and the archive format available here cannot keep the two apart; restoring it would change the approved '
+                                   'performance, so it is refused. Export the performance alone (Performance profile), or enable timing storage for a '
+                                   'faithful Full export.',
+                                   {'adds': sorted(set(out.required) - set(pb.required)), 'reserved_differs': dict(out.reserved or {}) != dict(pb.reserved or {})})
+            out = replace(out, timing=RC.ExportTiming({}, (), (), ()))
+        if out.timing is not None:
             # D-T4-2: what is STATED or INHERITED (the build's own stated names and the provenance of every retained build that includes the
             # songs) is kept apart from what the timing dependency DERIVES (`adaptive_timing`, only because timing content exists); the
             # derived name never becomes a stated one, and removing timing never removes a stated requirement
             stated = tuple(sorted(set(src.stated or ()) | set(names)))
             out = replace(out, required=tuple(sorted(set(out.required) | {CAP.ADAPTIVE_TIMING})), stated=stated,
-                          timing=replace(src.timing, stated=stated))
+                          timing=replace(out.timing, stated=stated))
         return out
 
     def _build_source_core(self, snap, profile, scope, ids, setlist_id, sizes, opener, pb) -> W.ExportSource:
@@ -499,7 +505,7 @@ class BackupService:
             closures = {x.song_id: set(x.assets) for x in songs}
             RC.check_closures(closures, audio, timing)
             BackupService._check_records(profile, timing)
-            comp = RC.export_component(profile, timing, required, closures, build)
+            comp = RC.export_component(profile, timing, required, closures, build, reserved)
         except RC.TimingIdentityError as e:
             raise BackupService._inconsistent(e) from e
         except KeyError as e:

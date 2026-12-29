@@ -8,6 +8,7 @@ editable revisions are never consulted for what the build pinned. A `full` expor
 of those songs. Timing dependencies are added by the caller (`timing`: {song_id: TimingSong} holding ONLY the pinned approved revisions,
 never an observation, a candidate or a working association); their two documents are ordinary content-addressed assets of the song that
 pins them, exactly as the format 2 `timing` block (`archive.timing_block`) names them. Pure: no I/O."""
+from ..domain import capabilities as CAP
 from ..domain.model import Library
 from ..store import schema as SS
 from . import schema as A
@@ -68,10 +69,14 @@ def source_from_build(lib: Library, pb, profile: str, *, sizes=None, objects=Non
                         'true_peak_ceiling_dbtp': pb.policy.true_peak_ceiling_dbtp},
                        tuple((e.song_id, e.revision.revision_id) for e in pb.build.entries),
                        tuple(sorted(pb.required)), tuple(sorted(pb.stated)), dict(pb.reserved or {}))
+    # F13: the archive's RECONSTRUCTION requirements (what restoring everything it carries needs: what its content derives plus what the build requires)
+    # are a different scope from the build's own immutable requirements. `archive.writer.format_of` decides whether one list can serve both scopes; it never
+    # names a capability. (`legacy_cue` is the marker of "nothing beyond a legacy cue", not a capability of its own.)
     required = tuple(sorted(set(A.required_capabilities(sub)) | set(pb.required)))
+    stated = tuple(sorted(pb.stated))
     # the export binds the timing of ITS build: the build's own pins and the records `timing` supplies, never a working profile, a newer
     # approved revision or the pins of another retained build (T4). A build that pins timing always carries an ExportTiming, so a caller
     # that supplied no records is detected by the identity as inconsistent rather than silently timing-independent.
     export_timing = RC.ExportTiming(dict(timing or {}), RC.pins_of(pb.pins), tuple(pb.stated), scope) if (timing or pb.pins or scope) else None
     return W.ExportSource(profile, 'setlist', pb.setlist_id, sub, tuple(out), sizes, opener, gains, {}, dict(pb.reserved or {}), required,
-                          version, info, tuple(pb.stated), export_timing)
+                          version, info, stated, export_timing)

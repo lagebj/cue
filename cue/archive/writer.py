@@ -65,16 +65,37 @@ class ExportSource:
         return format_of(self)
 
 
+class Unrepresentable(ValueError):
+    """No archive representation can carry this export faithfully (D-T5-7, F13). Raised by `format_of`; the backup service refuses before anything is written."""
+
+
+def build_semantics_differ(source: 'ExportSource') -> bool:
+    """F13: an archive has two capability scopes. What restoring EVERYTHING it carries needs (`required`, `reserved`: derived from every revision it holds,
+    stated or inherited provenance, the timing dependency) and what the immutable published performance inside it requires (`build`). A format 1 archive has
+    ONE list, which a restore applies to the build; so the two scopes can share it only when they are the same. This is the one authoritative comparison,
+    from the content of the export and nothing else, and it names no particular capability."""
+    b = source.build
+    if b is None or b.required is None or source.profile != 'full':
+        return False                 # a Performance archive carries nothing but the performance: its one list IS the performance's requirement
+    return set(source.required or A.required_capabilities(source.library)) != set(b.required) or dict(source.reserved or {}) != dict(b.reserved or {})
+
+
 def format_of(source: 'ExportSource') -> int:
-    """THE lowest-compatible-format rule (ADR 0043 section 4.3), from the AUTHORITATIVE content of the export and from nothing else: format 2 exactly
-    when the export carries timing records, pins or a coverage scope; otherwise format 1, byte for byte as V4.3 wrote it, whatever the store's own
-    format is. An opaque legacy `adaptive_timing` declaration is not timing content and never makes a format 2 archive."""
+    """THE lowest-compatible-format rule (ADR 0043 section 4.3, D-T5-7), from the AUTHORITATIVE content of the export and from nothing else: format 2 exactly
+    when the export carries timing records, pins, a coverage scope or independently retained provenance, or when the published performance it carries has
+    semantics that differ from what the archive as a whole requires (F13: format 2 states them separately); otherwise format 1, byte for byte as V4.3
+    wrote it, whatever the store's own format is. An opaque legacy `adaptive_timing` declaration is not timing content and never makes a format 2 archive.
+    An export that format 1 cannot carry faithfully and that has no format 2 representation (`timing` is None) is `Unrepresentable`, never silently
+    written as format 1."""
     t = source.timing
+    distinct = build_semantics_differ(source)
     if t is None:
+        if distinct:
+            raise Unrepresentable('the published performance has capability semantics that differ from what the archive carrying it requires')
         return A.FORMAT
     held = any(ts is not None and not ts.empty for ts in t.songs.values())
     independent = any(n or r for n, r in (t.provenance or {}).values())      # D-T5-5: independently retained song provenance exists in format 2 only
-    return A.FORMAT_TIMING if held or t.pins or t.scope or independent else A.FORMAT
+    return A.FORMAT_TIMING if held or t.pins or t.scope or independent or distinct else A.FORMAT
 
 
 @dataclass(frozen=True)

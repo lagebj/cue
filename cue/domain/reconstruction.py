@@ -264,7 +264,7 @@ def _validate_pins(pins: tuple, scope: dict, build) -> None:
         raise TimingIdentityError('a published build pins one revision per song')
 
 
-def export_component(profile: str, t: ExportTiming | None, required, closures=None, build=None) -> dict | None:
+def export_component(profile: str, t: ExportTiming | None, required, closures=None, build=None, reserved=None) -> dict | None:
     """The timing component of `export_identity`, or None for a timing-independent export. `required` is the export's effective required
     capability set; `closures` is {song_id: set of digests} the ACTUAL dependency closure of every exported song (the song list of the
     source, or of the verified manifest, and nothing else); `build` is the exported build identity (entries) or None.
@@ -276,11 +276,15 @@ def export_component(profile: str, t: ExportTiming | None, required, closures=No
     the same defect never reconciles, whatever the intent says: agreement between two incomplete representations is not completeness."""
     if t is None:
         return None
+    # F13: a published performance whose own semantics differ from what the archive as a whole requires is represented in format 2 even with no timing
+    # content, and the two scopes are part of what is reconstructed
+    separate = profile == 'full' and build is not None and getattr(build, 'required', None) is not None and (
+        set(build.required) != set(required or ()) or dict(reserved or {}) != dict(getattr(build, 'reserved', None) or {}))
     songs = {sid: ts for sid, ts in sorted(t.songs.items()) if ts is not None and not ts.empty}
     pins = declared_pins(t.pins)
     scope_pins_ = declared_pins(t.scope) if t.scope else ()
     prov = {sid: (tuple(n), dict(r)) for sid, (n, r) in sorted((t.provenance or {}).items()) if n or r}
-    if not songs and not pins and not scope_pins_ and not prov:
+    if not songs and not pins and not scope_pins_ and not prov and not separate:
         return None                                   # no actual timing content: an opaque legacy declaration establishes none
     if closures is None:
         raise TimingIdentityError('the dependency closure of the export is not known')

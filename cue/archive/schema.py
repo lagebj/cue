@@ -366,7 +366,7 @@ def validate_manifest(doc) -> Manifest:
     _small_json(cap['reserved'], MAX_JSON_EXTRA)
     if build is not None:
         need = set(CAP.required_for_revisions(lib.song(sid).revision(rid) for sid, rid in build.entries))
-        if not need <= set(req):
+        if not need - {'legacy_cue'} <= set(req):
             raise bad(MANIFEST_INVALID, 'the required capabilities state less than the pinned revisions need')
     stated = ()
     if f == FORMAT_TIMING:
@@ -376,10 +376,10 @@ def validate_manifest(doc) -> Manifest:
         if not CAP.valid_names(stated, 0):
             raise bad(MANIFEST_INVALID, 'the stated capability provenance is invalid')
         derived = set(CAP.required_for_library(lib)) | {CAP.ADAPTIVE_TIMING}
-        if set(req) != set(stated) | derived:
+        if set(req) - {'legacy_cue'} != (set(stated) | derived) - {'legacy_cue'}:
             raise bad(MANIFEST_INVALID, 'the stated capability provenance does not account for the required capabilities')
     if f == FORMAT_TIMING and build is not None:
-        if not set(build.required) <= set(req) or not set(build.stated) <= set(stated):
+        if not set(build.required) - {'legacy_cue'} <= set(req) or not set(build.stated) <= set(stated):
             raise bad(MANIFEST_INVALID, 'the performance requires more than the archive that carries it states')
         if any(k not in cap['reserved'] or cap['reserved'][k] != v for k, v in build.reserved.items()):
             raise bad(MANIFEST_INVALID, 'the performance carries reserved metadata the archive does not state')
@@ -399,7 +399,10 @@ def validate_manifest(doc) -> Manifest:
             if not set(names) <= set(stated) or any(k not in cap['reserved'] or cap['reserved'][k] != v for k, v in rsv.items()):
                 raise bad(MANIFEST_INVALID, 'a song provenance states more than the archive aggregate accounts for')
             song_prov[sid] = (tuple(names), MappingProxyType(dict(rsv)))
-        if no_timing_songs and not song_prov:
+        # F13: a format 2 archive with no timing content is also the representation of a published performance whose semantics differ from what the
+        # archive as a whole requires (the one list of format 1 cannot state both); `archive.writer.build_semantics_differ` is that decision
+        separate = profile == 'full' and build is not None and (set(req) != set(build.required) or dict(cap['reserved']) != dict(build.reserved or {}))
+        if no_timing_songs and not song_prov and not separate:
             raise bad(MANIFEST_INVALID, 'a format 2 archive carries timing records or song-level provenance; an export without them is written as format 1')
     cr = doc['creative']
     if not isinstance(cr, dict) or not all(isinstance(k, str) and _CAP.fullmatch(k) for k in cr):
@@ -443,14 +446,14 @@ def validate_manifest(doc) -> Manifest:
     timing = None
     if f == FORMAT_TIMING:
         timing = RC.ExportTiming(MappingProxyType(dict(t_songs)), t_pins, tuple(stated), t_scope, MappingProxyType(song_prov))
-        _validate_timing(profile, timing, lib, songs, req, build)
+        _validate_timing(profile, timing, lib, songs, req, build, cap['reserved'])
     return Manifest(profile, e['id'], e['created'], e['clock'], w['version'], sc['kind'], sc['setlist_id'], lib,
                     tuple(songs), MappingProxyType({k: dict(v) for k, v in gains.items()}), tuple(req),
                     MappingProxyType(dict(cap['reserved'])), MappingProxyType(dict(cr)), MappingProxyType(assets),
                     MappingProxyType({'songs': dict(rc['songs']), 'closure': tuple(rc['closure'])}), build, f, timing, tuple(stated))
 
 
-def _validate_timing(profile, timing, lib, songs, req, build) -> None:
+def _validate_timing(profile, timing, lib, songs, req, build, reserved=None) -> None:
     """The pure reconstruction validity of a format 2 manifest: the SAME functions the intended source and the reconciliation use
     (`reconstruction.check_closures`, `timing_records.check_export_song`, `role_conflict`, `export_component`), so the archive on a medium and
     the export that was intended can never be judged by two definitions. Nothing here reads a filesystem."""
@@ -466,7 +469,7 @@ def _validate_timing(profile, timing, lib, songs, req, build) -> None:
         audio = {x.song_id: set(song_closure(lib, x.song_id, profile)) for x in songs}
         closures = {x.song_id: set(x.assets) for x in songs}
         RC.check_closures(closures, audio, timing)
-        if RC.export_component(profile, timing, req, closures, build) is None:
+        if RC.export_component(profile, timing, req, closures, build, reserved) is None:
             raise bad(MANIFEST_INVALID, 'a format 2 archive carries timing content')
         for sid in held:
             if sid not in closures:

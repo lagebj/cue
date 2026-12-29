@@ -10,7 +10,7 @@ from cue.schedule.sim import AssetData
 
 DIGEST = ContentDigest('sha256', 'b' * 64)       # a fixture binding, not a content hash of real audio
 PULSE_FRAMES = 24                                # pulse width
-AMPLITUDE = 0.25
+AMPLITUDE = 0.15                                # with the authored -6 dB gain the peak is about -22.5 dBFS: inside the -20 dBFS experimental ceiling
 
 
 def pulse_asset(period: int, left_at: int, right_at: int) -> AssetData:

@@ -8,8 +8,16 @@ renderer applies gain once, this boundary only moves finished frames and reports
 * `AlsaOutput`  - a ctypes binding to the system libasound (no Python package, no new dependency). It can be exercised against ALSA's
   `null` PCM in the devcontainer (null-device evidence); against hardware only when an operator runs it explicitly.
 
-Bounded by construction: one period at a time, a fixed maximum write wait, a fixed device queue; nothing here retries without limit
-and nothing grows with playback time (diagnostics are counters).
+Stream lifecycle (explicit; the same for the fake and the ALSA binding):
+
+    open -> PREPARED --write--> RUNNING --(queue reported empty, then drop)--> SETUP --prepare--> PREPARED ...
+    any state --drop--> SETUP (queue discarded; the driver reports it) ; XRUN (buffer ran dry) --prepare--> PREPARED
+
+A write in SETUP or XRUN is refused (`ALSA: file descriptor in bad state`); a NEW execution must `prepare()` first, and a failed cue is
+never recovered and resumed automatically. A queue depth that cannot be read is UNKNOWN, never zero.
+
+Bounded by construction: one period at a time, a stall timeout (zero frames written is NOT progress) and a total deadline per write; nothing
+here retries without limit and nothing grows with playback time (diagnostics are counters).
 """
 import ctypes
 import ctypes.util
@@ -20,10 +28,12 @@ from dataclasses import dataclass, field
 
 from . import pcm
 
-MAX_WRITE_WAIT_S = 0.5            # a write that makes no progress for this long is a stalled device: an error, never a hang
+MAX_WRITE_STALL_S = 0.5           # a write that makes NO progress (zero frames) for this long is a stalled device: an error, never a hang
+MAX_WRITE_TOTAL_S = 2.0           # and no single write operation outlasts this, however slowly it progresses
 MAX_PERIOD_FRAMES = 8192
 MAX_BUFFER_FRAMES = 32768
-_TARGET = re.compile(r'^(hw|plughw):CARD=[A-Za-z0-9_\-]+,DEV=\d{1,2}$')
+MIN_PERIOD_FRAMES = 16
+_TARGET = re.compile(r'^(?P<path>hw|plughw):CARD=(?P<card>[A-Za-z0-9_\-]+),DEV=(?P<dev>\d{1,2})$')
 
 
 class OutputError(Exception):
@@ -35,7 +45,7 @@ class DeviceUnavailable(OutputError):
 
 
 class ParametersMismatch(OutputError):
-    """The device granted something other than what the cue needs: rate, channel count or format. No silent conversion."""
+    """The device granted something other than what the cue needs, or the grant could not be established. No silent conversion."""
 
 
 class Underrun(OutputError):
@@ -50,6 +60,10 @@ class WriteStalled(OutputError):
     pass
 
 
+class StreamState(OutputError):
+    """The stream is in a state that refuses the operation (for example a write after a drop, before `prepare`)."""
+
+
 @dataclass(frozen=True)
 class OpenParams:
     target: str                   # explicit ALSA name; never a default
@@ -60,14 +74,25 @@ class OpenParams:
     buffer_frames: int
 
 
+def parse_target(target: str):
+    """(access path, card id, device number) of an `hw:`/`plughw:` target, or None for `null`."""
+    m = _TARGET.match(target) if isinstance(target, str) else None
+    return (m.group('path'), m.group('card'), int(m.group('dev'))) if m else None
+
+
 @dataclass(frozen=True)
 class Granted:
-    """What the device ACTUALLY granted: an 'opened' fact (not 'reported', not 'verified')."""
-    rate: int
-    channels: int
-    fmt: str
-    period_frames: int
-    buffer_frames: int
+    """What was OBSERVED after the open. A field is None when it could not be established (a failed query is never treated as the
+    requested value). `source`: 'queried' (read back from the driver), 'simulated' (fake device). `hardware_properties` is False when
+    the access path may convert (plughw, null): the values then describe the CLIENT stream, not the hardware."""
+    rate: int | None
+    channels: int | None
+    fmt: str | None
+    period_frames: int | None
+    buffer_frames: int | None
+    source: str = 'queried'
+    access: str = 'hw'
+    hardware_properties: bool = True
 
 
 def check_params(p: OpenParams) -> None:
@@ -75,14 +100,26 @@ def check_params(p: OpenParams) -> None:
         raise DeviceUnavailable(f'target {p.target!r} refused: only hw:CARD=<id>,DEV=<n> (or plughw:, null) is allowed; never a default or sound-server device')
     if p.fmt not in pcm.FORMATS:
         raise DeviceUnavailable(f'format {p.fmt!r} is not supported by this tool')
-    if not (isinstance(p.channels, int) and 1 <= p.channels <= pcm.MAX_CHANNELS):
+    if not (type(p.channels) is int and 1 <= p.channels <= pcm.MAX_CHANNELS):
         raise DeviceUnavailable(f'channel count {p.channels!r} out of range')
-    if not (isinstance(p.rate, int) and 8000 <= p.rate <= 192000):
+    if not (type(p.rate) is int and 8000 <= p.rate <= 192000):
         raise DeviceUnavailable(f'rate {p.rate!r} out of range')
-    if not (isinstance(p.period_frames, int) and 16 <= p.period_frames <= MAX_PERIOD_FRAMES):
+    if not (type(p.period_frames) is int and MIN_PERIOD_FRAMES <= p.period_frames <= MAX_PERIOD_FRAMES):
         raise DeviceUnavailable(f'period of {p.period_frames!r} frames out of range')
-    if not (isinstance(p.buffer_frames, int) and p.period_frames <= p.buffer_frames <= MAX_BUFFER_FRAMES):
+    if not (type(p.buffer_frames) is int and p.period_frames <= p.buffer_frames <= MAX_BUFFER_FRAMES):
         raise DeviceUnavailable(f'buffer of {p.buffer_frames!r} frames out of range')
+
+
+def verify_granted(p: OpenParams, g: Granted) -> None:
+    """The cue needs EXACTLY the requested rate, channel count and format, observed (not merely accepted by the API), and a period and
+    buffer inside the experimental bounds. Anything else, including an unknown value, is refused: no silent conversion, no guess."""
+    unknown = [n for n in ('rate', 'channels', 'fmt', 'period_frames', 'buffer_frames') if getattr(g, n) is None]
+    if unknown:
+        raise ParametersMismatch(f'could not establish {", ".join(unknown)} from the device: not verified')
+    if (g.rate, g.channels, g.fmt) != (p.rate, p.channels, p.fmt):
+        raise ParametersMismatch(f'requested {p.channels} ch {p.rate} Hz {p.fmt}, the device granted {g.channels} ch {g.rate} Hz {g.fmt}')
+    if not (MIN_PERIOD_FRAMES <= g.period_frames <= MAX_PERIOD_FRAMES and g.period_frames <= g.buffer_frames <= MAX_BUFFER_FRAMES):
+        raise ParametersMismatch(f'granted period {g.period_frames} / buffer {g.buffer_frames} frames are outside the experimental bounds')
 
 
 @dataclass
@@ -93,6 +130,7 @@ class Counters:
     underruns: int = 0
     stalls: int = 0
     drops: int = 0
+    prepares: int = 0
     max_write_s: float = 0.0
     max_delay_frames: int = 0
 
@@ -101,14 +139,17 @@ class Counters:
 
 
 class FakeOutput:
-    """Deterministic in-memory device. `faults` (all optional, all deterministic):
-    open_fails, grant (a Granted to return instead of the request), underrun_at_write n, lost_at_write n, stall_at_write n,
-    drop_fails, queue_frames (what `delay_frames` reports). Captured frames are bounded by `capture_limit_frames`."""
+    """Deterministic in-memory device with ALSA's stream lifecycle. `faults` (all optional, all deterministic):
+    open_fails, grant (a Granted to return instead of the request), underrun_at_write n, lost_at_write n, stall_at_write n, drop_fails,
+    prepare_fails, queue_frames (steady queue depth reported after a write), drain_per_wait (frames the queue shrinks by on every
+    `wait_writable`), delay_unknown (the depth cannot be read). Captured frames are bounded by `capture_limit_frames`."""
 
     def __init__(self, *, open_fails=None, grant=None, underrun_at_write=None, lost_at_write=None, stall_at_write=None,
-                 drop_fails=False, queue_frames=0, capture_limit_frames=1 << 20, sink=None):
+                 drop_fails=False, prepare_fails=False, queue_frames=0, drain_per_wait=0, delay_unknown=False,
+                 capture_limit_frames=1 << 20, sink=None):
         self.open_fails, self.grant, self.underrun_at_write = open_fails, grant, underrun_at_write
         self.lost_at_write, self.stall_at_write, self.drop_fails = lost_at_write, stall_at_write, drop_fails
+        self.prepare_fails, self.drain_per_wait, self.delay_unknown = prepare_fails, drain_per_wait, delay_unknown
         self.queue_frames, self.capture_limit = queue_frames, capture_limit_frames
         self.sink = sink                       # a callable receiving each block INSTEAD of retaining it (bounded long runs)
         self.params: OpenParams | None = None
@@ -118,13 +159,24 @@ class FakeOutput:
         self.dropped = False
         self.lost = False
         self._queued = 0
+        self._state = 'CLOSED'
 
     def open(self, p: OpenParams) -> Granted:
         check_params(p)
         if self.open_fails:
             raise DeviceUnavailable(self.open_fails)
-        self.params, self.opened = p, True
-        return self.grant or Granted(p.rate, p.channels, p.fmt, p.period_frames, p.buffer_frames)
+        self.params, self.opened, self._state = p, True, 'PREPARED'
+        return self.grant or Granted(p.rate, p.channels, p.fmt, p.period_frames, p.buffer_frames, 'simulated', 'fake', False)
+
+    def state(self) -> str:
+        return 'DISCONNECTED' if self.lost else self._state
+
+    def prepare(self) -> bool:
+        self.counters.prepares += 1
+        if self.lost or self.prepare_fails or not self.opened:
+            return False
+        self._state = 'PREPARED'
+        return True
 
     def write(self, data: bytes) -> int:
         p = self.params
@@ -134,12 +186,15 @@ class FakeOutput:
         if self.lost or (self.lost_at_write is not None and n >= self.lost_at_write):
             self.lost = True
             raise DeviceLost('device disappeared')
+        if self._state not in ('PREPARED', 'RUNNING'):
+            raise StreamState(f'write failed: stream is {self._state}: File descriptor in bad state (prepare it first)')
         if self.stall_at_write is not None and n == self.stall_at_write:
             self.counters.stalls += 1
-            raise WriteStalled(f'no progress for {MAX_WRITE_WAIT_S} s')
+            raise WriteStalled(f'no progress for {MAX_WRITE_STALL_S} s')
         if self.underrun_at_write is not None and n == self.underrun_at_write:
             self.counters.underruns += 1
             self.counters.writes += 1
+            self._state = 'XRUN'
             raise Underrun('buffer underrun (xrun)')
         if self.sink is not None:
             self.sink(data)
@@ -147,6 +202,7 @@ class FakeOutput:
             raise OutputError('fake capture limit reached')     # a bounded fake: never an unbounded buffer in a test either
         else:
             self.captured += data
+        self._state = 'RUNNING'
         self.dropped = False
         self._queued = self.queue_frames          # a configured steady queue depth: reported once something was written, until a drop
         self.counters.writes += 1
@@ -155,26 +211,22 @@ class FakeOutput:
         return frames
 
     def wait_writable(self, timeout_s: float) -> bool:
+        self._queued = max(0, self._queued - self.drain_per_wait)
         return not self.lost
 
     def delay_frames(self) -> int | None:
-        return None if self.lost else self._queued
+        return None if (self.lost or self.delay_unknown) else self._queued
 
     def drop(self) -> bool:
-        """True only when the device itself reports the queue discarded. A lost device cannot say so."""
+        """True only when the device itself reports the queue discarded and the stream stopped. A lost device cannot say so."""
         self.counters.drops += 1
         if self.lost or self.drop_fails:
             return False
-        self.dropped = True
-        self._queued = 0
+        self.dropped, self._queued, self._state = True, 0, 'SETUP'
         return True
 
-    def recover(self) -> bool:
-        """Re-arm the stream after an xrun (it does NOT resynchronise the timeline; see docs/PHYSICAL-PLAYBACK.md)."""
-        return not self.lost
-
     def close(self) -> None:
-        self.opened = False
+        self.opened, self._state = False, 'CLOSED'
 
     def frames(self, channel: int) -> list:
         """Captured samples of 1-based `channel` as linear floats (test and analysis helper)."""
@@ -182,15 +234,17 @@ class FakeOutput:
         return pcm.deinterleave(bytes(self.captured), p.channels, p.fmt)[channel - 1]
 
     def diagnostics(self) -> dict:
-        return {'device': 'fake', **self.counters.as_dict()}
+        return {'device': 'fake', 'state': self.state(), **self.counters.as_dict()}
 
 
 # ---- ALSA through ctypes ----------------------------------------------------------------------------------------------------
 
 _ALSA_FORMAT = {'S16_LE': 2, 'S32_LE': 10, 'FLOAT_LE': 14}
+_ALSA_FORMAT_NAME = {v: k for k, v in _ALSA_FORMAT.items()}
 _ACCESS_RW_INTERLEAVED = 3
 _NONBLOCK = 1
 _STATE_NAMES = {0: 'OPEN', 1: 'SETUP', 2: 'PREPARED', 3: 'RUNNING', 4: 'XRUN', 5: 'DRAINING', 6: 'PAUSED', 7: 'SUSPENDED', 8: 'DISCONNECTED'}
+_LOST = (errno.ENODEV, errno.EIO, errno.ESHUTDOWN, errno.ENOTTY, errno.ESTRPIPE)
 
 
 def load_alsa():
@@ -202,31 +256,34 @@ def load_alsa():
         lib = ctypes.CDLL(name)
     except OSError:
         return None
-    lib.snd_pcm_open.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_char_p, ctypes.c_int, ctypes.c_int]
-    lib.snd_pcm_set_params.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_uint, ctypes.c_uint, ctypes.c_int, ctypes.c_uint]
-    lib.snd_pcm_get_params.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong)]
-    lib.snd_pcm_writei.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong]
-    lib.snd_pcm_writei.restype = ctypes.c_long
-    lib.snd_pcm_delay.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_long)]
-    lib.snd_pcm_wait.argtypes = [ctypes.c_void_p, ctypes.c_int]
-    lib.snd_pcm_state.argtypes = [ctypes.c_void_p]
-    lib.snd_pcm_drop.argtypes = [ctypes.c_void_p]
-    lib.snd_pcm_prepare.argtypes = [ctypes.c_void_p]
-    lib.snd_pcm_close.argtypes = [ctypes.c_void_p]
-    lib.snd_strerror.restype = ctypes.c_char_p
-    lib.snd_strerror.argtypes = [ctypes.c_int]
+    vp, ul, ui, i, pl = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_uint, ctypes.c_int, ctypes.POINTER
+    sig = {
+        'snd_pcm_open': ([pl(vp), ctypes.c_char_p, i, i], i), 'snd_pcm_set_params': ([vp, i, i, ui, ui, i, ui], i),
+        'snd_pcm_writei': ([vp, vp, ul], ctypes.c_long), 'snd_pcm_delay': ([vp, pl(ctypes.c_long)], i), 'snd_pcm_wait': ([vp, i], i),
+        'snd_pcm_state': ([vp], i), 'snd_pcm_drop': ([vp], i), 'snd_pcm_prepare': ([vp], i), 'snd_pcm_close': ([vp], i),
+        'snd_strerror': ([i], ctypes.c_char_p),
+        'snd_pcm_hw_params_malloc': ([pl(vp)], i), 'snd_pcm_hw_params_free': ([vp], None), 'snd_pcm_hw_params_current': ([vp, vp], i),
+        'snd_pcm_hw_params_get_rate': ([vp, pl(ui), pl(i)], i), 'snd_pcm_hw_params_get_channels': ([vp, pl(ui)], i),
+        'snd_pcm_hw_params_get_format': ([vp, pl(i)], i), 'snd_pcm_hw_params_get_period_size': ([vp, pl(ul), pl(i)], i),
+        'snd_pcm_hw_params_get_buffer_size': ([vp, pl(ul)], i),
+    }
+    for fn, (args, res) in sig.items():
+        f = getattr(lib, fn)
+        f.argtypes, f.restype = args, res
     return lib
 
 
 class AlsaOutput:
-    """libasound through ctypes. Non-blocking with a bounded wait. Strict by default: `hw:` addressing means no plugin converts rate,
-    channels or format behind the cue's back; the rate, channel count and format are requested EXACTLY (soft resampling off) and
-    compared with what the driver reports back."""
+    """libasound through ctypes. Non-blocking, bounded. Strict by default: `hw:` addressing means no plugin converts rate, channels or
+    format behind the cue's back; the parameters are requested EXACTLY (soft resampling off) and then READ BACK from the driver
+    (`snd_pcm_hw_params_current`); an unreadable value stays None and is never treated as verified. `lib` is injectable so the error paths
+    can be tested with a fault-injecting stand-in (no hardware)."""
 
-    def __init__(self, lib=None):
+    def __init__(self, lib=None, stall_s: float = MAX_WRITE_STALL_S, total_s: float = MAX_WRITE_TOTAL_S):
         self.lib = lib or load_alsa()
         if self.lib is None:
             raise DeviceUnavailable('libasound is not available')
+        self.stall_s, self.total_s = stall_s, total_s
         self.pcm_handle = None
         self.params: OpenParams | None = None
         self.granted: Granted | None = None
@@ -234,7 +291,7 @@ class AlsaOutput:
         self._bpf = 0
 
     def _err(self, n: int) -> str:
-        return (self.lib.snd_strerror(n) or b'?').decode(errors='replace')
+        return (self.lib.snd_strerror(int(n)) or b'?').decode(errors='replace')
 
     def open(self, p: OpenParams) -> Granted:
         check_params(p)
@@ -248,37 +305,65 @@ class AlsaOutput:
         if r < 0:
             self.lib.snd_pcm_close(h)
             raise DeviceUnavailable(f'{p.target} refused {p.channels} ch {p.rate} Hz {p.fmt}: {self._err(r)}')
-        buf, per = ctypes.c_ulong(), ctypes.c_ulong()
-        self.lib.snd_pcm_get_params(h, ctypes.byref(buf), ctypes.byref(per))
         self.pcm_handle, self.params = h, p
         self._bpf = pcm.bytes_per_frame(p.fmt, p.channels)
-        self.granted = Granted(p.rate, p.channels, p.fmt, int(per.value), int(buf.value))
+        path = parse_target(p.target)
+        access = path[0] if path else 'null'
+        self.granted = self._query(access)
         return self.granted
 
+    def _query(self, access: str) -> Granted:
+        """Read the negotiated parameters back. Every call is checked; a failed query leaves its field None."""
+        lib, hp = self.lib, ctypes.c_void_p()
+        none = Granted(None, None, None, None, None, 'queried', access, access == 'hw')
+        if lib.snd_pcm_hw_params_malloc(ctypes.byref(hp)) < 0:
+            return none
+        try:
+            if lib.snd_pcm_hw_params_current(self.pcm_handle, hp) < 0:
+                return none
+            rate, ch, fmt, per, buf, d = ctypes.c_uint(), ctypes.c_uint(), ctypes.c_int(), ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_int()
+            ok = lambda r: r >= 0
+            rate_v = int(rate.value) if ok(lib.snd_pcm_hw_params_get_rate(hp, ctypes.byref(rate), ctypes.byref(d))) else None
+            ch_v = int(ch.value) if ok(lib.snd_pcm_hw_params_get_channels(hp, ctypes.byref(ch))) else None
+            fmt_v = _ALSA_FORMAT_NAME.get(int(fmt.value)) if ok(lib.snd_pcm_hw_params_get_format(hp, ctypes.byref(fmt))) else None
+            per_v = int(per.value) if ok(lib.snd_pcm_hw_params_get_period_size(hp, ctypes.byref(per), ctypes.byref(d))) else None
+            buf_v = int(buf.value) if ok(lib.snd_pcm_hw_params_get_buffer_size(hp, ctypes.byref(buf))) else None
+            return Granted(rate_v, ch_v, fmt_v, per_v, buf_v, 'queried', access, access == 'hw')
+        finally:
+            lib.snd_pcm_hw_params_free(hp)
+
+    def _fail(self, n: int, what: str):
+        n = -int(n)
+        if n == errno.EPIPE:
+            self.counters.underruns += 1
+            raise Underrun('buffer underrun (xrun)')
+        if n in _LOST:
+            raise DeviceLost(self._err(-n))
+        if n == errno.EBADFD:
+            raise StreamState(f'{what}: stream is {self.state()}: {self._err(-n)} (prepare it first)')
+        raise OutputError(f'{what}: {self._err(-n)}')
+
     def write(self, data: bytes) -> int:
-        h, total, deadline = self.pcm_handle, len(data) // self._bpf, time.monotonic() + MAX_WRITE_WAIT_S
-        done, t0 = 0, time.monotonic()
+        h, total = self.pcm_handle, len(data) // self._bpf
         buf = ctypes.create_string_buffer(bytes(data), len(data))
+        t0 = time.monotonic()
+        last_progress, done = t0, 0
         while done < total:
+            now = time.monotonic()
+            if now - t0 >= self.total_s or now - last_progress >= self.stall_s:
+                self.counters.stalls += 1
+                raise WriteStalled(f'{done}/{total} frames written; no progress for {now - last_progress:.2f} s (stall {self.stall_s} s, total {self.total_s} s)')
             n = self.lib.snd_pcm_writei(h, ctypes.byref(buf, done * self._bpf), total - done)
-            if n >= 0:
-                done += n
-                deadline = time.monotonic() + MAX_WRITE_WAIT_S
+            if n > 0:
+                done += int(n)
+                last_progress = time.monotonic()         # ONLY frames actually written count as progress
                 continue
-            if n == -errno.EAGAIN:
-                if time.monotonic() >= deadline:
-                    self.counters.stalls += 1
-                    raise WriteStalled(f'no progress for {MAX_WRITE_WAIT_S} s')
-                self.lib.snd_pcm_wait(h, 50)
+            if n == 0 or n == -errno.EAGAIN or n == -errno.EINTR:
+                r = self.lib.snd_pcm_wait(h, 20)         # zero frames is no progress: wait (bounded) and re-check the deadlines
+                if r < 0:
+                    self._fail(r, 'wait failed')
                 continue
-            if n == -errno.EPIPE:
-                self.counters.underruns += 1
-                raise Underrun('buffer underrun (xrun)')
-            if n in (-errno.ENODEV, -errno.EIO, -errno.ESHUTDOWN, -errno.ENOTTY):
-                raise DeviceLost(self._err(int(n)))
-            if n == -errno.ESTRPIPE:
-                raise DeviceLost('stream suspended')
-            raise OutputError(f'write failed: {self._err(int(n))}')
+            self._fail(n, 'write failed')
         self.counters.writes += 1
         self.counters.frames_written += done
         self.counters.max_write_s = max(self.counters.max_write_s, time.monotonic() - t0)
@@ -288,15 +373,25 @@ class AlsaOutput:
         return done
 
     def wait_writable(self, timeout_s: float) -> bool:
-        r = self.lib.snd_pcm_wait(self.pcm_handle, int(min(timeout_s, MAX_WRITE_WAIT_S) * 1000))
+        r = self.lib.snd_pcm_wait(self.pcm_handle, int(min(timeout_s, self.stall_s) * 1000))
         return r > 0
 
     def delay_frames(self) -> int | None:
+        """Frames queued, or None when the driver cannot say. A buffer that ran dry (XRUN) is reported by the driver as an error; that
+        state means nothing is queued, so it reads 0 here; any other failure is UNKNOWN, never zero."""
         d = ctypes.c_long()
-        return int(d.value) if self.lib.snd_pcm_delay(self.pcm_handle, ctypes.byref(d)) >= 0 else None
+        r = self.lib.snd_pcm_delay(self.pcm_handle, ctypes.byref(d))
+        if r >= 0:
+            return int(d.value)
+        return 0 if (r == -errno.EPIPE and self.state() == 'XRUN') else None
 
     def state(self) -> str:
         return _STATE_NAMES.get(self.lib.snd_pcm_state(self.pcm_handle), 'UNKNOWN')
+
+    def prepare(self) -> bool:
+        """Make the stream ready for a NEW execution (after a drop or a drain). It never resumes anything."""
+        self.counters.prepares += 1
+        return self.lib.snd_pcm_prepare(self.pcm_handle) >= 0 and self.state() == 'PREPARED'
 
     def drop(self) -> bool:
         """True only when the driver accepted the drop and reports a stopped stream. This is DRIVER evidence; analogue silence is a
@@ -305,9 +400,6 @@ class AlsaOutput:
         if self.lib.snd_pcm_drop(self.pcm_handle) < 0:
             return False
         return self.state() in ('SETUP', 'PREPARED', 'OPEN')
-
-    def recover(self) -> bool:
-        return self.lib.snd_pcm_prepare(self.pcm_handle) >= 0
 
     def close(self) -> None:
         if self.pcm_handle is not None:
@@ -319,7 +411,30 @@ class AlsaOutput:
                 'granted': self.granted.__dict__ if self.granted else None, **self.counters.as_dict()}
 
 
-def verify_granted(p: OpenParams, g: Granted) -> None:
-    """The cue needs EXACTLY the requested rate, channel count and format. Anything else is refused: no silent conversion."""
-    if (g.rate, g.channels, g.fmt) != (p.rate, p.channels, p.fmt):
-        raise ParametersMismatch(f'requested {p.channels} ch {p.rate} Hz {p.fmt}, the device granted {g.channels} ch {g.rate} Hz {g.fmt}')
+def play_blocks(dev, blocks, drain_timeout_s: float = 2.0) -> dict:
+    """Play one bounded signal to its END and report what actually happened. The stream is prepared first; after the last block the
+    queue is waited out (bounded) so the tail is not cut off; only then is the stream stopped. An error or Ctrl-C drops the stream and
+    is reported, never swallowed. Returns frames, `drained` (the queue was READ as empty), `stopped` (the driver confirmed the stop)."""
+    res = {'frames': 0, 'drained': False, 'stopped': False, 'error': None}
+    try:
+        if not dev.prepare():
+            raise OutputError('the stream could not be prepared')
+        for b in blocks:
+            res['frames'] += dev.write(b)
+        end = time.monotonic() + drain_timeout_s
+        while True:
+            d = dev.delay_frames()
+            if d == 0:
+                res['drained'] = True
+                break
+            if d is None or time.monotonic() >= end:       # unknown or not draining in time is NOT empty
+                break
+            dev.wait_writable(0.01)
+    except OutputError as e:
+        res['error'] = f'{type(e).__name__}: {e}'
+    except BaseException as e:                              # Ctrl-C and anything unexpected: request termination, record, re-raise
+        res['error'] = f'{type(e).__name__}'
+        res['stopped'] = dev.drop()
+        raise
+    res['stopped'] = dev.drop()
+    return res

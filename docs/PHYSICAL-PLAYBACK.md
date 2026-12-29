@@ -147,7 +147,7 @@ Fields per investigation: Question, Candidate, Environment, Procedure, Actual ob
 - **Question.** Does one shared playback clock keep layer offsets aligned (target within one block and no more than 1 ms) over long loops without drift?
 - **Candidate.** B.
 - **Environment.** Digital only so far.
-- **Procedure.** The marker cue (`scenario.py`) has pulses at authored arithmetic positions on all four channels, bus B offset by a fixed frame count. `analyse` reads a capture (WAV, streamed in bounded chunks, so an hour is fine) and reports per channel: onsets, deviation from the authored frame, maximum deviation, drift in frames per second and ppm, relative start in frames and ms, and whether everything is within `min(block, 1 ms)`. The caller declares the evidence class (`digital`, `loopback`, `external`); a loopback latency is removed only as an explicit calibration in the expectation file. Missing or extra onsets make a channel inconclusive.
+- **Procedure.** The marker cue (`scenario.py`) has pulses at authored arithmetic positions on all four channels, bus B offset by a fixed frame count. `analyse` reads a capture (WAV, streamed in bounded chunks, so an hour is fine) and reports per channel: onsets, deviation from the authored frame, maximum deviation, drift in frames per second and ppm, relative start in frames and ms, and whether everything is within `min(block, 1 ms)`. The caller declares the evidence class (`digital`, `loopback`, `external`); the cue start in the capture is an explicit calibrated `--offset-frames` or an estimate that makes the absolute test not assessed. Channels must agree with each other at every marker; missing or extra onsets, a truncated capture, one channel or one marker make the result inconclusive (section 9a).
 - **Actual observations.** Digital only: exact (0 frames, 0 ppm) over 600 s and in every scenario; the analysis itself is tested for tolerance edges, drift detection (+100 ppm detected within 8), relative offsets, inconclusive captures, streaming equal to batch for any chunking, and bounded memory.
 - **Conclusion.** A correctly aligned generated buffer is not proof of physical alignment (it does not include the interface, its converters, the cable or the loopback path); this stays an explicit hardware gate.
 - **Remaining unknowns.** Physical start alignment, drift against the device clock, behaviour across loop boundaries and after underrun or recovery on the real stream. Whether the USB device clock and the process clock drift apart is exactly what a long write loop measures through the device's `delay`; the tooling counts `max_delay_frames` and deadline misses but a drift estimate from `delay` was not implemented.
@@ -178,7 +178,12 @@ During an earlier rehearsal test the multichannel candidate interface (the Behri
 | Underrun, stalled write, write error, out-of-range sample | whole-cue failure; device `drop()`; silence confirmed only if the device reports the drop |
 | Device lost | whole-cue failure; `drop()` cannot be confirmed; silence stays owed; GO refused; reconnection starts nothing. A later confirmation is made on the reopened device by an explicit operator call; the tool cannot prove it is the same hardware, so the operator attests identity (I02 `compare`) first |
 | Abort | acknowledged only by a confirmed drop; otherwise fails unconfirmed at the bound |
-| Natural completion | arms the next cue, starts nothing; further GO refused until the queue drained |
+| Natural completion | four distinct facts, never conflated: the scheduler is exhausted; the final block was submitted; the device queue was **read** as empty; the executor acknowledged the end. The engine hears `ended` (or `stopped`/`released` after STOP) only at the last, when the queue read empty **and** the driver confirmed the stop. A failure of the final block, a queue that never empties, an unreadable depth past the bound and a refused stop are an **error with silence owed**, never a completion; GO is refused meanwhile (`OUTPUT_STILL_DRAINING`, `OUTPUT_QUEUE_UNKNOWN`) |
+| STOP / release while the output only drains | STOP discards the queue; the end is acknowledged only if the device confirms the drop, otherwise error with silence owed |
+| Late or stale acknowledgement | accepted only for the current generation and only when owed (`acknowledge_completion`, `late_silence_ack`, `acknowledge_abort`); stale, duplicate or unowed ones change nothing |
+| Rendering, conversion or output exception (including an unexpected type) | one controlled whole-cue failure boundary; `KeyboardInterrupt` goes through `shutdown()` (termination requested, acknowledgement recorded, stream closed) |
+| Write that makes no progress, persistent EAGAIN, trickle | zero frames written is **not** progress: a stall timeout (0.5 s) and a total deadline (2 s) per write; wait failures are device errors; nothing loops without bound |
+| Write after a drop | refused by ALSA (`SETUP`); the stream lifecycle is explicit (below) and a new execution `prepare()`s first |
 | Layer failure | the established whole-cue failure (OD-V5T-7 not implemented, section 8) |
 
 ## 8. Optional-layer failure isolation (OD-V5T-7)
@@ -198,9 +203,38 @@ Implications recorded for **V6T0** and **ADR 0025** (both unchanged and unaccept
 - STOP must not wait for the timing or any worker path (preserved); the pump has no dependency on one.
 - Single-core saturation, worker stalls and underrun counts should become qualification measurements in V6T0, collected with the same `PumpStats` fields.
 
+### Stream lifecycle (explicit)
+
+`open → PREPARED → write → RUNNING → (queue read empty, then drop) → SETUP → prepare → PREPARED …`; an underrun leaves `XRUN` (needs `prepare`). `go()` prepares the stream for a new execution only when the previous instance ended with confirmed termination and the queue read empty; a failed cue is never recovered and resumed. The mapping signals use the same discipline (`play_blocks`): prepare, write all blocks, wait (bounded) for the queue to read empty, then drop, and report `drained` and `stopped` as they actually happened; Ctrl-C drops and records a discarded signal.
+
+## 9a. Remediation after the independent review of 2aca394 (PR 43)
+
+| Finding | Root cause | Correction |
+|---|---|---|
+| F01 | the scheduler finishing was published as the cue finishing; the failure seam refused a failure after the scheduler was inactive; unknown queue depth and failed drop were treated as empty and confirmed | `SimulatedPlayback(executor_completion=True)` holds the terminal engine event until `acknowledge_completion`; `report_failure` is valid while the completion is held; the executor acknowledges only after a **read** empty queue and a **confirmed** stop; go refused while awaiting or unknown |
+| F02 | the stream was dropped but never prepared; the CLI returned 0 after an unexpected failure; a zero-frame write refreshed the progress deadline | explicit lifecycle and `prepare()`; mapping signals played to their end; exit status 1/130 and no further cycles after a failure; stall and total deadlines |
+| F03 | the real-device run built a synthetic default profile; `Granted` echoed the request | routing record bound to device identity, endpoint, access path, stream shape and mixer note; profile reused from the record; parameters read back with checked return values; unknown means not verified; client versus hardware properties labelled |
+| F04 | the verdict judged each channel against the absolute tolerance only; the first marker only; an empty expectation or a truncated capture was not an error; capture frame 0 was taken as cue frame 0 | relative alignment at every marker, stability against the channel's first marker, stated or estimated cue offset, coverage and compatibility checks (below) |
+| F05 | `abspath` instead of the resolved path | explicit operator scratch root, resolved containment, exclusive no-follow writes, early validation, free-space check |
+| F06 | the marker cue peaked at -18.04 dBFS against a -20 dBFS promise; no consistent limits | amplitude lowered (-22.5 dBFS post gain), post-gain per-channel ceiling checked before GO and on every block (refused, never clipped), `limits.py` |
+
+Before and after evidence (same reproductions; fake device, ALSA `null`, arithmetic; **no physical evidence**):
+
+| | Revision 2aca394 | After remediation |
+|---|---|---|
+| F01 final-block loss, `lost_at_write=65, drop_fails` | engine `COMPLETE`, silence confirmed, output failed, 16640 frames | engine `ERROR`, silence **not** confirmed, termination unconfirmed |
+| F01 `queue_frames=256, drop_fails` | `COMPLETE`, silence confirmed, device still holds 256 frames | `ERROR`, silence not confirmed, GO refused |
+| F02 `play-test --device null --cycles 2` | cycle 1 `OutputError: write failed: File descriptor in bad state`, exit status 0 | both cycles complete with confirmed termination, exit 0; an injected unexpected failure exits 1 and stops further cycles |
+| F03 real-style run with no mapping evidence | admitted with the synthetic profile | refused unless a consistent record matches the device, endpoint, access path and stream |
+| F04 `[[52],[148]]` against `[100]` | relative start 96 frames (2 ms), verdict **True** | inconclusive (one marker); with four markers per channel at 48 frames either way: relative divergence 96 frames, verdict **False** |
+| F05 symlink inside scratch to a protected directory | accepted | refused (resolves outside the scratch root) |
+| F06 marker peak | -18.04 dBFS | -22.48 dBFS; a cue above -20 dBFS is refused before audio |
+
+Alignment analysis (I04), as implemented: a verdict needs at least two channels with at least two markers each (what is needed to express relative alignment and drift at all, **not** an acceptance threshold), exactly the expected number of markers on every channel, the channels within the I04 tolerance (`min(block, 1 ms)`) of each other at every marker, each channel within that tolerance of its own first marker, a capture covering the intended span, and a matching rate and layout. The cue start in the capture is either **stated** (`--offset-frames`, calibrated, including the path latency; then the absolute deviation is also judged) or **estimated** from the first markers (then absolute alignment is reported as not assessed). No replacement acceptance threshold was invented.
+
 ## 10. Software evidence summary
 
-New in this change: `tests/test_schedule_executor_seams.py` (9), `test_physical_discovery.py` (21), `test_physical_signals_mapping.py` (25), `test_physical_output.py` (11, of which 4 need libasound), `test_physical_measure.py` (16), `test_physical_playback.py` (37), `test_physical_cli.py` (16), `test_physical_isolation.py` (8). The full repository suite and the feature validation are recorded in the pull request. All of it is evidence of classes 1 and 2.
+New in this change: `tests/test_schedule_executor_seams.py` (9), `test_physical_discovery.py` (21), `test_physical_signals_mapping.py` (25), `test_physical_output.py` (11, of which 4 need libasound), `test_physical_measure.py` (37), `test_physical_playback.py` (37), `test_physical_cli.py` (26 with the ones moved in remediation), `test_physical_isolation.py` (8). Remediation of PR 43 adds `test_physical_completion.py` (18, F01), `test_physical_alsa_lifecycle.py` (25, F02, of which 7 use the real ALSA `null` PCM), `test_physical_routing_binding.py` (25, F03) and `test_physical_scratch_limits.py` (31, F05 and F06). Fake-device and ALSA `null` results are reported separately and neither is evidence about any physical interface. The full repository suite and the feature validation are recorded in the pull request. All of it is evidence of classes 1 and 2.
 
 ## 11. Subsequent implementation plan (proposal; none of it started)
 

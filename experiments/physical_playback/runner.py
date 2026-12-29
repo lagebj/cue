@@ -23,7 +23,7 @@ def build_rig(device, *, rate=48000, channels=4, fmt='S32_LE', block=256, queue_
     box = {'st': st}
     kind = Termination.OPERATOR_ENDED if cycles is None else Termination.FINITE
     eng = PreparedCueEngine([SimCue(plan.cue.cue_id, kind)])
-    sp = SimulatedPlayback(eng, {plan.cue.cue_id: plan}, data, {prof.stable_id: prof}, lambda: box['st'], faults=Faults(abort_ack_delay=None, stop_all_fails=True),
+    sp = SimulatedPlayback(eng, {plan.cue.cue_id: plan}, data, {prof.stable_id: prof}, lambda: box['st'], faults=Faults(abort_ack_delay=None, stop_all_fails=True), executor_completion=True,
                            domain_assets=[Asset(a.asset_id, a.asset_id + '.wav', a.digest) for a in plan.assets], **({'purpose': purpose} if purpose else {}))
     ph = PB.PhysicalPlayback(sp, device, O.OpenParams(target, rate, channels, fmt, block, block * 4), block_frames=block, queue_blocks=queue_blocks)
     ph.status_box = box                      # tests and the operator tool change what discovery reports through this one cell
@@ -40,66 +40,111 @@ def _summary(ph) -> dict:
             'log_tail': [(e.frame, e.kind, e.layer_id) for e in ph.pb.log[-12:]]}
 
 
-def run_scenario(a, open_fn, dump) -> int:
-    fake_faults = {}
-    if a.scenario == 'underrun':
-        fake_faults['underrun_at_write'] = 5
-    if a.scenario == 'device-loss':
-        fake_faults['lost_at_write'] = 5
+FAULT_EXPECTATIONS = {                  # scenario -> (engine state, silence confirmed by the device): the defined behaviour of an injected fault
+    'underrun': ('error', True),        # the fake stays healthy: its drop works, so the device itself confirms the silence
+    'device-loss': ('error', False),    # the device vanished: it cannot confirm anything, silence stays OWED and GO is refused
+}
+
+
+class Opened:
+    """What the explicit open step observed: the device, the granted stream, the discovered card (None for null/fake) and the profile
+    of a validated routing record (None for null/fake: those run with a labelled synthetic experiment profile)."""
+    def __init__(self, dev, granted, device=None, profile=None, card_id='experiment', mapping_evidence='none (fake or null device)'):
+        self.dev, self.granted, self.device, self.profile, self.card_id, self.mapping_evidence = dev, granted, device, profile, card_id, mapping_evidence
+
+
+def _cycle(ph, a, c, entry, route, markers, cycles) -> str | None:
+    """One GO..end cycle. Returns a description of an UNEXPECTED problem, or None. Never re-arms or retries by itself."""
+    r = ph.go()
+    entry['go'] = r.reason or 'started'
+    if not r.started:
+        return f'cycle {c}: GO refused ({r.reason})'
+    stop_frame = None
+    if a.scenario == 'natural':
+        while ph.running:
+            ph.pump(64)
+    else:
+        n = max(1, int(a.seconds * ph.params.rate) // ph.block)
+        ph.pump(n)
+        stop_frame = ph.pb.session.now if ph.pb.session is not None else None
+        if ph.running and not ph.output_failed:
+            ph.stop()
+            if a.scenario == 'abort' and ph.running and not ph.output_failed:
+                ph.stop()                                   # the second STOP is the hard abort
+        while ph.running:
+            ph.pump(8)                                      # the release ramp and the bounded wait for the output to END
+    entry['stop_frame'] = stop_frame
+    eng = ph.pb.engine
+    if ph.output_failed:
+        return f'cycle {c}: the output failed ({"; ".join(ph.stats.failures[-2:])})'
+    if eng.termination_unconfirmed or ph.pb.awaiting_executor:
+        return f'cycle {c}: the end of the output was not confirmed'
+    return None
+
+
+def run_scenario(a, opened, dump, scratch_root=None) -> int:
+    """Run the named scenario for a.cycles cycles. Exit status: 0 only when every cycle ended with CONFIRMED termination (or, for a
+    fault-injection scenario, the defined fault behaviour was observed); 1 on any unexpected failure, which also STOPS further cycles;
+    130 when interrupted. The failure stays visible in the report either way."""
     use_fake = a.device == 'null' and a.fake
     cycles = 3 if a.scenario == 'natural' else None
-    if use_fake:
-        dev = O.FakeOutput(capture_limit_frames=1 << 22, **fake_faults)
-        ph, markers = build_rig(dev, rate=a.rate, channels=a.channels, fmt=a.format, block=a.period, cycles=cycles, target=a.device)
-        ph.open()
-    else:
-        # the caller's open function performs the explicit device checks (discovery, identity, contention, granted parameters)
-        dev, granted = open_fn(a, a.channels, a.rate)
-        ph, markers = build_rig(dev, rate=a.rate, channels=a.channels, fmt=a.format, block=a.period, cycles=cycles, target=a.device)
-        ph.granted = granted
-    results, mark = [], 0
+    profile = opened.profile
+    route = dict(profile.bus_map) if profile is not None else ROUTE
+    ph, markers = build_rig(opened.dev, rate=a.rate, channels=a.channels, fmt=a.format, block=a.period, cycles=cycles, target=a.device,
+                            card_id=opened.card_id, profile=profile)
+    ph.granted, ph.output_failed = opened.granted, False
+    results, mark, unexpected, interrupted = [], 0, None, False
+    dev = opened.dev
     try:
-        stop_frame = None
         for c in range(a.cycles):
+            entry = {'cycle': c}
             if c:
-                ph.pb.command('reset')              # re-arm the same cue (the operator's RESET); never automatic
-            r = ph.go()
-            entry = {'cycle': c, 'go': r.reason or 'started'}
-            stop_frame = None
-            if r.started:
-                _pump_for(ph, a.seconds)
-                stop_frame = ph.pb.session.now
-                if a.scenario == 'abort':
-                    ph.stop(); ph.stop()
-                elif a.scenario == 'start-stop':
-                    ph.stop()
-                if a.scenario == 'natural':
-                    stop_frame = None
-                    while ph.running:
-                        ph.pump(64)
-                else:
-                    _pump_for(ph, 0.5)
-                entry['playout_drained'] = ph.finish() if ph.running is False and not ph.output_failed else None
+                if ph.output_failed or ph.pb.engine.termination_unconfirmed or ph.running:
+                    unexpected = f'cycle {c}: not re-armed because termination of the previous cycle is not confirmed'
+                    break
+                ph.pb.command('reset')                      # the operator's RESET re-arms the same cue; never automatic
+            problem = _cycle(ph, a, c, entry, route, markers, cycles)
             entry.update(_summary(ph))
-            if use_fake:
+            if use_fake and dev.captured:
                 bpf = pcm.bytes_per_frame(a.format, a.channels)
                 seg = bytes(dev.captured[mark:])
                 mark = len(dev.captured)
                 chans = pcm.deinterleave(seg, a.channels, a.format) if seg else []
                 if chans:
+                    stop_frame = entry.get('stop_frame')
                     upto = min(len(chans[0]), stop_frame if stop_frame is not None else len(chans[0]))
-                    chans = [c[:upto] for c in chans]       # the span in which the authored markers are expected (before STOP)
-                    exp = scenario.expected_onsets(markers, ROUTE, upto, cycles)
-                    entry['alignment_digital'] = measure.analyse(chans, a.rate, a.period, exp, 'digital')
+                    chans = [x[:upto] for x in chans]       # the span in which the authored markers are expected (before STOP)
+                    exp = scenario.expected_onsets(markers, route, upto, cycles)
+                    entry['alignment_digital'] = measure.analyse(chans, a.rate, a.period, exp, 'digital', expected_frames=upto, expected_rate=a.rate)
             results.append(entry)
-            if ph.output_failed:
+            if problem:
+                unexpected = problem
                 break
-    finally:
-        ph.close()
-    report = {'device': a.device, 'fake': use_fake, 'scenario': a.scenario, 'cycles': results,
+    except KeyboardInterrupt:
+        interrupted = True
+    except Exception as e:                                  # noqa: BLE001 - recorded, visible, non-zero; never swallowed
+        unexpected = f'unexpected {type(e).__name__}: {e}'
+    final = {'engine_state': ph.pb.engine.state.value, 'silence_confirmed': ph.silence_confirmed, 'output_failed': ph.output_failed}
+    shutdown = ph.shutdown()                                # requests termination if needed, records the acknowledgement, closes the stream
+    fault = None
+    if a.scenario in FAULT_EXPECTATIONS:
+        state, silence = FAULT_EXPECTATIONS[a.scenario]
+        seen = (final['engine_state'], bool(final['silence_confirmed']))
+        fault = {'expected': {'engine_state': state, 'silence_confirmed': silence}, 'observed': {'engine_state': seen[0], 'silence_confirmed': seen[1]},
+                 'as_defined': seen == (state, silence) and final['output_failed']}
+        if fault['as_defined']:
+            unexpected = None                               # the injected failure was the point of the run: validated, not hidden
+        elif unexpected is None:
+            unexpected = f'the injected {a.scenario} did not produce the defined behaviour'
+    rc = 130 if interrupted else (1 if unexpected else 0)
+    report = {'device': a.device, 'fake': use_fake, 'scenario': a.scenario, 'rc': rc, 'unexpected_failure': unexpected, 'interrupted': interrupted,
+              'fault_injection': fault, 'final': final, 'shutdown': shutdown, 'cycles': results,
+              'mapping_evidence': opened.mapping_evidence, 'granted': opened.granted.__dict__,
+              'profile_verification': (profile.verification.value if profile is not None else 'synthetic experiment profile (simulated)'),
+              'stream_properties_describe': 'the hardware' if opened.granted.hardware_properties else 'the CLIENT stream only (a conversion-capable access path): not proof of the hardware',
               'evidence': 'simulated (fake device)' if use_fake else ('null-device (ALSA null PCM, not paced)' if a.device == 'null' else 'real device: driver-reported facts only')}
     dump(report, a.out)
-    return 0
+    return rc
 
 
 def soak(seconds: float, rate=48000, channels=4, fmt='S32_LE', block=256) -> dict:

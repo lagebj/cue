@@ -27,44 +27,44 @@ class Alignment(unittest.TestCase):
 
     def test_perfect_alignment_is_conclusive_and_within_tolerance(self):
         at = [100, 4900, 9700]
-        r = M.analyse([pulses(12000, at)], RATE, 256, {1: at}, 'digital')
+        r = M.analyse([pulses(12000, at), pulses(12000, at)], RATE, 256, {1: at, 2: at}, 'digital')
         self.assertTrue(r['all_conclusive_and_within_tolerance'])
         self.assertEqual(r['channels'][1]['max_abs_deviation_frames'], 0)
 
     def test_an_offset_beyond_tolerance_fails_and_one_within_passes(self):
         at = [100, 4900, 9700]
-        ok = M.analyse([pulses(12000, [a + 40 for a in at])], RATE, 256, {1: at}, 'digital')
-        bad = M.analyse([pulses(12000, [a + 49 for a in at])], RATE, 256, {1: at}, 'digital')
+        ok = M.analyse([pulses(12000, [a + 40 for a in at])] * 2, RATE, 256, {1: at, 2: at}, 'digital')
+        bad = M.analyse([pulses(12000, [a + 49 for a in at])] * 2, RATE, 256, {1: at, 2: at}, 'digital')
         self.assertTrue(ok['all_conclusive_and_within_tolerance'])
         self.assertFalse(bad['all_conclusive_and_within_tolerance'])
 
     def test_drift_is_measured_in_ppm(self):
         exp = [1000 + i * 4800 for i in range(20)]
         drifting = [e + round(e * 100e-6) for e in exp]               # +100 ppm
-        r = M.analyse([pulses(100000, drifting)], RATE, 256, {1: exp}, 'loopback')
+        r = M.analyse([pulses(100000, drifting)] * 2, RATE, 256, {1: exp, 2: exp}, 'loopback')
         self.assertAlmostEqual(r['channels'][1]['drift_ppm'], 100, delta=8)
 
     def test_relative_start_between_channels_is_reported_in_ms(self):
-        a, b = pulses(8000, [100]), pulses(8000, [148])               # 48 frames = 1 ms later
-        r = M.analyse([a, b], RATE, 256, {1: [100], 2: [100]}, 'digital')
+        a, b = pulses(8000, [100, 4900]), pulses(8000, [148, 4948])   # 48 frames = 1 ms later
+        r = M.analyse([a, b], RATE, 256, {1: [100, 4900], 2: [100, 4900]}, 'digital')
         self.assertAlmostEqual(r['relative_start_ms'][2], 1.0, places=6)
         self.assertEqual(r['relative_start_frames'][1], 0)
 
     def test_a_missing_or_extra_onset_is_inconclusive_never_ignored(self):
-        r = M.analyse([pulses(12000, [100, 4900])], RATE, 256, {1: [100, 4900, 9700]}, 'digital')
+        r = M.analyse([pulses(12000, [100, 4900]), pulses(12000, [100, 4900, 9700])], RATE, 256, {1: [100, 4900, 9700], 2: [100, 4900, 9700]}, 'digital')
         self.assertFalse(r['channels'][1]['conclusive'])
         self.assertFalse(r['all_conclusive_and_within_tolerance'])
         r = M.analyse([pulses(12000, [100])], RATE, 256, {2: [100]}, 'digital')
         self.assertFalse(r['all_conclusive_and_within_tolerance'])
 
     def test_a_silent_capture_is_inconclusive(self):
-        self.assertFalse(M.analyse([[0.0] * 9000], RATE, 256, {1: [100]}, 'digital')['all_conclusive_and_within_tolerance'])
+        self.assertFalse(M.analyse([[0.0] * 9000] * 2, RATE, 256, {1: [100, 4900], 2: [100, 4900]}, 'digital')['all_conclusive_and_within_tolerance'])
 
     def test_the_evidence_class_is_declared_by_the_caller_and_explained(self):
         for k in M.EVIDENCE_CLASSES:
             self.assertIn(k, M.analyse([pulses(900, [10])], RATE, 256, {1: [10]}, k)['evidence_class'])
         self.assertIn('says nothing about the interface', M.analyse([pulses(900, [10])], RATE, 256, {1: [10]}, 'digital')['meaning'])
-        with self.assertRaises(ValueError):
+        with self.assertRaises(M.MeasurementRefused):
             M.analyse([pulses(900, [10])], RATE, 256, {1: [10]}, 'physical')
 
     def test_a_burst_with_zero_crossings_is_one_onset(self):
@@ -157,3 +157,159 @@ class Soak(unittest.TestCase):
             soak(0)
         with self.assertRaises(ValueError):
             soak(10 ** 6)
+
+
+# ---- F04: relative alignment, latency, drift, coverage, compatibility ---------------------------------------------------------------
+def det(found, expected, **kw):
+    """Deterministic analysis from already-found onsets (no samples): {channel: onsets} against {channel: expected}."""
+    n = max(found)
+    by = [found.get(c + 1, []) for c in range(n)]
+    return M.analyse_onsets(by, kw.pop('rate', RATE), kw.pop('block', 256), expected, kw.pop('cls', 'digital'), **kw)
+
+
+EXP = [100, 4900, 9700, 14500]
+
+
+class RelativeAlignment(unittest.TestCase):
+    def test_the_review_reproduction_two_channels_inside_the_absolute_tolerance_but_2_ms_apart_fails(self):
+        # 52 and 148 against 100 are each 48 frames (= the tolerance) off, but 96 frames = 2 ms apart from each other
+        found = {1: [e - 48 for e in EXP], 2: [e + 48 for e in EXP]}
+        r = det(found, {1: EXP, 2: EXP})
+        self.assertTrue(all(c['within_tolerance'] for c in r['channels'].values()))   # absolute alone would pass this
+        self.assertFalse(r['relative_ok'])
+        self.assertEqual(r['max_relative_divergence_frames'], 96)
+        self.assertFalse(r['all_conclusive_and_within_tolerance'])
+
+    def test_the_exact_tolerance_boundary_passes_and_one_frame_more_fails(self):
+        ok = det({1: EXP, 2: [e + 48 for e in EXP]}, {1: EXP, 2: EXP})
+        bad = det({1: EXP, 2: [e + 49 for e in EXP]}, {1: EXP, 2: EXP})
+        self.assertTrue(ok['relative_ok']); self.assertTrue(ok['all_conclusive_and_within_tolerance'])
+        self.assertFalse(bad['relative_ok']); self.assertFalse(bad['all_conclusive_and_within_tolerance'])
+
+    def test_a_later_relative_misalignment_is_found_not_only_the_initial_marker(self):
+        late = EXP[:3] + [EXP[3] + 80]
+        r = det({1: EXP, 2: late}, {1: EXP, 2: EXP})
+        self.assertEqual(r['relative_start_frames'], {1: 0, 2: 0})            # the first marker agrees...
+        self.assertFalse(r['all_conclusive_and_within_tolerance'])            # ...the last one does not
+        self.assertEqual(r['max_relative_divergence_frames'], 80)
+
+    def test_accumulating_relative_drift_is_detected_and_reported_in_ppm(self):
+        exp = [1000 + i * 4800 for i in range(40)]
+        drifting = [e + round((e - 1000) * 600e-6) for e in exp]               # +600 ppm on channel 2 only
+        r = det({1: exp, 2: drifting}, {1: exp, 2: exp})
+        self.assertFalse(r['all_conclusive_and_within_tolerance'])
+        self.assertAlmostEqual(r['relative_drift_ppm_vs_reference'][2], 600, delta=20)
+
+    def test_small_relative_drift_inside_the_tolerance_over_the_whole_capture_passes(self):
+        exp = [1000 + i * 4800 for i in range(40)]
+        slow = [e + round((e - 1000) * 100e-6) for e in exp]                   # 100 ppm: ends 19 frames off
+        r = det({1: exp, 2: slow}, {1: exp, 2: exp})
+        self.assertTrue(r['all_conclusive_and_within_tolerance'])
+
+
+class CommonLatency(unittest.TestCase):
+    def test_a_calibrated_common_latency_is_removed_and_the_result_is_assessed_absolutely(self):
+        lat = 7000                                                              # capture starts before playback, plus path latency
+        r = det({1: [e + lat for e in EXP], 2: [e + lat for e in EXP]}, {1: EXP, 2: EXP}, cls='loopback', offset_frames=lat)
+        self.assertTrue(r['all_conclusive_and_within_tolerance'])
+        self.assertTrue(r['absolute_assessed']); self.assertTrue(r['cue_start_stated'])
+
+    def test_a_wrong_stated_offset_fails_the_absolute_test_though_the_channels_agree(self):
+        r = det({1: [e + 7000 for e in EXP], 2: [e + 7000 for e in EXP]}, {1: EXP, 2: EXP}, cls='loopback', offset_frames=6000)
+        self.assertTrue(r['relative_ok'])
+        self.assertFalse(r['absolute_ok'])
+        self.assertFalse(r['all_conclusive_and_within_tolerance'])
+
+    def test_without_a_stated_offset_it_is_estimated_and_the_absolute_test_is_not_assessed(self):
+        r = det({1: [e + 7000 for e in EXP], 2: [e + 7000 for e in EXP]}, {1: EXP, 2: EXP}, cls='loopback')
+        self.assertTrue(r['common_offset_estimated_from_data'])
+        self.assertFalse(r['absolute_assessed'])
+        self.assertIsNone(r['absolute_ok'])
+        self.assertEqual(r['cue_start_in_capture_frames'], 7000)
+        self.assertTrue(r['all_conclusive_and_within_tolerance'])              # relative alignment and stability only
+
+    def test_an_estimated_offset_does_not_hide_a_cross_channel_divergence(self):
+        r = det({1: [e + 7000 for e in EXP], 2: [e + 7200 for e in EXP]}, {1: EXP, 2: EXP}, cls='loopback')
+        self.assertFalse(r['all_conclusive_and_within_tolerance'])
+
+    def test_capture_frame_zero_is_not_assumed_to_be_cue_frame_zero_for_a_loopback(self):
+        r = det({1: [e + 7000 for e in EXP], 2: [e + 7000 for e in EXP]}, {1: EXP, 2: EXP}, cls='digital', offset_frames=0)
+        self.assertFalse(r['all_conclusive_and_within_tolerance'])             # for a digital buffer it IS zero, so 7000 frames late is wrong
+
+
+class Coverage(unittest.TestCase):
+    def test_zero_expected_markers_are_never_conclusive(self):
+        r = det({1: [], 2: []}, {1: [], 2: []})
+        self.assertFalse(r['all_conclusive_and_within_tolerance'])
+        self.assertFalse(M.analyse_onsets([], RATE, 256, {}, 'digital')['all_conclusive_and_within_tolerance'])
+
+    def test_missing_and_extra_markers_are_inconclusive(self):
+        self.assertFalse(det({1: EXP, 2: EXP[:-1]}, {1: EXP, 2: EXP})['all_conclusive_and_within_tolerance'])
+        self.assertFalse(det({1: EXP, 2: EXP + [19000]}, {1: EXP, 2: EXP})['all_conclusive_and_within_tolerance'])
+
+    def test_one_channel_or_one_marker_cannot_express_alignment_or_drift(self):
+        self.assertFalse(det({1: EXP}, {1: EXP})['all_conclusive_and_within_tolerance'])
+        self.assertFalse(det({1: EXP[:1], 2: EXP[:1]}, {1: EXP[:1], 2: EXP[:1]})['all_conclusive_and_within_tolerance'])
+
+    def test_a_required_channel_absent_from_the_capture_is_inconclusive(self):
+        r = det({1: EXP}, {1: EXP, 3: EXP})
+        self.assertFalse(r['channels'][3]['conclusive'])
+        self.assertFalse(r['all_conclusive_and_within_tolerance'])
+
+    def test_a_truncated_capture_is_reported_as_such_even_if_the_found_markers_look_right(self):
+        r = det({1: EXP, 2: EXP}, {1: EXP, 2: EXP}, capture_frames=9000, expected_frames=20000)
+        self.assertFalse(r['all_conclusive_and_within_tolerance'])
+        self.assertTrue(any('truncated' in p for p in r['problems']))
+        ok = det({1: EXP, 2: EXP}, {1: EXP, 2: EXP}, capture_frames=20000, expected_frames=20000)
+        self.assertTrue(ok['all_conclusive_and_within_tolerance'])
+
+    def test_the_offset_counts_towards_the_needed_capture_length(self):
+        r = det({1: [e + 5000 for e in EXP]*1, 2: [e + 5000 for e in EXP]}, {1: EXP, 2: EXP}, cls='loopback', offset_frames=5000,
+                capture_frames=20000, expected_frames=20000)
+        self.assertFalse(r['all_conclusive_and_within_tolerance'])
+
+
+class Compatibility(unittest.TestCase):
+    def test_a_sample_rate_mismatch_is_refused_not_compared(self):
+        with self.assertRaises(M.MeasurementRefused):
+            det({1: EXP, 2: EXP}, {1: EXP, 2: EXP}, rate=44100, expected_rate=48000)
+
+    def test_a_different_stream_layout_is_refused(self):
+        with self.assertRaises(M.MeasurementRefused):
+            det({1: EXP, 2: EXP}, {1: EXP, 2: EXP}, stream_channels=4, capture_channels=2)
+
+    def test_oversized_expectations_and_captures_are_refused(self):
+        with self.assertRaises(M.MeasurementRefused):
+            det({1: EXP, 2: EXP}, {1: list(range(M.MAX_MARKERS)), 2: [0, 1]})
+        with self.assertRaises(M.MeasurementRefused):
+            M.analyse_onsets([[]] * (M.MAX_CAPTURE_CHANNELS + 1), RATE, 256, {1: EXP, 2: EXP}, 'digital')
+
+    def test_a_streamed_capture_longer_than_the_bound_is_refused_before_reading(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, 'c.wav')
+            with wave.open(p, 'wb') as w:
+                w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b'\0\0' * 10)
+            self.assertEqual(M.stream_wav(p)[1], 10)
+            with open(p, 'r+b') as f:       # a header that claims more frames than the bound allows
+                f.seek(40); f.write((8000 * (M.MAX_CAPTURE_S + 1) * 2).to_bytes(4, 'little'))
+            with self.assertRaises(M.MeasurementRefused):
+                M.stream_wav(p)
+
+
+class PositiveControls(unittest.TestCase):
+    def test_the_authored_two_bus_cue_rendered_digitally_passes_with_every_check(self):
+        from experiments.physical_playback import output as O
+        from experiments.physical_playback import pcm
+        from experiments.physical_playback.runner import ROUTE, build_rig
+        dev = O.FakeOutput(capture_limit_frames=1 << 22)
+        ph, mk = build_rig(dev, rate=RATE, block=256)
+        ph.open(); assert ph.go().started
+        ph.pump(1200)
+        stop = ph.pb.session.now
+        chans = pcm.deinterleave(bytes(dev.captured), 4, 'S32_LE')
+        chans = [c[:stop] for c in chans]
+        exp = S.expected_onsets(mk, ROUTE, stop)
+        r = M.analyse(chans, RATE, 256, exp, 'digital', expected_frames=stop, expected_rate=RATE, stream_channels=4, capture_channels=4)
+        self.assertTrue(r['all_conclusive_and_within_tolerance'], r['problems'])
+        self.assertEqual(r['max_relative_divergence_frames'], 0)
+        ph.shutdown()

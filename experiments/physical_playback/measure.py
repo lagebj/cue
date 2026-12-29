@@ -62,16 +62,21 @@ def stream_wav(path: str, threshold: float = 0.01, min_gap_s: float = 0.05, chun
     """(rate, frames, StreamingOnsets) of a PCM WAV capture read in bounded chunks (16, 24 or 32-bit)."""
     with wave.open(path, 'rb') as w:
         ch, width, rate, total = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
+        if not (1 <= ch <= MAX_CAPTURE_CHANNELS and rate > 0 and total / rate <= MAX_CAPTURE_S):
+            raise MeasurementRefused(f'capture of {ch} channels, {total / max(rate, 1):.0f} s is outside the experimental bounds '
+                                     f'({MAX_CAPTURE_CHANNELS} channels, {MAX_CAPTURE_S} s)')
         det = StreamingOnsets(ch, threshold, max(1, int(min_gap_s * rate)))
-        left = total
+        left, read = total, 0
         while left > 0:
             raw = w.readframes(min(chunk_frames, left))
             n = len(raw) // (width * ch)
             if n == 0:
                 break
             left -= n
+            read += n
             det.feed(_decode(raw, width, ch))
-    return rate, total, det
+    det.header_frames, det.channels_in_capture = total, ch
+    return rate, read, det            # frames actually READ: a file shorter than its header says is a truncated capture
 
 
 def _decode(raw: bytes, width: int, ch: int) -> list:
@@ -98,44 +103,102 @@ def read_wav(path: str) -> tuple:
     return rate, _decode(raw, width, ch)
 
 
+class MeasurementRefused(ValueError):
+    """The expectation and the capture cannot be compared at all (different rate, layout or class). Content problems (missing or extra
+    markers, a truncated capture) are NOT raised: they are reported as an inconclusive result."""
+
+
+MIN_CHANNELS = 2          # relative alignment between buses cannot be expressed with fewer
+MIN_MARKERS = 2           # a drift cannot be expressed with fewer; these are what the measurement needs to say anything, not acceptance values
+MAX_MARKERS = 2_000_000   # experimental bound on the size of one expectation (all channels together)
+MAX_CAPTURE_S = 7200      # experimental bound on one analysed capture (the required 60-minute run fits twice)
+MAX_CAPTURE_CHANNELS = 32
+
+
 def analyse(channels: list, rate: int, block_frames: int, expected: dict, evidence_class: str, threshold: float = 0.01,
-            min_gap_s: float = 0.05) -> dict:
+            min_gap_s: float = 0.05, **kw) -> dict:
     """`channels`: list of per-channel sample lists. `expected`: {1-based channel: [expected onset frames]} (the marker pulses the
-    test cue contains, from the scheduler's plan). Reports, per channel: onsets found, deviation of each from the expectation,
-    maximum absolute deviation, the linear drift (frames per second and ppm) and whether everything is inside the I04 tolerance.
-    Missing or extra onsets make the channel NOT conclusive; they are never ignored."""
+    test cue contains, from authored arithmetic). See `analyse_onsets` for the verdict and its keyword arguments."""
     gap = max(1, int(min_gap_s * rate))
-    return analyse_onsets([onsets(c, threshold, gap) for c in channels], rate, block_frames, expected, evidence_class)
+    kw.setdefault('capture_frames', len(channels[0]) if channels else 0)
+    return analyse_onsets([onsets(c, threshold, gap) for c in channels], rate, block_frames, expected, evidence_class, **kw)
 
 
-def analyse_onsets(found_by_channel: list, rate: int, block_frames: int, expected: dict, evidence_class: str) -> dict:
-    """The same analysis from already detected onsets (`StreamingOnsets.found` or `onsets`)."""
+def analyse_onsets(found_by_channel: list, rate: int, block_frames: int, expected: dict, evidence_class: str, *, offset_frames=None,
+                   capture_frames=None, expected_frames=None, expected_rate=None, stream_channels=None, capture_channels=None) -> dict:
+    """Onsets already detected (`StreamingOnsets.found` or `onsets`) against the authored expectation.
+
+    Frame zero of a capture is NOT frame zero of the cue: a recording starts before playback and the path has its own latency.
+    `offset_frames` is the capture frame at which the cue's frame 0 is expected, INCLUDING the calibrated path latency (the operator
+    states it; 0 for a digital buffer). When it is None, the common offset is ESTIMATED from the first marker of the channels (the
+    median) and the absolute deviation is reported as NOT assessed: an offset estimated from the data it judges proves nothing.
+
+    Three separate tests, each against the I04 tolerance (within one block, at most 1 ms; no replacement threshold is invented):
+      * relative alignment: at EVERY marker the channels must agree with each other (max - min of the deviations);
+      * stability: every marker must stay within the tolerance of the channel's own first marker (accumulating drift);
+      * absolute: only when the offset was stated, the deviation from the authored time.
+    The verdict also needs: at least MIN_CHANNELS channels, MIN_MARKERS markers per channel, exactly the expected number of markers on
+    every channel (missing or extra is inconclusive), and a capture that covers the intended span (a truncated one is inconclusive).
+    Raises MeasurementRefused when the expectation and the capture cannot be compared (rate, layout, class)."""
     if evidence_class not in EVIDENCE_CLASSES:
-        raise ValueError(f'evidence_class must be one of {EVIDENCE_CLASSES}')
+        raise MeasurementRefused(f'evidence_class must be one of {EVIDENCE_CLASSES}')
+    if not (isinstance(rate, int) and rate > 0 and isinstance(block_frames, int) and block_frames > 0):
+        raise MeasurementRefused('rate and block size must be positive integers')
+    if expected_rate is not None and expected_rate != rate:
+        raise MeasurementRefused(f'the expectation was authored for {expected_rate} Hz, the capture is {rate} Hz: not comparable')
+    if stream_channels is not None and capture_channels is not None and stream_channels != capture_channels:
+        raise MeasurementRefused(f'the expectation is for a {stream_channels}-channel stream, the capture has {capture_channels} channels: not comparable')
+    if len(found_by_channel) > MAX_CAPTURE_CHANNELS or sum(len(v) for v in expected.values()) > MAX_MARKERS:
+        raise MeasurementRefused('capture or expectation exceeds the experimental bounds')
     tol = tolerance_frames(rate, block_frames)
-    report, all_ok = {}, True
+    problems, report = [], {}
+    if len(expected) < MIN_CHANNELS:
+        problems.append(f'{len(expected)} expected channel(s): at least {MIN_CHANNELS} are needed to express relative alignment')
+    start = offset_frames if offset_frames is not None else (0 if evidence_class == 'digital' else None)
+    est = start is None
+    if capture_frames is not None and expected_frames is not None and capture_frames < (start or 0) + expected_frames:
+        problems.append(f'capture truncated: {capture_frames} frames captured, {(start or 0) + expected_frames} needed for the intended span')
+    raw = {}
     for ch, exp in sorted(expected.items()):
         if not (1 <= ch <= len(found_by_channel)):
             report[ch] = {'conclusive': False, 'reason': 'channel not in the capture'}
-            all_ok = False
-            continue
-        found = found_by_channel[ch - 1]
-        if len(found) != len(exp):
-            report[ch] = {'conclusive': False, 'reason': f'{len(found)} onsets found, {len(exp)} expected', 'onsets': found}
-            all_ok = False
-            continue
-        dev = [f - e for f, e in zip(found, exp)]
-        slope = _slope(exp, dev)
-        within = max(abs(d) for d in dev) <= tol if dev else True
-        report[ch] = {'conclusive': True, 'onsets': found, 'deviation_frames': dev, 'max_abs_deviation_frames': max(map(abs, dev), default=0),
-                      'drift_frames_per_s': slope * rate, 'drift_ppm': slope * 1e6, 'within_tolerance': within}
-        all_ok &= within
-    # relative alignment between channels: first expected onset of each against the earliest channel, in frames and ms
-    firsts = {ch: r['onsets'][0] - expected[ch][0] for ch, r in report.items() if r.get('conclusive') and expected[ch]}
+        elif len(exp) < MIN_MARKERS:
+            report[ch] = {'conclusive': False, 'reason': f'{len(exp)} expected marker(s): at least {MIN_MARKERS} are needed'}
+        elif len(found_by_channel[ch - 1]) != len(exp):
+            report[ch] = {'conclusive': False, 'reason': f'{len(found_by_channel[ch - 1])} onsets found, {len(exp)} expected',
+                          'onsets': list(found_by_channel[ch - 1])}
+        else:
+            raw[ch] = [f - e for f, e in zip(found_by_channel[ch - 1], exp)]
+    if est and raw:
+        firsts = sorted(d[0] for d in raw.values())
+        start = firsts[len(firsts) // 2] if len(firsts) % 2 else (firsts[len(firsts) // 2 - 1] + firsts[len(firsts) // 2]) // 2
+    dev = {ch: [x - (start or 0) for x in d] for ch, d in raw.items()}
+    for ch, d in dev.items():
+        exp = expected[ch]
+        slope = _slope(exp, d)
+        stab = max(abs(x - d[0]) for x in d)
+        report[ch] = {'conclusive': True, 'onsets': found_by_channel[ch - 1], 'deviation_frames': d,
+                      'max_abs_deviation_frames': max(map(abs, d)), 'drift_frames_per_s': slope * rate, 'drift_ppm': slope * 1e6,
+                      'max_excursion_from_first_marker_frames': stab, 'stable': stab <= tol,
+                      'within_tolerance': None if est else max(map(abs, d)) <= tol}
+    channels_ok = bool(dev) and len(dev) == len(expected)
+    spread = [max(v) - min(v) for v in zip(*dev.values())] if len(dev) >= 2 else []
+    relative_ok = bool(spread) and max(spread) <= tol
+    ref = min(dev) if dev else None
+    rel_drift = {ch: _slope(expected[ref], [x - y for x, y in zip(d, dev[ref])]) * 1e6 for ch, d in dev.items() if ch != ref} if ref else {}
+    stable_ok = channels_ok and all(r['stable'] for r in report.values() if r.get('conclusive'))
+    absolute = None if est else (channels_ok and all(r['within_tolerance'] for r in report.values() if r.get('conclusive')))
+    verdict = channels_ok and not problems and relative_ok and stable_ok and absolute is not False
+    firsts = {ch: d[0] for ch, d in dev.items()}
     rel = {ch: v - min(firsts.values()) for ch, v in firsts.items()} if firsts else {}
     return {'evidence_class': evidence_class, 'tolerance_frames': tol, 'rate': rate, 'block_frames': block_frames, 'channels': report,
+            'problems': problems, 'cue_start_in_capture_frames': start, 'cue_start_stated': not est,
+            'common_offset_estimated_from_data': est, 'absolute_assessed': not est,
+            'relative_ok': relative_ok, 'max_relative_divergence_frames': max(spread, default=None),
+            'relative_drift_ppm_vs_reference': rel_drift, 'reference_channel': ref, 'stable_ok': stable_ok, 'absolute_ok': absolute,
             'relative_start_frames': rel, 'relative_start_ms': {ch: v * 1000.0 / rate for ch, v in rel.items()},
-            'all_conclusive_and_within_tolerance': all_ok and bool(report),
+            'capture_frames': capture_frames, 'expected_frames': expected_frames,
+            'all_conclusive_and_within_tolerance': verdict,
             'meaning': {'digital': 'scheduler and renderer only; says nothing about the interface or the analogue path',
                         'loopback': 'the interface and its converters are included; the loopback path adds its own latency, which must be calibrated out',
                         'external': 'an independent instrument; the strongest class'}[evidence_class]}

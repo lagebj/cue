@@ -160,7 +160,7 @@ class Interleaving(unittest.TestCase):
         ph.pb.session.backend.render = lambda a, b: {1: [1.5] * (b - a)}
         ph.pump(1)
         self.assertEqual(ph.pb.engine.state, State.ERROR)
-        self.assertTrue(any('range' in f for f in ph.stats.failures))
+        self.assertTrue(any('ceiling' in f or 'range' in f for f in ph.stats.failures))        # refused, never clipped
 
 
 class FailureAndSilence(unittest.TestCase):
@@ -251,12 +251,13 @@ class FailureAndSilence(unittest.TestCase):
 
 class StopReleaseAbort(unittest.TestCase):
     def test_stop_releases_through_the_authored_fade_then_arms_and_reports_the_queue_depth(self):
-        ph, dev, mk = started(O.FakeOutput(queue_frames=300, capture_limit_frames=1 << 22))
+        ph, dev, mk = started(O.FakeOutput(queue_frames=300, drain_per_wait=100, capture_limit_frames=1 << 22))
         ph.pump(10)
         stop_at = ph.pb.session.now
         self.assertEqual(ph.stop(), 'release')
         self.assertEqual(ph.stats.stop_queue_frames, 300)           # sound already queued ahead of the STOP (the digital latency floor)
         ph.pump(20)
+        self.assertTrue(ph.finish(1.0))                             # the engine hears 'released' only once the queue was read as empty
         self.assertEqual(ph.pb.engine.state, State.COMPLETE)       # the only cue: the set completes; nothing wraps
         c = chans(dev)
         tail = c[0][stop_at + RATE // 100:]                         # after the authored fade (10 ms) every sample is zero
@@ -331,14 +332,16 @@ class StopReleaseAbort(unittest.TestCase):
 
     def test_go_is_refused_while_the_previous_instance_is_still_draining(self):
         ph, dev, _ = started(O.FakeOutput(queue_frames=300), cycles=2)
-        while ph.running:
+        while ph.pb.session.active:
             ph.pump(64)
-        ph.pb.engine.command('reset')
+        self.assertTrue(ph.pb.awaiting_executor)                    # the scheduler is exhausted; the device still holds 300 frames
+        self.assertEqual(ph.pb.engine.state, State.PLAYING)         # NOT complete
         r = ph.go()
         self.assertFalse(r.started)
         self.assertIn('OUTPUT_STILL_DRAINING', r.reason)
         self.assertFalse(ph.finish(max_wait_s=0.02))                # the queue never reported empty; finish says so honestly
-        self.assertTrue(ph.go().started)                            # the drop emptied it
+        self.assertNotEqual(ph.pb.engine.state, State.COMPLETE)
+        self.assertFalse(ph.go().started)                           # the output failed: no GO until the operator re-opens it
 
     def test_repeated_go_and_stop_cycles_stay_consistent_and_bounded(self):
         ph, dev, _ = rig()

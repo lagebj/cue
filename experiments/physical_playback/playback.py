@@ -6,7 +6,10 @@ What it adds, and nothing else:
     the rate, channel count and format the admitted route needs;
   * a bounded block pump: render one block from the scheduler-driven backend (gain is applied there, once), interleave, write;
   * honest reports: an underrun, a stalled or lost device is a controlled whole-cue failure; the abort acknowledgement and every
-    late confirmation of silence come from the DEVICE's own answer to `drop()`, never from a presumption.
+    late confirmation of silence come from the DEVICE's own answer to `drop()`, never from a presumption;
+  * four distinct facts, never conflated: the scheduler is exhausted; the final block was submitted; the device queue was READ as empty;
+    the executor acknowledged the end. The engine hears "ended" or "stopped/released" only at the last one (the lifecycle holds the event,
+    `SimulatedPlayback(executor_completion=True)`); an output failure before it is an error with silence owed, never a completion.
 
 It defines no cue state, timing, gain, routing or termination policy and is not a second scheduler. OD-V5T-7 (isolation of a failing
 OPTIONAL layer) is NOT implemented: `LAYER_ISOLATION_SUPPORTED` is False, so every executor failure is the established controlled whole-cue
@@ -15,15 +18,18 @@ failure (docs/PHYSICAL-PLAYBACK.md "Optional-layer failure isolation").
 import time
 from dataclasses import dataclass, field
 
+import math
+
 from cue.schedule.devices import admit
 from cue.schedule.sim import Faults, GoResult, SimulatedPlayback
 
 from . import output as O
-from . import pcm
+from . import pcm, signals
 
 LAYER_ISOLATION_SUPPORTED = False
 DEFAULT_BLOCK_FRAMES = 256
 DEFAULT_QUEUE_BLOCKS = 3
+DRAIN_MARGIN_S = 0.5          # beyond the time the granted buffer needs to play out, a queue that has not emptied is a failure
 
 
 @dataclass
@@ -35,6 +41,7 @@ class PumpStats:
     max_block_s: float = 0.0
     total_block_s: float = 0.0
     cpu_s: float = 0.0
+    peak_dbfs: float | None = None             # highest absolute sample written (post gain), for the operator
     stop_queue_frames: int | None = None       # device queue depth at the moment of the last STOP: the digital STOP-to-audible floor
     failures: list = field(default_factory=list)   # at most MAX_FAILURES reasons
 
@@ -52,25 +59,34 @@ class PumpStats:
 
 class PhysicalPlayback:
     def __init__(self, playback: SimulatedPlayback, device, params: O.OpenParams, *, block_frames: int = DEFAULT_BLOCK_FRAMES,
-                 queue_blocks: int = DEFAULT_QUEUE_BLOCKS):
+                 queue_blocks: int = DEFAULT_QUEUE_BLOCKS, level_ceiling_dbfs: float = signals.MAX_LEVEL_DBFS, drain_timeout_s: float | None = None):
         if not isinstance(playback.faults, Faults) or playback.faults.abort_ack_delay is not None or not playback.faults.stop_all_fails:
             # the simulated presumptions would acknowledge silence the device never confirmed: refuse to run on them
             raise ValueError('a physical executor needs Faults(abort_ack_delay=None, stop_all_fails=True): silence comes from the device only')
+        if not getattr(playback, 'executor_completion', False):
+            raise ValueError('a physical executor needs SimulatedPlayback(executor_completion=True): the scheduler finishing is not the output finishing')
         if not (isinstance(block_frames, int) and 16 <= block_frames <= pcm.MAX_BLOCK_FRAMES and isinstance(queue_blocks, int) and 1 <= queue_blocks <= 16):
             raise ValueError('block and queue sizes out of range')
+        if not (isinstance(level_ceiling_dbfs, (int, float)) and math.isfinite(level_ceiling_dbfs) and level_ceiling_dbfs <= signals.MAX_LEVEL_DBFS):
+            raise ValueError(f'the level ceiling cannot exceed the experimental ceiling of {signals.MAX_LEVEL_DBFS} dBFS')
         self.pb, self.device, self.params = playback, device, params
         self.block, self.queue_blocks = block_frames, queue_blocks
+        self.ceiling = pcm.dbfs_to_linear(level_ceiling_dbfs)
+        self.ceiling_dbfs = level_ceiling_dbfs
+        self.drain_timeout_s = drain_timeout_s
         self.granted: O.Granted | None = None
         self.stats = PumpStats()
         self._rendered = 0
-        self._route: tuple = ()
-        self._ended = False
+        self._gen: int | None = None
+        self._deadline: float | None = None
+        self._peak = 0.0
         self.output_failed = False
 
     # -- explicit device ownership ------------------------------------------------------------------------------------------------
     def open(self) -> O.Granted:
         """Open the named device. Operator action only: nothing calls this implicitly, and it never starts audio (a stream written to
-        nothing is silent). The granted parameters must equal the requested ones, otherwise the device is closed again."""
+        nothing is silent). The OBSERVED parameters must equal the requested ones (rate, channels, format) and lie inside the bounds,
+        otherwise the device is closed again."""
         g = self.device.open(self.params)
         try:
             O.verify_granted(self.params, g)
@@ -85,13 +101,22 @@ class PhysicalPlayback:
         self.granted = None
 
     # -- GO ---------------------------------------------------------------------------------------------------------------------
+    def queue_depth(self) -> int | None:
+        return self.device.delay_frames()
+
     def go(self) -> GoResult:
-        """Refuses, before any state change or sound, unless: the device is open and healthy, the previous cue has finished draining,
-        and the ADMITTED route fits the stream that was actually granted."""
+        """Refuses, before any state change or sound, unless: the device is open and healthy, no previous instance awaits its end or
+        still has frames queued (an unreadable depth is not empty), the ADMITTED route fits the stream that was actually granted, the
+        experimental level ceiling holds for every output channel, and the stream could be prepared for a new execution."""
         pb = self.pb
         if self.granted is None or self.output_failed:
             return GoResult(False, 'refused before audio: OUTPUT_NOT_OPEN')
-        if self.draining():
+        if pb.awaiting_executor:
+            return GoResult(False, 'refused before audio: OUTPUT_STILL_DRAINING')
+        d = self.queue_depth()
+        if d is None:
+            return GoResult(False, 'refused before audio: OUTPUT_QUEUE_UNKNOWN')
+        if d > 0:
             return GoResult(False, 'refused before audio: OUTPUT_STILL_DRAINING')
         eng = pb.engine
         plan = pb.plans.get(eng.cues[eng.index].cue_id) if eng.cues and hasattr(pb.plans, 'get') else None
@@ -99,32 +124,62 @@ class PhysicalPlayback:
             adm = admit(plan, pb.status(), pb.profiles, pb.purpose)
             if adm.ok and (adm.profile.channels != self.granted.channels or plan.rate != self.granted.rate):
                 return GoResult(False, 'refused before audio: STREAM_MISMATCH', adm)
+            if adm.ok:
+                worst = self.worst_case_dbfs(plan, adm.route)
+                if worst is not None and worst > self.ceiling_dbfs + 1e-9:
+                    return GoResult(False, f'refused before audio: LEVEL_CEILING ({worst:.1f} dBFS worst case, ceiling {self.ceiling_dbfs} dBFS)', adm)
+        if not eng.termination_unconfirmed and eng.state.name == 'READY' and not self.device.prepare():
+            return GoResult(False, 'refused before audio: OUTPUT_NOT_READY')
         res = pb.go()
         if res.started:
-            self._rendered, self._ended, self.stats = 0, False, PumpStats()
-            self._route = tuple(res.admission.route)
+            self._rendered, self.stats, self._gen, self._deadline, self._peak = 0, PumpStats(), eng.generation, None, 0.0
         return res
+
+    def worst_case_dbfs(self, plan, route) -> float | None:
+        """Conservative post-gain bound per output channel: the SUM of every layer's asset peak times its one effective gain, over the
+        layers routed to that channel. Nothing is clipped or limited: a cue above the ceiling is refused."""
+        data = getattr(self.pb, 'data', None)
+        if not hasattr(data, 'get'):
+            return None
+        per: dict = {}
+        buses = dict(route)
+        for l in plan.cue.layers:
+            d = data.get(l.asset_id)
+            if d is None or l.bus not in buses:
+                continue
+            g = plan.effective_gain(l.layer_id)
+            for side, ch in zip((d.left, d.right), buses[l.bus]):
+                per[ch] = per.get(ch, 0.0) + max(map(abs, side)) * g
+        peak = max(per.values(), default=0.0)
+        return 20 * math.log10(peak) if peak > 0 else -math.inf
 
     # -- the pump ---------------------------------------------------------------------------------------------------------------
     @property
     def running(self) -> bool:
+        """True while the instance is sounding OR the finished instance still awaits the end of its output."""
         s = self.pb.session
-        return s is not None and s.active and not self.output_failed
+        return s is not None and (s.active or self.pb.awaiting_executor) and not self.output_failed
+
+    @property
+    def awaiting_end(self) -> bool:
+        return self.pb.awaiting_executor and not self.output_failed
 
     def draining(self) -> bool:
-        """True while frames of the previous instance are still queued in the device."""
-        d = self.device.delay_frames()
-        return bool(d) if d is not None else False
+        """True unless the device queue was READ as empty (an unknown depth is not empty)."""
+        return self.queue_depth() != 0
 
     def pump(self, max_blocks: int = 1) -> int:
-        """Render and write at most `max_blocks` blocks (bounded work per call). Returns the blocks written."""
+        """Render and write at most `max_blocks` blocks (bounded work per call); once the scheduler has finished it instead polls the
+        end of the output. Returns the blocks written."""
         done = 0
         while done < max_blocks and self.running:
+            s = self.pb.session
+            if not s.active:
+                self._poll_end()
+                break
             if not self._one_block():
                 break
             done += 1
-        if self.pb.session is not None and not self.pb.session.active and not self._ended and not self.output_failed:
-            self._ended = True
         return done
 
     def _one_block(self) -> bool:
@@ -132,24 +187,28 @@ class PhysicalPlayback:
         budget = self.block / self.params.rate
         c0, t0 = time.process_time(), time.perf_counter()
         a, b = self._rendered, self._rendered + self.block
-        if s.now < b:
-            pb.advance(b - s.now, collect=False)             # the ONE scheduler decides; events are recorded by the lifecycle
-        chans = s.backend.render(a, b)
-        self._rendered = b
         try:
+            if s.now < b:
+                pb.advance(b - s.now, collect=False)          # the ONE scheduler decides; events are recorded by the lifecycle
+            chans = s.backend.render(a, b)
+            self._rendered = b
+            for ch, x in chans.items():                        # the experimental level ceiling, post gain: refused, never clipped
+                pk = max(map(abs, x), default=0.0)
+                if pk > self._peak:
+                    self._peak = pk
+                if pk > self.ceiling * (1 + 1e-9):
+                    raise O.OutputError(f'level ceiling exceeded on channel {ch}: {20 * math.log10(pk):.1f} dBFS > {self.ceiling_dbfs} dBFS')
             data = pcm.interleave(chans, self.granted.channels, self.block, self.granted.fmt)
             if self.device.delay_frames() is not None and self.device.delay_frames() >= self.queue_blocks * self.block:
                 self.device.wait_writable(budget)
             self.device.write(data)
-        except O.OutputError as e:
+        except Exception as e:                                 # rendering, conversion and output errors alike reach ONE boundary
             self._device_failed(e)
-            return False
-        except pcm.PcmRangeError as e:                        # a sample outside [-1, 1] means the headroom contract was broken
-            self._device_failed(O.OutputError(f'sample range violated: {e}'))
             return False
         dt = time.perf_counter() - t0
         st.blocks += 1
         st.frames_rendered += self.block
+        st.peak_dbfs = 20 * math.log10(self._peak) if self._peak > 0 else None
         st.cpu_s += time.process_time() - c0
         st.total_block_s += dt
         st.max_block_s = max(st.max_block_s, dt)
@@ -157,11 +216,57 @@ class PhysicalPlayback:
             st.deadline_misses += 1
         return True
 
+    # -- the end of the output --------------------------------------------------------------------------------------------------
+    def _drain_limit(self) -> float:
+        if self.drain_timeout_s is not None:
+            return self.drain_timeout_s
+        return DRAIN_MARGIN_S + (self.granted.buffer_frames / self.params.rate)
+
+    def _poll_end(self) -> bool:
+        """One bounded step of waiting for the finished instance's output to end. The end is acknowledged only when the queue was READ
+        as empty AND the driver confirmed the stream stopped; a queue that never empties, an unreadable depth past the deadline or a
+        failed stop is an output failure (silence owed), never a completion."""
+        if self._deadline is None:
+            self._deadline = time.monotonic() + self._drain_limit()
+        d = self.queue_depth()
+        if d == 0:
+            if self.device.drop():
+                return self.pb.acknowledge_completion(self._gen)
+            self._device_failed(O.OutputError('the stream could not be stopped after the queue emptied'))
+            return False
+        if time.monotonic() >= self._deadline:
+            self._device_failed(O.OutputError(f'the output did not drain in time (queue depth {"unknown" if d is None else d})'))
+            return False
+        self.device.wait_writable(0.005)
+        return False
+
+    def finish(self, max_wait_s: float = 1.0) -> bool:
+        """Wait (bounded) for the finished instance's output to end. True only when the end was acknowledged; on timeout the output is
+        reported as failed (silence owed, or confirmed by a successful drop)."""
+        if self.output_failed or self.pb.session is None:
+            return False
+        if self.pb.session.active:
+            return False                                       # the scheduler has not finished: nothing to wait for
+        end = time.monotonic() + max_wait_s
+        self._deadline = min(self._deadline or end, end)
+        while self.awaiting_end:
+            self._poll_end()
+            if time.monotonic() >= end and self.awaiting_end:
+                self._device_failed(O.OutputError('the output did not end within the allowed wait'))
+        return not self.pb.awaiting_executor and not self.output_failed
+
     # -- commands ---------------------------------------------------------------------------------------------------------------
     def stop(self):
-        """STOP through the lifecycle. A hard abort (a second STOP while stopping) additionally DROPS the device queue and is acknowledged
-        only if the device reports the drop; otherwise the abort stays unacknowledged and fails unconfirmed at its bound."""
-        self.stats.stop_queue_frames = self.device.delay_frames()
+        """STOP through the lifecycle. After the scheduler has finished (the output is only draining) STOP discards the queue and the end is
+        acknowledged only if the device confirms the drop. A hard abort (a second STOP while stopping) drops the queue and is
+        acknowledged only if the device reports it; otherwise it fails unconfirmed at its bound."""
+        self.stats.stop_queue_frames = self.queue_depth()
+        if self.pb.awaiting_executor:
+            if self.device.drop():
+                self.pb.acknowledge_completion(self._gen)
+            else:
+                self._device_failed(O.OutputError('the queue could not be discarded on STOP'))
+            return 'drop'
         intent = self.pb.stop()
         if intent == 'abort':
             if self.device.drop():
@@ -178,9 +283,9 @@ class PhysicalPlayback:
     def audio_changed(self) -> None:
         """A successful discovery reading no longer lists the bound interface: the lifecycle fails the cue; the device's own answer then
         decides whether silence is confirmed. Reconnection never starts audio."""
+        was = self.running
         self.pb.audio_changed()
-        s = self.pb.session
-        if s is not None and not s.active and s.unconfirmed:
+        if was and self.pb.engine.termination_unconfirmed:
             self.output_failed = True
             self.confirm_silence()
 
@@ -202,27 +307,47 @@ class PhysicalPlayback:
     def confirm_silence(self) -> bool:
         """Ask the device to discard its queue. Only a device that REPORTS it did so can confirm; the lifecycle then decides whether
         an acknowledgement is owed (a stale, duplicate or unowed one changes nothing). Called once per failure; further attempts are
-        explicit operator calls, never an automatic retry loop. CAVEAT: after a lost device the confirmation comes from whatever device is now
-        open; this tool cannot prove it is the same hardware, so the operator attests the identity (discovery `compare`) before calling it."""
+        explicit operator calls, never an automatic retry loop. CAVEAT: after a lost device the confirmation comes from whatever device is
+        now open; this tool cannot prove it is the same hardware, so the operator attests the identity (discovery `compare`) before
+        calling it."""
+        if not self.pb.engine.termination_unconfirmed:
+            return False
         if not self.device.drop():
             return False
         return self.pb.late_silence_ack()
+
+    def shutdown(self) -> dict:
+        """Cleanup for an exception or Ctrl-C: request termination, record the acknowledgement actually obtained, close the stream.
+        Never raises."""
+        out = {'was_running': False, 'termination_requested': False, 'silence_confirmed': None, 'closed': False}
+        try:
+            if self.running:
+                out['was_running'] = True
+                if self.pb.awaiting_executor:
+                    self._device_failed(O.OutputError('interrupted while the output was ending'))
+                else:
+                    self.output_failed = True
+                    self.pb.report_failure('output failure: interrupted')
+                    self.confirm_silence()
+                out['termination_requested'] = True
+            elif self.granted is not None:
+                self.device.drop()
+            out['silence_confirmed'] = self.silence_confirmed
+        except Exception as e:                                  # noqa: BLE001 - cleanup must not raise
+            out['cleanup_error'] = f'{type(e).__name__}: {e}'
+        try:
+            self.close()
+            out['closed'] = True
+        except Exception as e:                                  # noqa: BLE001
+            out['close_error'] = f'{type(e).__name__}: {e}'
+        return out
 
     @property
     def silence_confirmed(self) -> bool:
         return self.pb.silence_confirmed
 
-    def finish(self, max_wait_s: float = 1.0) -> bool:
-        """After natural completion: wait (bounded) for the device queue to play out, then stop the stream. Returns True when the queue
-        reported empty. This is DRIVER evidence of play-out, not a measurement of the analogue output."""
-        deadline = time.monotonic() + max_wait_s
-        while self.draining() and time.monotonic() < deadline:
-            self.device.wait_writable(0.01)
-        empty = not self.draining()
-        self.device.drop()
-        return empty
-
     def diagnostics(self) -> dict:
         return {'pump': self.stats.as_dict(), 'device': self.device.diagnostics(), 'block_frames': self.block,
                 'queue_blocks': self.queue_blocks, 'granted': None if self.granted is None else self.granted.__dict__,
+                'level_ceiling_dbfs': self.ceiling_dbfs, 'awaiting_end': self.pb.awaiting_executor,
                 'layer_isolation_supported': LAYER_ISOLATION_SUPPORTED, 'silence_confirmed': self.silence_confirmed}

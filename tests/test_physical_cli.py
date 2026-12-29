@@ -30,7 +30,7 @@ class Rig(unittest.TestCase):
         os.makedirs(self.scratch)
 
     def base(self):
-        return ['--proc', self.proc, '--sys', self.sys]
+        return ['--proc', self.proc, '--sys', self.sys, '--scratch-root', self.scratch]
 
 
 class SilentByDefault(Rig):
@@ -77,11 +77,15 @@ class SilentByDefault(Rig):
         self.assertEqual(d['cycles'][0]['alignment_digital']['evidence_class'], 'digital')
 
     def test_the_fault_scenarios_report_failure_and_silence_honestly(self):
-        d = json.loads(run('play-test', '--device', 'null', '--fake', '--scenario', 'device-loss')[1])
-        c = d['cycles'][0]
+        rc, out, _ = run('play-test', '--device', 'null', '--fake', '--scenario', 'device-loss')
+        d, c = json.loads(out), json.loads(out)['cycles'][0]
         self.assertEqual((c['engine_state'], c['silence_confirmed']), ('error', False))
-        d = json.loads(run('play-test', '--device', 'null', '--fake', '--scenario', 'underrun')[1])
+        self.assertTrue(d['fault_injection']['as_defined'])             # the EXPECTED failure was validated, so the exit status is 0
+        self.assertEqual(rc, 0)
+        rc, out, _ = run('play-test', '--device', 'null', '--fake', '--scenario', 'underrun')
+        d = json.loads(out)
         self.assertEqual((d['cycles'][0]['engine_state'], d['cycles'][0]['silence_confirmed']), ('error', True))
+        self.assertEqual(rc, 0)
 
     def test_bench_labels_its_environment(self):
         d = json.loads(run('bench', '--seconds', '0.5')[1])
@@ -90,19 +94,27 @@ class SilentByDefault(Rig):
 
     def test_analyse_reads_a_capture_and_requires_a_declared_evidence_class(self):
         cap, exp = os.path.join(self.scratch, 'c.wav'), os.path.join(self.scratch, 'e.json')
-        x = [0.0] * 9000
-        for i in range(200, 224):
-            x[i] = 0.5
+        x = [0.0] * 12000
+        for i in (200, 5000):
+            for j in range(i, i + 24):
+                x[j] = 0.5
         with wave.open(cap, 'wb') as w:
-            w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000)
-            w.writeframes(array('h', [int(v * 32767) for v in x]).tobytes())
+            w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000)
+            data = array('h', [int(v * 32767) for v in x])
+            inter = array('h', [0] * (2 * len(x)))
+            inter[0::2], inter[1::2] = data, data
+            w.writeframes(inter.tobytes())
         with open(exp, 'w') as f:
-            json.dump({'expected': {'1': [150]}, 'latency_frames': 50, 'block_frames': 256}, f)
-        rc, out, _ = run('analyse', cap, exp, '--evidence-class', 'loopback')
+            json.dump({'expected': {'1': [150, 4950], ' 2'.strip(): [150, 4950]}, 'rate': 48000, 'frames': 6000, 'stream_channels': 2, 'block_frames': 256}, f)
+        rc, out, _ = run(*self.base(), 'analyse', cap, exp, '--evidence-class', 'loopback', '--offset-frames', '50')
         self.assertEqual(rc, 0)
-        self.assertTrue(json.loads(out)['all_conclusive_and_within_tolerance'])
+        d = json.loads(out)
+        self.assertTrue(d['all_conclusive_and_within_tolerance'])
+        self.assertTrue(d['absolute_assessed'])
+        rc, out, _ = run(*self.base(), 'analyse', cap, exp, '--evidence-class', 'loopback', '--offset-frames', '2000')     # a wrong stated offset
+        self.assertEqual(rc, 2)
         with self.assertRaises(SystemExit):
-            run('analyse', cap, exp)
+            run(*self.base(), 'analyse', cap, exp)
 
 
 class Arming(Rig):
@@ -142,21 +154,22 @@ class ScratchOnly(Rig):
     def test_results_never_go_into_managed_or_system_locations(self):
         for p in ('/var/lib/cue/x.json', '/etc/cue/x.json', '/opt/cue/x.json', '/media/usb/x.json', '/mnt/x', '/srv/x', '/boot/x', '/var/lib/cue'):
             with self.assertRaises(safety.Refused, msg=p):
-                safety.check_scratch(p)
+                safety.check_scratch(p, self.scratch)
 
     def test_an_existing_file_is_never_overwritten_and_a_missing_directory_is_refused(self):
         p = os.path.join(self.scratch, 'x.json')
         open(p, 'w').close()
         with self.assertRaises(safety.Refused):
-            safety.check_scratch(p)
+            safety.check_scratch(p, self.scratch)
         with self.assertRaises(safety.Refused):
-            safety.check_scratch(os.path.join(self.scratch, 'no', 'such', 'x.json'))
-        self.assertEqual(safety.check_scratch(os.path.join(self.scratch, 'new.json')), os.path.join(self.scratch, 'new.json'))
+            safety.check_scratch(os.path.join(self.scratch, 'no', 'such', 'x.json'), self.scratch)
+        want = os.path.join(os.path.realpath(self.scratch), 'new.json')
+        self.assertEqual(safety.check_scratch(os.path.join(self.scratch, 'new.json'), self.scratch), want)
 
     def test_the_cli_reports_a_refused_output_path_without_writing(self):
         rc, _, err = run(*self.base(), 'discover', '--out', '/var/lib/cue/leak.json')
         self.assertEqual(rc, 1)
-        self.assertIn('scratch space only', err)
+        self.assertTrue('scratch' in err)
         self.assertFalse(os.path.exists('/var/lib/cue/leak.json'))
 
 
@@ -167,12 +180,12 @@ if __name__ == '__main__':
 class ExpectedAndFaults(Rig):
     def test_the_expected_file_is_authored_arithmetic_and_feeds_analyse(self):
         out = os.path.join(self.scratch, 'e.json')
-        self.assertEqual(run('expected', '--seconds', '2', '--latency-frames', '30', '--out', out)[0], 0)
+        self.assertEqual(run(*self.base(), 'expected', '--seconds', '2', '--out', out)[0], 0)
         with open(out) as f:
             d = json.load(f)
         self.assertEqual(d['expected']['1'][:2], [100, 4900])
         self.assertEqual(d['expected']['3'][0], 2700)
-        self.assertEqual(d['latency_frames'], 30)
+        self.assertEqual((d['rate'], d['frames'], d['stream_channels']), (48000, 96000, 4))      # bound to rate, duration and layout
 
     def test_fault_injection_scenarios_are_refused_on_a_real_device(self):
         for sc in ('underrun', 'device-loss'):

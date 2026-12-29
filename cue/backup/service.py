@@ -40,6 +40,7 @@ from ..media.prepare import MediaRefused
 from . import presentation as PRES
 from ..storage import inventory as I
 from ..storage import review as RV
+from ..storage import timing_review as TRV
 from ..store import errors as E
 from ..store import evidence as EV
 from ..store import fsio
@@ -64,12 +65,14 @@ TRANSACTION_ACTIVE, PLAN_STALE, RECOVERY_REQUIRED, PRIVILEGE_UNAVAILABLE = (
 EVIDENCE_NOT_RECORDED = 'EVIDENCE_NOT_RECORDED'
 CAPABILITY_PROVENANCE = 'CAPABILITY_PROVENANCE'
 PERFORMANCE_SEMANTICS_UNREPRESENTABLE = 'PERFORMANCE_SEMANTICS_UNREPRESENTABLE'     # D-T5-7: no representation preserves the published performance exactly
+REVIEW_STALE_CODE = 'REVIEW_STALE'
 ADMISSION_REFUSED, NOT_IDLE, REVISION_CONFLICT, ASSET_REFERENCED = (
     'STORAGE_ADMISSION_REFUSED', 'NOT_IDLE', 'REVISION_CONFLICT', 'ASSET_REFERENCED')
 
 MAX_PLANS = 8
 _GAIN_FIELDS = SS._GAIN_KEYS
 BUILD_REQUIRED = 'NO_PUBLISHED_BUILD'
+MAX_GROUP_SONGS = 16                            # the controller's bounded entity selection (operations._ID_LISTS['entity_ids'])
 MAX_SONGS_PER_EXPORT = VB.SONGS_PER_PLAN     # ONE operational limit (cue/archive/viability.py); never an independent copy
 
 
@@ -641,61 +644,79 @@ class BackupService:
     def plan_backup(self, profile: str, media_id: str, *, entity_ids=None, setlist_id=None, build_id=None) -> dict:
         """Read-only. Everything a confirmation rests on is in the plan id, including the identity of the immutable
         published build the export is derived from (F03)."""
-        view = self._plan(self.store.snapshot(), profile, media_id, entity_ids, setlist_id, build_id)
+        snap = self.store.snapshot()
+        facts = self._target_facts(media_id)            # ONE snapshot and ONE observation of the destination for the plan and its groups
+        view = self._plan(snap, profile, media_id, entity_ids, setlist_id, build_id, facts=facts)
         refused = set(view.get('refusals') or ())
         if profile == 'full' and view.get('scope') == 'setlist' and refused & {'BACKUP_NOT_VIABLE', TARGET_INSUFFICIENT} \
                 and len(view.get('songs') or ()) > 1:
             # T6: a Full setlist that does not fit ONE archive or ONE destination is explained together with the independent groups it can be
             # divided into (the existing sanctioned planner; read-only; nothing new is exposed or written). Never a performance backup.
             try:
-                view = {**view, 'grouped': self.plan_backup_groups(media_id, setlist_id)}
+                view = {**view, 'grouped': self.plan_backup_groups(media_id, setlist_id, snap=snap, facts=facts)}
             except ServiceError:
                 pass
         return view
 
-    def plan_backup_groups(self, media_id: str, setlist_id: str) -> dict:
-        """Read-only. A Full backup of a setlist that does not fit ONE archive is planned as groups of songs (ADR 0043 11.4): deterministic
-        first-fit in the setlist's own order over each group's ACTUAL unique closure, measured by the one viability evaluator at the chunk
-        size the writer will use (shared audio and timing counted once, never an average). Every group is a complete Full backup of the songs
-        it names (never a backup of the published performance, never a split of an immutable build). A song that does not fit alone is named
-        and is in no group. `complete` is true only when every song is in exactly one viable group; nothing is written or removed."""
-        snap = self.store.snapshot()
+    def plan_backup_groups(self, media_id: str, setlist_id: str, *, snap=None, facts=None) -> dict:
+        """Read-only. A Full backup of a setlist that does not fit ONE archive or ONE destination is planned as independent groups of songs
+        (ADR 0043 11.4). Deterministic first-fit in the setlist's own order over each group's ACTUAL unique closure, measured by the one
+        viability evaluator at the chunk size the writer will use (shared audio and timing counted once, never an average). A group closes when
+        adding the next song would break the archive's structural limits, would not fit the destination (when its space is known), or would
+        exceed the controller's bounded selection (`MAX_GROUP_SONGS`), so every group offered is EXECUTABLE as one `storage.backup`. Every group is
+        a complete Full backup of the songs it names (never a backup of the published performance, never a split of an immutable build). Kinds
+        of song that fit no group are named apart: `oversized` (structurally invalid on its own: the archive format cannot hold it) and
+        `too_large_for_destination` (structurally valid, but this destination cannot hold it alone). `complete` means one thing: every song is in
+        exactly one executable, recoverable group that fits the destination; `all_groups_fit_together` says separately whether the groups also fit
+        together on this one destination. `snap` and `facts` let the caller plan the parent plan and its groups from ONE snapshot and ONE
+        observation of the destination. Each group is a separate operator-approved backup, and capacity is re-evaluated before each."""
+        snap = snap if snap is not None else self.store.snapshot()
         lib, _, ids = self._selection(snap, 'full', None, setlist_id)
-        d = self._target_facts(media_id)
+        d = facts if facts is not None else self._target_facts(media_id)
         free = self._free(d)
         size = W.effective_chunk_size(type('T', (), {'max_file_bytes': d.max_file_bytes})(), self.chunk_size)
         alloc = self._allocation(d)
+        cap = min(MAX_SONGS_PER_EXPORT, MAX_GROUP_SONGS)
+
+        measures: dict = {}
 
         def measured(group):
             src = self.build_source(snap, 'full', 'songs', list(group), None)
             self._bind(snap, src, 'full', 'songs', None, list(group), None)
-            bad = VB.measure_source(src, chunk_size=size).violations(MAX_SONGS_PER_EXPORT)
+            m = VB.measure_source(src, chunk_size=size)
+            bad = m.violations(MAX_SONGS_PER_EXPORT)
+            measures[tuple(group)] = m.excesses(MAX_SONGS_PER_EXPORT)
             return bad, W.estimate(src, size, alloc)['required_bytes']
 
         def lost_of(group):
-            """F06: the SAME recoverability contract an individual plan reports (`_unrecoverable_songs`), so a group is never described as a complete
-            backup of songs whose own archive cannot be restored faithfully."""
+            """The SAME recoverability contract an individual plan reports (`_unrecoverable_songs`)."""
             return self._unrecoverable_songs(self.build_source(snap, 'full', 'songs', list(group), None))
 
-        groups, oversized, current = [], [], []
+        def fits(group):
+            """(structurally valid, fits the destination, required bytes). A destination of unknown space is never assumed to fit."""
+            try:
+                bad, need = measured(group)
+            except VB.NotEvaluable:
+                return ('not_evaluable',), False, None
+            return bad, (free is not None and need <= free), need
+
+        groups, oversized, too_large, current = [], [], [], []
         for sid in ids:
-            try:
-                bad, _ = measured([sid])
-            except VB.NotEvaluable:
-                bad = ('not_evaluable',)
+            bad, ok, need = fits([sid])
             if bad:
-                oversized.append({'song': sid, 'violations': list(bad)})
+                oversized.append({'song': sid, 'violations': list(bad), 'measurements': list(measures.get((sid,), ()))})
                 continue
-            trial = current + [sid]
-            try:
-                bad, _ = measured(trial)
-            except VB.NotEvaluable:
-                bad = ('not_evaluable',)
-            if bad and current:
+            if free is not None and not ok:
+                too_large.append({'song': sid, 'required_bytes': need, 'free_bytes': free, 'shortfall_bytes': need - free})
+                continue
+            if len(current) < cap:
+                bad, ok, _ = fits(current + [sid])
+                if not bad and (ok or free is None):
+                    current = current + [sid]
+                    continue
+            if current:
                 groups.append(current)
-                current = [sid]
-            else:
-                current = trial
+            current = [sid]
         if current:
             groups.append(current)
         out, not_recoverable = [], []
@@ -705,18 +726,24 @@ class BackupService:
             not_recoverable += lost
             out.append({'songs': g, 'required_bytes': need, 'fits_medium': free is not None and need <= free,
                         'recoverability': {'complete_backup': not lost, 'not_recoverable': lost}})
-        complete = not oversized and not not_recoverable
+        total = sum(g['required_bytes'] for g in out)
+        together = free is not None and total <= free
+        complete = not oversized and not too_large and not not_recoverable and all(g['fits_medium'] for g in out)
         plan = {'kind': 'backup_groups', 'profile': 'full', 'setlist': setlist_id, 'allocation': alloc.as_dict(), 'groups': out, 'oversized': oversized,
-                'free_bytes': free, 'not_recoverable': not_recoverable,
+                'too_large_for_destination': too_large, 'free_bytes': free, 'not_recoverable': not_recoverable,
+                'max_songs_per_group': cap, 'cumulative_required_bytes': total, 'all_groups_fit_together': together,
+                'groups_fitting_individually': sum(1 for g in out if g['fits_medium']),
                 'complete': complete, 'splits_published_performance': False, 'starts_audio': False, 'deletes_anything': False,
-                'note': ('Every group is a complete backup of its songs; none replaces a backup of the published performance.'
-                         if complete else
-                         'Some songs cannot be backed up completely, even on their own, or their archive would not restore faithfully. '
-                         'Nothing was written and nothing was removed.')}
-        plan['presentation'] = PRES.groups_presentation(plan, free_basis=self._free_basis(d))      # T6: stable codes and operator descriptions
+                'note': ('Every group is a complete backup of its songs; none replaces a backup of the published performance. '
+                         + ('The groups fit this destination together.' if together else
+                            'Each group is a separate backup; together they do not fit this destination, so later groups need space freed or another destination.'))
+                if complete else
+                ('Some songs cannot be backed up completely on this destination, or their archive would not restore faithfully. '
+                 'Nothing was written and nothing was removed.')}
+        plan['presentation'] = PRES.groups_presentation(plan, free_basis=self._free_basis(d))
         return plan
 
-    def _plan(self, snap, profile, media_id, entity_ids, setlist_id, build_id) -> dict:
+    def _plan(self, snap, profile, media_id, entity_ids, setlist_id, build_id, facts=None) -> dict:
         """The plan derived from ONE store snapshot: execution plans from the very snapshot it then exports (R03)."""
         lib, scope, ids = self._selection(snap, profile, entity_ids, setlist_id)
         if build_id is not None and scope != 'setlist':
@@ -724,7 +751,7 @@ class BackupService:
         pb = self._published(snap, setlist_id, build_id) if scope == 'setlist' else None
         if pb is None and scope == 'setlist' and profile == 'performance':
             raise ServiceError(BUILD_REQUIRED, 'a performance backup is of a published build and this setlist has none')
-        d = self._target_facts(media_id)
+        d = facts if facts is not None else self._target_facts(media_id)
         src = self.build_source(snap, profile, scope, ids, setlist_id, pb=pb)
         self._bind(snap, src, profile, scope, setlist_id, ids if scope == 'songs' else None, pb)
         missing = [x for x in src.closure() if x not in src.sizes]
@@ -744,9 +771,10 @@ class BackupService:
         alloc = self._allocation(d)
         est = W.estimate(src, size, alloc)      # the ONE estimator, bound to the destination assumption the operator confirms (F04)
         try:                     # the structural contract of the SAME selection at the chunk size the writer will actually use (D2)
-            structural = VB.measure_source(src, chunk_size=size).violations(MAX_SONGS_PER_EXPORT)
+            m = VB.measure_source(src, chunk_size=size)
+            structural, excesses = m.violations(MAX_SONGS_PER_EXPORT), m.excesses(MAX_SONGS_PER_EXPORT)
         except VB.NotEvaluable:
-            structural = ('not_evaluable',)
+            structural, excesses = ('not_evaluable',), ()
         if structural:
             refusals.append('BACKUP_NOT_VIABLE')
         fits = free is not None and est['required_bytes'] <= free
@@ -771,7 +799,7 @@ class BackupService:
                 'required_bytes': est['required_bytes'], 'capacity': {k: est[k] for k in (
                     'allocation', 'files', 'allocated_bytes', 'directory_bytes', 'manifest_bytes')}, 'target': {'media': d.public_view(self.media.state_of(d.media_id, d)),
                                                                     'free_bytes': free, 'fits': fits},
-                'executable': not refusals, 'refusals': refusals, 'structural_violations': list(structural),
+                'executable': not refusals, 'refusals': refusals, 'structural_violations': list(structural), 'structural_measurements': list(excesses),
                 'preserves': 'playback and editable material' if profile == 'full' else 'playback only',
                 'not_covered': {'editable_songs': editable} if editable else {},
                 'build': None if pb is None else {'id': pb.build_id, 'library_generation': pb.library_generation,
@@ -1743,6 +1771,114 @@ class BackupService:
                        'The material is archived. Some local bytes could not be removed yet and stay accounted; they are '
                        'retried automatically.')
         return out
+
+    # -- reviewed reclamation of working timing data (V4T-T6; PR 40 F02, F04) ---------------------------------------------------------
+    def start_timing_removal(self, entity_ids, review_id: str) -> dict:
+        """Admission only (quick, in memory). The storage job owns every slow step: the existing `Store.discard` / `Store.reset` and their physical
+        collection run OUTSIDE the controller's arbitration lock and are read with `inspect.transaction`, exactly like archival."""
+        ids = list(entity_ids)
+        snap = self.store.snapshot()
+        inv = V.inventory_from_snapshot(snap)
+        if inv is None:
+            raise ServiceError(RECOVERY_REQUIRED, 'the retention graph is not understood')
+        why = RV.revalidate(inv, RV.REMOVE, ids, review_id, acknowledged=True)
+        if why:
+            raise ServiceError(why)
+        return self._start('timing_removal', lambda job: self._run_timing_removal(job, ids, review_id, snap.generation))
+
+    def _facts(self, plan) -> dict:
+        """What each reviewed item rested on that must still hold at every step (the store revision is NOT among them: a multi-item removal is
+        a recoverable SEQUENCE of single transactions, so the revision advances by design)."""
+        return {i.entity_id: (i.eligible, bool(i.detail['covered_by_verified_backup']), i.detail['pinned_revisions_untouched'])
+                for i in plan.items}
+
+    def _run_timing_removal(self, job: Job, ids, review_id: str, generation: int) -> dict:
+        job.phase, job.cancellable = 'reclaiming', False
+        snap = self.store.snapshot()
+        inv = V.inventory_from_snapshot(snap)
+        plan = RV.plan(inv, RV.REMOVE, ids) if inv is not None else None
+        if plan is None or plan.review_id != review_id or snap.generation != generation:
+            return self._removal_result([], ids, plan, 0, 0, 0, 0, 0, 'refused', REVIEW_STALE_CODE, 0, False)
+        reviewed = self._facts(plan)
+        steps = TRV.selected_records(inv, ids)
+        done, gen = [], generation
+        sel_bytes = sel_docs = retained = pending = unrelated_b = unrelated_o = 0
+        stopped = None
+        failure = False
+        for n, (h, sid, kind, ref) in enumerate(steps):
+            if n:                       # between steps: the SAME facts, recomputed from the live snapshot; a loss stops the sequence honestly
+                snap = self.store.snapshot()
+                inv = V.inventory_from_snapshot(snap)
+                rest = [x[0] for x in steps[n:]]
+                now = RV.plan(inv, RV.REMOVE, rest) if inv is not None else None
+                if now is None or not now.executable or any(
+                        self._facts(now).get(x) is None or self._facts(now)[x][:1] != reviewed[x][:1]
+                        or (reviewed[x][1] and not self._facts(now)[x][1]) or self._facts(now)[x][2] != reviewed[x][2] for x in rest):
+                    stopped = REVIEW_STALE_CODE
+                    break
+                gen = snap.generation
+            ws = inv.working_song(sid)
+            item = next(i for i in ws.items if i.handle == h) if kind != 'reset' else None
+            recs = ws.items if kind == 'reset' else (item,)
+            digests = sorted({r.digest[7:] for r in recs})
+            before = {d: fsio.physical_bytes(self.store.objects.path(d)) if os.path.exists(self.store.objects.path(d)) else 0 for d in digests}
+            out: dict = {}
+            try:
+                if kind == 'reset':
+                    cat = self.store.reset(sid, reviewed=sorted(digests), mode='management', authorised=True, idle=self.idle,
+                                           expected_generation=gen, outcome=out)
+                elif kind == 'observation':
+                    cat = self.store.discard(sid, observation=ref, mode='management', authorised=True, idle=self.idle,
+                                             expected_generation=gen, outcome=out)
+                else:
+                    cat = self.store.discard(sid, candidate_id=ref, mode='management', authorised=True, idle=self.idle,
+                                             expected_generation=gen, outcome=out)
+            except StoreError as e:
+                stopped = {E.TIMING_STALE: REVIEW_STALE_CODE, E.REVISION_CONFLICT: REVIEW_STALE_CODE, E.TIMING_UNKNOWN: REVIEW_STALE_CODE,
+                           E.NOT_IDLE: NOT_IDLE}.get(e.code, e.code)
+                break
+            gen = cat.generation
+            done.append(h)
+            after = self.store.snapshot()
+            rep = out.get('report')
+            got_b = 0
+            for d in digests:
+                present = os.path.exists(self.store.objects.path(d))
+                if not present:
+                    got_b += before[d]
+                    sel_docs += 1
+                elif d in after.roots:
+                    retained += 1                        # still named by another root (shared): correctly kept, never promised
+                else:
+                    pending += 1                         # unreferenced but still on disk: awaiting cleanup
+            sel_bytes += got_b
+            if rep is not None:
+                unrelated_b += max(0, rep.bytes_freed - got_b)
+                unrelated_o += max(0, rep.objects_removed - sum(1 for d in digests if not os.path.exists(self.store.objects.path(d))))
+                failure = failure or bool(rep.cleanup_refused or rep.collection_refused)
+            else:
+                failure = True
+        est = plan.freed_bytes
+        outcome = 'removed' if not stopped and len(done) == len(steps) else ('partly_removed' if done else 'refused')
+        return self._removal_result(done, [h for h in ids if h not in done], plan, est, sel_bytes, sel_docs, retained, pending,
+                                    outcome, stopped, unrelated_b, failure or bool(pending), unrelated_o)
+
+    @staticmethod
+    def _removal_result(done, not_done, plan, est, got_bytes, docs, retained, pending, outcome, stopped, unrelated_b, cleanup_problem,
+                        unrelated_o=0) -> dict:
+        committed = bool(done)
+        full = outcome == 'removed'
+        return {'ok': full, 'outcome': outcome, 'starts_audio': False,
+                'metadata': ('committed' if full else 'partly_committed') if committed else 'unchanged',
+                'removed': list(done), 'not_removed': list(not_done), 'stopped_because': stopped,
+                'selection': {'estimated_bytes': est, 'reclaimed_bytes': got_bytes, 'documents_removed': docs,
+                              'documents_retained_shared': retained, 'documents_awaiting_cleanup': pending,
+                              'basis': 'allocated filesystem bytes of the selected documents that were physically removed'},
+                'physical': 'complete' if committed and not pending and not cleanup_problem else ('pending' if committed else 'unchanged'),
+                'cleanup': {'failed': bool(cleanup_problem), 'reason': 'CLEANUP_FAILED' if cleanup_problem else None},
+                'unrelated_maintenance': {'bytes': unrelated_b, 'objects': unrelated_o,
+                                          'note': 'abandoned or unrooted material the general recovery also removed; not part of this selection'},
+                'approved_revisions_removed': 0, 'performances_changed': 0}
 
     # -- media preparation ---------------------------------------------------------------------------------------------------------------
     CONTROLLER_SESSION = ('controller', 0)

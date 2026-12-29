@@ -59,9 +59,12 @@ def constraint(code: str, kind: str, message: str, **detail) -> dict:
     return {'code': code, 'kind': kind, 'message': message, 'resolvable_by': list(_CURES.get(kind, ())), **detail}
 
 
-def _violation(dim: str, cures=None) -> dict:
-    """An archive limit. `cures` narrows what can resolve it: a single song or an indivisible performance is not cured by choosing fewer songs."""
-    c = constraint(ARCHIVE_LIMIT + dim.upper(), 'archive_limit', _DIMENSION.get(dim, _DIMENSION['not_evaluable']), dimension=dim)
+def _violation(dim: str, cures=None, measurement: dict | None = None) -> dict:
+    """An archive limit. `cures` narrows what can resolve it: a single song or an indivisible performance is not cured by choosing fewer songs.
+    `measurement` is the authoritative evaluator's own figure for this dimension (measured, limit, excess); it is carried, never computed here."""
+    m = measurement or {}
+    c = constraint(ARCHIVE_LIMIT + dim.upper(), 'archive_limit', _DIMENSION.get(dim, _DIMENSION['not_evaluable']), dimension=dim,
+                   measured=m.get('measured'), limit=m.get('limit'), excess=m.get('excess'), structural=True)
     if cures is not None:
         c['resolvable_by'] = list(cures)
     return c
@@ -90,8 +93,9 @@ def binding(constraints: list) -> dict | None:
 def plan_presentation(plan: dict, *, free_basis: str, allocation: dict | None, song_count: int) -> dict:
     """The presentation of ONE backup plan (the `plan_backup` view). `classification` names which of the three situations applies."""
     cs, refusals = [], list(plan.get('refusals') or [])
+    meas = {m['dimension']: m for m in plan.get('structural_measurements') or ()}
     for dim in plan.get('structural_violations') or ():
-        cs.append(_violation(dim))
+        cs.append(_violation(dim, measurement=meas.get(dim)))
     free = (plan.get('target') or {}).get('free_bytes')
     need = plan.get('required_bytes')
     if 'TARGET_INSUFFICIENT' in refusals:
@@ -123,6 +127,8 @@ def plan_presentation(plan: dict, *, free_basis: str, allocation: dict | None, s
         for c in cs:
             if c['kind'] == 'archive_limit':
                 c['resolvable_by'] = []
+            else:
+                c['resolvable_by'] = [r for r in c['resolvable_by'] if r != FEWER_SONGS]      # never a remedy for the same published performance
         if any(c['kind'] == 'archive_limit' for c in cs):
             cs.append(constraint(PERFORMANCE_SPLIT_REFUSED, 'performance',
                                  'This published performance cannot be split without losing its performance structure, so it cannot be '
@@ -165,19 +171,31 @@ def groups_presentation(plan: dict, *, free_basis: str) -> dict:
                        'resolvable_by': sorted({r for c in cs for r in c['resolvable_by']})})
     oversized = []
     for o in plan.get('oversized') or []:
-        cs = [_violation(v, (REDUCE_SONG_CONTENT,)) for v in o.get('violations') or ()] or [_violation('not_evaluable', (REDUCE_SONG_CONTENT,))]
+        om = {m['dimension']: m for m in o.get('measurements') or ()}
+        cs = [_violation(v, (REDUCE_SONG_CONTENT,), om.get(v)) for v in o.get('violations') or ()] or [_violation('not_evaluable', (REDUCE_SONG_CONTENT,))]
         oversized.append({'song': o['song'], 'classification': OVERSIZED_INDIVIDUAL_SONG, 'constraints': cs, 'binding': binding(cs),
                           'resolvable_by': [REDUCE_SONG_CONTENT], 'in_any_group': False,
                           'summary': 'This song cannot be backed up as a single unit, so it is in no group.'})
-    complete = bool(plan.get('complete')) and all(g['complete_on_its_own'] for g in groups)
+    too_large = []
+    for o in plan.get('too_large_for_destination') or []:
+        c = constraint(DESTINATION_TOO_SMALL, 'destination_size', 'This song fits the archive format but not the space available on this USB device.',
+                       required_bytes=o['required_bytes'], free_bytes=o['free_bytes'], shortfall_bytes=o['shortfall_bytes'])
+        too_large.append({'song': o['song'], 'classification': 'song_too_large_for_destination', 'constraints': [c], 'binding': c,
+                          'resolvable_by': list(c['resolvable_by']), 'in_any_group': False,
+                          'summary': 'This song is valid but does not fit this USB device; use a larger device.'})
+    complete = bool(plan.get('complete'))              # ONE meaning, decided by the planner; never recomputed here
+    together = bool(plan.get('all_groups_fit_together'))
     return {'classification': SPLITTABLE_FULL_SETLIST, 'groups': groups, 'oversized_songs': oversized,
-            'complete': complete, 'independent_groups': len(groups),
+            'complete': complete, 'independent_groups': len(groups), 'songs_too_large_for_destination': too_large,
+            'groups_fitting_individually': plan.get('groups_fitting_individually'), 'all_groups_fit_together': together,
+            'cumulative_required_bytes': plan.get('cumulative_required_bytes'), 'max_songs_per_group': plan.get('max_songs_per_group'),
+            'each_group_is_a_separate_approved_backup': True, 'capacity_rechecked_before_each_group': True,
             'capacity': allocation_facts(plan.get('allocation'), free, free_basis),
             'is_performance_backup': False,
             'performance_note': 'These are independent Full backups of songs. They are not a backup of the published performance, which is a '
                                 'single indivisible unit.',
             'nothing_written': True, 'summary': None if complete else NOTHING_WRITTEN,
-            'resolvable_by': sorted({r for x in oversized for r in x['resolvable_by']} | {r for g in groups for r in g['resolvable_by']})}
+            'resolvable_by': sorted({r for x in oversized + too_large for r in x['resolvable_by']} | {r for g in groups for r in g['resolvable_by']})}
 
 
 def refusal(code: str, message: str = '') -> dict:

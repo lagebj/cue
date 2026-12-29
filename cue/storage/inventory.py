@@ -227,6 +227,10 @@ def coverage(inv: Inventory, song: SongEntry) -> dict:
     unrecoverable = False
     best = None                                          # (rank, receipt_id, covered digests, playback_ok, editable_ok)
     held = set()                                         # REPORTING only: digests held by ANY matching verified receipt (never an authority)
+    # T6 F01: each OBLIGATION is judged on its own, one receipt at a time (never combined into a complete claim): the receipt that by itself
+    # satisfies playback, and the receipt that by itself satisfies editing (the exact editable state, so also working and unpinned timing).
+    play_rid = edit_rid = None
+    by_profile = {'performance': None, 'full': None}
     for r in inv.receipts:
         if song.song_id not in r.songs or not r.verified:
             continue
@@ -251,6 +255,12 @@ def coverage(inv: Inventory, song: SongEntry) -> dict:
             play_ok = play_digests <= got
             edit_ok = set(song.assets) <= got
         held |= got
+        if play_ok and play_rid is None:
+            play_rid = r.receipt_id
+        if edit_ok and edit_rid is None:
+            edit_rid = r.receipt_id
+        if play_ok and by_profile.get(r.profile) is None:
+            by_profile[r.profile] = r.receipt_id
         # a receipt that genuinely covers more is never displaced by one that merely holds more digests (T4 F03): completeness, then
         # playback, then editing, then size. Evidence is still never combined.
         rank = (play_ok and (edit_ok or not (needs_editable or song.provenance_bound)), play_ok, edit_ok, len(got))
@@ -260,13 +270,15 @@ def coverage(inv: Inventory, song: SongEntry) -> dict:
         return {'state': CHANGED if changed else NOT_BACKED_UP, 'receipt': None,
                 'unbacked_roles': _unbacked(False, False, needs_editable, _timing_missing(song, False, False), song.provenance_bound),
                 'covers_editing': not needs_editable, 'unrecoverable': unrecoverable,
-                'covered': frozenset(), 'covered_any': frozenset(held)}
+                'covered': frozenset(), 'covered_any': frozenset(held),
+                'playback_receipt': play_rid, 'editing_receipt': edit_rid, 'by_profile': by_profile}
     _, rid, covered, play_ok, edit_ok = best
     unbacked = _unbacked(play_ok, edit_ok, needs_editable, _timing_missing(song, play_ok, edit_ok), song.provenance_bound)
     state = BACKED_UP if not unbacked else PARTLY_BACKED_UP if covered else CHANGED if changed else NOT_BACKED_UP
     return {'state': state, 'receipt': rid, 'unbacked_roles': unbacked,
             'covers_editing': EDITABLE not in unbacked, 'unrecoverable': unrecoverable,
-            'covered': frozenset(covered), 'covered_any': frozenset(held)}
+            'covered': frozenset(covered), 'covered_any': frozenset(held),
+            'playback_receipt': play_rid, 'editing_receipt': edit_rid, 'by_profile': by_profile}
 
 
 TIMING = 'timing'

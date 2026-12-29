@@ -258,5 +258,62 @@ class BackupCoverage(unittest.TestCase):
         self.assertNotEqual(b['state'], 'full')
 
 
+class ObligationCoverage(unittest.TestCase):
+    """PR 40 F01: obligations are judged independently, each on one verified receipt."""
+
+    def setUp(self):
+        self.a = ArchRig()
+        self.addCleanup(self.a.cleanup)
+        self.r = self.a.t
+
+    def row(self):
+        return row(self.r)
+
+    def test_a_performance_backup_covers_the_pinned_revision_while_the_song_is_partial(self):
+        rec = self.r.approved('alpha', 2)
+        bid = self.r.publish(self.r.pin(rec))
+        self.r.observe(7, song='alpha')                                                    # working knowledge the Performance backup cannot hold
+        self.a.export('performance', setlist_id='both', build_id=bid)
+        b = self.row()['backup']
+        self.assertEqual(b['state'], 'partial')                                            # complete song recovery is NOT achieved
+        self.assertTrue(b['covers_playback'])                                              # but playback is covered by a verified Performance backup
+        self.assertFalse(b['covers_editing'])
+        self.assertTrue(b['performance_coverage'])
+        self.assertFalse(b['full_coverage'])
+        self.assertFalse(b['complete_song_recovery'])
+        rev = self.row()['approved']['revisions'][0]
+        self.assertEqual((rev['backup']['obligation'], rev['backup']['covered']), ('playback', True))
+
+    def test_the_same_song_before_the_performance_backup_has_nothing_covered(self):
+        rec = self.r.approved('alpha', 2)
+        self.r.publish(self.r.pin(rec))
+        b = self.row()['backup']
+        self.assertEqual((b['covers_playback'], b['covers_editing'], b['performance_coverage']), (False, False, False))
+        self.assertFalse(self.row()['approved']['revisions'][0]['backup']['covered'])
+
+    def test_different_receipts_cover_different_obligations_without_a_complete_claim(self):
+        rec = self.r.approved('alpha', 2)
+        bid = self.r.publish(self.r.pin(rec))
+        self.a.export('performance', setlist_id='both', build_id=bid)
+        self.a.export('full', entity_ids=['alpha'])
+        b = self.row()['backup']
+        self.assertTrue(b['performance_coverage'] and b['full_coverage'] and b['complete_song_recovery'])
+        self.r.observe(8, song='alpha')                                                    # the Full backup is now stale, the Performance one is not
+        b = self.row()['backup']
+        self.assertTrue(b['covers_playback'] and b['performance_coverage'])
+        self.assertFalse(b['covers_editing'] or b['complete_song_recovery'])
+
+    def test_equal_bytes_under_another_logical_identity_are_not_covered_by_the_old_receipt(self):
+        rec = self.r.approved('alpha', 2)
+        bid = self.r.publish(self.r.pin(rec))
+        self.a.export('performance', setlist_id='both', build_id=bid)
+        sid = self.r.store.snapshot().library.songs[0].revisions[-1].revision_id
+        self.r.store.return_to_revision('alpha', rec.revision_id, song_revision_id=sid, mode='rehearsal', authorised=True, idle=True,
+                                        expected_generation=self.r.gen)                       # same documents, NEW logical revision
+        self.r.publish(self.r.pin(self.r.store.catalog.timing.song('alpha').revisions[-1]))
+        b = self.row()['backup']
+        self.assertFalse(b['covers_playback'])                                             # the older receipt names another logical identity
+
+
 if __name__ == '__main__':
     unittest.main()

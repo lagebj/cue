@@ -424,17 +424,18 @@ class TimingOps:
                 raise self._refuse_not_viable('song', verdict, song_id=sid, cause='BUILD_PROVENANCE', before_measure=b.as_dict(),
                                               projected_measure=a.as_dict(), limits=dict(V.LIMITS))
 
-    def _after_removal(self) -> None:
-        """Working documents that no root names any more are ordinary unreferenced objects: collected by the existing recovery
-        (which refuses to collect at all unless every root is understood). Total: it can only leave residue behind."""
-        self.last_removal = {'reclaimed_bytes': 0, 'documents_removed': 0, 'physical': 'pending', 'reason': 'CLEANUP_INTERRUPTED'}
+    def _after_removal(self, outcome: dict | None = None) -> None:
+        """Working documents that no root names any more are ordinary unreferenced objects: collected by the existing recovery (which refuses
+        to collect at all unless every root is understood). Total: it can only leave residue behind. `outcome` (optional, owned by the caller)
+        receives THIS call's recovery report (`report`) or the error that stopped it (`error`): the operation-specific result, never shared
+        mutable state. Which of the caller's documents were really removed is the caller's to establish from the objects themselves."""
         try:
             rep = self.recover()
-            refused = bool(rep.cleanup_refused or rep.collection_refused)
-            # what the collector REALLY freed (T6): reported to the operator in place of the estimate
-            self.last_removal = {'reclaimed_bytes': rep.bytes_freed, 'documents_removed': rep.objects_removed, 'physical': 'pending' if refused else 'complete',
-                                 'reason': 'RETENTION_NOT_UNDERSTOOD' if refused else None}
+            if outcome is not None:
+                outcome['report'] = rep
         except Exception as e:
+            if outcome is not None:
+                outcome['error'] = type(e).__name__
             self._note_cleanup_failure('timing collection', e)
 
     def _with_timing(self, new_timing: TR.TimingCatalog, docs: dict, removed=()) -> S.Catalog:
@@ -691,7 +692,7 @@ class TimingOps:
     # discard and reset: working data only
     # ------------------------------------------------------------------------------------------------------------
     def discard(self, song_id: str, *, observation: str | None = None, candidate_id: str | None = None, mode, authorised, idle,
-                expected_generation) -> S.Catalog:
+                expected_generation, outcome: dict | None = None) -> S.Catalog:
         """Remove ONE working record (an observation by digest, or a candidate version by id). Never an approved revision. If the
         current candidate goes, the working association goes with it (no dangling association survives). The documents become
         ordinary unreferenced objects, collected only by the existing, root-understanding recovery."""
@@ -721,10 +722,10 @@ class TimingOps:
                                          None if was_current else ts.current, MappingProxyType({}) if was_current else ts.context)
             TR._check_song(new_song, song_id)
             out = self._commit_timing('discard', self._with_timing(cat.timing.with_song(song_id, new_song), {}), {}, song_id=song_id)
-        self._after_removal()
+        self._after_removal(outcome)
         return out
 
-    def reset(self, song_id: str, *, reviewed, mode, authorised, idle, expected_generation) -> S.Catalog:
+    def reset(self, song_id: str, *, reviewed, mode, authorised, idle, expected_generation, outcome: dict | None = None) -> S.Catalog:
         """Remove ALL working timing data of one song (observations, candidate versions, working association). `reviewed` is the
         exact set of working document digests the operator reviewed; a changed set is refused (TIMING_STALE). Approved revisions
         are never removed, and the store stays format 2."""
@@ -744,5 +745,5 @@ class TimingOps:
                 raise _refuse('NOTHING_TO_RESET', 'there is no working timing data to remove')
             new_song = TR.TimingSong((), (), ts.revisions, MappingProxyType({}), None)
             out = self._commit_timing('reset', self._with_timing(cat.timing.with_song(song_id, new_song), {}), {}, song_id=song_id)
-        self._after_removal()
+        self._after_removal(outcome)
         return out

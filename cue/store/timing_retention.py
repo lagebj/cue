@@ -85,8 +85,18 @@ def song_state(snap, song_id: str) -> str:
 
 
 def _recovery_view(inv, entry) -> dict:
+    """Obligations are reported independently (F01): `state` is the overall recovery of the song (complete song recovery), never a substitute
+    for `covers_playback` (playback scope and its pinned approved revisions, satisfiable by a verified Performance backup), `covers_editing`
+    (editable material, working timing knowledge and unpinned revisions; Full only) and `by_profile` (which kinds of verified backup cover
+    playback). Each is judged on one receipt; receipts are never combined."""
     rc = TRV.recovery(inv, entry)
-    return {'state': rc['state'], 'covers_playback': rc['covers_playback'], 'covers_editing': rc['covers_editing'],
+    return {'state': rc['state'], 'complete_song_recovery': rc['state'] == TRV.FULL,
+            'covers_playback': rc['covers_playback'], 'covers_editing': rc['covers_editing'],
+            'performance_coverage': rc['by_profile'].get('performance') is not None,
+            'full_coverage': rc['by_profile'].get('full') is not None,
+            'obligations': {'playback': rc['covers_playback'], 'published_performance': rc['covers_playback'],
+                            'editable_material': rc['covers_editing'], 'working_timing_knowledge': rc['covers_editing'],
+                            'approved_revisions': 'per_revision'},
             'not_covered': list(rc['unbacked']), 'archive_kind': rc['profile']}
 
 

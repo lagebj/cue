@@ -92,6 +92,13 @@ class Measure:
         lim = dict(LIMITS, songs=songs_limit)
         return tuple(d for d in DIMENSIONS if self.get(d) > lim[d])
 
+    def excesses(self, songs_limit: int = SONGS_PER_ARCHIVE) -> tuple:
+        """Every violated dimension WITH its measurement: ({'dimension', 'measured', 'limit', 'excess'}, ...). The same evaluation as
+        `violations` (nothing is recomputed elsewhere); all simultaneous violations are preserved."""
+        lim = dict(LIMITS, songs=songs_limit)
+        return tuple({'dimension': d, 'measured': self.get(d), 'limit': lim[d], 'excess': self.get(d) - lim[d]}
+                     for d in DIMENSIONS if self.get(d) > lim[d])
+
     def as_dict(self) -> dict:
         out = {d: self.get(d) for d in DIMENSIONS}
         out.update(timing_references=self.timing_references, timing_records=self.timing_records,

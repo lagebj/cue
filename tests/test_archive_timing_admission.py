@@ -124,6 +124,9 @@ class _Big:
     def violations(self, songs_limit=64):
         return ('chunks',)
 
+    def excesses(self, songs_limit=64):
+        return ({'dimension': 'chunks', 'measured': 9, 'limit': 8, 'excess': 1},)
+
 
 class WriteFailureTests(unittest.TestCase):
     def setUp(self):

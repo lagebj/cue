@@ -1,17 +1,40 @@
-"""V4T T6: the reviewed, confirmed removal of WORKING timing data (`cue.storage.timing_review`, `WorkingTimingExecutor`) over a real temporary
+"""V4T T6: the reviewed, confirmed removal of WORKING timing data (`cue.storage.timing_review`, the storage job `BackupService.start_timing_removal`) over a real temporary
 store: explicit selection, authoritative review, revalidation at commit, actual results. Software evidence only."""
 import os
 import unittest
 from dataclasses import replace
 from unittest import mock
 
-from cue.controller.storage_capability import StorageProvider, WorkingTimingExecutor
+from types import SimpleNamespace
+
+from cue.backup.service import BackupService, ServiceError
+from cue.controller.storage_capability import StorageProvider
 from cue.storage import review as R
 from cue.store import errors as E
 from cue.store import view as V
 from cue.store.errors import StoreError
 from tests.pinrig import PinRig
 from tests.timingarchiverig import ArchRig
+
+
+class WorkingTimingExecutor:
+    """Test adapter over the PRODUCTION storage job (synchronous mode: the job body runs in the caller): maps its transaction result to
+    (outcome, reason, result). The controller-path tests (test_storage_timing_controller) drive the real asynchronous path."""
+
+    def __init__(self, store, inventory_of=None, idle=lambda: True):
+        self.svc = BackupService(store, store.shared, None, idle=idle, synchronous=True)
+
+    def execute(self, op, entity_ids, review_id):
+        try:
+            self.svc.start_timing_removal(entity_ids, review_id)
+        except ServiceError as e:
+            return SimpleNamespace(outcome='rejected', reason=e.code, result=None)
+        tx = self.svc.status()['transaction']
+        r = dict(tx['result'])
+        r.update(r['selection'])
+        if r['metadata'] == 'unchanged':
+            return SimpleNamespace(outcome='rejected', reason=r['stopped_because'], result=r)
+        return SimpleNamespace(outcome='accepted', reason=None, result=r)
 
 
 def inv_of(r):
@@ -300,8 +323,9 @@ class Protection(Base):
         from cue.store.errors import Problem
         bad = replace(self.st.snapshot(), problems=(Problem(E.CATALOG_CORRUPT, 'x'),))
         self.assertIsNone(V.inventory_from_snapshot(bad))
-        res = WorkingTimingExecutor(self.st, lambda snap: V.inventory_from_snapshot(bad)).execute(R.REMOVE, ['tw-' + '0' * 24], 'x')
-        self.assertEqual((res.outcome, res.reason), ('rejected', 'CAPABILITY_UNAVAILABLE'))
+        with mock.patch.object(self.st, 'snapshot', return_value=bad):
+            res = self.ex.execute(R.REMOVE, ['tw-' + '0' * 24], 'x')
+        self.assertEqual((res.outcome, res.reason), ('rejected', 'STORAGE_RECOVERY_REQUIRED'))
 
     def test_every_pinned_revision_and_both_documents_survive_the_removal_and_collection(self):
         recs = [self.r.approved('alpha', n) for n in range(3)]
@@ -331,7 +355,7 @@ class Authority(Base):
         self.r.observe(1, song='alpha')
         from cue.store.view import storage_view
         view = storage_view(self.st, self.r.shared if hasattr(self.r, 'shared') else self.st.shared)
-        prov = StorageProvider(view, timing=self.ex)
+        prov = StorageProvider(view, backup=self.ex.svc)
         self.assertTrue(prov.available('reclaim_remove'))
         ws, _ = self.handles()
         review = prov.view.review(R.REMOVE, [ws.reset_handle])

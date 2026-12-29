@@ -42,17 +42,23 @@ def is_timing_selection(selection) -> bool:
 def recovery(inv: I.Inventory, song: I.SongEntry | None) -> dict:
     """The operator-facing recovery coverage of a song, mapped from the ONE coverage rule (`inventory.coverage`); nothing is recomputed here.
 
-    full: a single verified Full backup of the song as it is now. performance: a verified Performance backup of the song as it is now
-    (playback only: it never covers editing and is never presented as Full). partial: a verified backup covers only some of what the
-    song holds. stale: a backup of an earlier state exists, which is no longer coverage. missing: no verified backup. unrecoverable: the
-    song's state cannot be faithfully rebuilt from any archive (so no backup claim is made). Recoverability is never playback readiness."""
+    `state` is the overall recovery of the song (complete song recovery): full (one verified Full backup of the song as it is now),
+    performance (a verified Performance backup is all that is needed and exists), partial, stale, missing or unrecoverable. It is NEVER a
+    substitute for the obligations, which are judged independently, each on a single verified receipt (receipts are never combined):
+    `covers_playback` (the playback scope and its pinned approved revisions), `covers_editing` (editable material, working timing knowledge
+    and unpinned revisions, which only a Full backup can carry), and `by_profile` (the receipt, if any, whose Performance and whose Full
+    archive each satisfies playback). A song can have valid Performance coverage while its overall state is partial. Identity is judged by the
+    structural fingerprints the receipts bind (logical revision identities and digests), so equal bytes under another logical identity are
+    not covered. Recoverability is never playback readiness."""
+    empty = {'state': MISSING, 'receipt': None, 'covers_playback': False, 'covers_editing': False, 'unbacked': [], 'covered': frozenset(),
+             'profile': None, 'playback_receipt': None, 'editing_receipt': None, 'by_profile': {'performance': None, 'full': None}}
     if song is None or song.archived:
-        return {'state': MISSING, 'receipt': None, 'covers_playback': False, 'covers_editing': False, 'unbacked': [],
-                'covered': frozenset(), 'profile': None}
+        return empty
     cov = I.coverage(inv, song)
     receipt = inv.receipt(cov['receipt']) if cov['receipt'] else None
     unbacked = list(cov['unbacked_roles'])
-    if cov['unrecoverable'] or song.association_unreconstructable:
+    lost = bool(cov['unrecoverable'] or song.association_unreconstructable)
+    if lost:
         state = UNRECOVERABLE
     elif cov['state'] == I.BACKED_UP:
         state = FULL if receipt is not None and receipt.profile == 'full' else PERFORMANCE
@@ -62,11 +68,12 @@ def recovery(inv: I.Inventory, song: I.SongEntry | None) -> dict:
         state = STALE
     else:
         state = MISSING
-    full = receipt is not None and receipt.profile == 'full'
     return {'state': state, 'receipt': cov['receipt'], 'unbacked': unbacked, 'covered': cov['covered'],
             'profile': receipt.profile if receipt is not None else None,
-            'covers_playback': I.PLAYBACK not in unbacked and state in (FULL, PERFORMANCE),
-            'covers_editing': I.EDITABLE not in unbacked and I.TIMING not in unbacked and state in (FULL, PERFORMANCE) and full}
+            'playback_receipt': cov['playback_receipt'], 'editing_receipt': None if lost else cov['editing_receipt'],
+            'by_profile': dict(cov['by_profile']),
+            'covers_playback': cov['playback_receipt'] is not None,
+            'covers_editing': cov['editing_receipt'] is not None and not lost}
 
 
 def _is_working_root(name: str) -> bool:
@@ -156,7 +163,8 @@ def plan(inv: I.Inventory, selection) -> R.Plan | None:
         digests = {r.digest for r in recs}
         klass = {d: classify(inv, d, {r.own_root for r in recs if r.digest == d}, removed) for d in digests if d in inv.assets}
         fr = {d for d, c in klass.items() if c == 'freed'}
-        covered = bool(rc['covers_editing']) and digests <= set(rc['covered'])
+        er = inv.receipt(rc['editing_receipt']) if rc['editing_receipt'] else None
+        covered = er is not None and rc['covers_editing'] and digests <= set(er.closure)      # ONE verified Full receipt of the exact current state
         name = song.label if song else w.song_id
         kind = RESET if it is None else OBSERVATION if it.kind == 'observation' else CANDIDATE
         if it is None:
@@ -175,7 +183,7 @@ def plan(inv: I.Inventory, selection) -> R.Plan | None:
                   'frees_storage': bool(fr) and ok,
                   'shared_with_other_working_bytes': size(d for d, c in klass.items() if c == 'joint'),
                   'approved_revisions_untouched': w.approved_revisions, 'pinned_revisions_untouched': w.pinned_revisions}
-        items.append(TimingItem(h, kind, label, ok, tuple(prot), rc['state'], rc['receipt'], () if covered else tuple(rc['unbacked'] or [I.EDITABLE]),
+        items.append(TimingItem(h, kind, label, ok, tuple(prot), rc['state'], rc['editing_receipt'] if covered else rc['receipt'], () if covered else tuple(rc['unbacked'] or [I.EDITABLE]),
                                 size(fr) if ok else 0, ('working_timing',), ok and not covered, size(klass),
                                 size(d for d, c in klass.items() if c == 'protected'), size(d for d, c in klass.items() if c == 'joint'),
                                 size(fr) if ok and covered else 0, size(fr) if ok and not covered else 0, w.song_id, detail))

@@ -196,12 +196,17 @@ class ProductionPlans(unittest.TestCase):
         class Big:
             def violations(self, songs_limit=64):
                 return ('digests',)
+
+            def excesses(self, songs_limit=64):
+                return ({'dimension': 'digests', 'measured': 8193, 'limit': 8192, 'excess': 1},)
         with mock.patch.object(VB, 'measure_source', lambda src, **kw: Big() if 'alpha' in {x.song_id for x in src.songs} else real(src, **kw)):
             g = self.l.service.plan_backup_groups(self.l.media_id, 'both')
         pr = g['presentation']
         self.assertEqual([x['song'] for x in pr['oversized_songs']], ['alpha'])
         self.assertEqual([x['songs'] for x in pr['groups']], [['beta']])
         self.assertEqual(pr['oversized_songs'][0]['binding']['code'], 'ARCHIVE_LIMIT_DIGESTS')
+        b = pr['oversized_songs'][0]['binding']
+        self.assertEqual((b['measured'], b['limit'], b['excess'], b['structural']), (8193, 8192, 1, True))      # the evaluator's own figures
         self.assertFalse(pr['complete'])
         self.nothing_written()
 
@@ -236,6 +241,97 @@ class ProductionPlans(unittest.TestCase):
         self.a.export('full', entity_ids=['beta'])                                               # another song: proves nothing about alpha
         row = V.library_view(self.t.store.snapshot())['timing']['songs'][0]
         self.assertNotEqual(row['backup']['state'], 'full')
+
+
+class CapacityAwareGroups(unittest.TestCase):
+    """PR 40 F03: both songs fit alone, together they do not fit the destination: the planner must not offer one group that cannot be written."""
+
+    def setUp(self):
+        self.a = ArchRig()
+        self.addCleanup(self.a.cleanup)
+        self.l = self.a.life
+        self.t = self.a.t
+
+    def groups(self, free):
+        self.l.system.mutate('sdb', allocation_unit=4096, free_bytes=free)
+        return self.l.service.plan_backup_groups(self.l.media_id, 'both')
+
+    def need(self):
+        g = self.groups(BIG)
+        self.assertEqual(len(g['groups']), 1)
+        solo = [self.l.service.plan_backup('full', self.l.media_id, entity_ids=[x])['required_bytes'] for x in ('alpha', 'beta')]
+        return g['groups'][0]['required_bytes'], solo
+
+    def test_two_songs_that_fit_alone_but_not_together_are_two_groups_and_the_result_agrees_with_itself(self):
+        both, (a, b) = self.need()
+        self.assertGreater(both, max(a, b))
+        g = self.groups(max(a, b))                                                          # the reproduced shape: each fits, the pair does not
+        self.assertEqual([x['songs'] for x in g['groups']], [['alpha'], ['beta']])
+        self.assertTrue(all(x['fits_medium'] for x in g['groups']))
+        self.assertTrue(g['complete'])
+        self.assertEqual(g['presentation']['complete'], g['complete'])                      # one meaning, never two answers
+        self.assertEqual(g['groups_fitting_individually'], 2)
+
+    def test_cumulative_capacity_is_reported_separately_and_never_implied(self):
+        _, (a, b) = self.need()
+        g = self.groups(max(a, b))
+        self.assertFalse(g['all_groups_fit_together'])
+        self.assertEqual(g['cumulative_required_bytes'], sum(x['required_bytes'] for x in g['groups']))
+        self.assertGreater(g['cumulative_required_bytes'], g['free_bytes'])
+        pr = g['presentation']
+        self.assertFalse(pr['all_groups_fit_together'])
+        self.assertTrue(pr['each_group_is_a_separate_approved_backup'] and pr['capacity_rechecked_before_each_group'])
+        self.assertIn('do not fit this destination', g['note'])
+        big = self.groups(BIG)
+        self.assertEqual(len(big['groups']), 1)                                            # everything fits: one group, no split offered
+
+    def test_a_song_that_is_valid_but_larger_than_the_destination_is_not_a_group_and_is_not_oversized(self):
+        _, (a, b) = self.need()
+        g = self.groups(min(a, b) - 1)
+        self.assertEqual(g['groups'], [])
+        self.assertEqual(g['oversized'], [])                                               # structurally valid
+        self.assertEqual({x['song'] for x in g['too_large_for_destination']}, {'alpha', 'beta'})
+        self.assertFalse(g['complete'])
+        pr = g['presentation']
+        self.assertEqual({x['classification'] for x in pr['songs_too_large_for_destination']}, {'song_too_large_for_destination'})
+        self.assertIn(P.OTHER_USB, pr['resolvable_by'])                                    # a larger destination cures it, unlike a structural limit
+
+    def test_a_structurally_invalid_song_is_never_offered_in_a_group(self):
+        with mock.patch.dict(VB.LIMITS, {'chunks': 1}):
+            g = self.groups(BIG)
+        self.assertEqual(g['groups'], [])
+        self.assertEqual({x['song'] for x in g['oversized']}, {'alpha', 'beta'})
+        self.assertNotIn(P.OTHER_USB, g['presentation']['oversized_songs'][0]['resolvable_by'])
+
+    def test_every_group_respects_the_controllers_bounded_selection(self):
+        with mock.patch.object(S, 'MAX_GROUP_SONGS', 1):
+            g = self.groups(BIG)
+        self.assertEqual([x['songs'] for x in g['groups']], [['alpha'], ['beta']])
+        self.assertEqual(g['max_songs_per_group'], 1)
+        self.assertLessEqual(S.MAX_GROUP_SONGS, 16)                                        # operations._ID_LISTS['entity_ids']
+        self.assertEqual(S.MAX_GROUP_SONGS, __import__('cue.controller.operations', fromlist=['x'])._ID_LISTS['entity_ids'])
+
+    def test_the_parent_plan_and_its_groups_come_from_one_observation(self):
+        with mock.patch.object(S, 'MAX_SONGS_PER_EXPORT', 1):
+            seen = []
+            real = self.l.service._target_facts
+            self.l.service._target_facts = lambda m: (seen.append(m), real(m))[1]
+            p = self.l.service.plan_backup('full', self.l.media_id, setlist_id='both')
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(p['grouped']['free_bytes'], p['target']['free_bytes'])
+        self.assertEqual(p['presentation']['complete'] if 'complete' in p['presentation'] else None, p['presentation'].get('complete'))
+
+    def test_a_published_performance_is_never_suggested_as_fewer_songs_and_groups_are_not_a_performance_backup(self):
+        rec = self.t.approved('alpha', 0)
+        bid = self.t.publish(self.t.pin(rec))
+        self.l.system.mutate('sdb', allocation_unit=4096, free_bytes=1)
+        p = self.l.service.plan_backup('performance', self.l.media_id, setlist_id='both', build_id=bid)
+        self.assertNotIn(P.FEWER_SONGS, p['presentation']['resolvable_by'])
+        self.assertIn(P.OTHER_USB, p['presentation']['resolvable_by'])
+        self.assertNotIn('grouped', p)
+        g = self.l.service.plan_backup_groups(self.l.media_id, 'both')
+        self.assertFalse(g['presentation']['is_performance_backup'])
+        self.assertFalse(g['splits_published_performance'])
 
 
 if __name__ == '__main__':

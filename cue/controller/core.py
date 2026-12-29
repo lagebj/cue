@@ -616,7 +616,8 @@ class ControllerCore:
             return self._answer('INTERNAL_ERROR', codes.meaning('INTERNAL_ERROR'), req=req)
         if h.outcome == 'rejected':
             reason = h.reason or 'OPERATION_STATE_INVALID'
-            return self._answer(reason, h.detail or codes.meaning(reason), req=req)
+            # a provider may attach the bounded structured facts of its own refusal (e.g. why a backup cannot be represented); never required
+            return self._answer(reason, h.detail or codes.meaning(reason), req=req, result=h.result)
         if claim is not None:
             self._resource_done[claim[0]] = max(self._resource_done.get(claim[0], 0), claim[1])
         return self._answer(None, h.detail or ('Admitted; work continues and has not completed.'

@@ -62,6 +62,8 @@ class ExportTiming:
     scope: tuple | None = None       # T5 (D-T4-1): the playback COVERAGE scope of a Full export (song-level pins of every retained build that
                                      # references the song's latest revision). None = not declared (the T4 behaviour: a Full export of a build
                                      # fingerprints its own pins); a tuple (possibly empty) = declared for every exported song. NEVER a build pin.
+    provenance: object = None        # D-T5-5: {song_id: (unsupported capability names, reserved metadata)} a Full export carries PER SONG, independently of
+                                     # any published build (non-empty entries only). None or empty: none, and every earlier identity is unchanged
 
 
 def pins_of(pinned) -> tuple:
@@ -157,7 +159,9 @@ def song_records(song_id: str, ts) -> dict:
                        for c in sorted(ts.candidates, key=lambda c: c.seq)],
         'observations': [{'song_id': song_id, 'digest': o.digest, 'run_id': o.run_id, 'seq': o.seq}
                          for o in sorted(ts.observations, key=lambda o: o.seq)],
-        'working': {'candidate_id': ts.current, 'cues': dict(ts.working)} if ts.current is not None else None}
+        'working': ({'candidate_id': ts.current, 'cues': dict(ts.working),
+                     **({'context': {k: {'ordinal': c[0], 'meaning': c[1]} for k, c in sorted(ts.context.items())}} if getattr(ts, 'context', None) else {})}
+                    if ts.current is not None else None)}
 
 
 def editable_obligations(ts, scope) -> frozenset:
@@ -267,7 +271,8 @@ def export_component(profile: str, t: ExportTiming | None, required, closures=No
     songs = {sid: ts for sid, ts in sorted(t.songs.items()) if ts is not None and not ts.empty}
     pins = declared_pins(t.pins)
     scope_pins_ = declared_pins(t.scope) if t.scope else ()
-    if not songs and not pins and not scope_pins_:
+    prov = {sid: (tuple(n), dict(r)) for sid, (n, r) in sorted((t.provenance or {}).items()) if n or r}
+    if not songs and not pins and not scope_pins_ and not prov:
         return None                                   # no actual timing content: an opaque legacy declaration establishes none
     if closures is None:
         raise TimingIdentityError('the dependency closure of the export is not known')
@@ -283,6 +288,14 @@ def export_component(profile: str, t: ExportTiming | None, required, closures=No
         check_pins(songs.get(p.song_id), (p,))
     if t.scope is not None and profile != 'full':
         raise TimingIdentityError('a coverage scope belongs to a Full export; a Performance export carries pins')
+    if prov:
+        if profile != 'full':
+            raise TimingIdentityError('song-level capability provenance belongs to a Full export; a Performance export carries its own build')
+        for sid, (names, _r) in prov.items():
+            if sid not in scope:
+                raise TimingIdentityError(f'song provenance names a song outside the export: {sid}')
+            if not set(names) <= required:
+                raise TimingIdentityError('a song provenance names a capability the archive does not require')
     for p in scope_pins_:                            # D-T4-1: coverage never claims an obligation the archive cannot reconstruct exactly
         if p.song_id not in scope:
             raise TimingIdentityError(f'a coverage scope names a song outside the export: {p.song_id}')
@@ -305,7 +318,10 @@ def export_component(profile: str, t: ExportTiming | None, required, closures=No
            'capabilities': {'stated': sorted(stated), 'derived': sorted(required - stated)}}
     if build is not None and getattr(build, 'required', None) is not None:
         # T5 F02: the performance's OWN capability semantics are part of what is reconstructed, distinct from the archive aggregate above
-        out['build_capabilities'] = {'required': sorted(build.required), 'stated': sorted(build.stated or ())}
+        out['build_capabilities'] = {'required': sorted(build.required), 'stated': sorted(build.stated or ()),
+                                     'reserved': {k: build.reserved[k] for k in sorted(build.reserved or {})}}
     if t.scope is not None:                          # absent (not null) for an export that declares none: T4 identities are unchanged
         out['coverage'] = [list(p) for p in scope_pins_]
+    if prov:                                         # absent for an export without independent provenance: every earlier identity is unchanged
+        out['song_provenance'] = {sid: {'required': sorted(n), 'reserved': {k: r[k] for k in sorted(r)}} for sid, (n, r) in prov.items()}
     return out

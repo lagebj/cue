@@ -9,6 +9,7 @@ Nothing here reads a document, interprets timing or learns anything: `cue.domain
 `cue.store.store` owns the transactions. Every unknown key, unknown state, invalid identity, duplicate, unordered or
 inconsistent record, and every record over a confirmed limit, is `STORE_CORRUPT` when read and `TIMING_BOUND_EXCEEDED` when
 proposed (the store refuses before the commit point), never silently accepted or trimmed."""
+import hashlib
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
@@ -64,6 +65,10 @@ class TimingSong:
     revisions: tuple = ()
     working: object = field(default_factory=lambda: MappingProxyType({}))     # passage key -> cue_id | None, of the CURRENT candidate
     current: str | None = None      # candidate_id of the ONE approvable working candidate; every other candidate is retained history
+    # D-T5-6: the portable musical context each association was ESTABLISHED against: passage key -> (cue ordinal, meaning digest) of the cue it names,
+    # in the structure the song had when the association was made or explicitly changed. Present only for associations established with context;
+    # an association that lacks it (legacy state) keeps its conservative classification and is never given a context retrospectively.
+    context: object = field(default_factory=lambda: MappingProxyType({}))
 
     @property
     def empty(self) -> bool:
@@ -90,8 +95,22 @@ class TimingSong:
 
 
 @dataclass(frozen=True)
+class SongProvenance:
+    """D-T5-5: the capability provenance of ONE song, retained independently of any published build: the unsupported required capability names
+    and the opaque reserved metadata the song must carry into every later publication or export, whatever happens to the builds it was
+    published in. Nothing is interpreted. It is not the requirement set of any published performance (those stay in the immutable builds)."""
+    names: tuple = ()
+    reserved: object = field(default_factory=lambda: MappingProxyType({}))
+
+    @property
+    def empty(self) -> bool:
+        return not (self.names or self.reserved)
+
+
+@dataclass(frozen=True)
 class TimingCatalog:
     songs: object = field(default_factory=lambda: MappingProxyType({}))        # song_id -> TimingSong (never an empty one)
+    provenance: object = field(default_factory=lambda: MappingProxyType({}))   # song_id -> SongProvenance (D-T5-5; never an empty one)
 
     def song(self, song_id: str) -> TimingSong:
         return self.songs.get(song_id) or TimingSong()
@@ -111,7 +130,20 @@ class TimingCatalog:
             d.pop(song_id, None)
         else:
             d[song_id] = song
-        return TimingCatalog(MappingProxyType(dict(sorted(d.items()))))
+        return TimingCatalog(MappingProxyType(dict(sorted(d.items()))), self.provenance)
+
+    def with_provenance(self, song_id: str, prov: 'SongProvenance | None') -> 'TimingCatalog':
+        d = dict(self.provenance)
+        if prov is None or prov.empty:
+            d.pop(song_id, None)
+        else:
+            d[song_id] = prov
+        return TimingCatalog(self.songs, MappingProxyType(dict(sorted(d.items()))))
+
+    def without_songs(self, song_ids) -> 'TimingCatalog':
+        """The provenance of songs that leave the retained library is not kept (the archive that covered them carries it)."""
+        gone = set(song_ids)
+        return TimingCatalog(self.songs, MappingProxyType({k: v for k, v in self.provenance.items() if k not in gone}))
 
 
 def _corrupt(msg, **detail):
@@ -129,9 +161,33 @@ def encode(tc: TimingCatalog) -> dict:
             'revisions': [{'revision_id': r.revision_id, 'index': r.index, 'revision_digest': r.revision_digest,
                            'profile_digest': r.profile_digest, 'seq': r.seq, 'state': r.state, 'supersedes': r.supersedes}
                           for r in s.revisions],
-            'working': {k: {'cue_id': v} for k, v in sorted(s.working.items(), key=lambda kv: T._knum(kv[0]))},
+            'working': {k: ({'cue_id': v, 'context': {'ordinal': s.context[k][0], 'meaning': s.context[k][1]}} if k in s.context else {'cue_id': v})
+                        for k, v in sorted(s.working.items(), key=lambda kv: T._knum(kv[0]))},
             'current': s.current}
-    return {'songs': songs}
+    out = {'songs': songs}
+    if tc.provenance:                      # absent for every catalog without independently retained provenance: those bytes are unchanged
+        out['provenance'] = {sid: {'required': list(p.names), 'reserved': {k: p.reserved[k] for k in sorted(p.reserved)}}
+                             for sid, p in sorted(tc.provenance.items())}
+    return out
+
+
+MAX_PROVENANCE_RESERVED_BYTES = 64 << 10      # the archive's own bound for `capabilities.reserved` (one song's share can never exceed it)
+MAX_PROVENANCE_SONGS = 1024
+
+
+def check_provenance(names, reserved) -> None:
+    """Strict validation of one song's retained provenance; raises STORE_CORRUPT. Untrusted input: types before anything else."""
+    from ..domain import capabilities as CAP
+    from . import fsio
+    if not CAP.valid_names(names, 0) or not isinstance(reserved, dict) or not all(type(k) is str and CAP.NAME.fullmatch(k) for k in reserved):
+        raise _corrupt('a retained song provenance is invalid')
+    if not (names or reserved):
+        raise _corrupt('a retained song provenance holds nothing')
+    try:
+        if len(fsio.dumps(dict(reserved))) > MAX_PROVENANCE_RESERVED_BYTES:
+            raise _corrupt('a retained song provenance is too large')
+    except (TypeError, ValueError) as e:
+        raise _corrupt('a retained song provenance is not plain data') from e
 
 
 def _exact(doc, keys, what):
@@ -145,6 +201,11 @@ def _natural(v) -> bool:
 
 def decode(doc, generation: int, song_ids) -> TimingCatalog:
     """Strict. `song_ids`: the retained songs of the library (a record may only name a retained song)."""
+    if isinstance(doc, dict) and set(doc) == {'songs', 'provenance'}:
+        prov_doc = doc['provenance']
+        doc = {'songs': doc['songs']}
+    else:
+        prov_doc = {}
     _exact(doc, ('songs',), 'the timing section')
     if not isinstance(doc['songs'], dict):
         raise _corrupt('timing.songs is not an object')
@@ -181,20 +242,38 @@ def decode(doc, generation: int, song_ids) -> TimingCatalog:
         w = rec['working']
         if not isinstance(w, dict):
             raise _corrupt('the working association is not an object')
-        working = {}
+        working, ctx = {}, {}
         for key, v in w.items():
-            _exact(v, ('cue_id',), 'a working association')
+            if isinstance(v, dict) and set(v) == {'cue_id', 'context'}:
+                c = v['context']
+                _exact(c, ('ordinal', 'meaning'), 'a working association context')
+                if not (_natural(c['ordinal']) and c['ordinal'] < T.CUE_COUNT[1] and is_sha(c['meaning'])):
+                    raise _corrupt('a working association context is invalid')
+                ctx[key] = (c['ordinal'], c['meaning'])
+            else:
+                _exact(v, ('cue_id',), 'a working association')
             working[key] = v['cue_id']
         check_working(working)
+        if not set(ctx) <= {k for k, v in working.items() if v is not None}:
+            raise _corrupt('a working association context belongs to no associated cue')
         song = TimingSong(tuple(obs), tuple(cands), tuple(revs), MappingProxyType(dict(sorted(working.items(), key=lambda kv: T._knum(kv[0])))),
-                          rec['current'])
+                          rec['current'], MappingProxyType(dict(sorted(ctx.items(), key=lambda kv: T._knum(kv[0])))))
         _check_song(song, sid)
         if song.empty:
             raise _corrupt('a timing record for a song holds no record')
         songs[sid] = song
     if list(doc['songs']) != sorted(doc['songs']):
         raise _corrupt('timing songs are not in canonical order')
-    tc = TimingCatalog(MappingProxyType(songs))
+    prov = {}
+    if not isinstance(prov_doc, dict) or len(prov_doc) > MAX_PROVENANCE_SONGS or list(prov_doc) != sorted(prov_doc):
+        raise _corrupt('the retained song provenance is invalid or not in canonical order')
+    for sid, rec in prov_doc.items():
+        if not isinstance(sid, str) or bad_id(sid) or sid not in song_ids:
+            raise _corrupt('a retained provenance names a song that is not retained')
+        _exact(rec, ('required', 'reserved'), 'a song provenance')
+        check_provenance(rec['required'], rec['reserved'])
+        prov[sid] = SongProvenance(tuple(rec['required']), MappingProxyType(dict(rec['reserved'])))
+    tc = TimingCatalog(MappingProxyType(songs), MappingProxyType(prov))
     if role_conflict(tc) is not None:
         raise _corrupt('a content identity is recorded under two incompatible document kinds')
     if (problem := bounds_problem(tc)) is not None:
@@ -330,11 +409,19 @@ def _meanings(song, library) -> tuple:
         except T.TimingError:
             desc = None
         for i, c in enumerate(st.cues):
-            m = None if desc is None else (i, T.canonical_json(desc[i]).decode())
+            m = None if desc is None else (i, hashlib.sha256(T.canonical_json(desc[i])).hexdigest())
             seen.setdefault(c.cue_id, set()).add(m)
             if n == len(structures) - 1:
                 current[c.cue_id] = m
     return seen, current
+
+
+def context_of(song, library, assoc) -> dict:
+    """D-T5-6: the portable musical context of an association being ESTABLISHED or explicitly changed, taken from the song's CURRENT structure (the
+    draft when one exists, else the latest published revision): {passage key: (cue ordinal, meaning digest)} for each named cue. A cue whose
+    structure cannot be described, or that is not in the current structure, gets none: a context is never invented."""
+    _, current = _meanings(song, library)
+    return {k: tuple(current[c]) for k, c in assoc.items() if c is not None and current.get(c) is not None}
 
 
 def association_status(ts, song, library) -> dict:
@@ -357,11 +444,23 @@ def association_status(ts, song, library) -> dict:
     Pure and total; it never changes, adopts, remaps or discards anything.
     Returns {state, stale: [passage keys], unresolved: [passage keys], ambiguous: [passage keys], active: False}."""
     if ts is None or not ts.working:
-        return {'state': NONE, 'stale': [], 'unresolved': [], 'ambiguous': [], 'active': False}
+        return {'state': NONE, 'stale': [], 'unresolved': [], 'ambiguous': [], 'active': False, 'contextual': [], 'structure_not_retained': []}
     seen, current = _meanings(song, library)
-    stale, unresolved, ambiguous = [], [], []
+    stale, unresolved, ambiguous, contextual, unretained = [], [], [], [], []
+    held = {m for ms in seen.values() for m in ms if m is not None}
     for key, cue in ts.working.items():
         if cue is None:
+            continue
+        ctx = ts.context.get(key) if getattr(ts, 'context', None) else None
+        if ctx is not None:
+            # D-T5-6: the association recorded WHAT it meant when it was made. It is current only while the cue still means that; otherwise it is
+            # historical knowledge (inactive), and its meaning is known from the record itself, never inferred from an identifier. Whether a retained
+            # structure still shows that meaning is reported, not assumed: a digest alone is not proof that the structure is recoverable.
+            contextual.append(key)
+            if current.get(cue) != tuple(ctx):
+                stale.append(key)
+                if tuple(ctx) not in held:
+                    unretained.append(key)
             continue
         ms = seen.get(cue)
         if not ms or None in ms:
@@ -373,7 +472,7 @@ def association_status(ts, song, library) -> dict:
     bad = unresolved + ambiguous
     state = UNRECONSTRUCTABLE if bad else STALE if stale else CURRENT
     return {'state': state, 'stale': stale, 'unresolved': sorted(bad, key=lambda k: int(k[1:]) if k[1:].isdigit() else 0),
-            'ambiguous': ambiguous, 'active': False}
+            'ambiguous': ambiguous, 'active': False, 'contextual': contextual, 'structure_not_retained': unretained}
 
 
 def rebase(ts: TimingSong, base: int) -> TimingSong:
@@ -383,4 +482,4 @@ def rebase(ts: TimingSong, base: int) -> TimingSong:
     from dataclasses import replace
     return TimingSong(tuple(replace(o, seq=base + 1 + i) for i, o in enumerate(ts.observations)),
                       tuple(replace(c, seq=base + 1 + i) for i, c in enumerate(ts.candidates)),
-                      tuple(replace(r, seq=base + 1 + i) for i, r in enumerate(ts.revisions)), ts.working, ts.current)
+                      tuple(replace(r, seq=base + 1 + i) for i, r in enumerate(ts.revisions)), ts.working, ts.current, ts.context)

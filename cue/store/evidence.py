@@ -85,7 +85,6 @@ class Receipt:
     partial: str | None = None       # name of the visibly incomplete archive left on the medium
     fingerprints: tuple = ()         # ((song_id, playback_fp, editable_fp | None), ...) structure the archive reconstructs
     identity: str | None = None      # sha256 of the approved performance (published build, gains, capabilities) it carries
-    build_id: str | None = None      # the published build the archive carries (PR 39 F01); None for an archive without one, and for every earlier receipt
 
     @property
     def verified(self) -> bool:
@@ -151,8 +150,7 @@ def encode_receipt(r: Receipt, store_id: str) -> bytes:
         'songs': [list(s) for s in r.songs], 'closure': list(r.closure), 'export_id': r.export_id,
         'media_id': r.media_id, 'media_label': r.media_label, 'archive': r.archive,
         'exported_bytes': r.exported_bytes, 'completed': r.completed, 'clock': r.clock, 'failure': r.failure,
-        'partial': r.partial, 'fingerprints': [list(f) for f in r.fingerprints], 'export_identity': r.identity,
-        **({'build_id': r.build_id} if r.build_id is not None else {})})
+        'partial': r.partial, 'fingerprints': [list(f) for f in r.fingerprints], 'export_identity': r.identity})
 
 
 def encode_restore(r: RestoreRecord, store_id: str) -> bytes:
@@ -190,10 +188,9 @@ def decode(doc: dict, store_id: str, name_id: str):
         raise _bad('an evidence document belongs to another store')
     if kind == KIND_RECEIPT:
         doc.setdefault('export_identity', None)
-        doc.setdefault('build_id', None)          # absent from every receipt written before PR 39 F01 (and from an archive without a build)
         _exact(doc, ('format', 'kind', 'store_id', 'receipt_id', 'seq', 'status', 'profile', 'scope', 'setlist_id',
                      'songs', 'closure', 'export_id', 'media_id', 'media_label', 'archive', 'exported_bytes',
-                     'completed', 'clock', 'failure', 'partial', 'fingerprints', 'export_identity', 'build_id'), 'a receipt')
+                     'completed', 'clock', 'failure', 'partial', 'fingerprints', 'export_identity'), 'a receipt')
         arc = doc['archive']
         if arc is not None:
             _exact(arc, ('name', 'format', 'manifest_sha256', 'manifest_bytes'), 'a receipt archive')
@@ -211,7 +208,6 @@ def decode(doc: dict, store_id: str, name_id: str):
                 or not (doc['failure'] is None or _text(doc['failure'], 64))
                 or not (doc['partial'] is None or _text(doc['partial'], 128))
                 or not (doc['export_identity'] is None or is_sha(doc['export_identity']))
-                or not (doc['build_id'] is None or is_uuid(doc['build_id']))
                 or not _fps_ok(doc['fingerprints'], doc['songs'] if isinstance(doc['songs'], list) else [])
                 or (doc['status'] == VERIFIED and doc['profile'] == 'full' and any(f[2] is None for f in doc['fingerprints']))
                 or (doc['status'] == VERIFIED and (arc is None or doc['failure'] is not None or not doc['songs']))):
@@ -220,7 +216,7 @@ def decode(doc: dict, store_id: str, name_id: str):
                        tuple((a, b, c) for a, b, c in doc['songs']), tuple(cl), doc['export_id'], doc['media_id'],
                        doc['media_label'], arc, doc['exported_bytes'], doc['completed'], doc['clock'],
                        doc['failure'], doc['partial'], tuple((a, b, c) for a, b, c in doc['fingerprints']),
-                       doc['export_identity'], doc['build_id'])
+                       doc['export_identity'])
     if kind == KIND_RESTORE:
         _exact(doc, ('format', 'kind', 'store_id', 'restore_id', 'seq', 'export_id', 'profile', 'manifest_sha256',
                      'songs', 'as_copy', 'completed', 'clock'), 'a restore record')

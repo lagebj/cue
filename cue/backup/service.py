@@ -375,6 +375,14 @@ class BackupService:
             if e.code == E.CAPABILITY_PROVENANCE:
                 raise ServiceError(CAPABILITY_PROVENANCE, e.message, e.detail) from e
             raise ServiceError(*_store_code(e)) from e
+        per_song = {}
+        if src.profile == 'full' and getattr(self.store.snapshot(), 'timing', None) is not None:
+            # D-T5-5: a Full export of a store that can represent it carries the provenance PER SONG, so a restore retains exactly each song's own
+            # provenance independently of the builds that happen to be restored with it (and never gives it to a song that did not have it)
+            per_song = self._current_provenance([s.song_id for s in src.songs])
+            if per_song:
+                t = src.timing or RC.ExportTiming({}, (), (), ())
+                src = replace(src, timing=replace(t, provenance=per_song))
         if not names and not reserved and src.timing is None:
             return src
         try:
@@ -450,7 +458,7 @@ class BackupService:
             raise BackupService._inconsistent(f'one content digest is declared as incompatible timing document kinds: {clash[:12]}')
 
     @staticmethod
-    def _fingerprints(lib, profile, ids, timing=None) -> list:
+    def _fingerprints(lib, profile, ids, timing=None, carried=None) -> list:
         """What the archive will reconstruct, fingerprinted from the library the export was derived from (F02). `timing` is the export's
         `ExportTiming` (None for an export without actual timing content: the V4.3 fingerprints exactly). Records are validated first."""
         BackupService._check_records(profile, timing)
@@ -460,7 +468,7 @@ class BackupService:
                 comps = RC.song_components(profile, timing, i)
             except RC.TimingIdentityError as e:
                 raise BackupService._inconsistent(e) from e
-            play, full = FP.song_fingerprints(lib, i, comps)
+            play, full = FP.song_fingerprints(lib, i, comps, (carried or {}).get(i))
             out.append((i, play, full if profile == 'full' else None))
         return out
 
@@ -557,6 +565,10 @@ class BackupService:
         except StoreError as e:
             raise ServiceError(*_store_code(e)) from e
         self._bind_source(snap, src, profile, scope, setlist_id, ids, pb, inherited=names)
+        want = self._current_provenance([x.song_id for x in src.songs]) if profile == 'full' and getattr(snap, 'timing', None) is not None else {}
+        have = {sid: (tuple(sorted(n)), dict(r)) for sid, (n, r) in ((src.timing.provenance if src.timing is not None else None) or {}).items() if n or r}
+        if {k: (tuple(sorted(n)), dict(r)) for k, (n, r) in want.items()} != have:
+            raise self._inconsistent('the source does not carry the song-level capability provenance of the store it was selected from')
 
     def _store_opener(self, digest: str):
         path = self.store.objects.path(digest)
@@ -617,6 +629,11 @@ class BackupService:
             bad = VB.measure_source(src, chunk_size=size).violations(MAX_SONGS_PER_EXPORT)
             return bad, W.estimate(src, size, alloc)['required_bytes']
 
+        def lost_of(group):
+            """F06: the SAME recoverability contract an individual plan reports (`_unrecoverable_songs`), so a group is never described as a complete
+            backup of songs whose own archive cannot be restored faithfully."""
+            return self._unrecoverable_songs(self.build_source(snap, 'full', 'songs', list(group), None))
+
         groups, oversized, current = [], [], []
         for sid in ids:
             try:
@@ -638,15 +655,21 @@ class BackupService:
                 current = trial
         if current:
             groups.append(current)
-        out = []
+        out, not_recoverable = [], []
         for g in groups:
             _, need = measured(g)
-            out.append({'songs': g, 'required_bytes': need, 'fits_medium': free is not None and need <= free})
+            lost = lost_of(g)
+            not_recoverable += lost
+            out.append({'songs': g, 'required_bytes': need, 'fits_medium': free is not None and need <= free,
+                        'recoverability': {'complete_backup': not lost, 'not_recoverable': lost}})
+        complete = not oversized and not not_recoverable
         return {'kind': 'backup_groups', 'profile': 'full', 'setlist': setlist_id, 'allocation': alloc.as_dict(), 'groups': out, 'oversized': oversized,
-                'complete': not oversized, 'splits_published_performance': False, 'starts_audio': False, 'deletes_anything': False,
+                'not_recoverable': not_recoverable,
+                'complete': complete, 'splits_published_performance': False, 'starts_audio': False, 'deletes_anything': False,
                 'note': ('Every group is a complete backup of its songs; none replaces a backup of the published performance.'
-                         if not oversized else
-                         'Some songs cannot be backed up completely even on their own. Nothing was written and nothing was removed.')}
+                         if complete else
+                         'Some songs cannot be backed up completely, even on their own, or their archive would not restore faithfully. '
+                         'Nothing was written and nothing was removed.')}
 
     def _plan(self, snap, profile, media_id, entity_ids, setlist_id, build_id) -> dict:
         """The plan derived from ONE store snapshot: execution plans from the very snapshot it then exports (R03)."""
@@ -721,19 +744,56 @@ class BackupService:
             self._plans.pop(next(iter(self._plans)))
         return view
 
-    def _unrecoverable_songs(self, src: W.ExportSource) -> list:
-        """F01: the songs whose capability PROVENANCE this archive carries but a restore cannot keep, because the archive holds no published build for it
-        to be attached to (the accepted catalog representation retains provenance only with a build). Verified is not recoverable."""
-        if src.build is not None:
-            return []
-        out = []
-        for s in src.songs:
-            try:
-                names, reserved = self.store.capability_provenance([s.song_id])
-            except StoreError:
-                continue                                         # the export itself is refused for unknown provenance
+    @staticmethod
+    def carried_provenance(profile, fmt, required, reserved, build, timing, song_ids) -> dict:
+        """THE definition of the capability provenance an archive can faithfully RESTORE for each song of a Full archive (D-T5-5, F06): what it
+        carries per song (format 2) or, for the songs of a published performance it carries, what that performance restores. Nothing else: the mere
+        presence of a build proves nothing about provenance. Used identically for an intended source and for a verified manifest.
+        {song_id: (sorted unsupported names, reserved metadata)}, non-empty entries only."""
+        if profile != 'full':
+            return {}
+        out = {}
+        if fmt == A.FORMAT_TIMING:
+            for sid, (n, r) in ((timing.provenance if timing is not None else None) or {}).items():
+                if n or r:
+                    out[sid] = (tuple(sorted(n)), dict(r))
+            if build is not None and build.required is not None:
+                own = tuple(sorted(CAP.unsupported(CAP.provenance(build.required, timing.pins if timing is not None else (), build.stated))))
+                for sid, _ in build.entries:
+                    names, rsv = out.get(sid, ((), {}))
+                    merged_names = tuple(sorted(set(names) | set(own)))
+                    merged_res = {**dict(build.reserved or {}), **rsv}
+                    if merged_names or merged_res:
+                        out[sid] = (merged_names, merged_res)
+        elif build is not None:
+            names = tuple(sorted(CAP.unsupported(required or ())))        # a format 1 archive restores its aggregate onto its build (V4.3)
             if names or reserved:
-                out.append({'song': s.song_id, 'reason': 'CAPABILITY_PROVENANCE_NEEDS_PUBLISHED_BUILD'})
+                for sid, _ in build.entries:
+                    out[sid] = (names, dict(reserved or {}))
+        return out
+
+    def _current_provenance(self, ids) -> dict:
+        try:
+            return self.store.song_provenance(ids)
+        except StoreError as e:
+            if e.code == E.CAPABILITY_PROVENANCE:
+                raise ServiceError(CAPABILITY_PROVENANCE, e.message, e.detail) from e
+            raise ServiceError(*_store_code(e)) from e
+
+    def _unrecoverable_songs(self, src: W.ExportSource) -> list:
+        """F01/F06: the songs of a Full export whose CURRENT capability provenance this archive cannot restore exactly: a legacy store has no
+        representation for song-level provenance and a song-only archive has no build to carry it. Verified is not recoverable; coverage uses the
+        very same comparison through the fingerprints."""
+        if src.profile != 'full':
+            return []
+        ids = [s.song_id for s in src.songs]
+        want = self._current_provenance(ids)
+        have = self.carried_provenance(src.profile, W.format_of(src), src.required, src.reserved, src.build, src.timing, ids)
+        out = []
+        for sid, (names, rsv) in want.items():
+            h = have.get(sid)
+            if h is None or tuple(sorted(h[0])) != tuple(sorted(names)) or dict(h[1]) != dict(rsv):
+                out.append({'song': sid, 'reason': 'CAPABILITY_PROVENANCE_NOT_CARRIED' if h is None else 'CAPABILITY_PROVENANCE_DIFFERS'})
         return out
 
     @staticmethod
@@ -802,7 +862,9 @@ class BackupService:
                     profile=profile, scope=scope, setlist_id=setlist_id,
                     songs=[(s.song_id, s.revision_index, s.revision_id) for s in src.songs], closure=src.closure(),
                     export_id=export_id, media_id=target.media_id, media_label=target.label, clock=clock,
-                    fingerprints=self._fingerprints(src.library, profile, [s.song_id for s in src.songs], src.timing),
+                    fingerprints=self._fingerprints(src.library, profile, [s.song_id for s in src.songs], src.timing,
+                                                    self.carried_provenance(profile, W.format_of(src), src.required, src.reserved, src.build,
+                                                                            src.timing, [s.song_id for s in src.songs])),
                     identity=self._identity(profile, export_id, src.scope, src.setlist_id, src.songs, src.library, src.build,
                                             src.gains, src.required, src.reserved, src.timing),
                     expected_generation=snap.generation, expected_selection=snap.selection_seq,
@@ -1001,7 +1063,9 @@ class BackupService:
             return False                  # same audio and structure, different arrangement, approved semantics or timing state
         want = {i: (p, e) for i, p, e in r.fingerprints}
         try:
-            got = BackupService._fingerprints(m.library, m.profile, [s.song_id for s in m.songs], timing)
+            got = BackupService._fingerprints(m.library, m.profile, [s.song_id for s in m.songs], timing,
+                                              BackupService.carried_provenance(m.profile, getattr(m, 'format', A.FORMAT_TIMING if timing is not None else A.FORMAT), m.required, m.reserved, m.build, timing,
+                                                                               [s.song_id for s in m.songs]))
         except ServiceError:
             return False
         for (sid, play, full) in got:
@@ -1146,6 +1210,11 @@ class BackupService:
         if getattr(snap, 'timing', None) is None:     # a timing archive never enables timing persistence silently (ADR 0043 4.1)
             for sid in sorted(held):
                 out[sid] = (E.TIMING_NOT_ENABLED, 'Timing storage must be enabled before this song\'s timing knowledge can be restored.')
+            for sid in sorted(set(m.timing.provenance or {}) - held):
+                # D-T5-5: this appliance's catalog cannot retain capability provenance independently of a published build; the song is refused
+                # conservatively (never restored without the requirement it carries, and the store is never transitioned implicitly)
+                out[sid] = (E.TIMING_NOT_ENABLED, 'This song carries capability requirements that this appliance\'s storage format cannot keep '
+                            'independently of a published performance. The explicit storage transition is needed first; nothing is changed.')
         for sid, (code, why) in (reading.problems.items() if reading is not None else ()):
             out.setdefault(sid, (code, why))
         return out
@@ -1192,7 +1261,7 @@ class BackupService:
                 cands.append(TR.CandidateRecord(cmap[c.candidate_id], c.digest, rmap[(sid, c.based_on)] if c.based_on in carried else None, c.seq))
             working = {k: (v + suf if (v is not None and suf) else v) for k, v in ts.working.items()}
             songs[order_map[sid]] = TR.TimingSong(ts.observations, tuple(cands), tuple(revs), MappingProxyType(working),
-                                                  cmap.get(ts.current) if ts.current else None)
+                                                  cmap.get(ts.current) if ts.current else None, ts.context)
             st = (reading.associations.get(sid) if reading is not None else None) or {}
             if st.get('state') == TR.STALE:
                 hist.append({'song': sid, 'passages': list(st['stale']), 'state': 'stale', 'active': False})
@@ -1285,10 +1354,15 @@ class BackupService:
         if m.format == A.FORMAT_TIMING:
             # D-T4-2: only what the archive STATES or INHERITS is metadata that needs a build to be kept; adaptive_timing is DERIVED from the timing
             # records, which are restored as records, so it is reconstructed rather than carried
-            extra = sorted(set(m.stated) - derived - {'legacy_cue'})
+            # D-T5-5: what a Full archive carries PER SONG is retained on the songs themselves, so it no longer needs a published build
+            per = (m.timing.provenance if m.timing is not None else None) or {}
+            kept_names = set().union(*(set(n) for n, _ in per.values())) if per else set()
+            kept_keys = set().union(*(set(r) for _, r in per.values())) if per else set()
+            extra = sorted(set(m.stated) - derived - {'legacy_cue'} - kept_names)
+            carries = bool(set(m.reserved) - kept_keys) or bool(extra)
         else:
             extra = sorted(set(m.required) - derived - {'legacy_cue'})
-        carries = bool(m.reserved) or bool(extra)
+            carries = bool(m.reserved) or bool(extra)
         whole = setlist is not None and all(r['action'] != 'skip' for r in rows)
         will = m.build is not None and whole
         return {'in_archive': m.build is not None, 'will_be_restored': will,
@@ -1375,9 +1449,12 @@ class BackupService:
                 spec = self._build_spec(m, snap, setlist, order_map, amap, rmap)
             else:
                 omitted = 'partial_selection'                # the approved performance is deliberately NOT restored
+        prov = {order_map[sid]: TR.SongProvenance(tuple(sorted(n)), MappingProxyType(dict(r)))
+                for sid, (n, r) in ((m.timing.provenance if m.timing is not None else None) or {}).items() if sid in order_map and (n or r)}
         return SimpleNamespace(new_songs=new_songs, order_map=order_map, suffix_of=suffix_of, sources=sources, amap=amap, restored=restored,
                                setlist=setlist, edit=edit, t_songs=t_songs, t_docs=t_docs, rmap=rmap, hist=hist, spec=spec, omitted=omitted,
-                               timing_restore={'songs': t_songs, 'docs': t_docs} if t_songs else None)
+                               song_provenance=prov,
+                               timing_restore={'songs': t_songs, 'docs': t_docs, 'provenance': prov} if (t_songs or prov) else None)
 
     def _project(self, m: A.Manifest, snap, rows, sel, used_setlists, taken_assets, reading, with_setlist: bool = True) -> SimpleNamespace:
         """The restoration `rows` describe, PROJECTED through the store's own admission validators (read-only). Raises `StoreError` exactly as the
@@ -1489,7 +1566,7 @@ class BackupService:
             try:
                 self.store.commit_library(sources=asrc, edit=edit, expected_generation=snap.generation, category='created',
                                           restored_build=spec,
-                                          timing_restore={'songs': t_songs, 'docs': t_docs} if t_songs else None)
+                                          timing_restore=inp.timing_restore)
             except ArchiveError as e:
                 if e.code == A.CANCELLED:
                     return {'ok': True, 'outcome': 'cancelled', 'note': 'Nothing was restored.'}
@@ -1543,16 +1620,15 @@ class BackupService:
         transaction that restores the library (R04): there is no state in which the songs exist and the performance does not."""
         b = m.build
         taken = {x.build_id for x in snap.builds}
-        # T5 F02: the performance is restored with ITS OWN capability semantics (format 2 states them), never with the archive aggregate, which also
-        # accounts for the working material and for restoring timing knowledge. What the archive STATES or INHERITS for its songs (provenance) is
-        # retained with the only build it can be attached to; what the archive merely DERIVES is not.
+        # T5 F02/F07: a published performance is immutable. Format 2 restores it from ITS OWN archived semantics (required, stated and reserved
+        # metadata) and from nothing else: never from the archive aggregate (which also accounts for working material, for restoring timing
+        # knowledge and for the provenance of other builds that include its songs). That song-level provenance is retained on the SONGS
+        # (D-T5-5), where it applies to later publications without ever becoming a requirement of this historical performance. A format 1 archive
+        # records only its aggregate, which is what V4.3 has always restored onto its build.
         if m.format == A.FORMAT_TIMING and b.required is not None:
-            from ..domain import capabilities as CAP
-            prov = tuple(sorted(CAP.unsupported(m.stated)))
-            own_required = tuple(sorted(set(b.required) | set(prov)))
-            own_stated = tuple(sorted(set(b.stated) | set(prov)))
+            own_required, own_stated, own_reserved = tuple(sorted(b.required)), tuple(sorted(b.stated)), dict(b.reserved or {})
         else:
-            own_required, own_stated = m.required, tuple(m.stated)
+            own_required, own_stated, own_reserved = m.required, tuple(m.stated), dict(m.reserved)
         pins = ()
         if m.timing is not None and m.timing.pins:
             # the build's own pins, in this store's identities: the revision keeps its approved meaning and receives the logical identity the
@@ -1562,7 +1638,8 @@ class BackupService:
         return {'setlist_id': setlist.setlist_id, 'build_id': b.build_id if b.build_id not in taken else L.new_id(),
                 'entries': [(order_map[sid], rid) for sid, rid in b.entries],
                 'gains': {amap[a]: dict(g) for a, g in m.gains.items()}, 'policy': b.policy,
-                'required': own_required, 'reserved': dict(m.reserved), 'pins': pins, 'stated': own_stated}
+                'required': own_required, 'reserved': own_reserved, 'pins': pins, 'stated': own_stated,
+                'exact': m.format == A.FORMAT_TIMING and b.required is not None}
 
     @staticmethod
     def _restore_plan_id(snap, manifest_sha, media_id, topo, sel, conflict, rows) -> str:

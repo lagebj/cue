@@ -73,7 +73,8 @@ def format_of(source: 'ExportSource') -> int:
     if t is None:
         return A.FORMAT
     held = any(ts is not None and not ts.empty for ts in t.songs.values())
-    return A.FORMAT_TIMING if held or t.pins or t.scope else A.FORMAT
+    independent = any(n or r for n, r in (t.provenance or {}).values())      # D-T5-5: independently retained song provenance exists in format 2 only
+    return A.FORMAT_TIMING if held or t.pins or t.scope or independent else A.FORMAT
 
 
 @dataclass(frozen=True)
@@ -133,7 +134,7 @@ def _build_caps(build) -> dict:
     """Format 2 (T5 F02): the capability semantics of the immutable published performance itself, never inferred from the archive's aggregate."""
     if build.required is None or build.stated is None:
         raise ValueError('a format 2 archive of a published build must state the performance\'s own capability semantics')
-    return {'required': sorted(build.required), 'stated': sorted(build.stated)}
+    return {'required': sorted(build.required), 'stated': sorted(build.stated), 'reserved': {k: build.reserved[k] for k in sorted(build.reserved or {})}}
 
 
 def manifest_document(source: ExportSource, assets: dict, export_id: str, created, clock) -> dict:
@@ -150,7 +151,9 @@ def manifest_document(source: ExportSource, assets: dict, export_id: str, create
         # D-T4-2: stated or inherited names and the names derived from the timing dependency are kept apart; adaptive_timing is DERIVED only
         if CAP.ADAPTIVE_TIMING not in required:
             required = sorted(set(required) | {CAP.ADAPTIVE_TIMING})
-        caps = {'required': required, 'stated': sorted(source.stated or ()), 'reserved': dict(source.reserved or {})}
+        caps = {'required': required, 'stated': sorted(source.stated or ()), 'reserved': dict(source.reserved or {}),
+                'songs': {sid: {'required': sorted(n), 'reserved': {k: r[k] for k in sorted(r)}}
+                          for sid, (n, r) in sorted((source.timing.provenance or {}).items()) if n or r}}
         t = source.timing
         songs_t = {sid: ts for sid, ts in t.songs.items() if ts is not None and not ts.empty}
         extra = {'timing': TB.block(songs_t, [(p.song_id, p.revision_id, p.revision_digest) for p in RC.declared_pins(t.pins)]),

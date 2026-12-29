@@ -7,7 +7,7 @@ from dataclasses import replace
 from cue.domain.model import Cue, Draft, Extent, Layer, SongRevision, Termination
 from cue.storage import inventory as I
 from cue.store import timing_records as TR
-from tests.timingarchiverig import ArchRig
+from tests.timingarchiverig import ArchRig, make_legacy_associations
 
 
 class Base(unittest.TestCase):
@@ -18,6 +18,7 @@ class Base(unittest.TestCase):
         self.t.observe(1)
         self.rec = self.t.approved('alpha', 0)
         self.t.add_candidate(5, song='alpha')                                   # a current candidate with working p0 -> null, p1 -> c1, p2 -> c2
+        make_legacy_associations(self.st)                                       # F03 judges associations that recorded no context (pre D-T5-6 state)
 
     @property
     def lib(self):

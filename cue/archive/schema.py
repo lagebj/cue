@@ -157,6 +157,7 @@ class BuildInfo:
     # `capabilities.required` is the performance's own.
     required: tuple | None = None
     stated: tuple | None = None
+    reserved: object = None      # format 2 only (F07): the published performance's OWN opaque reserved metadata, apart from the archive aggregate
 
 
 @dataclass(frozen=True)
@@ -291,8 +292,7 @@ def validate_manifest(doc) -> Manifest:
             t_scope = TB.parse_coverage(doc['coverage'], profile)
         except TB.BlockError as ex:
             raise bad(MANIFEST_INVALID, str(ex)) from None
-        if not t_songs:
-            raise bad(MANIFEST_INVALID, 'a format 2 archive carries timing records; an export without them is written as format 1')
+        no_timing_songs = not t_songs
         if profile == 'performance' and not t_pins:
             raise bad(MANIFEST_INVALID, 'a Performance archive carries timing only as the pins of its published build')
         if profile == 'full' and t_pins and doc['build'] is None:
@@ -356,7 +356,7 @@ def validate_manifest(doc) -> Manifest:
     if build is not None:
         _validate_build_gains(build, gains, lib)
     cap = doc['capabilities']
-    _exact(cap, ('required', 'reserved') + (('stated',) if f == FORMAT_TIMING else ()), 'the capabilities block')
+    _exact(cap, ('required', 'reserved') + (('stated', 'songs') if f == FORMAT_TIMING else ()), 'the capabilities block')
     req = cap['required']
     if not isinstance(req, list) or not 1 <= len(req) <= MAX_REQUIRED_CAPABILITIES or req != sorted(set(req)) \
             or not all(isinstance(c, str) and _CAP.fullmatch(c) for c in req):
@@ -381,6 +381,26 @@ def validate_manifest(doc) -> Manifest:
     if f == FORMAT_TIMING and build is not None:
         if not set(build.required) <= set(req) or not set(build.stated) <= set(stated):
             raise bad(MANIFEST_INVALID, 'the performance requires more than the archive that carries it states')
+        if any(k not in cap['reserved'] or cap['reserved'][k] != v for k, v in build.reserved.items()):
+            raise bad(MANIFEST_INVALID, 'the performance carries reserved metadata the archive does not state')
+    song_prov = {}
+    if f == FORMAT_TIMING:
+        sp = cap['songs']
+        if not isinstance(sp, dict) or len(sp) > MAX_SONGS or (profile == 'performance' and sp) or list(sp) != sorted(sp):
+            raise bad(MANIFEST_INVALID, 'the song-level capability provenance is invalid')
+        in_archive = {x.song_id for x in songs}
+        for sid, rec in sp.items():
+            _exact(rec, ('required', 'reserved'), 'a song provenance')
+            names, rsv = rec['required'], rec['reserved']
+            if sid not in in_archive or not CAP.valid_names(names, 0) or not isinstance(rsv, dict) or not (names or rsv) \
+                    or not all(isinstance(k, str) and _CAP.fullmatch(k) for k in rsv):
+                raise bad(MANIFEST_INVALID, 'a song provenance is invalid or names a song the archive does not hold')
+            _small_json(rsv, MAX_JSON_EXTRA)
+            if not set(names) <= set(stated) or any(k not in cap['reserved'] or cap['reserved'][k] != v for k, v in rsv.items()):
+                raise bad(MANIFEST_INVALID, 'a song provenance states more than the archive aggregate accounts for')
+            song_prov[sid] = (tuple(names), MappingProxyType(dict(rsv)))
+        if no_timing_songs and not song_prov:
+            raise bad(MANIFEST_INVALID, 'a format 2 archive carries timing records or song-level provenance; an export without them is written as format 1')
     cr = doc['creative']
     if not isinstance(cr, dict) or not all(isinstance(k, str) and _CAP.fullmatch(k) for k in cr):
         raise bad(MANIFEST_INVALID, 'the creative block is invalid')
@@ -422,7 +442,7 @@ def validate_manifest(doc) -> Manifest:
         raise bad(MANIFEST_INVALID, 'the receipt description does not match the archive')
     timing = None
     if f == FORMAT_TIMING:
-        timing = RC.ExportTiming(MappingProxyType(dict(t_songs)), t_pins, tuple(stated), t_scope)
+        timing = RC.ExportTiming(MappingProxyType(dict(t_songs)), t_pins, tuple(stated), t_scope, MappingProxyType(song_prov))
         _validate_timing(profile, timing, lib, songs, req, build)
     return Manifest(profile, e['id'], e['created'], e['clock'], w['version'], sc['kind'], sc['setlist_id'], lib,
                     tuple(songs), MappingProxyType({k: dict(v) for k, v in gains.items()}), tuple(req),
@@ -460,7 +480,7 @@ def _validate_timing(profile, timing, lib, songs, req, build) -> None:
 def _validate_build_block(b, sc, lib, f=1):
     if b is None:
         return None
-    _exact(b, ('build_id', 'setlist_id', 'library_generation', 'policy', 'entries') + (('required', 'stated') if f == FORMAT_TIMING else ()),
+    _exact(b, ('build_id', 'setlist_id', 'library_generation', 'policy', 'entries') + (('required', 'stated', 'reserved') if f == FORMAT_TIMING else ()),
            'the build block')
     if sc['kind'] != 'setlist' or b['setlist_id'] != sc['setlist_id'] or not (isinstance(b['build_id'], str)
                                                                               and _UUID.fullmatch(b['build_id'])):
@@ -487,9 +507,13 @@ def _validate_build_block(b, sc, lib, f=1):
         except (KeyError, StopIteration):
             raise bad(DEPENDENCY_MISSING, 'a pinned revision is not in the archive') from None
         rows.append((sid, rid))
-    req = stated = None
+    req = stated = own_reserved = None
     if f == FORMAT_TIMING:
         req, stated = b['required'], b['stated']
+        own_reserved = b['reserved']
+        if not isinstance(own_reserved, dict) or not all(isinstance(k, str) and _CAP.fullmatch(k) for k in own_reserved):
+            raise bad(MANIFEST_INVALID, 'the reserved metadata of the published performance is invalid')
+        _small_json(own_reserved, MAX_JSON_EXTRA)
         for names in (req, stated):
             if not isinstance(names, list) or names != sorted(set(names)) or len(names) > MAX_REQUIRED_CAPABILITIES \
                     or not all(isinstance(c, str) and _CAP.fullmatch(c) for c in names):
@@ -497,7 +521,8 @@ def _validate_build_block(b, sc, lib, f=1):
         req, stated = tuple(req), tuple(stated)
         if not req or not set(stated) <= set(req) or not set(CAP.required_for_revisions(lib.song(sid).revision(rid) for sid, rid in rows)) <= set(req):
             raise bad(MANIFEST_INVALID, 'the capability requirements of the published performance state less than its revisions need')
-    return BuildInfo(b['build_id'], b['setlist_id'], b['library_generation'], dict(p), tuple(rows), req, stated)
+    return BuildInfo(b['build_id'], b['setlist_id'], b['library_generation'], dict(p), tuple(rows), req, stated,
+                     None if own_reserved is None else MappingProxyType(dict(own_reserved)))
 
 
 def _validate_build_gains(build, gains, lib):

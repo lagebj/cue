@@ -210,7 +210,7 @@ def measure_source(src: W.ExportSource, timing_songs: dict | None = None, pins=(
 
 
 def measure(library: Library, song_ids, sizes, timing: TR.TimingCatalog | None, *, chunk_size: int = CHUNK_SIZE,
-            store_id: str = _ID, required=(), reserved=None) -> Measure:
+            store_id: str = _ID, required=(), reserved=None, per_song=None) -> Measure:
     """The `full`-profile export of `song_ids` (every revision and the draft, plus every retained timing document of those songs as
     an ordinary asset and the canonical `timing` block). `required` and `reserved` are the capability provenance the songs inherit
     (the caller reads them from the store; a Full archive does not always have empty capabilities)."""
@@ -229,11 +229,12 @@ def measure(library: Library, song_ids, sizes, timing: TR.TimingCatalog | None, 
         caps = tuple(sorted(set(A.required_capabilities(sub)) | set(required)))
         stated = tuple(sorted(set(required)))                  # a song archive has no pins: what it states is exactly the inherited provenance
         timing_t = None
-        if held:
+        prov = {sid: (tuple(n), dict(r)) for sid, (n, r) in (per_song or {}).items() if sid in {s.song_id for s in songs} and (n or r)}
+        if held or prov:
             # the coverage scope is bounded by the song's approved revisions (a scope has at most one pin per logical revision); measuring ALL of
             # them is a proven upper bound of whatever the retained builds actually pin, so the measurement never under-estimates
             scope = tuple(RC.Pin(sid, r.revision_id, r.revision_digest, r.profile_digest) for sid, ts in sorted(held.items()) for r in ts.revisions)
-            timing_t = RC.ExportTiming(held, (), stated, scope)
+            timing_t = RC.ExportTiming(held, (), stated, scope, prov)
         src = W.ExportSource('full', 'songs', None, sub, tuple(out), dict(sizes), None, {}, {}, dict(reserved or {}), caps, '1', None,
                              stated, timing_t)
     except NotEvaluable:

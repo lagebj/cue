@@ -166,7 +166,8 @@ class HistoricalAssociationTests(Base):
 
     def test_an_association_whose_meaning_cannot_be_reconstructed_refuses_the_song_and_not_the_independent_one(self):
         name = self.full('alpha', 'beta')
-        self.a.forge(name, lambda m: m['timing']['working']['alpha']['cues'].update(p1='nowhere-cue'))
+        self.a.forge(name, lambda m: (m['timing']['working']['alpha']['cues'].update(p1='nowhere-cue'),
+                                      m['timing']['working']['alpha'].pop('context', None)))           # an association made before context was recorded
         d = self.a.dest()
         plan = self.a.plan(d, name)
         rows = self.rows(plan)

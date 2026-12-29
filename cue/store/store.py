@@ -718,7 +718,7 @@ class Store(TimingOps, TimingPins):
                                                          (CAP.unsupported(pb.required), len(pb.pins)),
                                                          (MappingProxyType({e.song_id: e.revision.revision_id for e in pb.build.entries}), tuple(pb.pins))
                                                          if pb.pins else None,
-                                                         (tuple(CAP.unsupported(CAP.provenance(pb.required, pb.pins, pb.stated))), bool(pb.reserved)))
+                                                         (tuple(CAP.unsupported(CAP.provenance(pb.required, pb.pins, pb.stated))), MappingProxyType(dict(pb.reserved or {}))))
                 support[rec.build_id], songs_of[rec.build_id], capab[rec.build_id] = hit[1], hit[2], hit[3]
                 prov_of[rec.build_id] = hit[5]
                 if hit[4] is not None:
@@ -1418,11 +1418,13 @@ class Store(TimingOps, TimingPins):
         overwrites: an identity already taken is refused (`TIMING_REFUSED`, reason `IDENTITY_TAKEN`), a store that has not made the explicit
         one-way transition is refused (`TIMING_NOT_ENABLED`) and nothing is ever enabled implicitly. Returns the plan (the restored songs with
         their commit sequences rebased onto the new generations, the generation step, the merged TimingCatalog and the documents)."""
-        if spec is None or not spec.get('songs'):
+        if spec is None or not (spec.get('songs') or spec.get('provenance')):
             return None
         if cat.timing is None:
-            raise StoreError(E.TIMING_NOT_ENABLED, 'timing knowledge is not enabled in this store; a restore never makes the explicit '
-                             'one-way transition', {'reason': 'NOT_ENABLED'})
+            # D-T5-5: a legacy (format 1) catalog cannot represent independently retained song provenance. The affected material is refused, never
+            # silently converted: a restore never makes the explicit one-way transition
+            raise StoreError(E.TIMING_NOT_ENABLED, 'timing knowledge and independent capability provenance are not enabled in this store; a restore '
+                             'never makes the explicit one-way transition', {'reason': 'NOT_ENABLED'})
         self._need_clean_transactions()
         held = {sid for sid in cat.timing.songs}
         revision_ids = {r.revision_id for ts in cat.timing.songs.values() for r in ts.revisions}
@@ -1450,7 +1452,12 @@ class Store(TimingOps, TimingPins):
             if d in cat.objects and cat.objects[d].category != L.TIMING_CATEGORY:
                 raise StoreError(E.TIMING_INVALID, 'a restored timing document is already retained as other material',
                                  {'reason': 'IDENTITY_COLLISION'})
-        tc = TR.TimingCatalog(MappingProxyType(dict(sorted(merged.items()))))
+        prov = dict(cat.timing.provenance)
+        for sid, p in sorted((spec.get('provenance') or {}).items()):
+            if sid in prov:
+                raise StoreError(E.TIMING_REFUSED, 'a restored song already retains capability provenance', {'reason': 'IDENTITY_TAKEN'})
+            prov[sid] = p
+        tc = TR.TimingCatalog(MappingProxyType(dict(sorted(merged.items()))), MappingProxyType(dict(sorted(prov.items()))))
         if TR.role_conflict(tc) is not None:
             raise StoreError(E.TIMING_INVALID, 'a restored document would hold two incompatible roles', {'reason': 'ROLE_CONFLICT'})
         if (c := TR.bounds_problem(tc)) is not None:
@@ -1478,6 +1485,14 @@ class Store(TimingOps, TimingPins):
                                  {'scope': 'song', 'song_id': sid, 'reasons': [['*', 'NOT_EVALUABLE']], 'why': str(e)}) from e
             if not verdict.ok:
                 raise self._refuse_not_viable('song', verdict, song_id=sid, cause='RESTORE')
+
+    @staticmethod
+    def _prune_provenance(tc, lib):
+        """Independently retained provenance lives exactly as long as the retained song it belongs to (D-T5-5)."""
+        if tc is None or not tc.provenance:
+            return tc
+        live = {x.song_id for x in lib.songs}
+        return tc if set(tc.provenance) <= live else tc.without_songs(set(tc.provenance) - live)
 
     def _assemble(self, cat: S.Catalog, staged, edit, pins_add, pins_remove, extensions, category, timing: dict | None = None) -> S.Catalog:
         lib = cat.library
@@ -1510,7 +1525,7 @@ class Store(TimingOps, TimingPins):
         gen = cat.generation + (timing['step'] if timing is not None else 1)       # a timing restore consumes one generation per record rank
         new = S.Catalog(cat.store_id, gen, lib, cat.objects, cat.builds, tuple(sorted(pins)),
                         MappingProxyType({k: MappingProxyType(v) for k, v in ext.items()}),
-                        timing['catalog'] if timing is not None else cat.timing)
+                        self._prune_provenance(timing['catalog'] if timing is not None else cat.timing, lib))
         sizes = {st.digest: st.size for _, st in staged}
         tsizes = timing['sizes'] if timing is not None else {}
         objects = {}
@@ -1662,7 +1677,13 @@ class Store(TimingOps, TimingPins):
         if problems:
             raise StoreError(E.INTEGRITY_FAILED, 'the asset closure is incomplete or damaged',
                              {'problems': [p.as_dict() for p in problems[:8]]})
-        inherit, inherited_reserved = self._inherited_capabilities([e.song_id for e in build.entries], new_cat)
+        if spec.get('exact'):
+            # F07: a RESTORED published performance is the immutable performance that was archived, with exactly the requirements, stated names and
+            # reserved metadata it was published with. Restoring is not publishing: nothing the destination's retained builds or songs carry is
+            # added to it (a later publication inherits that, under the ordinary publication contract)
+            inherit, inherited_reserved = (), {}
+        else:
+            inherit, inherited_reserved = self._inherited_capabilities([e.song_id for e in build.entries], new_cat)
         snap_lib = S.snapshot_library(new_cat.library, build)
         pins = tuple(sorted(spec.get('pins') or (), key=lambda p: p.song_id))
         if pins:
@@ -1745,6 +1766,15 @@ class Store(TimingOps, TimingPins):
             names.update(CAP.unsupported(CAP.provenance(pb.required, pb.pins, pb.stated)))
             if pb.reserved:
                 sources.append((rec.build_id, dict(pb.reserved)))
+        if cat.timing is not None:
+            # D-T5-5: provenance retained on the SONG itself (restored or carried from a retired build) is applicable provenance exactly like that of a
+            # retained build, and exactly as long as the song is retained
+            for sid in sorted(ids):
+                sp = cat.timing.provenance.get(sid)
+                if sp is not None:
+                    names.update(sp.names)
+                    if sp.reserved:
+                        sources.append((f'song {sid}', dict(sp.reserved)))
         if projected is not None and ids & set(projected[1]):
             names.update(CAP.unsupported(projected[2]))
             if projected[3]:
@@ -1774,6 +1804,17 @@ class Store(TimingOps, TimingPins):
         export of those songs must carry so a restore cannot lose it. Raises CAPABILITY_PROVENANCE when unknown or conflicting."""
         with self._mutex:
             return self._inherited_capabilities(list(song_ids), self.catalog)
+
+    def song_provenance(self, song_ids) -> dict:
+        """D-T5-5: {song_id: (unsupported capability names, reserved metadata)} for each selected song that has any, each judged on its OWN (the
+        retained builds that include it and what the song retains independently). Raises CAPABILITY_PROVENANCE when unknown or conflicting."""
+        with self._mutex:
+            out = {}
+            for sid in dict.fromkeys(song_ids):
+                names, reserved = self._inherited_capabilities([sid], self.catalog)
+                if names or reserved:
+                    out[sid] = (tuple(names), dict(reserved))
+            return out
 
     def _publish(self, cat, bid, setlist_id, build, pin, *, required=(), reserved=None, timing=None) -> str:
         """Everything after the build is resolved: verify the complete closure, pin, write once, commit the catalog."""
@@ -2309,7 +2350,7 @@ class Store(TimingOps, TimingPins):
             rid = L.new_id()
             doc = EV.Receipt(rid, self._next_seq(), EV.STARTED, profile, scope, setlist_id, tuple(songs), digests,
                              export_id, media_id, media_label, None, 0, None, clock,
-                             None, None, tuple(tuple(f) for f in fingerprints), identity, build_id)
+                             None, None, tuple(tuple(f) for f in fingerprints), identity)
             data = EV.encode_receipt(doc, self.store_id)
             self._check_readable(data, lambda d, sid: EV.decode(d, sid, rid), self.store_id)
             txn = L.new_id()
@@ -2520,7 +2561,8 @@ class Store(TimingOps, TimingPins):
             new_cat = S.Catalog(cat.store_id, cat.generation + 1, new_lib,
                                 MappingProxyType({d: cat.objects[d] for d in sorted(S.root_digests(S.Catalog(
                                     cat.store_id, 0, new_lib, MappingProxyType({}), cat.builds, cat.pins, cat.extensions, cat.timing)))}),
-                                cat.builds, cat.pins, cat.extensions, cat.timing)
+                                cat.builds, cat.pins, cat.extensions,
+                                cat.timing.without_songs(ids) if cat.timing is not None and cat.timing.provenance else cat.timing)
             gone_digests = tuple(sorted(set().union(*(self._song_digests(by_song[i]) for i in ids))))
             before = (cat.generation, self.selection.seq if self.selection else 0)
             now_seq = self._next_seq()

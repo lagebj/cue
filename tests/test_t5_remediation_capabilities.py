@@ -61,40 +61,43 @@ class Base(unittest.TestCase):
 
 
 class F01Recoverability(Base):
-    def test_the_review_reproduction_a_song_only_archive_never_establishes_coverage(self):
+    """F01 (first review) as refined by D-T5-5: coverage never exceeds recoverability. Song-level provenance is retained independently of a build,
+    so a Full song archive of a timing store IS recoverable and is carried per song; what cannot be recovered (a Performance archive, an archive
+    from a legacy store, a destination that cannot represent it) establishes no complete coverage and no reclamation authority."""
+    def test_the_review_reproduction_a_song_only_archive_is_recoverable_and_says_exactly_what_it_carries(self):
         bid = self.pinned_with_cap()
         self.assertIn('future_cap', self.st.published_build(bid).required)
         name, res = self.a.export('full', entity_ids=['alpha'])
-        self.assertEqual(self.a.manifest(name)['format'], 2)                           # timing-dependent case
-        cov = self.a.coverage('alpha')
-        self.assertNotEqual(cov['state'], I.BACKED_UP)
-        self.assertIsNone(cov['receipt'])                                              # no reclamation authority
-        self.assertTrue(cov['unrecoverable'])
+        m = self.a.manifest(name)
+        self.assertEqual(m['format'], 2)                                               # timing-dependent case
+        self.assertEqual(m['capabilities']['songs']['alpha'], {'required': ['future_cap'], 'reserved': RESERVED})
+        self.assertEqual(self.a.coverage('alpha')['state'], I.BACKED_UP)               # recoverable AND covered
         pre = self.a.life.service.plan_backup('full', self.a.life.media_id, entity_ids=['alpha'])
-        self.assertEqual(pre['recoverability']['complete_backup'], False)                # the operator is told BEFORE the export
-        self.assertEqual(pre['recoverability']['not_recoverable'], [{'song': 'alpha', 'reason': 'CAPABILITY_PROVENANCE_NEEDS_PUBLISHED_BUILD'}])
+        self.assertTrue(pre['recoverability']['complete_backup'])
         d = self.a.dest()
         plan = self.a.plan(d, name)
-        self.assertFalse(plan['executable'])                                           # and the archive really is not restorable alone
-        self.assertFalse(plan['build']['preservable'])
+        self.assertTrue(plan['executable'])                                            # restorable alone: no build is needed to carry it
+        self.a.restore(d, name)
+        self.assertEqual(d.r.store.song_provenance(['alpha']), {'alpha': (('future_cap',), RESERVED)})
+        self.assertEqual(d.r.store.snapshot().builds, ())
 
     def test_the_receipt_itself_is_genuine_historical_evidence_and_is_not_rewritten(self):
         self.pinned_with_cap()
         before = self.st.snapshot().receipts
         self.a.export('full', entity_ids=['alpha'])
         (r,) = [x for x in self.st.snapshot().receipts if x not in before]
-        self.assertEqual(r.status, 'verified')                                         # verification is not recoverability: both stay true
+        self.assertEqual(r.status, 'verified')
 
-    def test_a_timing_independent_song_with_reserved_metadata_is_not_recoverable_alone_either(self):
+    def test_a_timing_independent_song_with_reserved_metadata_is_covered_only_by_what_carries_it(self):
         self.solo()
         self.opaque('both', ('future_cap',), RESERVED)
-        for profile in ('full', 'performance'):
-            with self.subTest(profile=profile):
-                name, _ = self.a.export(profile, entity_ids=['beta'])
-                self.assertEqual(self.a.manifest(name)['format'], 1)                   # timing-independent compatibility case
-                cov = self.a.coverage('beta')
-                self.assertIsNone(cov['receipt'])
-                self.assertNotEqual(cov['state'], I.BACKED_UP)
+        name, _ = self.a.export('performance', entity_ids=['beta'])
+        self.assertEqual(self.a.manifest(name)['format'], 1)                           # a Performance archive carries no song-level provenance
+        self.assertNotEqual(self.a.coverage('beta')['state'], I.BACKED_UP)
+        name, _ = self.a.export('full', entity_ids=['beta'])
+        self.assertEqual(self.a.manifest(name)['format'], 2)
+        self.assertEqual(self.a.manifest(name)['capabilities']['songs']['beta']['required'], ['future_cap'])
+        self.assertEqual(self.a.coverage('beta')['state'], I.BACKED_UP)
 
     def test_control_a_song_without_provenance_is_still_fully_backed_up(self):
         self.t.publish(self.t.pin(self.rec))
@@ -105,7 +108,7 @@ class F01Recoverability(Base):
         bid = self.pinned_with_cap()
         want = self.sem(self.st.published_build(bid))
         name, _ = self.a.export('full', setlist_id='both', build_id=bid)
-        self.assertEqual(self.a.coverage('alpha')['state'], I.BACKED_UP)               # coverage that IS recoverable is still granted
+        self.assertEqual(self.a.coverage('alpha')['state'], I.BACKED_UP)
         d = self.a.dest()
         self.assertTrue(self.a.plan(d, name)['executable'])
         self.a.restore(d, name)
@@ -118,13 +121,17 @@ class F01Recoverability(Base):
         self.assertIn('future_cap', again['capabilities']['required'])
         self.assertEqual(self.sem(self.only_build(d)), want)
 
-    def test_no_unsupported_requirement_is_silently_cleared_by_a_refused_restore(self):
+    def test_a_legacy_destination_refuses_the_song_and_changes_nothing(self):
+        from tests.backuprig import Lifecycle
         self.pinned_with_cap()
         name, _ = self.a.export('full', entity_ids=['alpha'])
-        d = self.a.dest()
-        self.assertFalse(self.a.plan(d, name)['executable'])
-        self.assertEqual(d.r.store.snapshot().builds, ())
-        self.assertEqual(d.r.store.snapshot().library.songs, ())
+        dest = Lifecycle(media_dir=self.a.media)
+        self.addCleanup(dest.cleanup)
+        plan = dest.service.plan_restore(dest.media_id, name)
+        self.assertFalse(plan['executable'])
+        self.assertEqual(dest.r.store.snapshot().builds, ())
+        self.assertEqual(dest.r.store.snapshot().library.songs, ())
+        self.assertIsNone(dest.r.store.catalog.timing)
 
 
 class F02PublishedPerformanceCapabilities(Base):

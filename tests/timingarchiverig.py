@@ -160,3 +160,16 @@ class ArchRig:
         doc = json.loads(doc_bytes)
         doc['schema'] = T.SUPPORTED_SCHEMA + 1
         return T.canonical_json(doc)
+
+
+def make_legacy_associations(store) -> None:
+    """Present the store as one whose working associations were established BEFORE D-T5-6 (no portable context recorded): the in-memory catalog and
+    snapshot lose each association's `context`. This is exactly the state a catalog written by T2 to T5 holds; nothing is invented."""
+    from dataclasses import replace
+    from types import MappingProxyType
+    from cue.store import schema as S
+    from cue.store import timing_records as TR
+    cat = store.catalog
+    tc = TR.TimingCatalog(MappingProxyType({sid: replace(ts, context=MappingProxyType({})) for sid, ts in cat.timing.songs.items()}), cat.timing.provenance)
+    store.catalog = S.Catalog(cat.store_id, cat.generation, cat.library, cat.objects, cat.builds, cat.pins, cat.extensions, tc)
+    store._publish_snapshot()

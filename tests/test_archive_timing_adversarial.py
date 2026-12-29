@@ -148,7 +148,7 @@ class DocumentTests(Base):
         self.assertEqual(rows['alpha']['reason'], 'TIMING_DOCUMENT_INVALID')
 
     def test_a_working_association_naming_a_missing_cue_refuses_only_its_song(self):
-        rows = self.song_rows(lambda m: m['timing']['working']['alpha']['cues'].update(p1='nowhere-cue'))
+        rows = self.song_rows(lambda m: (m['timing']['working']['alpha']['cues'].update(p1='nowhere-cue'), m['timing']['working']['alpha'].pop('context', None)))   # a legacy association: no context to judge it by (D-T5-6)
         self.assertEqual((rows['alpha']['reason'], rows['beta']['action']), ('TIMING_ASSOCIATION_UNRECONSTRUCTABLE', 'restore'))
 
     def test_a_refused_song_is_never_partly_restored(self):

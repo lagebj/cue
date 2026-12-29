@@ -126,20 +126,29 @@ def parse(doc, profile: str) -> tuple:
     cur: dict = {}
     for sid, w in working.items():
         mine(sid)
-        _need(isinstance(w, dict) and set(w) == set(_WORKING) and is_uuid(w['candidate_id']) and isinstance(w['cues'], dict)
-              and 0 < len(w['cues']) <= T.MAX_ASSOCIATIONS, 'a working association is invalid')
+        _need(isinstance(w, dict) and set(w) in (set(_WORKING), set(_WORKING) | {'context'}) and is_uuid(w['candidate_id'])
+              and isinstance(w['cues'], dict) and 0 < len(w['cues']) <= T.MAX_ASSOCIATIONS, 'a working association is invalid')
+        ctx = {}
+        if 'context' in w:                      # D-T5-6: the portable musical context the association was established against (optional, never invented)
+            c = w['context']
+            _need(isinstance(c, dict) and 0 < len(c) <= T.MAX_ASSOCIATIONS and set(c) <= {k for k, v in w['cues'].items() if v is not None}
+                  and all(isinstance(x, dict) and set(x) == {'ordinal', 'meaning'} and type(x['ordinal']) is int
+                          and 0 <= x['ordinal'] < T.CUE_COUNT[1] and is_sha(x['meaning']) for x in c.values()),
+                  'a working association context is invalid')
+            ctx = {k: (x['ordinal'], x['meaning']) for k, x in c.items()}
         try:
             TR.check_working(w['cues'])
         except Exception as e:
             raise BlockError('a working association is invalid') from e
-        cur[sid] = (w['candidate_id'], dict(w['cues']))
+        cur[sid] = (w['candidate_id'], dict(w['cues']), ctx)
     songs = {}
     for sid in sorted(by):
         d = by[sid]
         c = cur.get(sid)
         songs[sid] = TR.TimingSong(tuple(d['observations']), tuple(d['candidates']), tuple(d['revisions']),
                                    MappingProxyType(dict(sorted(c[1].items(), key=lambda kv: T._knum(kv[0])))) if c else MappingProxyType({}),
-                                   c[0] if c else None)
+                                   c[0] if c else None,
+                                   MappingProxyType(dict(sorted(c[2].items(), key=lambda kv: T._knum(kv[0])))) if c else MappingProxyType({}))
     out = []
     for p in pins:
         _need(is_uuid(p['revision_id']) and is_sha(p['revision_digest']) and isinstance(p['song_id'], str) and not bad_id(p['song_id']),

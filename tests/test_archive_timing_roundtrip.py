@@ -32,7 +32,7 @@ class FormatSelectionTests(Base):
         m = self.a.manifest(name)
         self.assertEqual((res['format'], m['format']), (2, 2))
         self.assertEqual(set(m), V1_KEYS | {'timing', 'coverage'})
-        self.assertEqual(set(m['capabilities']), {'required', 'stated', 'reserved'})
+        self.assertEqual(set(m['capabilities']), {'required', 'stated', 'reserved', 'songs'})   # `songs`: D-T5-5 song-level provenance (empty here)
         self.assertIn('adaptive_timing', m['capabilities']['required'])
         self.assertNotIn('adaptive_timing', m['capabilities']['stated'])          # DERIVED from the dependency, never manufactured as stated
         digests = self.st.catalog.timing.song('alpha').digests()

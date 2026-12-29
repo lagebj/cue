@@ -197,7 +197,7 @@ def song_row(snap, inv, sid, label, ts, pinned, build_info) -> dict:
                                  'stored_bytes': sz({c.digest for c in ts.candidates}),
                                  'current_version': next((x['version'] for x in cands if x['current']), None), 'versions': cands},
             'association': {'state': assoc['state'], 'cues': len([v for v in ts.working.values() if v is not None]), 'active': False},
-            'removal': {'available': bool(ws is not None and reset_item is not None and reset_item.eligible and inv is not None),
+            'removal': {'eligible': bool(ws is not None and reset_item is not None and reset_item.eligible and inv is not None),
                         'reasons': removal_reasons, 'reset_handle': ws.reset_handle if ws else None,
                         'estimated_freed_bytes': reset_item.reclaimable_bytes if reset_item else 0,
                         'frees_storage': bool(reset_item and reset_item.reclaimable_bytes),
@@ -224,6 +224,87 @@ def song_row(snap, inv, sid, label, ts, pinned, build_info) -> dict:
                                             ('approved_revisions', len(ts.revisions) >= LIM['revisions'])) if hit],
     }
     return row
+
+
+PAGE = 32                          # songs per page of `inspect.timing_retention`: compact rows; full detail is one song at a time
+MAX_SONGS = 512                    # ADR 0043: the accepted maximum number of songs holding retained timing knowledge
+CURSOR_INVALID = 'SELECTION_INVALID'
+CURSOR_STALE = 'REVIEW_STALE'
+
+
+def _known(snap) -> list:
+    labels = song_labels(snap)
+    return sorted(((labels.get(s, s), s) for s, ts in snap.timing.songs.items() if not ts.empty and s in labels))
+
+
+def _compact(row: dict) -> dict:
+    """One browsable line of the library: enough to choose a song, none of its per-document detail (`song_id` selects that)."""
+    w, a = row['working'], row['approved']
+    b = row.get('backup')
+    return {'song_id': row['song_id'], 'label': row['label'], 'state': row['state'],
+            'rehearsal_observations': w['rehearsal_observations']['count'], 'working_profiles': w['working_profiles']['count'],
+            'approved_revisions': a['count'], 'current_revision': a['current_revision'],
+            'at_limit': row['at_limit'], 'unique_bytes': row['storage']['unique_bytes'],
+            'reclaimable_now_bytes': row['storage']['reclaimable_now_bytes'],
+            'recovery': None if b is None else b['state'], 'covers_playback': None if b is None else b['covers_playback'],
+            'covers_editing': None if b is None else b['covers_editing'],
+            'published_performances': row['published_performances']['using_timing'],
+            'working_removal_eligible': row['working']['removal']['eligible']}
+
+
+def _cursor(generation: int, offset: int) -> str:
+    return f'g{generation}-{offset}'
+
+
+def _parse(cursor: str, generation: int):
+    import re
+    m = re.fullmatch(r'g(\d{1,12})-(\d{1,6})', cursor or '')
+    if m is None:
+        return CURSOR_INVALID, None
+    if int(m.group(1)) != generation:
+        return CURSOR_STALE, None                       # the library changed since the page was read: browse again from the start
+    return None, int(m.group(2))
+
+
+def timing_page(snap, inv, *, cursor=None, song_id=None) -> dict:
+    """`inspect.timing_retention`: bounded, deterministic access to EVERY song that retains timing knowledge (up to `MAX_SONGS`), derived from ONE
+    snapshot. Songs are ordered by (label, song id); a page is `PAGE` compact rows and carries `next_cursor` (bound to the snapshot generation:
+    a cursor from another generation is refused as stale, never silently continued, so no row is skipped or repeated). `song_id` selects the full
+    detail of one song and says exactly why it is absent when it is: `no_timing_knowledge` (retained song without timing), `not_retained` (not in
+    the library), or `not_in_page` is never used: a selection is independent of paging. Capability `unavailable` is distinct from enabled-and-empty."""
+    gen = snap.generation
+    base = {'generation': gen, 'page_size': PAGE, 'maximum_songs': MAX_SONGS, 'automatic_removal': False, 'preselected': []}
+    if snap.state == 'unavailable' or snap.library is None or snap.timing is None:
+        why = STORE_UNAVAILABLE if snap.state == 'unavailable' or snap.library is None else TIMING_NOT_ENABLED
+        return {'capability': 'unavailable', 'unavailable_because': [why], 'songs': [], 'total_songs': 0, 'next_cursor': None, **base}
+    known = _known(snap)
+    pinned = pins_by_revision(snap)
+    prov = {sid: tuple(snap.timing.provenance[sid].names) if sid in snap.timing.provenance else () for sid in {s for _, s in known}}
+    info = {'provenance': lambda sid: prov.get(sid, ())}
+    if song_id is not None:
+        labels = song_labels(snap)
+        if song_id not in labels:
+            state, row = 'not_retained', None
+        elif song_id not in snap.timing.songs or snap.timing.songs[song_id].empty:
+            state, row = 'no_timing_knowledge', None
+        else:
+            state = 'knowledge'
+            row = song_row(snap, inv, song_id, labels[song_id], snap.timing.songs[song_id], pinned, info)
+        return {'capability': 'available', 'unavailable_because': [], 'selected': song_id, 'song_state': state, 'song': row,
+                'songs': [], 'total_songs': len(known), 'next_cursor': None, **base}
+    off = 0
+    if cursor is not None:
+        bad, off = _parse(cursor, gen)
+        if bad:
+            return {'refused': bad, 'detail': 'the continuation is malformed' if bad == CURSOR_INVALID
+                    else 'the library changed since this page; start again from the first page'}
+        if off > len(known):
+            return {'refused': CURSOR_INVALID, 'detail': 'the continuation is outside the library'}
+    page = known[off:off + PAGE]
+    rows = [_compact(song_row(snap, inv, sid, label, snap.timing.songs[sid], pinned, info)) for label, sid in page]
+    nxt = off + len(page)
+    return {'capability': 'available', 'unavailable_because': [], 'retention_understood': inv is not None, 'songs': rows,
+            'total_songs': len(known), 'offset': off, 'next_cursor': _cursor(gen, nxt) if nxt < len(known) else None, **base}
 
 
 def timing_view(snap, inv) -> dict:
@@ -274,7 +355,7 @@ def timing_view(snap, inv) -> dict:
         store.update({'working_bytes': None, 'protected_bytes': None, 'potentially_reclaimable_bytes': None, 'reclaimable_now_bytes': None,
                       'uncertain_because': [RETENTION_NOT_UNDERSTOOD]})
     return {'capability': 'available', 'unavailable_because': [], 'retention_understood': understood, 'songs': rows,
-            'total_songs': len(known), 'truncated': len(known) > MAX_ROWS, 'storage': store,
+            'total_songs': len(known), 'truncated': len(known) > MAX_ROWS, 'more_via': 'inspect.timing_retention', 'storage': store,
             'limits': {'rehearsal_observations_per_song': LIM['observations'], 'working_profiles_per_song': LIM['candidates'],
                        'approved_revisions_per_song': LIM['revisions'], 'timing_category_ceiling_bytes': LIM['category_ceiling_bytes']},
             'removal_of_approved_revisions': {'available': False, 'decision': D_T6_1, 'reason': REMOVAL_LINEAGE_DECISION},

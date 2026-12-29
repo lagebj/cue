@@ -50,6 +50,14 @@ def _inventory_of(snap: Snapshot):
     return memo[1]
 
 
+def timing_page_of(store):
+    """The bounded `inspect.timing_retention` page of ONE snapshot (the inventory is memoised per snapshot)."""
+    def page(cursor, song_id):
+        snap = store.snapshot()
+        return TRT.timing_page(snap, _inventory_of(snap), cursor=cursor, song_id=song_id)
+    return page
+
+
 def library_view(snap: Snapshot, capabilities: dict | None = None) -> dict:
     """The content of `inspect.library` over the real store. `capabilities` overrides what the wiring actually provides
     (V4.3: export, restore and archival are 'available' only when a backup service is attached)."""

@@ -58,7 +58,7 @@ class WorkingKnowledge(Base):
         self.assertEqual(w['working_profiles']['current_version'], 2)
         self.assertEqual(w['association']['state'], 'current')
         self.assertFalse(w['association']['active'])
-        self.assertTrue(w['removal']['available'])
+        self.assertTrue(w['removal']['eligible'])
         self.assertEqual(w['removal']['reasons'], [])
         self.assertFalse(w['removal']['preselected'])
         self.assertFalse(w['removal']['removes_approved_knowledge'])
@@ -185,7 +185,7 @@ class StorageRepresentation(Base):
         self.assertFalse(t['retention_understood'])
         self.assertIsNone(t['storage']['reclaimable_now_bytes'])
         w = t['songs'][0]
-        self.assertFalse(w['working']['removal']['available'])
+        self.assertFalse(w['working']['removal']['eligible'])
         self.assertIn('RETENTION_NOT_UNDERSTOOD', w['working']['removal']['reasons'])
         self.assertIsNone(w['backup'])
 

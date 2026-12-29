@@ -10,7 +10,7 @@ from unittest import mock
 
 from cue.controller.storage_capability import StorageProvider
 from cue.modes import Mode
-from cue.store.view import library_view, storage_view
+from cue.store.view import library_view, storage_view, timing_page_of
 from tests.backuprig import Lifecycle
 from tests.controllerrig import SimulatedController, enter, make_core
 from tests.pinrig import PinRig
@@ -20,14 +20,15 @@ PROMPT = 1.0
 
 
 class Wired:
-    def __init__(self):
-        self.r = PinRig()
+    def __init__(self, songs=None, backup=True):
+        self.r = PinRig(**({'songs': songs} if songs else {}))
         self.l = Lifecycle(store_rig=self.r)
         self.l.service.synchronous = False
         self.app = None
         self.l.service.idle = lambda: self.app is not None and not self.app.playback_active
         self.provider = StorageProvider(storage_view(self.r.store, self.r.shared if hasattr(self.r, 'shared') else self.r.store.shared), None,
-                                        lambda: library_view(self.r.store.snapshot()), backup=self.l.service)
+                                        lambda: library_view(self.r.store.snapshot()),
+                                        backup=self.l.service if backup else None, timing_page=timing_page_of(self.r.store))
         self.core, self.app, self.player = make_core(modes=ALL, creative=self.provider)
         self.c = SimulatedController(self.core)
         self.c.connect()

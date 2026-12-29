@@ -18,7 +18,7 @@ from ..storage import timing_review as TRV
 from ..storage.view import StorageView
 from .core import CapabilityProvider, Handled
 
-INSPECTIONS = ('inspect.storage', 'inspect.storage_entities', 'inspect.storage_review', 'inspect.backup_review')
+INSPECTIONS = ('inspect.storage', 'inspect.storage_entities', 'inspect.storage_review', 'inspect.backup_review', 'inspect.timing_retention')
 LIBRARY_INSPECTION = 'inspect.library'
 BACKUP_OPS = ('storage.reconcile', 'inspect.media', 'inspect.archives', 'inspect.backup_plan', 'inspect.restore_plan', 'inspect.backup_status',
               'inspect.transaction', 'media.prepare', 'media.release', 'storage.backup', 'storage.restore',
@@ -64,8 +64,9 @@ def _reason(code: str) -> str:
 
 
 class StorageProvider(CapabilityProvider):
-    def __init__(self, view: StorageView, executor=None, library=None, backup=None):
+    def __init__(self, view: StorageView, executor=None, library=None, backup=None, timing_page=None):
         self.view = view
+        self.timing_page = timing_page   # callable(cursor, song_id) -> the bounded `inspect.timing_retention` page of ONE snapshot; None: not served
         self.backup = backup         # None: no backup, restore or media capability exists
         self.executor = executor or (ArchiveExecutor(backup) if backup is not None else None)
         self.observe_timeout = 2.0   # seconds the device scan may take before the request is refused (F06)
@@ -163,9 +164,29 @@ class StorageProvider(CapabilityProvider):
             return self.view.review(payload['disposition'], list(payload['entity_ids']))
         if operation == 'inspect.backup_review':
             return self.view.backup(payload['receipt_id'])
+        if operation == 'inspect.timing_retention':
+            return None if self.timing_page is None else self.timing_page(payload.get('cursor'), payload.get('song_id'))
         if operation == LIBRARY_INSPECTION and self.library is not None:
-            return self.library()     # an immutable snapshot of the durable library: no I/O, no lock
+            return self._library_with_capabilities()     # an immutable snapshot of the durable library: no I/O, no lock
         return None
+
+    def _library_with_capabilities(self) -> dict:
+        """The library view with what THIS appliance can actually do about its retention. A row's `working.removal.eligible` says the retained
+        material satisfies the retention, protection and recovery rules; `management.capabilities` says whether an executor exists here;
+        `management.executable_now` says whether a request could be admitted this moment (a storage transaction is not running and the
+        appliance is idle). Three different questions; the view never answers one with another."""
+        lib = dict(self.library())
+        t = lib.get('timing')
+        if isinstance(t, dict):
+            caps = self.removal_capabilities()
+            busy = bool(self.backup is not None and self.backup.busy())
+            idle = bool(self.backup is not None and self.backup.idle())
+            lib['timing'] = {**t, 'management': {
+                'capabilities': caps, 'transaction_active': busy,
+                'executable_now': {'working_timing_removal': bool(caps['working_timing_removal'] and not busy and idle),
+                                   'approved_revision_removal': False},
+                'wiring': 'storage job of the backup service' if caps['working_timing_removal'] else 'not attached: removal is not offered'}}
+        return lib
 
     def _prepare_backup_op(self, op: str, p: Mapping):
         b = self.backup
@@ -237,7 +258,9 @@ class StorageProvider(CapabilityProvider):
             return self._handle_backup_op(operation, payload, prepared)
         if operation in INSPECTIONS or (operation == LIBRARY_INSPECTION and self.library is not None):
             if prepared is None:      # a review or receipt the appliance does not hold
-                return Handled('rejected', 'SELECTION_INVALID')
+                return Handled('rejected', 'CAPABILITY_UNAVAILABLE' if operation == 'inspect.timing_retention' else 'SELECTION_INVALID')
+            if isinstance(prepared, dict) and prepared.get('refused'):
+                return Handled('rejected', prepared['refused'], prepared.get('detail', ''))
             return Handled('accepted', None, 'Read-only storage information.', prepared)
         if operation in ('storage.archive', 'storage.remove') and (self.executor is not None or self.timing_removal_available()):
             op = R.ARCHIVE if operation == 'storage.archive' else R.REMOVE

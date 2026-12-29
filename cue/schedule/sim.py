@@ -19,7 +19,9 @@ from cue.status import AudioStatus
 
 from . import plan as P
 from .devices import Admission, DeviceProfile, Purpose, Refusal, admit, bound_interface_lost
+from .context import Invalidation
 from .scheduler import CueScheduler
+from .timed import admit_timing
 
 
 @dataclass(frozen=True)
@@ -165,7 +167,7 @@ class SimulatedSession:
     when the plan or the asset binding is refused."""
 
     def __init__(self, plan, data, channel_map, generation=0, faults: Faults | None = None, interface=None, domain_assets=None, *,
-                 bound: BoundAssets | None = None):
+                 bound: BoundAssets | None = None, timing=None):
         """`bound` is the snapshot an admission boundary already validated: it is executed as is and `data` is never read again.
         Without it (standalone construction) the material is validated here, once, from `data`."""
         v = P.validate_plan(plan)
@@ -180,6 +182,10 @@ class SimulatedSession:
         self.plan, self.faults, self.interface, self.generation = plan, faults or Faults(), interface, generation
         self.backend = SimulatedBackend(plan, bound, {b: (int(c[0]), int(c[1])) for b, c in dict(channel_map).items()})
         self.sched = CueScheduler(plan, generation, starter=self._starter)
+        self.timing = timing                 # V5T: an admitted TimingRuntime or None (a cue with no adaptive layer has none)
+        if timing is not None:
+            timing.bind(self.sched)
+        self._timed = False
         self.now = 0
         self.unconfirmed = False          # backend fact: sound may still be present; the LIFECYCLE authority is the engine
         self._ack_at = None
@@ -238,11 +244,17 @@ class SimulatedSession:
         nothing is collected: a very long advance of an indefinite cue holds no event list."""
         target, out = self.now + frames, []
         emit = sink or out.append
+        if self.timing is not None and not self._timed:
+            self._timed = True
+            self._timing_step(emit)
         while self.now < target:
             nxt = self.sched.next_event_frame
             stops = [target]
             if nxt is not None:
                 stops.append(nxt + 1)
+            wake = None if self.timing is None else self.timing.next_wake(self.now)
+            if wake is not None:
+                stops.append(wake)
             if self._ack_at is not None:
                 stops.append(self._ack_at + 1)
             if self.sched.state == 'aborting':
@@ -253,6 +265,8 @@ class SimulatedSession:
             self._after(events)
             for e in events:
                 emit(e)
+            if self.timing is not None and not self.sched.terminal:
+                self._timing_step(emit)
             if self._ack_at is not None and self._ack_at < step:
                 ack = self.sched.acknowledge_abort(self._ack_at)
                 self._ack_at = None
@@ -268,6 +282,17 @@ class SimulatedSession:
                 emit(e)
         return tuple(out)
 
+    def _timing_step(self, emit) -> None:
+        """The timing driver runs between scheduler steps. A failure inside it is a failed timing worker: it is contained here, becomes the
+        authored fallback for resource exhaustion and can never reach the STOP, abort or release path."""
+        try:
+            evs = self.timing.at(self.now)
+        except Exception as e:                       # noqa: BLE001 - containment is the point
+            evs = self.timing.fault(self.now, e)
+        self._after(evs)
+        for e in evs:
+            emit(e)
+
     def _after(self, events) -> None:
         self.backend.apply(events)
         for e in events:
@@ -277,7 +302,9 @@ class SimulatedSession:
                 self.unconfirmed = True
             elif e.kind == 'cue_failed':
                 # decided by the structured cause, never by the wording of the description
-                if e.cause == 'failure':
+                if e.cause == 'timing_loss':
+                    self.unconfirmed = False       # the authored release ran to its end: silence is positively established
+                elif e.cause == 'failure':
                     self.backend.silence(e.frame)
                     self.unconfirmed = self.faults.stop_all_fails
                 else:                          # abort_failure / abort_timeout: the abort was still owed an acknowledgement
@@ -298,6 +325,7 @@ class GoResult:
     admission: Admission | None = None
 
 
+TIMING_KINDS = ('timing_state', 'layer_timing', 'timing_worker_failed')
 LOG_SEAM_LIMIT = 256       # most recent loop-seam events kept for diagnostics; operational (non-seam) events of an instance are all kept
 
 
@@ -321,7 +349,7 @@ class SimulatedPlayback:
     The engine is the single lifecycle authority: this controller keeps no silence or completion state of its own."""
 
     def __init__(self, engine: PreparedCueEngine, plans: dict, data: dict, profiles: dict, status, purpose=Purpose.SIMULATION,
-                 faults=None, *, domain_assets):
+                 faults=None, *, domain_assets, timing_env=None):
         self.engine, self.plans, self.data, self.profiles, self.status = engine, plans, data, profiles, status   # status: () -> AudioStatus
         self.domain_assets, self.purpose, self.faults = tuple(domain_assets), purpose, faults or Faults()
         self.session: SimulatedSession | None = None
@@ -330,16 +358,24 @@ class SimulatedPlayback:
         self._seams: deque = deque(maxlen=LOG_SEAM_LIMIT)
         self._count = 0
         self.seams_dropped = 0
+        self.timing_env = timing_env           # V5T: the frozen timing environment (None = no adaptive capability configured)
+        self._tlog: deque = deque(maxlen=LOG_SEAM_LIMIT)
+        self.timing_dropped = 0
+        self.last_timing_admission = None
 
     # -- diagnostics: bounded; events themselves are returned to (or streamed for) the caller ---------------------------------
     @property
     def log(self) -> list:
         """Events of the CURRENT instance: every operational event plus the most recent seams (`seams_dropped` counts the rest)."""
-        return [e for _, e in sorted(self._milestones + list(self._seams), key=lambda x: x[0])]
+        return [e for _, e in sorted(self._milestones + list(self._seams) + list(self._tlog), key=lambda x: x[0])]
 
     def _record(self, e) -> None:
         self._count += 1
-        if e.kind == 'seam':
+        if e.kind in TIMING_KINDS:                      # timing transitions are diagnostics: bounded like seams
+            if len(self._tlog) == self._tlog.maxlen:
+                self.timing_dropped += 1
+            self._tlog.append((self._count, e))
+        elif e.kind == 'seam':
             if len(self._seams) == self._seams.maxlen:
                 self.seams_dropped += 1
             self._seams.append((self._count, e))
@@ -381,11 +417,21 @@ class SimulatedPlayback:
         self.last_admission = adm
         if not adm.ok:
             return GoResult(False, 'refused before audio: ' + ', '.join(adm.codes), adm)
+        try:
+            tadm, runtime = admit_timing(plan, self.timing_env, self.purpose)
+        except Exception as e:                                # a timing admission failure is a refusal, never a half start
+            tadm, runtime = None, None
+            adm = self.last_admission = _refused(self.purpose, Refusal('TIMING_ADMISSION_FAILED', f'{type(e).__name__}: {e}'))
+            return GoResult(False, 'refused before audio: TIMING_ADMISSION_FAILED', adm)
+        self.last_timing_admission = tadm
+        if not tadm.ok:
+            adm = self.last_admission = _refused(self.purpose, *tadm.refusals)
+            return GoResult(False, 'refused before audio: ' + ', '.join(adm.codes), adm)
         f = self.faults
         try:                                                  # prepare execution from the ADMITTED snapshot and route, before committing
             session = SimulatedSession(plan, None, adm.route, 0,
                                        Faults(set(f.fail_start), set(f.fail_release), f.abort_ack_delay, f.stop_all_fails), adm.interface,
-                                       bound=bound)
+                                       bound=bound, timing=runtime)
         except Exception as e:                                # nothing is committed: lifecycle, generation and session are untouched
             adm = self.last_admission = _refused(self.purpose, Refusal('EXECUTION_PREPARATION_FAILED', f'{type(e).__name__}: {e}'))
             return GoResult(False, 'refused before audio: EXECUTION_PREPARATION_FAILED', adm)
@@ -395,6 +441,10 @@ class SimulatedPlayback:
         session.bind_generation(gen)
         self.session = session
         self._milestones, self._seams, self._count, self.seams_dropped = [], deque(maxlen=LOG_SEAM_LIMIT), 0, 0
+        self._tlog, self.timing_dropped = deque(maxlen=LOG_SEAM_LIMIT), 0
+        ctx = getattr(self.timing_env, 'contexts', None)
+        if ctx is not None:
+            ctx.begin_execution(cue.cue_id, gen)
         try:
             self.engine.event('started', gen)
             self._deliver(session.advance(1), gen)           # frame 0: every layer due at the start
@@ -428,8 +478,20 @@ class SimulatedPlayback:
             return self.stop()
         if name in self.NAVIGATION:
             self.sync()
-            return self.engine.command(name)
+            before = (self.engine.index, self.engine.state)
+            try:
+                return self.engine.command(name)
+            finally:
+                self._navigated(name, before)
         return None
+
+    def _navigated(self, name, before) -> None:
+        """Only a navigation that TOOK EFFECT invalidates the timing context (one ignored during playback never disturbs tracking)."""
+        ctx = getattr(self.timing_env, 'contexts', None)
+        took = {'reset': (State.READY, State.COMPLETE, State.ERROR), 'next': (State.READY, State.ERROR),
+                'previous': (State.READY, State.ERROR, State.COMPLETE)}[name]
+        if ctx is not None and before[1] in took:
+            ctx.invalidate(Invalidation.RESET if name == 'reset' else Invalidation.NAVIGATION)
 
     def stop(self) -> str | None:
         self.sync()
@@ -474,6 +536,10 @@ class SimulatedPlayback:
     def _deliver(self, events, gen) -> None:
         for e in events:
             self._record(e)
+            if e.kind in ('cue_complete', 'cue_settled', 'cue_failed', 'abort_acknowledged'):
+                ctx = getattr(self.timing_env, 'contexts', None)
+                if ctx is not None:
+                    ctx.end_execution()
             if e.kind == 'cue_complete':
                 self.engine.event('ended', gen)
             elif e.kind == 'cue_settled':

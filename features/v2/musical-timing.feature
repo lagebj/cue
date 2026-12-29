@@ -93,14 +93,14 @@ Feature: Following the band without a click: musical clock, timing states, rehea
     Then the free-running layers start immediately
     And the beat-synchronised layer waits or follows its authored tolerant opening until an eligible tempo source and measured phase, or an authored provisional anchor strategy, permit it; a tempo prior alone never starts it
 
-  @status:planned @spec:A110 @adr:0038
+  @status:implemented @spec:A110 @adr:0038 @test:tests.test_timing_layers.OpeningSituationTests.test_C_without_evidence_the_wait_ends_in_the_authored_fallback_never_an_invented_tempo @test:tests.test_timing_layers.TempoAndPhaseAreDifferentClaimsTests.test_a_go_anchor_alone_never_starts_a_beat_layer_and_creates_no_tempo
   Scenario: Early tempo acquisition never invents a tempo
     Given a timing-sensitive cue and a reference that has produced too little evidence
     When the clock is acquiring
     Then it reports "acquiring" and no tempo value
     And no hard-coded or default BPM is ever used
 
-  @status:planned @spec:A110 @adr:0038
+  @status:implemented @spec:A110 @adr:0038 @test:tests.test_timing_layers.LateEventTests.test_no_event_is_ever_placed_before_the_frame_at_which_it_was_decided @test:tests.test_timing_layers.LateEventTests.test_a_late_phase_enters_only_at_the_next_future_entry_never_retroactively
   Scenario: A first note is never aligned retrospectively
     Given a cue whose first timing-sensitive event is due before any evidence exists
     When GO is pressed
@@ -164,21 +164,21 @@ Feature: Following the band without a click: musical clock, timing states, rehea
     Then the state becomes "reference lost" then "fallback active" and only the authored fade runs
     And STOP, the other layers and the cue's completion semantics are unaffected
 
-  @status:planned @spec:A112 @adr:0038 @adr:0041
+  @status:implemented @spec:A112 @adr:0038 @adr:0041 @test:tests.test_timing_degradation.TableTests.test_every_situation_class_importance_and_fallback_combination_resolves_exactly_as_the_specification_says @test:tests.test_timing_degradation.TableTests.test_the_plan_validator_refuses_what_would_leave_a_situation_unanswered_or_a_beat_return
   Scenario: No unapproved fallback is ever used
     Given an arrangement whose timing-sensitive layer has an approved fallback
     When timing evidence is lost
     Then the layer does not keep playing at a fixed wrong tempo, is not silently muted if essential, is not substituted, does not change timing class and triggers no other cue
     And the song position is not advanced
 
-  @status:planned @spec:A112 @adr:0041 @adr:0018
+  @status:implemented @spec:A112 @adr:0041 @adr:0018 @test:tests.test_timing_degradation.ImportanceAndAuthoredStrategyTests.test_an_essential_loss_with_no_authored_strategy_stops_the_cue_safely_it_is_never_a_completion @test:tests.test_timing_degradation.ImportanceAndAuthoredStrategyTests.test_the_failure_uses_the_authored_bounded_release_not_an_abrupt_mute
   Scenario: An essential timing loss with no authored strategy stops the cue safely like a required-layer failure
     Given a cue whose essential beat-synchronised layer has no strategy covering the loss
     When the reference is lost
     Then the cue stops with its authored bounded release and a visible fault
     And it is not counted as completion, the same cue is re-armed and nothing advances
 
-  @status:planned @spec:A112 @adr:0038
+  @status:implemented @spec:A112 @adr:0038 @test:tests.test_timing_degradation.FailureTableScenarioTests.test_reference_loss_then_reacquisition_pulse_returns_gradually_where_authored_beat_does_not_restart
   Scenario: Recovery after reference loss is gradual, bounded and never starts audio
     Given a cue in fallback after a lost reference whose authored contract allows return
     When confidence recovers
@@ -191,7 +191,7 @@ Feature: Following the band without a click: musical clock, timing states, rehea
     When the clock evaluates each
     Then each is reported as clipping, unreliable or insufficient and never as a good estimate
 
-  @status:planned @spec:A112 @adr:0038
+  @status:implemented @spec:A112 @adr:0038 @test:tests.test_timing_degradation.TimingNeverDrivesLifecycleTests.test_timing_state_changes_never_change_the_engine_the_generation_or_the_armed_cue @test:tests.test_timing_workload_context.ContextTests.test_a_timing_state_change_never_changes_the_control_epoch_or_the_mode
   Scenario: Timing state changes never change the mode or the control epoch
     Given any timing state transition
     When it occurs
@@ -227,14 +227,14 @@ Feature: Following the band without a click: musical clock, timing states, rehea
     Then STOP responds within its target and free-running playback continues uninterrupted
     And observation is degraded or suspended
 
-  @status:planned @spec:A119 @adr:0038
+  @status:implemented @spec:A119 @adr:0038 @test:tests.test_timing_degradation.FailureTableScenarioTests.test_resource_exhaustion_degrades_observation_first_and_never_to_an_unapproved_fallback @test:tests.test_timing_degradation.TableTests.test_an_optional_layer_can_never_reach_an_unapproved_muting
   Scenario: A resource shortfall never turns into an unapproved musical fallback
     Given adaptive observation is suspended to protect playback
     When the timing-sensitive layer loses its estimate
     Then only the authored fallback applies, or readiness refuses before GO
     And no other behaviour is chosen to save a resource metric
 
-  @status:planned @spec:A119 @adr:0038
+  @status:implemented @spec:A119 @adr:0038 @test:tests.test_timing_workload_context.WorkloadClassTests.test_only_listed_combinations_are_admitted_and_the_rest_are_refused @test:tests.test_timing_workload_context.WorkloadClassTests.test_an_unsupported_combination_refuses_go_and_nothing_starts
   Scenario: A combination that is not listed as supported is not ready
     Given a cue whose adaptive layer count exceeds the qualified supported combination for the device profile
     When the cue is armed
@@ -412,7 +412,7 @@ Feature: Following the band without a click: musical clock, timing states, rehea
     When the operator presses GO before any live evidence exists
     Then the layer starts on the approved prior as its tempo source and adapts gradually as reliable observations arrive, never snapping
 
-  @status:planned @spec:A127 @adr:0038 @adr:0041
+  @status:implemented @spec:A127 @adr:0038 @adr:0041 @test:tests.test_timing_layers.TempoAndPhaseAreDifferentClaimsTests.test_a_beat_layer_is_never_started_on_tempo_alone_live @test:tests.test_timing_layers.TempoAndPhaseAreDifferentClaimsTests.test_a_beat_layer_is_never_started_on_a_prior_alone
   Scenario: Beat-synchronised playback is refused when only tempo is known
     Given a beat-synchronised layer with no reliable measured beat phase and no authored provisional anchor strategy, but an eligible tempo source (a reliable live estimate or an eligible timing prior)
     When the operator presses GO
@@ -425,7 +425,7 @@ Feature: Following the band without a click: musical clock, timing states, rehea
     Then the layer starts from the provisional anchor at the tempo of that source, shown as provisional, not as tracking
     And the anchor is treated as an operator-provided reference, not proof that the band is in phase
 
-  @status:planned @spec:A127 @adr:0038 @adr:0041
+  @status:implemented @spec:A127 @adr:0038 @adr:0041 @test:tests.test_timing_layers.TempoAndPhaseAreDifferentClaimsTests.test_a_go_anchor_alone_never_starts_a_beat_layer_and_creates_no_tempo
   Scenario: A provisional GO anchor alone never starts a beat-synchronised layer
     Given a beat-synchronised layer that authors a provisional GO anchor but has no eligible tempo source
     When the operator presses GO
@@ -462,25 +462,25 @@ Feature: Following the band without a click: musical clock, timing states, rehea
     When it is not approved, or is approved but not published and activated
     Then PERFORMANCE does not use it, and only an explicit approval followed by publication of a new immutable revision and its activation lets it serve as the pinned approved prior
 
-  @status:planned @spec:A127 @adr:0038
+  @status:implemented @spec:A127 @adr:0038 @test:tests.test_timing_layers.ProvisionalAnchorLifecycleTests.test_measured_phase_replaces_the_anchor_by_bounded_smooth_correction @test:tests.test_timing_layers.ProvisionalAnchorLifecycleTests.test_the_correction_steps_are_each_bounded_and_the_phase_does_not_jump
   Scenario: Measured phase replaces a provisional anchor through bounded smooth correction
     Given a layer running on a provisional anchor
     When reliable observed beat phase arrives within the correctable range
     Then the layer converges smoothly to the measured phase with no abrupt phase jump, no catch-up playback and no retroactive triggering of missed events
 
-  @status:planned @spec:A127 @adr:0038 @adr:0041
+  @status:implemented @spec:A127 @adr:0038 @adr:0041 @test:tests.test_timing_layers.ProvisionalAnchorLifecycleTests.test_substantial_disagreement_follows_the_authored_fallback_and_does_not_chase
   Scenario: Substantial disagreement between provisional and measured phase follows the authored fallback
     Given a layer on a provisional anchor and measured phase that disagrees beyond the qualified bound
     When the evidence is reliable
     Then the layer does not chase it and follows its authored fallback and other layers of the cue are decided on their own
 
-  @status:planned @spec:A127 @adr:0038 @adr:0041
+  @status:implemented @spec:A127 @adr:0038 @adr:0041 @test:tests.test_timing_layers.ProvisionalAnchorLifecycleTests.test_the_anchor_expires_when_no_reliable_observation_arrives
   Scenario: A provisional anchor expires when reliable observations do not arrive
     Given a layer on a provisional anchor and no reliable observation for the qualified time
     When the time passes
     Then the anchor expires, the layer follows its authored fallback and the provisional anchor is never held indefinitely nor reported as measured
 
-  @status:planned @spec:A127 @adr:0038
+  @status:implemented @spec:A127 @adr:0038 @test:tests.test_timing_layers.LateEventTests.test_a_start_with_no_future_entry_follows_the_fallback_it_is_omitted_not_played_late @test:tests.test_timing_layers.LateEventTests.test_a_missed_authored_offset_is_omitted_for_an_optional_layer_and_fails_an_essential_one
   Scenario: Late acquisition of phase never plays missed events
     Given a beat-synchronised layer that was held and a phase that becomes reliable late
     When the layer re-enters

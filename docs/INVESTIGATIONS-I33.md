@@ -26,3 +26,7 @@ Status: **software investigation complete on synthetic traces (2026-12-29, found
 5. Real workload on the OptiPlex is I35 and is not run.
 
 **Raised for the owner:** nothing blocks. No architectural conflict was found: ADR 0038's statement that the musical clock is an interpretation layered on the sample timeline holds for starts.
+
+## V5T resolution (2026-12-29)
+
+Late events, coupled layers, non-integral seams, the per-layer time map, block-size replay and STOP during timing changes are resolved on the production scheduler in V5T (see [MUSICAL-TIMING](MUSICAL-TIMING.md)), still on SIMULATED evidence. Remaining: real clocks, real reference and DSP behaviour (V6T).

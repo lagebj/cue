@@ -31,3 +31,13 @@ def full_receipt(r, song='alpha'):
     rid = current_receipt(r, song)
     assert rid is not None
     return rid
+
+
+def clean_dest(a, songs=('gamma',)):
+    """A genuinely clean appliance with timing enabled, a rig that can approve revisions and no `alpha`: the destination of a restore under the
+    archived song identity. Returns (Lifecycle, PinRig)."""
+    from tests.pinrig import PinRig
+    pr = PinRig(songs=songs)
+    d = Lifecycle(store_rig=pr, media_dir=a.media)
+    a.dests.append(d)
+    return d, pr

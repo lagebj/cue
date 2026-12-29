@@ -449,6 +449,26 @@ def _check_song(s: TimingSong, sid: str) -> None:
         raise _corrupt('a working association and a current candidate exist together or not at all', song=sid)
 
 
+def canonical(s: 'TimingSong') -> 'TimingSong':
+    """PR 40 F11: the ONE canonicalisation of a song's lineage, applied at the mutation boundary of EVERY accepted change before the strict validator
+    runs (decoding stays strict and never repairs). A removal marker exists only while a retained revision's `supersedes` or a retained candidate's
+    `based_on` names it, so any mutation that changes those references (discarding a candidate, a reset, an approval that retires a candidate, a
+    retention eviction, a removal) may leave a marker unreferenced; it is dropped here. The allocation high-water mark, every retained identity and
+    number, every supersession and every candidate provenance are untouched; nothing is fabricated; the result is deterministic and never larger.
+    A lineage that explains nothing and equals the legacy numbering becomes None (the exact legacy form); a lineage-only song (no revision at all)
+    keeps its high-water mark."""
+    lin = s.lineage
+    if lin is None:
+        return s
+    named = {r.supersedes for r in s.revisions if r.supersedes} | {c.based_on for c in s.candidates if c.based_on}
+    keep = tuple(m for m in lin.removed if m.revision_id in named)
+    idx = [r.index for r in s.revisions]
+    new = None if (not keep and idx == list(range(1, len(idx) + 1)) and lin.next_index == len(idx) + 1) else Lineage(lin.next_index, keep)
+    if new == lin:
+        return s
+    return TimingSong(s.observations, s.candidates, s.revisions, s.working, s.current, s.context, new)
+
+
 def advance_lineage(lin: Lineage | None, allocated: int) -> Lineage | None:
     """The lineage after `allocated` was just given to a new revision: unchanged for a song that never removed one (the legacy rule stays exact),
     otherwise the high-water mark moves past it. It never decreases."""

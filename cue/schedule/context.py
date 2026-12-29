@@ -95,9 +95,14 @@ class TimingContexts:
         self.executed.add(cue_id)
         self.cue_id, self.generation = cue_id, generation
 
-    def end_execution(self) -> None:
+    def end_execution(self, generation: int | None = None) -> bool:
+        """The execution of `generation` has positively ended. A stale or duplicate callback of an OLDER generation changes nothing while a
+        newer generation owns the context. Without a generation (direct use) the current owner ends."""
+        if generation is not None and self.generation is not None and self.generation != generation:
+            return False
         self.generation = None
         self.clock.release_execution()                     # a prior or anchor installed for the run never outlives it
+        return True
 
     def invalidate(self, reason: Invalidation) -> int:
         self.invalidations += 1

@@ -9,7 +9,7 @@ from unittest import mock
 from cue.domain.model import DomainError, Termination
 from cue.schedule import plan as P
 from cue.schedule.beatmap import BeatMap
-from cue.schedule.clock import ClockRelationship, TimingState as S, prior_from_approved, prior_from_candidate
+from cue.schedule.clock import ClockRelationship, TimingState as S, prior_from_approved, prior_from_candidate, SelectedCandidate
 from cue.schedule.context import Invalidation, TimingContexts
 from cue.schedule.devices import Purpose
 from cue.schedule.sim import AuthoredPreview, Faults, SimulatedSession
@@ -170,7 +170,7 @@ class F02IndependentPhaseReliabilityTests(unittest.TestCase):
         self.assertEqual((st['p1'], st['b1']), ('following', 'fallback'))        # the pulse layer needs tempo only; the beat layer needs phase
         fb = next(f for f, d in states_of(pb, 'b1') if d.startswith('fallback'))
         self.assertEqual(states_of(pb, 'b1')[-1][1], 'fallback:tempo_without_phase')
-        last_phase_mono = GO_MONO + 250                                           # the last report with phase, arrival frame 2000
+        last_phase_mono = GO_MONO                                                  # the last NEW beat arrived with the report at frame 0; the repeat at 2000 is not new evidence
         self.assertEqual(fb, -(-(last_phase_mono + POLICY.stale_ms + 1 - GO_MONO) * RATE // 1000))
         self.assertEqual(eng.state, State.PLAYING)
 
@@ -355,7 +355,7 @@ class F04ContextAndProvenanceBindingTests(unittest.TestCase):
     def test_candidate_timing_never_leaks_across_runs_modes_or_contexts(self):
         cand = prior_from_candidate(TR.candidate(), PASSAGE, SONG, selected=True)
         ctx = armed_contexts(mode=TimingMode.REHEARSAL)
-        pb, eng, r = go([adaptive('p1', P_, opening=Opening(prior_allowed=True))], (), 1, mode=TimingMode.REHEARSAL, prior=cand, contexts=ctx)
+        pb, eng, r = go([adaptive('p1', P_, opening=Opening(prior_allowed=True))], (), 1, mode=TimingMode.REHEARSAL, prior=cand, verified=SelectedCandidate(SONG, TR.candidate()), contexts=ctx)
         self.assertEqual(ctx.clock.prior.source, 'candidate')                      # in the rehearsal run: yes
         pb.stop()
         pb.advance(2)
@@ -537,15 +537,16 @@ class F06TimingFailuresNeverPreventStopTests(unittest.TestCase):
         self.assertTrue(pb.session.timing.dead)
         self.check_stopped(pb, eng, pb.session.now)
 
-    def test_a_failing_fault_handler_is_contained_while_running_and_layers_keep_their_last_geometry(self):
+    def test_a_failing_fault_handler_is_contained_and_every_layer_is_resolved_never_left_following_a_frozen_map(self):
+        """Before (PR 42 first pass): the layers kept their last geometry, following a map nothing would ever revise again. After: the admitted
+        fallback is applied without the failed worker (see F09 tests for the full matrix)."""
         pb, eng = self.running()
-        before = pb.session.timing.layer_states()
+        self.assertEqual(set(pb.session.timing.layer_states().values()), {'following'})
         self.boom(pb.session.timing, 'at', 'fault')
         pb.advance(30000)                                                            # does not raise
         self.assertTrue(pb.session.timing.dead)
-        self.assertEqual(pb.session.timing.layer_states(), before)                  # no half-applied fallback, no invented state
+        self.assertNotIn('following', pb.session.timing.layer_states().values())
         self.assertIn('timing_worker_failed', [e.kind for e in pb.log])
-        self.assertEqual(eng.state, State.PLAYING)
         self.check_stopped(pb, eng, pb.session.now)
 
     def test_stop_during_every_timing_state_does_not_depend_on_the_timing_path(self):

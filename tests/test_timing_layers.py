@@ -3,7 +3,7 @@ opening situations, tempo-only and anchor-only refusal, provisional anchors, lat
 import dataclasses
 import unittest
 
-from cue.schedule.clock import ClockRelationship, TimingState as S, prior_from_approved, prior_from_candidate
+from cue.schedule.clock import ClockRelationship, TimingState as S, prior_from_approved, prior_from_candidate, SelectedCandidate
 from cue.schedule.scheduler import CueScheduler
 from cue.state import State
 from tests import timingrig as TR
@@ -111,9 +111,9 @@ class OpeningSituationTests(unittest.TestCase):
 
     def test_an_unapproved_candidate_never_influences_performance_but_may_in_rehearsal(self):
         cand = prior_from_candidate(TR.candidate(), PASSAGE, SONG, selected=True)
-        pb, eng, r = go([self.pulse], prior=cand)
+        pb, eng, r = go([self.pulse], prior=cand, verified=SelectedCandidate(SONG, TR.candidate()))
         self.assertEqual(pb.last_timing_admission.prior_refusal, 'PRIOR_CANDIDATE_FORBIDDEN')
-        pb, eng, r = go([self.pulse], total=1, mode=TimingMode.REHEARSAL, prior=cand)
+        pb, eng, r = go([self.pulse], total=1, mode=TimingMode.REHEARSAL, prior=cand, verified=SelectedCandidate(SONG, TR.candidate()))
         self.assertIsNone(pb.last_timing_admission.prior_refusal)
         self.assertEqual(pb.session.timing.clock.prior.source, 'candidate')          # identified as candidate timing, not approved
         self.assertEqual(pb.last_timing_admission.openings[0][1], 'start')
@@ -169,7 +169,7 @@ class TempoAndPhaseAreDifferentClaimsTests(unittest.TestCase):
 
     def test_a_candidate_prior_does_not_establish_beat_phase_either(self):
         cand = prior_from_candidate(TR.candidate(), PASSAGE, SONG, selected=True)
-        pb, eng, r = go([self.beat()], mode=TimingMode.REHEARSAL, prior=cand)
+        pb, eng, r = go([self.beat()], mode=TimingMode.REHEARSAL, prior=cand, verified=SelectedCandidate(SONG, TR.candidate()))
         self.assertEqual(pb.last_timing_admission.openings[0][1], 'authored_rate')
 
     def test_a_go_anchor_alone_never_starts_a_beat_layer_and_creates_no_tempo(self):

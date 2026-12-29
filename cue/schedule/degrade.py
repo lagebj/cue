@@ -56,10 +56,11 @@ class Outcome(str, Enum):
     FAIL_CUE = 'fail_cue'
 
 
-def situation_of(view, cls, *, resource_degraded: bool = False, anchor_ok: bool = True) -> Situation | None:
+def situation_of(view, cls, *, resource_degraded: bool = False, anchor_ok: bool = True, anchor_violated: bool = False) -> Situation | None:
     """The dominating situation a layer of class `cls` sees, or None when nothing is wrong. Severity order: resource, loss, unreliable
     reference, ambiguity, stale, disagreement with the profile, unusable phase, return. `anchor_ok` is False when this layer's
-    provisional anchor expired or disagrees beyond its authored bound."""
+    provisional anchor expired or disagrees beyond its authored bound; `anchor_violated` is True when this layer relied on the anchor and the
+    disagreement seen while it was provisional exceeded ITS bound (the shared clock having become measured does not erase that)."""
     if resource_degraded or view.suspended:
         return S.RESOURCE_EXHAUSTION
     if view.state is TimingState.REFERENCE_LOST:
@@ -75,7 +76,7 @@ def situation_of(view, cls, *, resource_degraded: bool = False, anchor_ok: bool 
             return S.REACQUIRED
     if view.profile_disagreement and view.tempo_source == 'live':
         return S.PROFILE_DISAGREEMENT
-    if cls is B_ and not phase_usable(view, anchor_ok):
+    if cls is B_ and not phase_usable(view, anchor_ok, anchor_violated):
         return S.TEMPO_WITHOUT_PHASE
     return None
 
@@ -90,13 +91,13 @@ def tempo_source_ok(view, prior_allowed: bool) -> bool:
     return bool(live or prior)
 
 
-def phase_usable(view, anchor_ok: bool) -> bool:
+def phase_usable(view, anchor_ok: bool, anchor_violated: bool = False) -> bool:
     """Beat phase a beat-synchronised layer may use: measured and trusted (never disagreeing beyond the clock bound), or an authored
     provisional anchor that is still valid. The capture/playback relationship must be trusted for any phase-dependent operation."""
     if not view.phase_trusted or view.map is None:
         return False
     if view.phase == 'measured':
-        return not view.phase_disagreement
+        return not view.phase_disagreement and not anchor_violated
     return view.phase == 'provisional' and view.anchor_declared and anchor_ok
 
 

@@ -27,7 +27,7 @@ from collections import deque
 from dataclasses import dataclass
 from enum import Enum
 
-from cue.domain.timing import TEMPO_MBPM, VerifiedApprovedMeaning, VerifiedPublishedPin, document_digest
+from cue.domain.timing import CandidateProfile, TEMPO_MBPM, VerifiedApprovedMeaning, VerifiedPublishedPin, document_digest
 
 from .beatmap import TEMPO_BOUNDS, BeatMap
 
@@ -195,14 +195,32 @@ def prior_from_approved(verified, passage_key: str, *, song_id: str | None = Non
                        meaning.revision_digest, True, age_days, False, meaning.profile_digest)
 
 
-def prior_from_candidate(profile, passage_key: str, song_id: str, *, selected: bool, age_days: int = 0) -> TimingPrior:
-    """From the existing candidate-profile contract. Provenance is the candidate's own lineage; it is never an approved revision."""
+@dataclass(frozen=True)
+class SelectedCandidate:
+    """The operator's explicit selection of ONE candidate profile for a REHEARSAL evaluation run: the authoritative content a candidate prior
+    is checked against (the existing immutable `CandidateProfile`, its own lineage and digest). It is never an approved revision, it is
+    not persisted and it creates no candidate management: it only says WHICH document, for WHICH song, the operator selected."""
+    song_id: str
+    profile: CandidateProfile
+
+    def __post_init__(self):
+        if not isinstance(self.profile, CandidateProfile) or not isinstance(self.song_id, str):
+            raise ValueError('a SelectedCandidate names a song and an existing CandidateProfile')
+
+
+def prior_from_candidate(selection, passage_key: str, song_id: str | None = None, *, selected: bool = True, age_days: int = 0) -> TimingPrior:
+    """From the existing candidate-profile contract. Provenance is the candidate's own lineage (`based_on`, the approved revision it evolved
+    from, or None) and the exact document digest; it is never an approved revision. `selection` is a `SelectedCandidate` (or a bare
+    CandidateProfile with `song_id`, which `prior_refusal` will still refuse unless the SAME document is selected by the operator)."""
+    profile = selection.profile if isinstance(selection, SelectedCandidate) else selection
+    song_id = selection.song_id if isinstance(selection, SelectedCandidate) else song_id
     p = _passage(profile, passage_key)
     return TimingPrior('candidate', song_id, passage_key, None if p is None else p.opening.tempo_mbpm,
-                       0 if p is None else p.opening.pulse_confidence_ppt, None, None, True, age_days, selected, document_digest(profile))
+                       0 if p is None else p.opening.pulse_confidence_ppt, None, profile.lineage.based_on, True, age_days, selected,
+                       document_digest(profile))
 
 
-def prior_refusal(prior, *, mode, song_id, passage_key, verified, policy) -> str | None:
+def prior_refusal(prior, *, mode, song_id, passage_key, verified, policy, cue_ordinal=None) -> str | None:
     """None when the prior is ELIGIBLE (spec 7.5.5a), else the stable refusal code. No bound is ever lowered for a candidate. For an
     approved prior, `verified` is the result of the existing verification contracts and every number and identity of the prior is
     compared with it: PERFORMANCE needs a verified PUBLISHED pin (an approved revision that is not published never serves a performance)."""
@@ -219,10 +237,18 @@ def prior_refusal(prior, *, mode, song_id, passage_key, verified, policy) -> str
     if prior.source == 'candidate':
         if mode is not TimingMode.REHEARSAL:
             return 'PRIOR_CANDIDATE_FORBIDDEN'      # an unapproved candidate never influences PERFORMANCE
-        if not prior.selected:
-            return 'PRIOR_NOT_SELECTED'
-        if not prior.provenance_known:
+        if not prior.selected or not isinstance(verified, SelectedCandidate):
+            return 'PRIOR_NOT_SELECTED'             # a caller-supplied flag is a claim: only the operator's selection of the document is proof
+        if not (prior.provenance_known and prior.profile_digest):
             return 'PRIOR_PROVENANCE_UNKNOWN'
+        if verified.song_id != song_id or prior.profile_digest != document_digest(verified.profile) \
+                or prior.revision_digest != verified.profile.lineage.based_on:
+            return 'PRIOR_CANDIDATE_MISMATCH'       # not the selected candidate: other document, other song or contradictory lineage
+        p = _passage(verified.profile, passage_key)
+        if p is None:
+            return 'PRIOR_ABSENT'
+        if (p.opening.tempo_mbpm, p.opening.pulse_confidence_ppt) != (prior.tempo_mbpm, prior.pulse_confidence_ppt):
+            return 'PRIOR_CONTENT_MISMATCH'         # same digest label, different numbers: re-derived from the selected content
     else:
         if not (prior.provenance_known and prior.revision_digest and prior.profile_digest):
             return 'PRIOR_PROVENANCE_UNKNOWN'
@@ -238,6 +264,9 @@ def prior_refusal(prior, *, mode, song_id, passage_key, verified, policy) -> str
         p = _passage(meaning.profile, passage_key)
         if p is None:
             return 'PRIOR_ABSENT'
+        assoc = next((a for a in meaning.revision.associations if a.key == passage_key), None)
+        if assoc is None or (cue_ordinal is not None and assoc.cue_ordinal not in (None, cue_ordinal)):
+            return 'PRIOR_PASSAGE_UNASSOCIATED'      # the revision does not associate this passage with this cue
         if (p.opening.tempo_mbpm, p.opening.pulse_confidence_ppt) != (prior.tempo_mbpm, prior.pulse_confidence_ppt):
             return 'PRIOR_CONTENT_MISMATCH'          # same label, different profile content
     if prior.pulse_confidence_ppt < policy.prior_min_conf_ppt:
@@ -315,6 +344,7 @@ class ClockView:
     phase_trusted: bool
     position_ticks: int | None        # the shared musical position of this frame (None until a phase reference exists)
     phase_age_ms: int | None = None   # age of the latest report that carried RELIABLE phase evidence (a tempo-only report never refreshes it)
+    anchor_error_frames: int = 0      # the LARGEST disagreement (frames) between measured phase and the provisional anchor's map while it was provisional
 
 
 @dataclass(frozen=True)
@@ -357,6 +387,7 @@ class MusicalClock:
         self.signal = None               # the latest reported signal status
         self.reason = None               # why the latest evidence was unusable: 'silence' | 'unreliable' | 'ambiguity' | 'low_confidence'
         self.last_capture = {}           # per kind of evidence: strictly increasing capture counters (a duplicate or delayed report is refused)
+        self.last_beat = None            # (capture_frame, tick) of the latest ACCEPTED beat claim: a repeated beat is not new phase evidence
         self.phase_good = None           # mono_ms of the latest report with reliable phase evidence
         self.phase_low = False           # the latest report that claimed a beat said its phase confidence is below the bound
         self.last_correction = None      # capture frame of the latest applied tempo or phase correction
@@ -367,6 +398,7 @@ class MusicalClock:
         self.anchor = None               # (position_tick, go_frame) while provisional
         self.profile_disagreement = self.phase_disagreement = False
         self.phase_error = None
+        self.anchor_err_max = 0          # largest |phase error| seen while the phase was provisional: a global conversion to measured does not erase it
         self.good_streak = 0
         self.state = TimingState.ACQUIRING if self.required else TimingState.NOT_REQUIRED
         self.state_since = 0
@@ -422,6 +454,7 @@ class MusicalClock:
         never becomes 'measured' by waiting. It places nothing unless a tempo source exists."""
         if self.anchor is None and self.phase != 'measured':
             self.anchor = (position_tick, go_frame)
+            self.anchor_err_max = 0
             self._maybe_anchor_map(go_frame)
 
     def _maybe_anchor_map(self, now_frame):
@@ -458,8 +491,12 @@ class MusicalClock:
         age_ms = age_frames * 1000 // self.rate
         if age_ms > self.policy.stale_ms:
             self.finding('DELAYED', now_frame)
-            self.last_capture[kind] = cf
-            return 'DELAYED'                                         # a late arrival is never fresh: it manufactures no freshness
+            return 'DELAYED'                                         # a late arrival is never fresh: it manufactures no freshness and no watermark
+        if isinstance(obs, EstimateReport):
+            bad = self._invalid_estimate(obs)                        # COMPLETE validation first: a rejected report changes NOTHING
+            if bad is not None:
+                self.finding(bad, now_frame)
+                return bad
         self.last_capture[kind] = cf
         at = mono_ms - age_ms                                        # the instant the evidence was CAPTURED, on the monotonic scale
         if isinstance(obs, PulseObservation):
@@ -480,12 +517,29 @@ class MusicalClock:
             self.reason = 'silence' if sig is Signal.ABSENT else 'unreliable'
         return 'accepted'
 
+    def _invalid_estimate(self, r: EstimateReport) -> str | None:
+        """Why a report is refused as a whole (None when it is acceptable). Pure: no state is read for update, none is written."""
+        if not isinstance(r.signal, Signal) or not (isinstance(r.tempo_conf_ppt, int) and isinstance(r.phase_conf_ppt, int)
+                                                    and 0 <= r.tempo_conf_ppt <= PPT and 0 <= r.phase_conf_ppt <= PPT):
+            return 'MALFORMED'
+        if r.tempo_mbpm is not None and not (isinstance(r.tempo_mbpm, int) and not isinstance(r.tempo_mbpm, bool)
+                                             and TEMPO_BOUNDS[0] <= r.tempo_mbpm <= TEMPO_BOUNDS[1]):
+            return 'MALFORMED'
+        bcf, bt = r.beat_capture_frame, r.beat_tick
+        if (bcf is None) != (bt is None):
+            return 'MALFORMED'                                       # a beat claim is a capture frame AND a position, or nothing
+        if bcf is not None:
+            if not (type(bcf) is int and type(bt) is int and 0 <= bcf <= r.capture_frame):
+                return 'MALFORMED'                                   # a beat is heard before (or at) the report that claims it
+            if self.last_beat is not None:
+                if bcf < self.last_beat[0]:
+                    return 'OUT_OF_ORDER'                            # phase evidence never goes backwards in capture time
+                if bcf == self.last_beat[0] and bt != self.last_beat[1]:
+                    return 'MALFORMED'                               # the same heard beat cannot be two musical positions
+        return None
+
     def _estimate(self, r: EstimateReport, now_frame: int, mono_ms: int) -> str:
         p = self.policy
-        if not isinstance(r.signal, Signal) or not (0 <= r.tempo_conf_ppt <= PPT and 0 <= r.phase_conf_ppt <= PPT):
-            return 'MALFORMED'
-        if r.tempo_mbpm is not None and not (isinstance(r.tempo_mbpm, int) and TEMPO_BOUNDS[0] <= r.tempo_mbpm <= TEMPO_BOUNDS[1]):
-            return 'MALFORMED'
         self.ambiguity, self.signal = r.ambiguity, r.signal
         usable = (r.signal is Signal.PRESENT and r.ambiguity is None and r.tempo_mbpm is not None
                   and r.tempo_conf_ppt >= p.min_tempo_conf_ppt and p.min_mbpm <= r.tempo_mbpm <= p.max_mbpm)
@@ -504,11 +558,18 @@ class MusicalClock:
         self.tempo_source = 'live'
         shift = 0
         self.phase_conf = r.phase_conf_ppt
-        claimed = r.beat_capture_frame is not None and r.beat_tick is not None
-        if claimed and not (isinstance(r.beat_capture_frame, int) and 0 <= r.beat_capture_frame <= r.capture_frame):
-            return 'MALFORMED'                                       # a beat is heard before (or at) the report that claims it
-        phase_ok = claimed and r.phase_conf_ppt >= p.min_phase_conf_ppt
-        if claimed and not phase_ok:
+        claimed = r.beat_capture_frame is not None
+        fresh_beat = False
+        if claimed:
+            repeated = self.last_beat is not None and r.beat_capture_frame == self.last_beat[0]
+            beat_age_ms = (r.capture_frame - r.beat_capture_frame) * 1000 // self.rate
+            # A repeat of the latest beat is information, not NEW phase evidence (it neither refreshes nor clears anything); a beat heard
+            # longer ago than the freshness bound is history. Reports need not carry a new beat: beats are as far apart as the music is.
+            fresh_beat = not repeated and beat_age_ms <= p.stale_ms
+            if not repeated:
+                self.last_beat = (r.beat_capture_frame, r.beat_tick)
+        phase_ok = fresh_beat and r.phase_conf_ppt >= p.min_phase_conf_ppt
+        if fresh_beat and not phase_ok:
             self.phase_low = True                                    # an explicit statement that the phase is NOT reliable now
         if phase_ok and not self._trusted:
             self.phase = 'untrusted' if self.phase != 'measured' else self.phase
@@ -531,6 +592,8 @@ class MusicalClock:
                 return 'accepted'
             err = bf - self.map.frame_of(r.beat_tick)
             self.phase_error = err
+            if self.phase == 'provisional':
+                self.anchor_err_max = max(self.anchor_err_max, abs(err))
             if abs(err) > p.max_phase_error_frames:
                 self.phase_disagreement = True        # never chased and never snapped: the map is left as it is
             elif allowed:
@@ -587,7 +650,7 @@ class MusicalClock:
         return ClockView(self.state, self.tempo, self.tempo_source, None if self.prior is None else self.prior.source, self.tempo_conf,
                          phase, self.phase_conf, self.map, age, fresh, degraded, self.ambiguity, self.profile_disagreement,
                          self.phase_disagreement, self.phase_error, self.suspended, mono_ms - self.state_since, self.live_ever,
-                         prior_active, self.anchor is not None, self.reason if degraded else None, self._trusted, pos, phase_age)
+                         prior_active, self.anchor is not None, self.reason if degraded else None, self._trusted, pos, phase_age, self.anchor_err_max)
 
     def _tick(self, now_frame, mono_ms) -> int:
         """Advance the state machine to `mono_ms` (monotonic: a step backwards is refused and reported). Returns the clamped time."""

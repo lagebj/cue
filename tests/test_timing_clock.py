@@ -1,9 +1,10 @@
 """V5T: the shared musical clock (A108, A110, A127). SIMULATED evidence only: no estimator exists. Policy values are synthetic fixtures."""
 import dataclasses
 import unittest
+from cue.domain import timing as TD
 
 from cue.schedule.clock import (PULSE_HISTORY, Ambiguity, ClockRelationship, EstimateReport, MusicalClock, PulseObservation, Signal,
-                                SignalReport, TimingMode, TimingPrior, TimingState, prior_from_approved, prior_from_candidate, prior_refusal)
+                                SignalReport, TimingMode, TimingPrior, TimingState, prior_from_approved, prior_from_candidate, prior_refusal, SelectedCandidate)
 from tests import timingrig as T
 from tests.v5trig import *
 
@@ -429,14 +430,16 @@ class PriorEligibilityTests(unittest.TestCase):
 
     def test_an_unapproved_candidate_never_influences_performance(self):
         cand = prior_from_candidate(T.candidate(), 'p1', SONG, selected=True)
-        self.assertEqual(self.refusal(cand, ver=None), 'PRIOR_CANDIDATE_FORBIDDEN')
+        self.assertEqual(self.refusal(cand, ver=SelectedCandidate(SONG, T.candidate())), 'PRIOR_CANDIDATE_FORBIDDEN')
         self.assertEqual(self.refusal(cand, mode=TimingMode.PERFORMANCE), 'PRIOR_CANDIDATE_FORBIDDEN')
 
     def test_a_selected_candidate_is_eligible_in_rehearsal_only_and_only_when_explicitly_selected(self):
         sel = prior_from_candidate(T.candidate(), 'p1', SONG, selected=True)
         unsel = prior_from_candidate(T.candidate(), 'p1', SONG, selected=False)
-        self.assertIsNone(self.refusal(sel, mode=TimingMode.REHEARSAL, ver=None))
-        self.assertEqual(self.refusal(unsel, mode=TimingMode.REHEARSAL, ver=None), 'PRIOR_NOT_SELECTED')
+        chosen = SelectedCandidate(SONG, T.candidate())
+        self.assertIsNone(self.refusal(sel, mode=TimingMode.REHEARSAL, ver=chosen))
+        self.assertEqual(self.refusal(unsel, mode=TimingMode.REHEARSAL, ver=chosen), 'PRIOR_NOT_SELECTED')
+        self.assertEqual(self.refusal(sel, mode=TimingMode.REHEARSAL, ver=None), 'PRIOR_NOT_SELECTED')     # a flag is a claim, not a selection
 
     def test_an_approved_unpublished_revision_may_serve_a_rehearsal_only_when_verified(self):
         p = prior_from_approved(self.V.meaning, 'p1', song_id=SONG)
@@ -448,10 +451,15 @@ class PriorEligibilityTests(unittest.TestCase):
                                    ('provenance_known', False, 'PRIOR_PROVENANCE_UNKNOWN'), ('tempo_mbpm', None, 'PRIOR_ABSENT')):
             cand = dataclasses.replace(prior_from_candidate(T.candidate(), 'p1', SONG, selected=True), **{field: value})
             app = self.approved(**{field: value})
-            self.assertEqual(self.refusal(cand, mode=TimingMode.REHEARSAL, ver=None), code, field)
+            want = 'PRIOR_CONTENT_MISMATCH' if field == 'pulse_confidence_ppt' else code
+            self.assertEqual(self.refusal(cand, mode=TimingMode.REHEARSAL, ver=SelectedCandidate(SONG, T.candidate())), want, field)
             self.assertEqual(self.refusal(app), code if field != 'pulse_confidence_ppt' else 'PRIOR_CONTENT_MISMATCH', field)
         cand = dataclasses.replace(prior_from_candidate(T.candidate(), 'p1', SONG, selected=True), tempo_mbpm=30_000)
-        self.assertEqual(self.refusal(cand, mode=TimingMode.REHEARSAL, ver=None), 'PRIOR_OUT_OF_RANGE')
+        self.assertEqual(self.refusal(cand, mode=TimingMode.REHEARSAL, ver=SelectedCandidate(SONG, T.candidate())), 'PRIOR_CONTENT_MISMATCH')
+        slow = T.candidate(passages=tuple(T.passage(i, opening=TD.OpeningPrior(30_000, 800), tempo=TD.TempoRange(30_000, 30_000, 31_000)) if i == 1
+                                          else T.passage(i) for i in range(3)))              # the SELECTED document itself holds the out-of-range tempo
+        self.assertEqual(self.refusal(prior_from_candidate(slow, 'p1', SONG, selected=True), mode=TimingMode.REHEARSAL,
+                                      ver=SelectedCandidate(SONG, slow)), 'PRIOR_OUT_OF_RANGE')
 
     def test_creative_mode_has_no_timing_prior_at_all(self):
         self.assertEqual(self.refusal(self.approved(), mode=TimingMode.CREATIVE), 'PRIOR_MODE_FORBIDDEN')

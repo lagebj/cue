@@ -21,7 +21,7 @@ from . import plan as P
 from .devices import Admission, DeviceProfile, Purpose, Refusal, admit, bound_interface_lost
 from .context import Invalidation
 from .scheduler import CueScheduler, Event
-from .timed import TimingRuntime, admit_timing
+from .timed import contain, TimingRuntime, admit_timing
 
 
 @dataclass(frozen=True)
@@ -255,11 +255,11 @@ class SimulatedSession:
             self._timed = True
             self._timing_step(emit)
         while self.now < target:
+            wake = self._wake(emit)               # first: a contained failure may change what the scheduler must do next
             nxt = self.sched.next_event_frame
             stops = [target]
             if nxt is not None:
                 stops.append(nxt + 1)
-            wake = self._wake()
             if wake is not None:
                 stops.append(wake)
             if self._ack_at is not None:
@@ -288,33 +288,53 @@ class SimulatedSession:
                 emit(e)
         return tuple(out)
 
-    def _wake(self):
+    def _wake(self, emit):
         """The timing driver's next decision frame. Only while the cue is `running`: once STOP, abort or failure owns the cue the release path
-        depends on no timing computation, and a failing wake calculation is a failed timing worker, never a failed STOP."""
+        depends on no timing computation. A failing wake calculation is a failed timing worker: it is contained (never left as a dead
+        runtime with unresolved layers) and never a failed STOP."""
         t = self.timing
         if t is None or t.dead or self.sched.state != 'running' or self.sched.command_pending:
             return None
         try:
             return t.next_wake(self.now)
-        except Exception:                              # noqa: BLE001 - containment is the point
-            t.dead = True
+        except Exception as e:                         # noqa: BLE001 - containment is the point
+            self._contain(e, emit)
             return None
 
+    def _contain(self, exc, emit) -> None:
+        """A timing worker failure (evaluation, wake calculation or its own fault handler). Resolution does not depend on the failed worker:
+        the runtime's `fault` first, then the module-level bounded `contain`, then the controlled cue failure. Runs at most once."""
+        t = self.timing
+        if t.dead:
+            return
+        try:
+            evs = t.fault(self.now, exc)
+        except Exception:                              # noqa: BLE001 - the fault handler failed too
+            try:
+                evs = contain(t, self.now, exc)
+            except Exception:                          # noqa: BLE001 - last resort: the established controlled failure
+                t.dead = True
+                evs = (Event(self.now, 'timing_worker_failed', None, type(exc).__name__),)
+                try:
+                    self.sched.fail(None, self.now, 'timing failed and could not be contained')
+                except Exception:                      # noqa: BLE001
+                    pass
+        t.dead = True
+        self._after(evs)
+        for e in evs:
+            emit(e)
+
     def _timing_step(self, emit) -> None:
-        """The timing driver runs between scheduler steps, and only while the scheduler is `running`. A failure inside it is a failed timing
-        worker: it is contained here, becomes the authored fallback for resource exhaustion and can never reach the STOP, abort or release
-        path; a failing fault handler is contained too (the layers then keep their last admitted geometry and the worker stays dead)."""
+        """The timing driver runs between scheduler steps, and only while the scheduler is `running`. Any failure inside it is contained as a
+        failed timing worker (`_contain`) and can never reach the STOP, abort or release path."""
         t = self.timing
         if t is None or t.dead or self.sched.state != 'running' or self.sched.command_pending:
             return
         try:
             evs = t.at(self.now)
         except Exception as e:                       # noqa: BLE001 - containment is the point
-            try:
-                evs = t.fault(self.now, e)
-            except Exception:                        # noqa: BLE001
-                t.dead = True
-                evs = (Event(self.now, 'timing_worker_failed', None, 'fault handler failed'),)
+            self._contain(e, emit)
+            return
         self._after(evs)
         for e in evs:
             emit(e)
@@ -468,14 +488,14 @@ class SimulatedPlayback:
         self.session = session
         self._milestones, self._seams, self._count, self.seams_dropped = [], deque(maxlen=LOG_SEAM_LIMIT), 0, 0
         self._tlog, self.timing_dropped = deque(maxlen=LOG_SEAM_LIMIT), 0
-        ctx = getattr(self.timing_env, 'contexts', None)
-        if ctx is not None:
-            ctx.begin_execution(cue.cue_id, gen)
         try:
+            if runtime is not None:
+                runtime.own(cue.cue_id, gen)                  # ownership of the ADMITTED context, inside the startup containment
             self.engine.event('started', gen)
             self._deliver(session.advance(1), gen)           # frame 0: every layer due at the start
         except Exception as e:                                # startup failed after the commit: controlled, never half-started
-            session.abandon()                                 # no re-execution of what failed; silence stays owed, in BOTH authorities
+            session.abandon()                                 # no re-execution of what failed; silence stays owed, in BOTH authorities;
+            # the context stays owned by this generation until silence is positively established (late acknowledgement)
             self.engine.event('error', gen, f'execution startup failed ({type(e).__name__}: {e})', unconfirmed=True)
         return GoResult(True, None, adm)
 
@@ -514,6 +534,8 @@ class SimulatedPlayback:
     def _navigated(self, name, before) -> None:
         """Only a navigation that TOOK EFFECT invalidates the timing context (one ignored during playback never disturbs tracking)."""
         ctx = getattr(self.timing_env, 'contexts', None)
+        if self.engine.termination_unconfirmed:
+            return                       # silence is still owed: tracking ownership is not disturbed
         took = {'reset': (State.READY, State.COMPLETE, State.ERROR), 'next': (State.READY, State.ERROR),
                 'previous': (State.READY, State.ERROR, State.COMPLETE)}[name]
         if ctx is not None and before[1] in took:
@@ -555,17 +577,24 @@ class SimulatedPlayback:
         if not self.engine.event('aborted', s.generation if generation is None else generation):
             return False
         s.confirm_silence()
+        self._release_context(s)                    # termination is now positively established
         return True
 
     late_abort_ack = late_silence_ack
 
+    def _release_context(self, session) -> None:
+        """Resolve ownership of the context ADMITTED for this session's own generation (a stale callback never touches a newer one)."""
+        t = session.timing
+        if t is not None:
+            t.release(session.generation)
+
     def _deliver(self, events, gen) -> None:
+        s = self.session
         for e in events:
             self._record(e)
-            if e.kind in ('cue_complete', 'cue_settled', 'cue_failed', 'abort_acknowledged'):
-                ctx = getattr(self.timing_env, 'contexts', None)
-                if ctx is not None:
-                    ctx.end_execution()
+            if s is not None and s.generation == gen and (e.kind in ('cue_complete', 'cue_settled', 'abort_acknowledged') or
+                                                          (e.kind == 'cue_failed' and not s.unconfirmed)):
+                self._release_context(s)       # positively ended; an uncertain failure keeps ownership until silence is confirmed
             if e.kind == 'cue_complete':
                 self.engine.event('ended', gen)
             elif e.kind == 'cue_settled':

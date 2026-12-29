@@ -41,6 +41,7 @@ class TimingEnvironment:
     contexts: object = None                   # TimingContexts holding the shared clock (evidence gathered before GO); None = a fresh clock. Bound to song, passage, mode, rate and relationship
     requested: frozenset = frozenset()        # further workload classes requested alongside playback and timing
     capability_available: bool = True         # the timing capability exists on this (simulated) configuration
+    cue_ordinal: int | None = None            # the zero-based ordinal of this cue in its song's cue list, when known: an approved passage must be associated with it
     mono_at_go_ms: int = 0                    # the monotonic time of frame 0 of the instance (evidence gathered earlier is older)
 
 
@@ -62,11 +63,12 @@ def _ceil_frame(ms: int, rate: int) -> int:
 
 class _L:
     """Per-layer execution record (volatile)."""
-    __slots__ = ('lt', 'spec', 'cls', 'state', 'since', 'reason', 'lmap', 'planned')
+    __slots__ = ('lt', 'spec', 'cls', 'state', 'since', 'reason', 'lmap', 'planned', 'reliant', 'anchor_released')
 
     def __init__(self, lt, spec):
         self.lt, self.spec, self.cls = lt, spec, spec.timing
         self.state, self.since, self.reason, self.lmap, self.planned = 'waiting', 0, None, None, None
+        self.reliant = self.anchor_released = False      # per-layer: has it relied on the provisional anchor, and has it converged within its own bound
 
 
 def _geometry(spec, lt):
@@ -76,15 +78,15 @@ def _geometry(spec, lt):
     return lt.start_tick, lt.intro_ticks, lt.loop_ticks, repeat, looping
 
 
-def _opening(view, lt, cls, *, anchor_ok: bool, hypothetical_anchor: bool, resource: bool):
+def _opening(view, lt, cls, *, anchor_ok: bool, hypothetical_anchor: bool, resource: bool, anchor_violated: bool = False):
     """(decision, situation): 'start' when the layer's class is satisfied, else 'wait' / the fallback outcome. Pure.
     `hypothetical_anchor` is True only at admission, where the GO that would declare an authorised anchor has not happened yet."""
-    sit = D.situation_of(view, cls, resource_degraded=resource, anchor_ok=anchor_ok)
+    sit = D.situation_of(view, cls, resource_degraded=resource, anchor_ok=anchor_ok, anchor_violated=anchor_violated)
     tempo = D.tempo_source_ok(view, lt.opening.prior_allowed) and not resource
     if cls is P.Timing.PULSE_FOLLOWING:
         ok = tempo
     else:
-        phase = D.phase_usable(view, anchor_ok) or (hypothetical_anchor and lt.anchor is not None and view.phase_trusted)
+        phase = D.phase_usable(view, anchor_ok, anchor_violated) or (hypothetical_anchor and lt.anchor is not None and view.phase_trusted)
         ok = tempo and phase
     if ok:
         return 'start', None
@@ -147,7 +149,7 @@ def admit_timing(plan, env, purpose=Purpose.SIMULATION, *, contexts=None):
     prior, prior_why = None, None
     if env.prior is not None:
         prior_why = prior_refusal(env.prior, mode=env.mode, song_id=plan.timing.song_id, passage_key=plan.timing.passage_key,
-                                  verified=env.verified, policy=env.policy)
+                                  verified=env.verified, policy=env.policy, cue_ordinal=env.cue_ordinal)
         prior = env.prior if prior_why is None else None
     gate = WorkloadGate(env.workload, asked, len(adaptive))
     resource = gate.timing_degraded
@@ -191,12 +193,26 @@ class TimingRuntime:
         self.failing = False
         self.dead = False                  # the timing path has failed: no further timing work, authored fallbacks already applied
         self.go_frame = 0
+        self.generation = None             # the execution generation that owns the admitted context
         self.last_event = None
         self.refused = 0                   # observations refused (scope, suspension, order): a bounded counter, not a history
         self.late_omitted = 0
         self.scope = None
         self.mono0 = env.mono_at_go_ms
         self.mono = lambda f: self.mono0 + f * 1000 // self.rate
+
+    # ---- ownership of the admitted timing context ------------------------------------------------------------------------------
+    def own(self, cue_id: str, generation: int) -> None:
+        """The committed execution takes ownership of the context ADMITTED with this runtime (never one looked up in a replaceable environment)."""
+        self.generation = generation
+        if self.ctx is not None:
+            self.ctx.begin_execution(cue_id, generation)
+
+    def release(self, generation: int) -> bool:
+        """Ownership ends for THIS execution's generation only, and only once its termination has been positively established."""
+        if self.ctx is None or generation != self.generation:
+            return False
+        return self.ctx.end_execution(generation)
 
     # ---- binding and activation --------------------------------------------------------------------------------------------------
     def bind(self, sched) -> None:
@@ -282,32 +298,33 @@ class TimingRuntime:
         return tuple(out)
 
     def fault(self, now: int, exc) -> tuple:
-        """The timing path itself failed (an exception in `at`). It can never reach the playback command path: the worker is treated as failed,
-        every adaptive layer follows its authored fallback for RESOURCE_EXHAUSTION and the runtime goes inert."""
-        self.dead = True
-        out: list = [Event(now, 'timing_worker_failed', None, type(exc).__name__)]
-        self.gate.apply(ResourceEvent(now, worker=WorkerState.FAILED))
-        sched = self.sched
-        if sched is None or sched.terminal or sched.state != 'running':
-            return tuple(out)
-        for l in self.layers:
-            if l.state in ('fallback', 'omitted'):
-                continue
-            if sched.terminal or sched.state != 'running':
-                break
-            self._apply(D._fallback(l.lt, Situation.RESOURCE_EXHAUSTION), l, None, now, 'resource_exhaustion', out)
-        return tuple(out)
+        """The timing path itself failed. It can never reach the playback command path: the worker is treated as failed and `contain` resolves
+        every adaptive layer by its authored fallback (RESOURCE_EXHAUSTION). Public so a caller can name the failure; `contain` is the logic."""
+        return contain(self, now, exc)
 
     # ---- per-layer decisions ----------------------------------------------------------------------------------------------------
     def _anchor_ok(self, l, view, now) -> bool:
+        """May THIS layer rely on the phase now? Per layer: a layer that relied on the provisional anchor keeps ITS OWN disagreement bound
+        even after the shared clock converged to measured phase (the conversion does not erase a violation of its policy); a layer that never
+        relied on an anchor needs only reliable measured phase and borrows nothing from another layer's anchor."""
         a = l.lt.anchor
+        if a is not None and view.phase == 'provisional':
+            l.reliant = True                      # from now on this layer's own authorisation is part of its start or continuation
+        if a is not None and l.reliant and not l.anchor_released and view.phase == 'measured' and not self._violated(l, view):
+            l.anchor_released = True              # converged within its own bound: from here it follows measured phase on its merits
         if view.phase == 'measured':
-            return True                    # reliable measured phase may satisfy every independently eligible layer
+            return True                           # reliable measured phase may satisfy every independently eligible layer
         if a is None:
-            return False                   # a layer that did not author a provisional anchor never borrows another layer's
+            return False                          # a layer that did not author a provisional anchor never borrows another layer's
         if now - self.go_frame >= a.expire_frames:
             return False
         return not (view.phase_error_frames is not None and abs(view.phase_error_frames) > a.max_disagreement_frames)
+
+    def _violated(self, l, view) -> bool:
+        """True when this layer relied on its provisional anchor and the disagreement seen meanwhile exceeded ITS OWN authored bound,
+        whether or not the shared phase has since become measured. Sticky until the layer leaves its reliance (it falls back)."""
+        a = l.lt.anchor
+        return a is not None and l.reliant and not l.anchor_released and abs(view.anchor_error_frames) > a.max_disagreement_frames
 
     def _layer(self, l, view, now, revisions, resource, out):
         sched, lid = self.sched, l.spec.layer_id
@@ -323,7 +340,7 @@ class TimingRuntime:
         if l.state == 'fallback':
             self._maybe_return(l, view, now, resource, out)
             return
-        sit = D.situation_of(view, l.cls, resource_degraded=resource, anchor_ok=anchor_ok)
+        sit = D.situation_of(view, l.cls, resource_degraded=resource, anchor_ok=anchor_ok, anchor_violated=self._violated(l, view))
         held = now - l.since if l.state == 'holding' else 0
         outcome = D.resolve(l.lt, l.cls, sit, held_frames=held)
         if outcome in (D.Outcome.FOLLOW, D.Outcome.RETURN, D.Outcome.ENTER):
@@ -338,7 +355,7 @@ class TimingRuntime:
 
     def _pending(self, l, view, now, resource, anchor_ok, out):
         sched, lid, lt = self.sched, l.spec.layer_id, l.lt
-        dec, sit = _opening(view, lt, l.cls, anchor_ok=anchor_ok, hypothetical_anchor=False, resource=resource)
+        dec, sit = _opening(view, lt, l.cls, anchor_ok=anchor_ok, hypothetical_anchor=False, resource=resource, anchor_violated=self._violated(l, view))
         if dec == 'start':
             chosen = self._start_frame(l, view, now)
             frame, tick = (None, None) if chosen is None else chosen
@@ -476,3 +493,37 @@ class TimingRuntime:
 
     def layer_states(self) -> dict:
         return {l.spec.layer_id: l.state for l in self.layers}
+
+
+def contain(rt: TimingRuntime, now: int, exc) -> tuple:
+    """Bounded containment of a failed timing worker (F09). Depends on NOTHING the worker owns (no clock, feed, wake calculation or fault
+    handler): only the plan's authored fallbacks and the scheduler's public seams. Runs at most once per instance (`dead` is set first, so
+    there is no retry loop). Every adaptive layer not already degraded resolves by its authored fallback for RESOURCE_EXHAUSTION: authored
+    rate, omission, or, for an essential layer with no authorised strategy, the established controlled timing failure. A seam that itself
+    fails escalates to the controlled failure; it is never ignored and never leaves a layer following a frozen timing map. Free-running
+    layers are not touched by the degradation (a cue failure ends the whole cue by its authored release, as for any required-layer failure)."""
+    already = rt.dead
+    rt.dead = True
+    out: list = [] if already else [Event(now, 'timing_worker_failed', None, type(exc).__name__)]
+    try:
+        rt.gate.apply(ResourceEvent(now, worker=WorkerState.FAILED))
+    except Exception:                                  # noqa: BLE001 - the gate is diagnostic here, never a precondition
+        pass
+    sched = rt.sched
+    if sched is None or sched.terminal or sched.state != 'running':
+        return tuple(out)
+    for l in rt.layers:
+        if l.state in ('fallback', 'omitted', 'failing'):
+            continue
+        if sched.terminal or sched.state != 'running':
+            break
+        try:
+            rt._apply(D._fallback(l.lt, Situation.RESOURCE_EXHAUSTION), l, None, now, 'resource_exhaustion', out)
+        except Exception:                              # noqa: BLE001 - escalate: the layer cannot be degraded safely
+            rt.failing = True
+            l.state = 'failing'
+            try:
+                out += sched.fail_for_timing(now, f'timing: layer {l.spec.layer_id} could not be degraded after a timing failure')
+            except Exception:                          # noqa: BLE001
+                sched.fail(None, now, 'timing containment failed')
+    return tuple(out)

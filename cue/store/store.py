@@ -100,6 +100,7 @@ class Snapshot:
     timing: object = None          # TR.TimingCatalog once timing is enabled (format 2), else None
     build_capabilities: object = field(default_factory=lambda: MappingProxyType({}))   # build_id -> (unsupported required capabilities, pinned timing revisions)
     build_timing: object = field(default_factory=lambda: MappingProxyType({}))   # build_id -> ({song_id: song revision_id}, pins) for builds that PIN timing (T4)
+    build_provenance: object = field(default_factory=lambda: MappingProxyType({}))   # build_id -> (provenance names, has reserved metadata) (T5 F01)
 
 
 @dataclass
@@ -704,7 +705,7 @@ class Store(TimingOps, TimingPins):
     def _publish_snapshot(self) -> None:
         cat, sel = self.catalog, self.selection
         roots = MappingProxyType(derive_roots(cat, sel, self._intents)) if cat else MappingProxyType({})
-        support, songs_of, capab, timing_of = {}, {}, {}, {}
+        support, songs_of, capab, timing_of, prov_of = {}, {}, {}, {}, {}
         if cat is not None:
             for rec in cat.builds:
                 hit = self._support.get(rec.build_id)
@@ -716,8 +717,10 @@ class Store(TimingOps, TimingPins):
                                                          tuple(e.song_id for e in pb.build.entries),
                                                          (CAP.unsupported(pb.required), len(pb.pins)),
                                                          (MappingProxyType({e.song_id: e.revision.revision_id for e in pb.build.entries}), tuple(pb.pins))
-                                                         if pb.pins else None)
+                                                         if pb.pins else None,
+                                                         (tuple(CAP.unsupported(CAP.provenance(pb.required, pb.pins, pb.stated))), bool(pb.reserved)))
                 support[rec.build_id], songs_of[rec.build_id], capab[rec.build_id] = hit[1], hit[2], hit[3]
+                prov_of[rec.build_id] = hit[5]
                 if hit[4] is not None:
                     timing_of[rec.build_id] = hit[4]
         evseq, rcpts, rest, tombs = self._evidence_view()
@@ -730,7 +733,7 @@ class Store(TimingOps, TimingPins):
             MappingProxyType(songs_of),
             MappingProxyType({rec.build_id: self.readiness(rec.build_id) for rec in (cat.builds if cat else ())}),
             self._uncertain is not None, rcpts, rest, tombs, evseq, cat.timing if cat else None, MappingProxyType(capab),
-            MappingProxyType(timing_of))
+            MappingProxyType(timing_of), MappingProxyType(prov_of))
 
     # -- readable published builds ---------------------------------------------------------------------------------
     def _load_build(self, build_id: str):
@@ -1366,6 +1369,49 @@ class Store(TimingOps, TimingPins):
             out.append(AssetSource(s.source, s.size, s.label, aid, s.expected_digest))
         return out
 
+    def project_restore(self, *, assets, edit, timing_restore=None, restored_build=None, category: str = 'created') -> dict:
+        """READ-ONLY projection of a library restoration (PR 39 F05): the SAME validators `commit_library` applies, run on the projected catalog,
+        so planning can never confirm what execution would refuse for a reason that is already knowable. Nothing is written, staged, reserved or
+        retained; no document or audio object is read (new content is represented by its digest and size).
+
+        `assets` = ((asset_id, label, digest, size), ...) of the content the restoration would retain, `edit`, `timing_restore` and
+        `restored_build` exactly as `commit_library` takes them. Refuses with the authoritative `StoreError` (identity, role and timing bounds, the
+        timing admission ceiling, individual-song and performance backup viability, the projected catalog and the storage reserve and ceilings);
+        returns the projected sizes otherwise. Execution revalidates against the real destination state at its own commit."""
+        from types import SimpleNamespace
+        with self._mutex:
+            self._need_writable()
+            cat = self.catalog
+            tr = self._plan_timing_restore(cat, timing_restore)
+            staged = [(SimpleNamespace(asset_id=a, label=lbl), SimpleNamespace(digest=d, size=n)) for a, lbl, d, n in assets]
+            new_cat = self._assemble(cat, staged, edit, (), (), None, category, timing=tr)
+            self._guard_library_for_timing(cat, new_cat)
+            if tr is not None:
+                self._guard_restored_timing(new_cat, tr)
+            bbytes = 0
+            if restored_build is not None:
+                new_cat, bdata, _ = self._prepare_restored_build(new_cat, restored_build, cat, projected=True)
+                bbytes = L.alloc(len(bdata))
+            data = S.encode_catalog(new_cat)
+            if new_cat.timing is not None and (tr is not None or restored_build is not None):
+                self._admit_timing_catalog(len(data))
+            old_cat = len(S.encode_catalog(cat))
+            novel = {d: n for _, _, d, n in assets if d not in cat.objects}
+            fin = sum(L.alloc(n) for n in novel.values()) + max(0, L.alloc(len(data)) - L.alloc(old_cat))
+            reqs = [Request(category, fin, fin + sum(L.alloc(n) for n in novel.values()) + L.alloc(len(data)) + 4 * L.ALLOC_BLOCK, 'temporary')]
+            if tr is not None and tr['docs']:
+                tfin = sum(L.alloc(len(b)) for d, b in tr['docs'].items() if d not in cat.objects)
+                reqs.append(Request(L.TIMING_CATEGORY, tfin, tfin + sum(L.alloc(len(b)) for b in tr['docs'].values()) + 2 * L.ALLOC_BLOCK, 'temporary'))
+            if bbytes:
+                reqs.append(Request('published', bbytes, bbytes + 2 * L.ALLOC_BLOCK, 'temporary'))
+            self.shared.sampler.refresh()
+            d = self.shared.ledger.probe(reqs)
+            if not d.ok:
+                raise StoreError(E.STORAGE_REFUSED, 'storage admission refused: ' + ', '.join(d.reasons),
+                                 {'reasons': list(d.reasons), **dict(d.detail)})
+            return {'catalog_bytes': len(data), 'new_content_bytes': sum(novel.values()), 'timing_documents': len(tr['docs']) if tr else 0,
+                    'build_bytes': bbytes}
+
     def _plan_timing_restore(self, cat: S.Catalog, spec: dict | None) -> dict | None:
         """T5: validate a timing restoration against the COMMITTED catalog before anything is written. `spec` = {'songs': {song_id:
         TimingSong}, 'docs': {digest: bytes}}, already expressed in this store's identities by the caller. The store never remaps and never
@@ -1600,7 +1646,7 @@ class Store(TimingOps, TimingPins):
             raise StoreError(E.GAIN_NOT_PLAYABLE, 'the archived pinned gains do not cover the build')
         return bid, build, pinned, pol
 
-    def _prepare_restored_build(self, new_cat, spec: dict, old_cat=None):
+    def _prepare_restored_build(self, new_cat, spec: dict, old_cat=None, projected: bool = False):
         """Inside a library commit, BEFORE its commit point and BEFORE anything is written: resolve the archived build against
         the NEW library, verify its closure, encode its immutable manifest and return the catalog that would name it. Pure:
         nothing is created here, so a refusal (an identity already taken, a damaged closure) touches nothing. Returns
@@ -1612,7 +1658,7 @@ class Store(TimingOps, TimingPins):
             raise StoreError(E.INVALID_LIBRARY, 'the resolved build is invalid',
                              {'violations': [f'{v.code} {v.path}' for v in bad][:8]})
         digests = tuple(sorted({a.digest.value for a in build.assets}))
-        problems = self._closure_problems(build, {d: new_cat.objects[d].size for d in digests})
+        problems = self._closure_problems(build, {d: new_cat.objects[d].size for d in digests}) if not projected else []   # a projection: nothing is on disk yet
         if problems:
             raise StoreError(E.INTEGRITY_FAILED, 'the asset closure is incomplete or damaged',
                              {'problems': [p.as_dict() for p in problems[:8]]})
@@ -1631,7 +1677,8 @@ class Store(TimingOps, TimingPins):
                 if p.song_id not in revs:
                     raise StoreError(E.TIMING_PIN_INVALID, 'a restored pin names a song the build does not contain', {'reason': 'SONG_NOT_IN_BUILD'})
                 try:
-                    self._verify_pin(new_cat, snap_lib, revs[p.song_id], p, memo)
+                    if not projected:        # a projection holds no document bytes yet: the archive's reader verified each pin, and execution verifies it again
+                        self._verify_pin(new_cat, snap_lib, revs[p.song_id], p, memo)
                 except T.TimingError as e:
                     raise StoreError(E.TIMING_PIN_INVALID, 'a restored pin does not verify against the exact song revision of this build',
                                      {'reason': e.code, 'song_id': p.song_id}) from e
@@ -2262,7 +2309,7 @@ class Store(TimingOps, TimingPins):
             rid = L.new_id()
             doc = EV.Receipt(rid, self._next_seq(), EV.STARTED, profile, scope, setlist_id, tuple(songs), digests,
                              export_id, media_id, media_label, None, 0, None, clock,
-                             None, None, tuple(tuple(f) for f in fingerprints), identity)
+                             None, None, tuple(tuple(f) for f in fingerprints), identity, build_id)
             data = EV.encode_receipt(doc, self.store_id)
             self._check_readable(data, lambda d, sid: EV.decode(d, sid, rid), self.store_id)
             txn = L.new_id()

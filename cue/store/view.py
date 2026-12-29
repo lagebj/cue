@@ -9,6 +9,7 @@ from ..domain import fingerprint as FP
 from ..domain import reconstruction as RC
 from ..storage import inventory as I
 from . import errors as E
+from . import timing_records as TR
 from .store import Snapshot
 
 # Problems that mean the retention graph is NOT fully understood: no reclaimable figure may then be offered.
@@ -146,9 +147,11 @@ def inventory_from_snapshot(snap: Snapshot) -> I.Inventory | None:
         extra = FP.has_editable_material(lib, s.song_id)
         made = extra or bool(all_t) or any(snap.objects[d].category == 'created' for d in raw if d in snap.objects)
         pfp, efp = FP.song_fingerprints(lib, s.song_id, timing)
+        unrecon = ts is not None and TR.association_status(ts, s, lib)['state'] == TR.UNRECONSTRUCTABLE
+        bound = any(s.song_id in snap.build_songs.get(b, ()) and (prov[0] or prov[1]) for b, prov in snap.build_provenance.items())
         songs.append(I.SongEntry(s.song_id, s.label or s.song_id, len(s.revisions), assets, made, s.draft is not None,
                                  bool(raw & pinned), bool(raw & held_by_txn), False, pfp, efp, extra,
-                                 bool(ts is not None and not ts.empty), frozenset(edit_t), frozenset(play_t)))
+                                 bool(ts is not None and not ts.empty), frozenset(edit_t), frozenset(play_t), bound, unrecon))
     sls = []
     # every published build is a retained performance whose songs are those it pinned, regardless of what the editable
     # setlists say now: active and previous with their role, every other one as another retained performance
@@ -167,7 +170,7 @@ def inventory_from_snapshot(snap: Snapshot) -> I.Inventory | None:
         receipts.append(I.Receipt(r.receipt_id, {s: i for s, i, _ in r.songs}, r.profile,
                                   r.status if r.status in ('verified', 'failed', 'cancelled', 'unverified', 'interrupted')
                                   else 'unverified', frozenset(key(d) for d in r.closure), r.media_label,
-                                  r.exported_bytes, None, {sid: (p, e) for sid, p, e in r.fingerprints}))
+                                  r.exported_bytes, None, {sid: (p, e) for sid, p, e in r.fingerprints}, r.build_id is not None))
     return I.Inventory(snap.revision, stored, tuple(songs), tuple(sls), (), tuple(receipts), {}, _retained_by_roots(snap))
 
 

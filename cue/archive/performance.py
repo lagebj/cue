@@ -66,7 +66,8 @@ def source_from_build(lib: Library, pb, profile: str, *, sizes=None, objects=Non
     info = A.BuildInfo(pb.build_id, pb.setlist_id, pb.library_generation,
                        {'enabled': pb.policy.enabled, 'revision': pb.policy.revision, 'target_lufs': pb.policy.target_lufs,
                         'true_peak_ceiling_dbtp': pb.policy.true_peak_ceiling_dbtp},
-                       tuple((e.song_id, e.revision.revision_id) for e in pb.build.entries))
+                       tuple((e.song_id, e.revision.revision_id) for e in pb.build.entries),
+                       tuple(sorted(pb.required)), tuple(sorted(pb.stated)))
     required = tuple(sorted(set(A.required_capabilities(sub)) | set(pb.required)))
     # the export binds the timing of ITS build: the build's own pins and the records `timing` supplies, never a working profile, a newer
     # approved revision or the pins of another retained build (T4). A build that pins timing always carries an ExportTiming, so a caller

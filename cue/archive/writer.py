@@ -27,14 +27,13 @@ from ..domain import capabilities as CAP
 from ..domain import manifest as M
 from ..domain import reconstruction as RC
 from ..store import fsio
+from . import capacity as CAP_
 from . import reader
 from . import schema as A
 from . import timing_block as TB
 from .schema import ArchiveError, bad
 
 NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)
-PER_CHUNK_OVERHEAD = 4096 + 128        # directory entry and allocation slack per chunk file (measured conservatively)
-FIXED_OVERHEAD = 64 << 10              # manifest, marker, directories
 
 
 @dataclass(frozen=True)
@@ -89,26 +88,24 @@ class ExportResult:
     format: int = A.FORMAT
 
 
-def estimate(source: ExportSource, chunk_size: int) -> dict:
-    """What the medium must hold: payload bytes plus per-chunk and fixed overhead. Pure."""
-    data = sum(source.sizes[d] for d in source.closure())
-    chunks = sum(max(1, -(-source.sizes[d] // chunk_size)) if source.sizes[d] else 0 for d in source.closure())
-    return {'payload_bytes': data, 'chunks': chunks,
-            'required_bytes': data + chunks * PER_CHUNK_OVERHEAD + FIXED_OVERHEAD + manifest_allowance(source, chunk_size)}
+def estimate(source: ExportSource, chunk_size: int, allocation=None) -> dict:
+    """What the medium must hold, ALLOCATION-AWARE (`archive.capacity`): every chunk file, timing document, the manifest and the completion marker
+    rounded up to the destination's allocation unit, plus directories and slack. `allocation` is the confirmed `capacity.Allocation`; None is the
+    documented conservative assumption, never a small default. Pure."""
+    closure = source.closure()
+    sizes = {d: source.sizes[d] for d in closure}
+    return CAP_.estimate(sizes, chunk_size, manifest_bytes(source, chunk_size), allocation or CAP_.resolve(None))
 
 
-def manifest_allowance(source: ExportSource, chunk_size: int) -> int:
-    """The bytes a format 2 manifest needs BEYOND the format 1 fixed allowance (T5): measured on the actual document that will be written,
-    with the exact arithmetic of the chunk lists (`viability.chunk_list_bytes`), never assumed. Zero for a format 1 archive, so every V4.3
-    estimate is unchanged. Allocation is accounted for in whole blocks."""
-    if format_of(source) != A.FORMAT_TIMING:
-        return 0
+def manifest_bytes(source: ExportSource, chunk_size: int) -> int:
+    """The serialised length of the manifest that will be written for `source`, measured on the actual document and with the exact arithmetic of the
+    chunk lists (`viability.chunk_list_bytes`), never assumed."""
     from . import viability as VB
     closure = source.closure()
     doc = manifest_document(source, {d: {'size': source.sizes[d], 'chunks': []} for d in closure}, '0' * 8 + '-0000-4000-8000-' + '0' * 12,
                             '2000-01-01T00:00:00Z', 'unreliable')
-    n = len(fsio.dumps(doc)) + sum(VB.chunk_list_bytes(source.sizes[d], chunk_size) for d in closure)
-    return -(-n // 4096) * 4096 + 2 * 4096
+    return len(fsio.dumps(doc)) + sum(VB.chunk_list_bytes(source.sizes[d], chunk_size) for d in closure)
+
 
 def effective_chunk_size(target, requested: int) -> int:
     limit = getattr(target, 'max_file_bytes', None)
@@ -130,6 +127,13 @@ def _map_oserror(e: OSError, target, stage: str, partial) -> ArchiveError:
     if gone or e.errno in (errno.ENODEV, errno.ENXIO, errno.ESHUTDOWN, errno.ENOMEDIUM):
         return ArchiveError(A.TARGET_REMOVED, 'the medium is no longer present', stage=stage, partial=partial)
     return ArchiveError(A.IO_FAILED, f'the medium reported an error: {e.strerror or e}', stage=stage, partial=partial)
+
+
+def _build_caps(build) -> dict:
+    """Format 2 (T5 F02): the capability semantics of the immutable published performance itself, never inferred from the archive's aggregate."""
+    if build.required is None or build.stated is None:
+        raise ValueError('a format 2 archive of a published build must state the performance\'s own capability semantics')
+    return {'required': sorted(build.required), 'stated': sorted(build.stated)}
 
 
 def manifest_document(source: ExportSource, assets: dict, export_id: str, created, clock) -> dict:
@@ -163,7 +167,8 @@ def manifest_document(source: ExportSource, assets: dict, export_id: str, create
             'build': None if source.build is None else {
                 'build_id': source.build.build_id, 'setlist_id': source.build.setlist_id,
                 'library_generation': source.build.library_generation, 'policy': dict(source.build.policy),
-                'entries': [list(e) for e in source.build.entries]},
+                'entries': [list(e) for e in source.build.entries],
+                **(_build_caps(source.build) if fmt == A.FORMAT_TIMING else {})},
             'receipt': {'export_id': export_id, 'profile': source.profile,
                         'songs': {s.song_id: s.revision_index for s in source.songs}, 'closure': closure}}
 
@@ -255,7 +260,7 @@ def prove_durable(target, root, fault=lambda name: None, name=None, sealed=None)
 
 def export(source: ExportSource, target, name: str, *, export_id: str, created: str | None = None,
            clock: str = 'unavailable', chunk_size: int = A.CHUNK_MAX, fault=fsio.no_fault, cancel=None,
-           progress=None) -> ExportResult:
+           progress=None, allocation=None) -> ExportResult:
     """Write `source` to `target` as archive `name`. Raises ArchiveError (stable code, `stage`, `partial`); returns an
     ExportResult only for an archive that was verified from the medium and renamed to its final name."""
     if not A.valid_name(name):
@@ -272,7 +277,8 @@ def export(source: ExportSource, target, name: str, *, export_id: str, created: 
     missing = [d for d in closure if d not in source.sizes]
     if missing or not closure:
         raise bad(A.SOURCE_MISSING, 'the selection has no complete dependency closure')
-    est = estimate(source, size)
+    # the SAME estimator as planning. `allocation` is the assumption the operator confirmed; with none, the target's own report, then the documented assumption
+    est = estimate(source, size, allocation or CAP_.resolve(getattr(target, 'allocation_unit', lambda: None)()))
     if est['chunks'] > A.MAX_CHUNKS or len(closure) > A.MAX_ASSETS:
         raise bad(A.LIMIT_EXCEEDED, 'the selection is larger than one archive may be')
     free = target.free_bytes()

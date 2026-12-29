@@ -152,6 +152,11 @@ class BuildInfo:
     library_generation: int
     policy: dict                 # {enabled, revision, target_lufs, true_peak_ceiling_dbtp}
     entries: tuple               # ((song_id, revision_id), ...) in setlist order: the EXACT revisions pinned
+    # format 2 only (T5 F02): the capability semantics of THIS immutable performance, kept apart from the archive-level `capabilities` (which also
+    # account for the working material of a Full archive and for the restoration of timing knowledge). None in a format 1 archive, whose
+    # `capabilities.required` is the performance's own.
+    required: tuple | None = None
+    stated: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -330,7 +335,7 @@ def validate_manifest(doc) -> Manifest:
     if sc['kind'] == 'setlist' and len(lib.setlists) != 1:
         raise bad(MANIFEST_INVALID, 'a setlist archive holds exactly that setlist')
     # --- the published build the export came from (F03) ---------------------------------------------------------------------
-    build = _validate_build_block(doc['build'], sc, lib)
+    build = _validate_build_block(doc['build'], sc, lib, f)
     # --- gains, capabilities, creative ----------------------------------------------------------------------------------
     gains = doc['gains']
     if not isinstance(gains, dict) or len(gains) > MAX_GAINS:
@@ -373,6 +378,9 @@ def validate_manifest(doc) -> Manifest:
         derived = set(CAP.required_for_library(lib)) | {CAP.ADAPTIVE_TIMING}
         if set(req) != set(stated) | derived:
             raise bad(MANIFEST_INVALID, 'the stated capability provenance does not account for the required capabilities')
+    if f == FORMAT_TIMING and build is not None:
+        if not set(build.required) <= set(req) or not set(build.stated) <= set(stated):
+            raise bad(MANIFEST_INVALID, 'the performance requires more than the archive that carries it states')
     cr = doc['creative']
     if not isinstance(cr, dict) or not all(isinstance(k, str) and _CAP.fullmatch(k) for k in cr):
         raise bad(MANIFEST_INVALID, 'the creative block is invalid')
@@ -449,10 +457,11 @@ def _validate_timing(profile, timing, lib, songs, req, build) -> None:
         raise bad(MANIFEST_INVALID, f'the timing records are invalid: {ex.message}') from None
 
 
-def _validate_build_block(b, sc, lib):
+def _validate_build_block(b, sc, lib, f=1):
     if b is None:
         return None
-    _exact(b, ('build_id', 'setlist_id', 'library_generation', 'policy', 'entries'), 'the build block')
+    _exact(b, ('build_id', 'setlist_id', 'library_generation', 'policy', 'entries') + (('required', 'stated') if f == FORMAT_TIMING else ()),
+           'the build block')
     if sc['kind'] != 'setlist' or b['setlist_id'] != sc['setlist_id'] or not (isinstance(b['build_id'], str)
                                                                               and _UUID.fullmatch(b['build_id'])):
         raise bad(MANIFEST_INVALID, 'the build block does not match the archive scope')
@@ -478,7 +487,17 @@ def _validate_build_block(b, sc, lib):
         except (KeyError, StopIteration):
             raise bad(DEPENDENCY_MISSING, 'a pinned revision is not in the archive') from None
         rows.append((sid, rid))
-    return BuildInfo(b['build_id'], b['setlist_id'], b['library_generation'], dict(p), tuple(rows))
+    req = stated = None
+    if f == FORMAT_TIMING:
+        req, stated = b['required'], b['stated']
+        for names in (req, stated):
+            if not isinstance(names, list) or names != sorted(set(names)) or len(names) > MAX_REQUIRED_CAPABILITIES \
+                    or not all(isinstance(c, str) and _CAP.fullmatch(c) for c in names):
+                raise bad(MANIFEST_INVALID, 'the capability requirements of the published performance are invalid')
+        req, stated = tuple(req), tuple(stated)
+        if not req or not set(stated) <= set(req) or not set(CAP.required_for_revisions(lib.song(sid).revision(rid) for sid, rid in rows)) <= set(req):
+            raise bad(MANIFEST_INVALID, 'the capability requirements of the published performance state less than its revisions need')
+    return BuildInfo(b['build_id'], b['setlist_id'], b['library_generation'], dict(p), tuple(rows), req, stated)
 
 
 def _validate_build_gains(build, gains, lib):

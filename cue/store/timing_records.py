@@ -311,28 +311,69 @@ def bounds_problem(tc: TimingCatalog) -> str | None:
 CURRENT, STALE, UNRECONSTRUCTABLE, NONE = 'current', 'stale', 'unreconstructable', 'none'
 
 
-def association_status(ts, song) -> dict:
-    """Whether the working association of `ts` still means what it said, against the structures `song` (a domain Song) has: the CURRENT
-    structure is the draft when one exists, else the latest published revision; the HISTORICAL structures are every other retained published
-    revision. Pure and total; it never changes, adopts, remaps or discards anything.
+def _meanings(song, library) -> tuple:
+    """({cue_id: {meaning}} over every retained structure, {cue_id: meaning} in the CURRENT structure). The meaning of a cue in one structure is
+    what the portable structure contract (`timing.structure_description`) says it is: its ordinal in that structure and its portable
+    description (termination and layers by CONTENT digest, bus and extent), never its local identity or label. A structure whose portable
+    description cannot be established contributes the meaning `None` (unknown) for each of its cues, which is never equal to anything."""
+    from ..domain import timing as T
+    from ..domain.model import SongRevision
+    digests = {a.asset_id: a.digest for a in library.assets}
+    structures = [SongRevision(r.revision_id, r.cues) for r in song.revisions]
+    if song.draft is not None:
+        structures.append(SongRevision('draft', song.draft.cues))
+    seen: dict = {}
+    current: dict = {}
+    for n, st in enumerate(structures):
+        try:
+            desc = T.structure_description(st, digests)['cues']
+        except T.TimingError:
+            desc = None
+        for i, c in enumerate(st.cues):
+            m = None if desc is None else (i, T.canonical_json(desc[i]).decode())
+            seen.setdefault(c.cue_id, set()).add(m)
+            if n == len(structures) - 1:
+                current[c.cue_id] = m
+    return seen, current
+
+
+def association_status(ts, song, library) -> dict:
+    """Whether the working association of `ts` still means what it said, judged by MUSICAL MEANING and never by identifier membership (PR 39 F03).
+
+    A working association records only passage key -> local cue id, and not the structure it was made against. Its meaning is therefore
+    established only where the retained structures of the song (every published revision and the draft; the CURRENT structure is the draft when
+    one exists, else the latest published revision) leave no doubt: a cue identity that is reused, moved, reordered or edited carries more than
+    one portable meaning across those structures, and nothing retained says which one the association was made against. That context is never
+    invented.
 
     * `none`: no working association.
-    * `current`: every named cue exists in the current structure.
-    * `stale`: some named cue exists only in a historical structure. The association is preserved, recognisable as historical, INACTIVE (a
-      working association is never active in Performance and never approved) and never silently re-pointed at another cue.
-    * `unreconstructable`: some named cue exists in no retained structure of the song, so its meaning cannot be reconstructed faithfully.
-    Returns {state, stale: [passage keys], unresolved: [passage keys], active: False}."""
+    * `current`: every named cue exists in the current structure and has the SAME portable meaning (ordinal and description) in every retained
+      structure that holds it.
+    * `stale`: every named cue either satisfies that, or exists only in historical structures with ONE portable meaning, so the association is
+      faithfully reconstructable as historical knowledge. It is preserved, recognisable as historical, INACTIVE (a working association is never
+      active in Performance and never approved) and never silently re-pointed at another cue.
+    * `unreconstructable`: some named cue is in no retained structure, or has more than one portable meaning across them (ambiguous), or its
+      structure cannot be described: the meaning cannot be reconstructed faithfully.
+    Pure and total; it never changes, adopts, remaps or discards anything.
+    Returns {state, stale: [passage keys], unresolved: [passage keys], ambiguous: [passage keys], active: False}."""
     if ts is None or not ts.working:
-        return {'state': NONE, 'stale': [], 'unresolved': [], 'active': False}
-    current = {c.cue_id for c in (song.draft.cues if song.draft is not None else (song.revisions[-1].cues if song.revisions else ()))}
-    history = {c.cue_id for r in song.revisions for c in r.cues} | ({c.cue_id for c in song.draft.cues} if song.draft is not None else set())
-    stale, unresolved = [], []
+        return {'state': NONE, 'stale': [], 'unresolved': [], 'ambiguous': [], 'active': False}
+    seen, current = _meanings(song, library)
+    stale, unresolved, ambiguous = [], [], []
     for key, cue in ts.working.items():
-        if cue is None or cue in current:
+        if cue is None:
             continue
-        (stale if cue in history else unresolved).append(key)
-    state = UNRECONSTRUCTABLE if unresolved else STALE if stale else CURRENT
-    return {'state': state, 'stale': stale, 'unresolved': unresolved, 'active': False}
+        ms = seen.get(cue)
+        if not ms or None in ms:
+            unresolved.append(key)                    # no retained structure holds it, or its structure cannot be described
+        elif len(ms) > 1:
+            ambiguous.append(key)                     # one identity, several musical meanings: which one was meant is not recorded
+        elif cue not in current:
+            stale.append(key)                         # one established meaning, held only by historical structures
+    bad = unresolved + ambiguous
+    state = UNRECONSTRUCTABLE if bad else STALE if stale else CURRENT
+    return {'state': state, 'stale': stale, 'unresolved': sorted(bad, key=lambda k: int(k[1:]) if k[1:].isdigit() else 0),
+            'ambiguous': ambiguous, 'active': False}
 
 
 def rebase(ts: TimingSong, base: int) -> TimingSong:

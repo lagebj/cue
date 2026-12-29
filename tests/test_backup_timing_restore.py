@@ -136,7 +136,7 @@ class HistoricalAssociationTests(Base):
     def test_a_stale_association_is_preserved_as_historical_inactive_knowledge(self):
         self.edit_draft()                                                                       # the structure moved on: c1 and c2 are history
         ts = self.st.catalog.timing.song('alpha')
-        self.assertEqual(TR.association_status(ts, self.st.catalog.library.song('alpha'))['state'], 'stale')
+        self.assertEqual(TR.association_status(ts, self.st.catalog.library.song('alpha'), self.st.catalog.library)['state'], 'stale')
         name = self.full('alpha')
         d = self.a.dest()
         plan = self.a.plan(d, name)
@@ -147,7 +147,7 @@ class HistoricalAssociationTests(Base):
         self.assertEqual([x['state'] for x in res['timing']['historical_associations']], ['stale'])
         got = d.r.store.catalog.timing.song('alpha')
         self.assertEqual(dict(got.working), dict(ts.working))                                   # preserved EXACTLY: not re-pointed, not remapped
-        st = TR.association_status(got, d.r.store.catalog.library.song('alpha'))
+        st = TR.association_status(got, d.r.store.catalog.library.song('alpha'), d.r.store.catalog.library)
         self.assertEqual((st['state'], st['active']), ('stale', False))                          # still historical and inactive
         self.assertEqual(len(got.revisions), 1)                                                  # restoring history approved nothing
 
@@ -162,7 +162,7 @@ class HistoricalAssociationTests(Base):
         history = {c.cue_id for r in lib.song(loc).revisions for c in r.cues}
         got = d.r.store.catalog.timing.song(loc)
         self.assertTrue({v for v in got.working.values() if v} <= history)
-        self.assertEqual(TR.association_status(got, lib.song(loc))['state'], 'stale')
+        self.assertEqual(TR.association_status(got, lib.song(loc), lib)['state'], 'stale')
 
     def test_an_association_whose_meaning_cannot_be_reconstructed_refuses_the_song_and_not_the_independent_one(self):
         name = self.full('alpha', 'beta')

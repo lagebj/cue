@@ -59,6 +59,12 @@ class SongEntry:
     editable_digests: frozenset = frozenset()
     # the digests of the playback scope's pinned documents (T4 F03): playback obligations, distinct from the editable ones above
     playback_timing: frozenset = frozenset()
+    # T5 F01: the song carries capability provenance (an unsupported required capability or reserved metadata of a retained build that includes it).
+    # That provenance is retained only with a published build, so an archive without the build cannot reconstruct the song and is not a backup of it.
+    provenance_bound: bool = False
+    # T5 F03: the song's working timing association has no faithfully reconstructable musical meaning (ambiguous or in no retained structure), so a
+    # Full archive of it is refused on restore as a unit; such an archive reconstructs nothing of the song
+    association_unreconstructable: bool = False
 
 
 @dataclass(frozen=True)
@@ -93,6 +99,7 @@ class Receipt:
     exported_bytes: int = 0
     media_safe_to_remove: bool | None = None
     fps: Mapping | None = None          # song_id -> (playback_fp, editable_fp | None): the structure the archive carries
+    has_build: bool = False             # the archive carries the published build (its capability provenance has somewhere to be restored to)
 
     @property
     def verified(self) -> bool:
@@ -182,6 +189,7 @@ def coverage(inv: Inventory, song: SongEntry) -> dict:
     needs_editable = song.has_editable or any(role == EDITABLE for role in song.assets.values()) or bool(song.editable_digests)
     full_digests = set(song.assets) | set(song.editable_digests)
     changed = False
+    unrecoverable = False
     best = None                                          # (rank, receipt_id, covered digests, playback_ok, editable_ok)
     held = set()                                         # REPORTING only: digests held by ANY matching verified receipt (never an authority)
     for r in inv.receipts:
@@ -189,6 +197,15 @@ def coverage(inv: Inventory, song: SongEntry) -> dict:
             continue
         if r.songs[song.song_id] != song.revision:
             changed = True
+            continue
+        if song.provenance_bound and not r.has_build:
+            # T5 F01: verification is not recoverability. The archive carries the provenance but a restore cannot keep it without the published
+            # build, so it reconstructs nothing of this song: it establishes neither coverage nor reclamation authority. The receipt itself is
+            # untouched (it genuinely verified what it verified).
+            unrecoverable = True
+            continue
+        if song.association_unreconstructable and r.profile == 'full':
+            unrecoverable = True                         # the Full archive's song is refused on restore: it is not a backup of it
             continue
         got = set(r.closure) & set(song.assets)
         if structural:
@@ -213,13 +230,14 @@ def coverage(inv: Inventory, song: SongEntry) -> dict:
     if best is None:
         return {'state': CHANGED if changed else NOT_BACKED_UP, 'receipt': None,
                 'unbacked_roles': _unbacked(False, False, needs_editable, _timing_missing(song, False, False)),
-                'covers_editing': not needs_editable,
+                'covers_editing': not needs_editable, 'unrecoverable': unrecoverable,
                 'covered': frozenset(), 'covered_any': frozenset(held)}
     _, rid, covered, play_ok, edit_ok = best
     unbacked = _unbacked(play_ok, edit_ok, needs_editable, _timing_missing(song, play_ok, edit_ok))
     state = BACKED_UP if not unbacked else PARTLY_BACKED_UP if covered else CHANGED if changed else NOT_BACKED_UP
     return {'state': state, 'receipt': rid, 'unbacked_roles': unbacked,
-            'covers_editing': EDITABLE not in unbacked, 'covered': frozenset(covered), 'covered_any': frozenset(held)}
+            'covers_editing': EDITABLE not in unbacked, 'unrecoverable': unrecoverable,
+            'covered': frozenset(covered), 'covered_any': frozenset(held)}
 
 
 TIMING = 'timing'

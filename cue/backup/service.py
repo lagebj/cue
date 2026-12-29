@@ -25,6 +25,7 @@ from typing import Callable
 
 from ..archive import reader as R
 from ..archive import performance as PF
+from ..archive import capacity as CAPY
 from ..archive import schema as A
 from ..domain import reconstruction as RC
 from ..archive import viability as VB
@@ -330,6 +331,15 @@ class BackupService:
                         raise KeyError('a pinned revision is not retained')
             else:
                 songs = {sid: tc.song(sid) for sid in ids if not tc.song(sid).empty}
+                lost = [sid for sid, ts in songs.items()
+                        if TR.association_status(ts, snap.library.song(sid), snap.library)['state'] == TR.UNRECONSTRUCTABLE]
+                if lost:
+                    # F03: source validation applies the SAME musical-meaning rule as verification and restore. An archive that a restore would refuse
+                    # is not a backup of that song, so it is not made and no receipt can claim it; nothing is discarded or repaired
+                    raise ServiceError(SELECTION_INVALID, 'A selected song has a cue association whose meaning cannot be reconstructed faithfully '
+                                       '(its cues were edited, moved or reordered since it was made). Resolve or discard that working association '
+                                       'before a complete backup of the song can be made.',
+                                       {'reason': 'TIMING_ASSOCIATION_UNRECONSTRUCTABLE', 'songs': sorted(lost)})
                 builds = tuple(snap.build_timing.values())
                 found = []
                 for sid in ids:
@@ -572,6 +582,17 @@ class BackupService:
         except (OSError, TypeError):
             return None
 
+    @staticmethod
+    def _allocation(d) -> CAPY.Allocation:
+        """The destination's allocation assumption for capacity planning: what the volume REPORTS, else the documented conservative estimate (F04)."""
+        reported = getattr(d.raw, 'allocation_unit', None)
+        if reported is None and d.raw.mount_root is not None:
+            try:
+                reported = os.statvfs(d.raw.mount_root).f_frsize or None
+            except (OSError, TypeError):
+                reported = None
+        return CAPY.resolve(reported)
+
     def plan_backup(self, profile: str, media_id: str, *, entity_ids=None, setlist_id=None, build_id=None) -> dict:
         """Read-only. Everything a confirmation rests on is in the plan id, including the identity of the immutable
         published build the export is derived from (F03)."""
@@ -588,12 +609,13 @@ class BackupService:
         d = self._target_facts(media_id)
         free = self._free(d)
         size = W.effective_chunk_size(type('T', (), {'max_file_bytes': d.max_file_bytes})(), self.chunk_size)
+        alloc = self._allocation(d)
 
         def measured(group):
             src = self.build_source(snap, 'full', 'songs', list(group), None)
             self._bind(snap, src, 'full', 'songs', None, list(group), None)
             bad = VB.measure_source(src, chunk_size=size).violations(MAX_SONGS_PER_EXPORT)
-            return bad, W.estimate(src, size)['required_bytes']
+            return bad, W.estimate(src, size, alloc)['required_bytes']
 
         groups, oversized, current = [], [], []
         for sid in ids:
@@ -620,7 +642,7 @@ class BackupService:
         for g in groups:
             _, need = measured(g)
             out.append({'songs': g, 'required_bytes': need, 'fits_medium': free is not None and need <= free})
-        return {'kind': 'backup_groups', 'profile': 'full', 'setlist': setlist_id, 'groups': out, 'oversized': oversized,
+        return {'kind': 'backup_groups', 'profile': 'full', 'setlist': setlist_id, 'allocation': alloc.as_dict(), 'groups': out, 'oversized': oversized,
                 'complete': not oversized, 'splits_published_performance': False, 'starts_audio': False, 'deletes_anything': False,
                 'note': ('Every group is a complete backup of its songs; none replaces a backup of the published performance.'
                          if not oversized else
@@ -651,7 +673,8 @@ class BackupService:
             refusals.append(MEDIA_READ_ONLY)             # a read-only medium is a restore source, never a destination
         free = self._free(d)
         size = W.effective_chunk_size(type('T', (), {'max_file_bytes': d.max_file_bytes})(), self.chunk_size)
-        est = W.estimate(src, size)
+        alloc = self._allocation(d)
+        est = W.estimate(src, size, alloc)      # the ONE estimator, bound to the destination assumption the operator confirms (F04)
         try:                     # the structural contract of the SAME selection at the chunk size the writer will actually use (D2)
             structural = VB.measure_source(src, chunk_size=size).violations(MAX_SONGS_PER_EXPORT)
         except VB.NotEvaluable:
@@ -661,12 +684,13 @@ class BackupService:
         fits = free is not None and est['required_bytes'] <= free
         if not fits:
             refusals.append(TARGET_INSUFFICIENT)
+        lost = self._unrecoverable_songs(src)
         editable = []
         if profile == 'performance':       # R03: a draft, ANY earlier retained revision or editable-role content is editable material
             editable = [s.song_id for s in lib.songs if s.song_id in ids and FP.has_editable_material(lib, s.song_id)]
         body = {'kind': 'backup', 'rev': snap.revision, 'profile': profile, 'scope': scope, 'setlist': setlist_id,
                 'songs': [[s.song_id, s.revision_id, s.revision_index] for s in src.songs],
-                'closure': list(src.closure()), 'media': [d.media_id, d.topology_revision],
+                'closure': list(src.closure()), 'media': [d.media_id, d.topology_revision], 'alloc': [alloc.unit, alloc.basis],
                 'build': None if pb is None else [pb.build_id, pb.manifest_sha256]}
         if src.timing is not None:           # T5: the timing facts the reviewed export rests on (absent for a timing-independent export)
             body['timing'] = [W.format_of(src), [list(p) for p in RC.declared_pins(src.timing.pins)],
@@ -676,7 +700,8 @@ class BackupService:
         view = {'plan': plan_id, 'kind': 'backup', 'profile': profile, 'scope': scope,
                 'songs': [{'id': s.song_id, 'label': s.label, 'revision': s.revision_index} for s in src.songs],
                 'asset_count': len(src.closure()), 'payload_bytes': est['payload_bytes'],
-                'required_bytes': est['required_bytes'], 'target': {'media': d.public_view(self.media.state_of(d.media_id, d)),
+                'required_bytes': est['required_bytes'], 'capacity': {k: est[k] for k in (
+                    'allocation', 'files', 'allocated_bytes', 'directory_bytes', 'manifest_bytes')}, 'target': {'media': d.public_view(self.media.state_of(d.media_id, d)),
                                                                     'free_bytes': free, 'fits': fits},
                 'executable': not refusals, 'refusals': refusals, 'structural_violations': list(structural),
                 'preserves': 'playback and editable material' if profile == 'full' else 'playback only',
@@ -685,12 +710,31 @@ class BackupService:
                                                   'pinned_gains': len(pb.gains), 'active': pb.build_id == snap.active},
                 'capabilities': {'unsupported_required': [c for c in src.required if c not in A.PLAYBACK_CAPABILITIES],
                                  'reserved_metadata': bool(src.reserved)},
+                'recoverability': {'complete_backup': not lost, 'not_recoverable': lost,
+                                   'explanation': None if not lost else 'This archive will be verified, but a restore cannot keep these songs\' '
+                                   'capability requirements without their published performance, so it is not a complete backup of them and '
+                                   'does not make their material eligible for removal. Back up the published performance instead.'},
                 'recommended': profile == 'full', 'starts_audio': False, 'deletes_anything': False,
                 'format': W.format_of(src), 'timing': self._timing_view(src)}
         self._plans[plan_id] = view
         while len(self._plans) > MAX_PLANS:
             self._plans.pop(next(iter(self._plans)))
         return view
+
+    def _unrecoverable_songs(self, src: W.ExportSource) -> list:
+        """F01: the songs whose capability PROVENANCE this archive carries but a restore cannot keep, because the archive holds no published build for it
+        to be attached to (the accepted catalog representation retains provenance only with a build). Verified is not recoverable."""
+        if src.build is not None:
+            return []
+        out = []
+        for s in src.songs:
+            try:
+                names, reserved = self.store.capability_provenance([s.song_id])
+            except StoreError:
+                continue                                         # the export itself is refused for unknown provenance
+            if names or reserved:
+                out.append({'song': s.song_id, 'reason': 'CAPABILITY_PROVENANCE_NEEDS_PUBLISHED_BUILD'})
+        return out
 
     @staticmethod
     def _timing_view(src: W.ExportSource) -> dict | None:
@@ -780,7 +824,8 @@ class BackupService:
                 raise ArchiveError(A.NAME_EXISTS, 'no unused archive name could be produced') from e
             job.cancellable = True
             res = W.export(src, target, name, export_id=export_id, created=when, clock=clock, chunk_size=self.chunk_size,
-                           fault=self.fault, cancel=job.cancelled, progress=job.progress)
+                           fault=self.fault, cancel=job.cancelled, progress=job.progress,
+                           allocation=CAPY.Allocation(plan['capacity']['allocation']['unit_bytes'], plan['capacity']['allocation']['basis']))
             job.cancellable = False
             job.phase = 'recording'
             synced = True
@@ -1068,6 +1113,29 @@ class BackupService:
 
     # -- timing-aware restoration (T5; ADR 0043 section 5; O-T5-1) ----------------------------------------------------------------
     @staticmethod
+    def _renumbering(m: A.Manifest, todo) -> list:
+        """D-T5-2: where a restored approved revision receives a DESTINATION-LOCAL index or loses a `supersedes` that points outside the archive. Only a
+        Performance archive does this (it carries just the pinned revisions); a Full archive carries the whole retained history and is restored as it
+        is. The immutable revision and profile documents and their digests are unchanged. This is local numbering, NOT an exact reconstruction of the
+        original logical revision record, and a missing predecessor is not proof that none existed."""
+        if m.timing is None or m.profile != 'performance':
+            return []
+        out = []
+        for r in todo:
+            ts = m.timing.songs.get(r['song'])
+            if ts is None:
+                continue
+            carried = {x.revision_id for x in ts.revisions}
+            for i, rec in enumerate(sorted(ts.revisions, key=lambda x: x.index), 1):
+                outside = rec.supersedes is not None and rec.supersedes not in carried
+                if rec.index != i or outside:
+                    out.append({'song': r['song'], 'revision': rec.revision_id, 'archived_index': rec.index, 'local_index': i,
+                                'predecessor_not_in_archive': outside, 'documents_unchanged': True,
+                                'note': 'Numbered locally; this is not an exact reconstruction of the original revision record, and a missing '
+                                        'predecessor is not proof that none existed.'})
+        return out
+
+    @staticmethod
     def _timing_refusals(m: A.Manifest, snap, reading) -> dict:
         """{song_id: (stable code, operator-readable reason)} of the songs whose timing knowledge cannot be restored faithfully HERE. A song is
         refused as a unit (never a partial profile); independent songs follow the ordinary plan. Nothing is repaired, remapped or inferred."""
@@ -1154,7 +1222,7 @@ class BackupService:
         sel = set(entity_ids) if entity_ids else have
         if not sel or not sel <= have or (entity_ids and len(set(entity_ids)) != len(entity_ids)):
             raise ServiceError(SELECTION_INVALID, 'a selected song is not in the archive')
-        rows, used_assets, used_setlists, _ = self._mapping(m, snap.library, sel, conflict)
+        rows, used_assets, used_setlists, taken_assets = self._mapping(m, snap.library, sel, conflict)
         reading, refusals = None, {}
         if m.timing is not None:
             target = self._claim(media_id, 'restore-plan')
@@ -1166,6 +1234,8 @@ class BackupService:
                 target.release()
             refusals = self._timing_refusals(m, snap, reading)
             self._apply_timing_refusals(rows, refusals)
+        adm = self._admit_rows(m, snap, rows, sel, used_setlists, taken_assets, reading)        # F05: the PROJECTED destination state, read-only
+        self._apply_admission(rows, adm)
         todo = [r for r in rows if r['action'] != 'skip']
         digests = {x for r in todo for x in next(s for s in m.songs if s.song_id == r['song']).assets}
         present = {x for x in digests if x in snap.objects}
@@ -1179,9 +1249,17 @@ class BackupService:
         instruments = [i for i in (m.creative.get('instruments') or []) if isinstance(i, dict)] if isinstance(
             m.creative.get('instruments'), list) else []
         plan_id = self._restore_plan_id(snap, view.manifest_sha256, media_id, topo, sel, conflict, rows)
-        executable = bool(todo) and build_plan['preservable']
+        build_plan['performance_recoverable'] = bool(build_plan['will_be_restored'] and adm['performance'] is None)
+        if build_plan['will_be_restored'] and adm['performance'] is not None:
+            build_plan['not_recoverable_because'] = adm['performance']['message']
+        executable = bool(todo) and build_plan['preservable'] and adm['performance'] is None
         view_out = {'plan': plan_id, 'build': build_plan, 'kind': 'restore', 'archive': archive_id, 'profile': m.profile,
                     'format': view.format, 'songs': rows, 'setlist': setlist,
+                    'admission': {'ok': not adm['songs'] and adm['performance'] is None,
+                                  'refused': [{'song': k, 'reason': v['code'], 'constraint': v['constraint'], 'explanation': v['message']}
+                                              for k, v in sorted(adm['songs'].items()) if k in sel],
+                                  'performance': adm['performance'], 'independent_songs_restorable': [r['song'] for r in todo],
+                                  'reduced_selection': bool(adm['songs'])},
                     'bytes_to_copy': need, 'bytes_already_present': sum(m.assets[x]['size'] for x in present),
                     'playback': {'supported_by_this_release': not unsupported, 'unsupported_required': unsupported},
                     'timing': None if m.timing is None else {
@@ -1190,7 +1268,7 @@ class BackupService:
                         'historical_associations': [{'song': k, 'passages': v['stale'], 'state': 'stale', 'active': False,
                                                      'explanation': 'This earlier cue association is preserved as historical knowledge but is no longer current.'}
                                                     for k, v in sorted(reading.associations.items()) if v['state'] == TR.STALE and k in sel]
-                        if reading is not None else [], 'enables_timing': False, 'approves_anything': False, 'creates_a_build': False},
+                        if reading is not None else [], 'local_revision_numbering': self._renumbering(m, todo), 'enables_timing': False, 'approves_anything': False, 'creates_a_build': False},
                     'creative': {'cannot_regenerate': [i.get('id') for i in instruments if isinstance(i.get('id'), str)][:16],
                                  'note': 'Restored material is kept as retained approved audio; nothing is regenerated.'},
                     'executable': executable, 'activates': False, 'starts_audio': False,
@@ -1237,6 +1315,123 @@ class BackupService:
     def launch_restore(self, plan_id: str, media_id: str, archive_id: str, *, entity_ids=None, conflict='copy') -> dict:
         return self._start('restore', lambda job: self._run_restore(job, plan_id, media_id, archive_id, entity_ids, conflict))
 
+    def _restore_inputs(self, m: A.Manifest, snap, rows, sel, used_setlists, taken_assets, reading, with_setlist: bool = True) -> SimpleNamespace:
+        """THE construction of what a restoration retains, in this store's identities: the songs, the assets to retain, the setlist, the timing
+        records and documents and the optional archived performance. Used by planning (to PROJECT it through the store's own validators) and by
+        execution (to commit it), so the two can never describe different restorations (PR 39 F05). Pure: nothing is opened, read or written."""
+        todo = [r for r in rows if r['action'] != 'skip']
+        taken_assets = set(taken_assets)               # a projection must not consume identities the real run will take
+        amap, restored = {}, []
+        arc = m.library
+
+        def new_asset_id(old):
+            if old in amap:
+                return amap[old]
+            nid = old if old not in taken_assets else L.new_id()
+            taken_assets.add(nid)
+            amap[old] = nid
+            return nid
+
+        def remap_cue(c, suf):
+            return Cue(c.cue_id + suf if suf else c.cue_id, c.label, c.termination,
+                       tuple(Layer(l.layer_id + suf if suf else l.layer_id, amap[l.asset_id], l.bus, l.extent)
+                             for l in c.layers))
+        new_songs, order_map, suffix_of = [], {}, {}
+        sources = []
+        for r in todo:
+            song = arc.song(r['song'])
+            suf = ('.' + L.new_id()[:8]) if r['action'] == 'copy' else ''
+            suffix_of[r['song']] = suf
+            nid = (r['song'] if r['action'] == 'restore' else f'{r["song"][:100]}{suf}')
+            needed = {l.asset_id for rv in song.revisions for c in rv.cues for l in c.layers} | \
+                     {l.asset_id for c in (song.draft.cues if song.draft else ()) for l in c.layers}
+            for a in sorted(needed):
+                if a not in amap:
+                    new_asset_id(a)
+                    asset = next(x for x in arc.assets if x.asset_id == a)
+                    sources.append((asset, amap[a]))
+            revs = tuple(SongRevision(rv.revision_id, tuple(remap_cue(c, suf) for c in rv.cues)) for rv in song.revisions)
+            dr = None if song.draft is None else Draft(song.draft.base_revision_id, tuple(remap_cue(c, suf) for c in song.draft.cues))
+            new_songs.append(Song(nid, song.label, revs, dr))
+            order_map[r['song']] = nid
+            restored.append((r['song'], nid, len(revs)))
+        setlist = None
+        if with_setlist and m.scope == 'setlist' and sel == {s.song_id for s in m.songs} and len(todo) == len(rows):
+            sl = arc.setlists[0]
+            sid = sl.setlist_id if sl.setlist_id not in used_setlists else f'{sl.setlist_id[:100]}.{L.new_id()[:8]}'
+            setlist = Setlist(sid, sl.label if sid == sl.setlist_id else f'{sl.label} (restored)',
+                              tuple(order_map[x] for x in sl.songs))
+
+        def edit(lib, new_assets):
+            for s in new_songs:
+                lib = replace(lib, songs=lib.songs + (s,))
+            if setlist is not None:
+                lib = lib.with_setlist(setlist)
+            return lib
+        t_songs, t_docs, rmap, hist = self._remap_timing(m, snap, todo, order_map, suffix_of, reading)
+        spec, omitted = None, None
+        if m.build is not None:
+            if setlist is not None:
+                spec = self._build_spec(m, snap, setlist, order_map, amap, rmap)
+            else:
+                omitted = 'partial_selection'                # the approved performance is deliberately NOT restored
+        return SimpleNamespace(new_songs=new_songs, order_map=order_map, suffix_of=suffix_of, sources=sources, amap=amap, restored=restored,
+                               setlist=setlist, edit=edit, t_songs=t_songs, t_docs=t_docs, rmap=rmap, hist=hist, spec=spec, omitted=omitted,
+                               timing_restore={'songs': t_songs, 'docs': t_docs} if t_songs else None)
+
+    def _project(self, m: A.Manifest, snap, rows, sel, used_setlists, taken_assets, reading, with_setlist: bool = True) -> SimpleNamespace:
+        """The restoration `rows` describe, PROJECTED through the store's own admission validators (read-only). Raises `StoreError` exactly as the
+        commit would."""
+        inp = self._restore_inputs(m, snap, rows, sel, used_setlists, taken_assets, reading, with_setlist)
+        assets = tuple((aid, a.label, a.digest.value, m.assets[a.digest.value]['size']) for a, aid in inp.sources)
+        self.store.project_restore(assets=assets, edit=inp.edit, timing_restore=inp.timing_restore, restored_build=inp.spec)
+        return inp
+
+    _ADMISSION_WORDS = {
+        E.TIMING_BOUND_EXCEEDED: 'Restoring this song\'s timing knowledge would exceed a confirmed limit of this appliance (how many songs may hold '
+                                 'timing knowledge, or how much each may hold), so it cannot be restored here without freeing material first.',
+        E.BACKUP_NOT_VIABLE: 'Restoring this song would leave it, or its published performance, too large to be backed up completely within the '
+                             'confirmed limits, so it cannot be restored here.',
+        E.STORAGE_REFUSED: 'There is not enough storage here to restore this song and keep the required reserve.',
+        E.TIMING_REFUSED: 'This song\'s timing knowledge conflicts with knowledge this appliance already holds.',
+        E.TIMING_INVALID: 'This song\'s timing knowledge cannot be held together with knowledge this appliance already holds.',
+    }
+
+    def _admit_rows(self, m: A.Manifest, snap, rows, sel, used_setlists, taken_assets, reading) -> dict:
+        """Planning's admission of the PROJECTED destination state (F05), by the store's own validators (`Store.project_restore`). Songs are projected
+        in the archive's order, each together with the songs already admitted; a song the destination would refuse is reported (never silently
+        dropped: its row says so with the stable store reason and the binding constraint, and the plan the operator confirms contains it); the
+        independent songs that remain admissible are kept. When every song is admissible the whole restoration, its setlist and its archived
+        performance are projected last: a performance that cannot be admitted is reported as not recoverable and the restore is not offered as
+        complete. Returns {'songs': {song: {code, constraint, message}}, 'performance': None | {...}}."""
+        def reason(e):
+            return {'code': e.code, 'constraint': e.detail.get('constraint') or e.detail.get('reasons') or e.detail.get('reason'),
+                    'message': self._ADMISSION_WORDS.get(e.code, f'The destination would refuse this song ({e.code}).')}
+        refused, performance, admitted = {}, None, []
+        for r in rows:
+            if r['action'] == 'skip':
+                continue
+            keep = set(admitted) | {r['song']}
+            part = [x if x['action'] == 'skip' or x['song'] in keep else {**x, 'action': 'skip'} for x in rows]
+            try:
+                self._project(m, snap, part, sel, used_setlists, taken_assets, reading, with_setlist=False)   # the songs alone: the performance is judged below
+                admitted.append(r['song'])
+            except StoreError as e:
+                refused[r['song']] = reason(e)
+        if not refused and m.build is not None and all(r['action'] != 'skip' for r in rows):
+            try:
+                self._project(m, snap, rows, sel, used_setlists, taken_assets, reading)
+            except StoreError as e:
+                performance = reason(e)
+        return {'songs': refused, 'performance': performance}
+
+    @staticmethod
+    def _apply_admission(rows, adm) -> None:
+        for r in rows:
+            if r['action'] != 'skip' and r['song'] in adm['songs']:
+                x = adm['songs'][r['song']]
+                r['action'], r['reason'], r['explanation'] = 'skip', x['code'], x['message']
+
     def _run_restore(self, job: Job, plan_id, media_id, archive_id, entity_ids, conflict) -> dict:
         target = self._claim(media_id, f'restore:{job.id}')
         streams = []
@@ -1265,6 +1460,7 @@ class BackupService:
                     raise
                 refusals = self._timing_refusals(m, snap, reading)
                 self._apply_timing_refusals(rows, refusals)
+            self._apply_admission(rows, self._admit_rows(m, snap, rows, sel, used_setlists, taken_assets, reading))
             d = self.media.descriptor(media_id)
             if self._restore_plan_id(snap, view.manifest_sha256, media_id, d.topology_revision if d else '', sel,
                                      conflict, rows) != plan_id:
@@ -1275,48 +1471,9 @@ class BackupService:
             bp = self._build_plan(m, snap, rows, True if whole else None)
             if not bp['preservable']:
                 raise ServiceError(ARCHIVE_UNSUPPORTED, bp['not_preservable_because'], {'archive_code': 'METADATA_NOT_PRESERVABLE'})
-            amap, smap, restored = {}, {}, []
-            arc = m.library
             guard = lambda: self._guard(target)
-
-            def new_asset_id(old):
-                if old in amap:
-                    return amap[old]
-                nid = old if old not in taken_assets else L.new_id()
-                taken_assets.add(nid)
-                amap[old] = nid
-                return nid
-
-            def remap_cue(c, suf):
-                return Cue(c.cue_id + suf if suf else c.cue_id, c.label, c.termination,
-                           tuple(Layer(l.layer_id + suf if suf else l.layer_id, amap[l.asset_id], l.bus, l.extent)
-                                 for l in c.layers))
-            new_songs, order_map, suffix_of = [], {}, {}
-            sources, seen_assets = [], set()
-            for r in todo:
-                song = arc.song(r['song'])
-                so = next(s for s in m.songs if s.song_id == r['song'])
-                suf = ('.' + L.new_id()[:8]) if r['action'] == 'copy' else ''
-                suffix_of[r['song']] = suf
-                nid = (r['song'] if r['action'] == 'restore' else f'{r["song"][:100]}{suf}')
-                needed = {l.asset_id for rv in song.revisions for c in rv.cues for l in c.layers} | \
-                         {l.asset_id for c in (song.draft.cues if song.draft else ()) for l in c.layers}
-                for a in sorted(needed):
-                    if a not in amap:
-                        new_asset_id(a)
-                        asset = next(x for x in arc.assets if x.asset_id == a)
-                        sources.append((asset, amap[a]))
-                revs = tuple(SongRevision(rv.revision_id, tuple(remap_cue(c, suf) for c in rv.cues)) for rv in song.revisions)
-                dr = None if song.draft is None else Draft(song.draft.base_revision_id, tuple(remap_cue(c, suf) for c in song.draft.cues))
-                new_songs.append(Song(nid, song.label, revs, dr))
-                order_map[r['song']] = nid
-                restored.append((r['song'], nid, len(revs)))
-            setlist = None
-            if m.scope == 'setlist' and sel == {s.song_id for s in m.songs} and len(todo) == len(rows):
-                sl = arc.setlists[0]
-                sid = sl.setlist_id if sl.setlist_id not in used_setlists else f'{sl.setlist_id[:100]}.{L.new_id()[:8]}'
-                setlist = Setlist(sid, sl.label if sid == sl.setlist_id else f'{sl.label} (restored)',
-                                  tuple(order_map[x] for x in sl.songs))
+            inp = self._restore_inputs(m, snap, rows, sel, used_setlists, taken_assets, reading)
+            sources, amap, restored, setlist, new_songs = inp.sources, inp.amap, inp.restored, inp.setlist, inp.new_songs
             total = sum(m.assets[a.digest.value]['size'] for a, _ in sources)
             job.phase, job.total, job.done = 'restoring', total, 0
             asrc = []
@@ -1326,20 +1483,9 @@ class BackupService:
                 streams.append(st)
                 asrc.append(AssetSource(_Counting(st, job), m.assets[d]['size'], asset.label, aid, d))
 
-            def edit(lib, new_assets):
-                for s in new_songs:
-                    lib = replace(lib, songs=lib.songs + (s,))
-                if setlist is not None:
-                    lib = lib.with_setlist(setlist)
-                return lib
+            edit = inp.edit
             job.cancellable = False                              # the transactional commit is not interrupted
-            t_songs, t_docs, rmap, hist = self._remap_timing(m, snap, todo, order_map, suffix_of, reading)
-            spec, omitted = None, None
-            if m.build is not None:
-                if setlist is not None:
-                    spec = self._build_spec(m, snap, setlist, order_map, amap, rmap)
-                else:
-                    omitted = 'partial_selection'                # the approved performance is deliberately NOT restored
+            t_songs, t_docs, rmap, hist, spec, omitted = inp.t_songs, inp.t_docs, inp.rmap, inp.hist, inp.spec, inp.omitted
             try:
                 self.store.commit_library(sources=asrc, edit=edit, expected_generation=snap.generation, category='created',
                                           restored_build=spec,
@@ -1397,6 +1543,16 @@ class BackupService:
         transaction that restores the library (R04): there is no state in which the songs exist and the performance does not."""
         b = m.build
         taken = {x.build_id for x in snap.builds}
+        # T5 F02: the performance is restored with ITS OWN capability semantics (format 2 states them), never with the archive aggregate, which also
+        # accounts for the working material and for restoring timing knowledge. What the archive STATES or INHERITS for its songs (provenance) is
+        # retained with the only build it can be attached to; what the archive merely DERIVES is not.
+        if m.format == A.FORMAT_TIMING and b.required is not None:
+            from ..domain import capabilities as CAP
+            prov = tuple(sorted(CAP.unsupported(m.stated)))
+            own_required = tuple(sorted(set(b.required) | set(prov)))
+            own_stated = tuple(sorted(set(b.stated) | set(prov)))
+        else:
+            own_required, own_stated = m.required, tuple(m.stated)
         pins = ()
         if m.timing is not None and m.timing.pins:
             # the build's own pins, in this store's identities: the revision keeps its approved meaning and receives the logical identity the
@@ -1406,7 +1562,7 @@ class BackupService:
         return {'setlist_id': setlist.setlist_id, 'build_id': b.build_id if b.build_id not in taken else L.new_id(),
                 'entries': [(order_map[sid], rid) for sid, rid in b.entries],
                 'gains': {amap[a]: dict(g) for a, g in m.gains.items()}, 'policy': b.policy,
-                'required': m.required, 'reserved': dict(m.reserved), 'pins': pins, 'stated': tuple(m.stated)}
+                'required': own_required, 'reserved': dict(m.reserved), 'pins': pins, 'stated': own_stated}
 
     @staticmethod
     def _restore_plan_id(snap, manifest_sha, media_id, topo, sel, conflict, rows) -> str:

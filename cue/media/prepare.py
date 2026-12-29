@@ -515,6 +515,17 @@ class BackupTarget:
         except OSError:
             return None
 
+    def allocation_unit(self) -> int | None:
+        """The confirmed volume's allocation unit as the filesystem reports it, or None when it reports nothing usable (the capacity estimator then
+        uses its documented conservative assumption; it never falls back to a small default)."""
+        raw = self._now()
+        if raw is not None and raw.allocation_unit is not None:
+            return raw.allocation_unit
+        try:
+            return os.statvfs(self._fd).f_frsize or None
+        except OSError:
+            return None
+
     def sync(self) -> bool:
         """Flush the whole volume (`syncfs`) and report whether the kernel CONFIRMED it, and only while this is still the
         confirmed mount. The one honest basis of 'safe to remove'."""

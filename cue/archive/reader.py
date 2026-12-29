@@ -491,10 +491,11 @@ def read_timing(view: ArchiveView, *, guard=None, cancel=None) -> TimingReading:
                         err = err if err is not None and err.code != T.STRUCTURE_MISMATCH else e
                 if err is not None:
                     raise err
-            st = TR.association_status(ts, song)
+            st = TR.association_status(ts, song, m.library)
             if st['state'] == TR.UNRECONSTRUCTABLE:
                 problems[sid] = ('TIMING_ASSOCIATION_UNRECONSTRUCTABLE',
-                                 'this song contains an earlier cue association whose meaning cannot be reconstructed faithfully')
+                                 'this song contains a cue association whose meaning cannot be reconstructed faithfully: its cues were edited, moved or '
+                                 'reordered since it was made, or no retained structure holds them')
                 continue
             assoc[sid] = st
             docs.update({d: raw[(d, k)] for (d, k) in raw})

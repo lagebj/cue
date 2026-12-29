@@ -387,10 +387,15 @@ class RestoreTests(unittest.TestCase):
         l = Lifecycle(media_dir=self.src.media_dir, reserve=1 << 60)
         self.addCleanup(l.cleanup)
         plan = l.service.plan_restore(l.media_id, self.name)
-        l.service.start_restore(plan['plan'], l.media_id, self.name)
-        tx = l.service.status()['transaction']
-        self.assertEqual((tx['state'], tx['error']['code']), ('failed', S.ADMISSION_REFUSED))
+        # PR 39 F05: what the destination would refuse is known at PLANNING (the store's own admission, projected read-only), so the plan is not
+        # offered as executable and names the binding constraint; nothing is written either way
+        self.assertFalse(plan['executable'])
+        self.assertEqual({r['reason'] for r in plan['admission']['refused']}, {'STORAGE_REFUSED'})
+        with self.assertRaises(ServiceError) as cm:
+            l.service.start_restore(plan['plan'], l.media_id, self.name)
+        self.assertEqual(cm.exception.code, S.SELECTION_INVALID)
         self.assertEqual(l.r.store.snapshot().library.songs, ())
+        self.assertEqual(l.r.store.snapshot().pending, ())
 
     def test_an_unsupported_newer_archive_is_refused_with_an_update_message(self):
         import json, hashlib

@@ -303,6 +303,9 @@ def export_component(profile: str, t: ExportTiming | None, required, closures=No
     out = {'pins': [list(p) for p in pins],
            'songs': {sid: _state(ts, sid) for sid, ts in songs.items()},
            'capabilities': {'stated': sorted(stated), 'derived': sorted(required - stated)}}
+    if build is not None and getattr(build, 'required', None) is not None:
+        # T5 F02: the performance's OWN capability semantics are part of what is reconstructed, distinct from the archive aggregate above
+        out['build_capabilities'] = {'required': sorted(build.required), 'stated': sorted(build.stated or ())}
     if t.scope is not None:                          # absent (not null) for an export that declares none: T4 identities are unchanged
         out['coverage'] = [list(p) for p in scope_pins_]
     return out

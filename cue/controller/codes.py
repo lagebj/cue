@@ -74,7 +74,7 @@ _ALL = (
     _r('storage', 'protocol',
        ('REVIEW_STALE', 'The reviewed selection no longer matches the appliance; review it again.'),
        ('SELECTION_INVALID', 'The selection is empty, too long, duplicated or names material the appliance does not hold.'),
-       ('BACKUP_ACKNOWLEDGEMENT_REQUIRED', 'Material is not covered by a verified backup of its current revision; acknowledge this separately.'),
+       ('BACKUP_ACKNOWLEDGEMENT_REQUIRED', 'This needs a separate acknowledgement: unbacked material, or approved musical knowledge to be removed.'),
        ('DESTRUCTIVE_CONFIRMATION_REQUIRED', 'Preparing this device erases its contents; confirm "Erase and prepare" for exactly this device.'),
        ('PLAN_STALE', 'What was reviewed no longer matches the appliance or the medium; review it again. Nothing was changed.'),
        ('TRANSACTION_ACTIVE', 'Another storage transaction is running.'),

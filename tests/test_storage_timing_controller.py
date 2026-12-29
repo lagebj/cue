@@ -281,3 +281,171 @@ class Outcomes(Base):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ApprovedRevisionRemoval(unittest.TestCase):
+    """ADR 0046 / D-T6-1 through the real controller path: reviewed, separately confirmed, Full-backup-gated removal of ONE approved revision."""
+
+    def setUp(self):
+        self.w = Wired()
+        self.addCleanup(self.w.close)
+        self.r, self.st = self.w.r, self.w.r.store
+        self.recs = []
+        for n in range(3):
+            self.recs.append(self.r.approved('alpha', n))
+            for c in self.st.catalog.timing.song('alpha').candidates:
+                self.st.discard('alpha', candidate_id=c.candidate_id, mode='management', authorised=True, idle=lambda: True,
+                                expected_generation=self.st.catalog.generation)
+
+    def backup_full(self):
+        svc = self.w.l.service
+        svc.synchronous = True
+        try:
+            plan, tx = self.w.l.backup('full', entity_ids=['alpha'])
+        finally:
+            svc.synchronous = False
+        assert tx['state'] == 'succeeded', tx
+
+    def handle(self, number):
+        row = next(x for x in library_view(self.st.snapshot())['timing']['songs'] if x['song_id'] == 'alpha')
+        return next(x for x in row['approved']['revisions'] if x['revision'] == number)['removal']
+
+    def stages(self, ids, review=None):
+        rv = review or self.w.review(ids)
+        p = {'entity_ids': ids, 'review_id': rv['review']}
+        r = self.w.c.send('storage.remove', p, expect=self.w.rev())
+        seen = [r.reason]
+        for _ in range(4):
+            if r.reason == 'CONFIRMATION_REQUIRED':
+                r = self.w.c.send('storage.remove', p, expect=self.w.rev(), confirmation=r.result['confirmation_token'])
+            elif r.reason == 'BACKUP_ACKNOWLEDGEMENT_REQUIRED':
+                r = self.w.c.send('storage.remove', p, expect=self.w.rev())
+            else:
+                break
+            seen.append(r.reason)
+        return r, seen, rv
+
+    def test_without_a_verified_full_backup_the_revision_is_not_eligible_and_no_acknowledgement_changes_that(self):
+        rem = self.handle(1)
+        self.assertFalse(rem['eligible'])
+        self.assertEqual(rem['reasons'], ['FULL_BACKUP_REQUIRED'])
+        rv = self.w.review([rem['handle']])
+        self.assertFalse(rv['executable'])
+        self.assertEqual(list(rv['items'][0]['protected_by']), ['FULL_BACKUP_REQUIRED'])
+        r, seen, _ = self.stages([rem['handle']], rv)
+        self.assertEqual(r.outcome, 'rejected')
+        self.assertEqual([x.index for x in self.st.catalog.timing.song('alpha').revisions], [1, 2, 3])
+        self.backup_full_performance_only()
+
+    def backup_full_performance_only(self):
+        """A Performance backup is not enough: the song's unpinned revision is an editable obligation only a Full archive carries."""
+        bid = self.r.publish(self.r.pin(self.recs[2]))
+        svc = self.w.l.service
+        svc.synchronous = True
+        try:
+            plan, tx = self.w.l.backup('performance', setlist_id='both', build_id=bid)
+        finally:
+            svc.synchronous = False
+        self.assertEqual(tx['state'], 'succeeded')
+        self.assertFalse(self.handle(1)['eligible'])
+        self.assertEqual(self.handle(1)['reasons'], ['FULL_BACKUP_REQUIRED'])
+
+    def test_the_full_lifecycle_review_two_confirmations_job_result_and_the_next_number(self):
+        self.backup_full()
+        rem = self.handle(1)
+        self.assertTrue(rem['eligible'])
+        self.assertFalse(rem['preselected'])
+        r, seen, rv = self.stages([rem['handle']])
+        self.assertEqual(r.outcome, 'in_progress')
+        self.assertEqual(seen.count('CONFIRMATION_REQUIRED') + seen.count('BACKUP_ACKNOWLEDGEMENT_REQUIRED'), 3)   # two distinct stages were required
+        it = rv['items'][0]
+        self.assertTrue(it['removes_approved_knowledge'])
+        self.assertEqual((it['revision'], it['candidate_dependencies'], list(it['build_dependencies'])), (1, 0, []))
+        self.assertTrue(it['covered_by_verified_backup'])
+        tx = self.w.wait()
+        res = tx['result']
+        self.assertEqual((tx['state'], res['outcome'], res['approved_revisions_removed'], res['physical']), ('succeeded', 'removed', 1, 'complete'))
+        self.assertGreater(res['selection']['reclaimed_bytes'], 0)
+        ts = self.st.catalog.timing.song('alpha')
+        self.assertEqual([x.index for x in ts.revisions], [2, 3])                               # numbers kept, nothing renumbered
+        self.assertEqual(ts.next_index, 4)
+        self.assertEqual(self.st.verify(), [])
+        # the freed slot admits a new revision with a NEW number
+        self.assertEqual(self.r.approved('alpha', 9).index, 4)
+
+    def test_the_sixteenth_revision_dead_end_is_resolved_by_a_reviewed_removal(self):
+        from cue.domain import timing as T
+        while len(self.st.catalog.timing.song('alpha').revisions) < T.MAX_REVISIONS_PER_SONG:
+            self.recs.append(self.r.approved('alpha', len(self.recs)))
+            for c in self.st.catalog.timing.song('alpha').candidates:
+                self.st.discard('alpha', candidate_id=c.candidate_id, mode='management', authorised=True, idle=lambda: True,
+                                expected_generation=self.st.catalog.generation)
+        from cue.store.errors import StoreError
+        with self.assertRaises(StoreError):
+            self.r.approved('alpha', 99)
+        self.backup_full()
+        r, _, _ = self.stages([self.handle(1)['handle']])
+        self.assertEqual(r.outcome, 'in_progress')
+        self.assertEqual(self.w.wait()['state'], 'succeeded')
+        self.assertEqual(self.r.approved('alpha', 98).index, T.MAX_REVISIONS_PER_SONG + 1)
+
+    def test_current_pinned_and_changed_song_state_are_refused_and_a_stale_review_is_refused(self):
+        self.backup_full()
+        pinned = self.recs[1]
+        self.r.publish(self.r.pin(pinned))
+        self.backup_full()
+        self.assertEqual(self.handle(3)['reasons'], ['CURRENT_APPROVED_REVISION'])
+        self.assertIn('USED_BY_PUBLISHED_PERFORMANCE', self.handle(2)['reasons'])
+        ok = self.handle(1)
+        self.assertTrue(ok['eligible'])
+        rv = self.w.review([ok['handle']])
+        self.r.observe(5, song='alpha')                                                          # the song changes after the review: the receipt no longer covers it
+        r, _, _ = self.stages([ok['handle']], rv)
+        self.assertNotEqual(r.outcome, 'in_progress')
+        self.assertEqual([x.index for x in self.st.catalog.timing.song('alpha').revisions], [1, 2, 3])
+        self.assertFalse(self.handle(1)['eligible'])                                             # and nothing is eligible until a new verified Full backup exists
+
+    def test_candidates_based_on_the_removed_revision_keep_their_provenance(self):
+        base = self.recs[0]
+        self.r.add_candidate(21, song='alpha', based_on=base.revision_id, based_digest=base.revision_digest)
+        cand = self.st.catalog.timing.song('alpha').current_candidate
+        self.backup_full()
+        rem = self.handle(1)
+        self.assertEqual(rem['candidate_dependencies'], 1)
+        self.assertTrue(rem['eligible'])
+        r, _, _ = self.stages([rem['handle']])
+        self.assertEqual(self.w.wait()['state'], 'succeeded')
+        ts = self.st.catalog.timing.song('alpha')
+        self.assertEqual((ts.current_candidate.digest, ts.current_candidate.based_on), (cand.digest, base.revision_id))
+        self.assertIsNotNone(ts.removed_marker(base.revision_id))
+
+    def test_working_and_approved_selections_are_never_mixed_in_one_review(self):
+        self.r.observe(1, song='alpha')
+        self.backup_full()
+        work = self.w.handles()['removal']['reset_handle']
+        rv = self.w.c.send('inspect.storage_review', {'disposition': 'remove', 'entity_ids': [work, self.handle(1)['handle']]})
+        self.assertEqual(rv.outcome, 'rejected')
+
+    def test_a_removal_interrupted_between_two_revisions_reports_the_exact_prefix_and_never_continues_unconfirmed(self):
+        self.recs.append(self.r.approved('alpha', 3))
+        self.backup_full()
+        hs = [self.handle(1)['handle'], self.handle(2)['handle']]
+        rv = self.w.review(hs)
+        real = self.st.remove_revision
+        calls = []
+
+        def spoil(*a, **kw):
+            out = real(*a, **kw)
+            calls.append(1)
+            if len(calls) == 1:                                                                   # the song changes after the first removal
+                self.r.observe(8, song='alpha')
+            return out
+        with mock.patch.object(self.st, 'remove_revision', spoil):
+            self.stages(hs, rv)
+            tx = self.w.wait()
+        res = tx['result']
+        self.assertEqual((res['outcome'], res['stopped_because'], res['approved_revisions_removed']), ('partly_removed', 'REVIEW_STALE', 1))
+        self.assertEqual(len(res['removed']), 1)
+        self.assertEqual(len(self.st.catalog.timing.song('alpha').revisions), 3)                 # 4 - 1: the second was NOT removed
+        self.st.recover()
+        self.assertEqual(len(self.st.catalog.timing.song('alpha').revisions), 3)                 # recovery never performs an unconfirmed removal

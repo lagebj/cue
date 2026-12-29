@@ -78,7 +78,7 @@ class StorageProvider(CapabilityProvider):
         """What is AVAILABLE here (an operational capability), as distinct from what the retained material is ELIGIBLE for and what can be
         admitted RIGHT NOW. Each removal is its own capability: attaching one never makes another supported."""
         generic = self.executor is not None and not isinstance(self.executor, ArchiveExecutor)
-        return {'working_timing_removal': self.timing_removal_available(), 'approved_revision_removal': False,
+        return {'working_timing_removal': self.timing_removal_available(), 'approved_revision_removal': self.timing_removal_available(),
                 'song_archival': self.executor is not None, 'draft_removal': generic}
 
     def foreground_active(self) -> bool:
@@ -173,7 +173,7 @@ class StorageProvider(CapabilityProvider):
             lib['timing'] = {**t, 'management': {
                 'capabilities': caps, 'transaction_active': busy,
                 'executable_now': {'working_timing_removal': bool(caps['working_timing_removal'] and not busy and idle),
-                                   'approved_revision_removal': False},
+                                   'approved_revision_removal': bool(caps['approved_revision_removal'] and not busy and idle)},
                 'wiring': 'storage job of the backup service' if caps['working_timing_removal'] else 'not attached: removal is not offered'}}
         return lib
 
@@ -305,6 +305,12 @@ class StorageProvider(CapabilityProvider):
         p = None if inv is None else R.plan(inv, op, list(payload.get('entity_ids', ())))
         if p is None:
             return 'The selection could not be reviewed.'
+        if TRV.is_timing_selection(payload.get('entity_ids')) and any(i.kind == TRV.REVISION for i in p.items):
+            n = len(p.items)
+            return (f'{n} approved timing revision(s) would be PERMANENTLY removed from this appliance, estimated to free {p.freed_bytes} bytes '
+                    '(the result reports what was really freed). This is approved musical knowledge. The numbers are never reused, the current revision, '
+                    'every published performance, rehearsal data and rendered cues are not changed, and the revisions can be recovered only from the '
+                    'verified Full backup that covers them. Confirm the removal of approved knowledge.')
         if TRV.is_timing_selection(payload.get('entity_ids')):
             w = sum(1 for i in p.items)
             text = (f'{w} item(s) of rehearsal and working timing data would be removed, estimated to free {p.freed_bytes} bytes '

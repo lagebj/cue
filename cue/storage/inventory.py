@@ -102,6 +102,15 @@ class WorkingItem:
     own_root: str
     number: int            # 1-based position among the song's retained observations or candidate versions, oldest first
     current: bool = False  # the current working candidate (removing it also clears the working association)
+    # ADR 0046 (D-T6-1): an APPROVED REVISION is also an item (`kind == 'revision'`, `number` is its stable revision number). It names TWO documents;
+    # the facts the review needs are carried here so that the review stays a pure function of the inventory.
+    digests: tuple = ()               # every document key of the record (a revision: its revision and profile documents); () means (digest,)
+    approved_current: bool = False    # the song's current approved revision (never removable)
+    pinned_by: tuple = ()             # retained builds that pin this revision, sorted
+    in_active: bool = False
+    in_previous: bool = False
+    candidates_based_on: int = 0      # working candidates that name this revision as their origin (kept, with explicit provenance)
+    state: str = ''                   # 'approved' | 'retired'
 
 
 @dataclass(frozen=True)
@@ -115,6 +124,7 @@ class WorkingSong:
     approved_revisions: int = 0       # retained approved revisions; informational: a reset never removes them
     pinned_revisions: int = 0
     association_cues: int = 0         # cues named by the working association, which a removal of the current candidate also clears
+    revisions: tuple = ()             # WorkingItem of kind 'revision' (ADR 0046), oldest first; selectable only through their own review
 
 
 @dataclass(frozen=True)
@@ -148,6 +158,7 @@ class Inventory:
     retained: Mapping[str, tuple] = field(default_factory=dict)      # digest -> reasons some NON-entity root keeps it
     working: tuple = ()                                              # V4T T6: WorkingSong, songs with removable working timing data
     timing_roots: Mapping[str, tuple] = field(default_factory=dict)  # V4T T6: timing digest -> EVERY derived root name keeping it (authoritative)
+    timing_refs: Mapping[str, int] = field(default_factory=dict)     # ADR 0046: timing digest -> how many retained RECORDS (any song) name it
 
     def working_song(self, song_id):
         return next((w for w in self.working if w.song_id == song_id), None)

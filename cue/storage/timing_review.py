@@ -16,14 +16,20 @@ from dataclasses import dataclass, field
 from . import inventory as I
 from . import review as R
 
-OBSERVATION, CANDIDATE, RESET = 'timing_observation', 'timing_candidate', 'timing_reset'
-HANDLE_PREFIXES = ('tw-', 'tr-')          # tw: one record; tr: the whole working set of a song
+OBSERVATION, CANDIDATE, RESET, REVISION = 'timing_observation', 'timing_candidate', 'timing_reset', 'timing_revision'
+HANDLE_PREFIXES = ('tw-', 'tr-', 'tv-')   # tw: one working record; tr: the whole working set of a song; tv: ONE approved revision (ADR 0046)
 
 # stable operator-facing recovery coverage vocabulary (never a receipt, a path or a digest)
 FULL, PERFORMANCE, PARTIAL, MISSING, STALE, UNRECOVERABLE = 'full', 'performance', 'partial', 'missing', 'stale', 'unrecoverable'
 
 # stable reasons
 NOTHING_TO_REMOVE = 'NOTHING_TO_REMOVE'
+CURRENT_APPROVED = 'CURRENT_APPROVED_REVISION'
+USED_BY_PERFORMANCE = 'USED_BY_PUBLISHED_PERFORMANCE'
+IN_ACTIVE = 'IN_ACTIVE_PERFORMANCE'
+IN_PREVIOUS = 'IN_PREVIOUS_PERFORMANCE'
+FULL_BACKUP_REQUIRED = 'FULL_BACKUP_REQUIRED'          # never overridable by an acknowledgement
+UNRECOVERABLE_ASSOCIATION = 'UNRECOVERABLE_ASSOCIATION'
 IN_TRANSACTION = I.IN_USE
 SONG_NOT_RETAINED = 'song_not_retained'
 
@@ -32,7 +38,7 @@ def handle(kind: str, song_id: str, ref: str) -> str:
     """The opaque, stable identifier of a removable working record (`tw-`) or of a song's whole working set (`tr-`). It is derived from the
     record itself, so it never denotes a different record after a change, and it carries no digest, path or internal structure."""
     h = hashlib.sha256(json.dumps([kind, song_id, ref], separators=(',', ':')).encode()).hexdigest()[:24]
-    return ('tr-' if kind == RESET else 'tw-') + h
+    return ('tr-' if kind == RESET else 'tv-' if kind == 'revision' else 'tw-') + h
 
 
 def is_timing_selection(selection) -> bool:
@@ -93,11 +99,17 @@ def classify(inv: I.Inventory, d: str, own: set, removed: dict) -> str:
     return 'joint' if all(_is_working_root(r) for r in left) else 'protected'
 
 
+def _own(r) -> set:
+    """The retention root names ONE record contributes: an approved revision names its revision document and its profile document under two
+    root names of its song."""
+    return {r.own_root, f'timing-profile:{r.song_id}'} if r.kind == 'revision' else {r.own_root}
+
+
 def _entry(inv, handle_id):
     for w in inv.working:
         if handle_id == w.reset_handle:
             return w, None
-        for it in w.items:
+        for it in w.items + w.revisions:
             if it.handle == handle_id:
                 return w, it
     return None
@@ -140,13 +152,18 @@ def plan(inv: I.Inventory, selection) -> R.Plan | None:
     resets = {w.song_id for _, w, it in found if it is None}
     if any(it is not None and w.song_id in resets for _, w, it in found):
         return None                                         # one mutation path per song and review: a reset already includes its records
+    if any(it is not None and it.kind == 'revision' for _, _, it in found) and not all(it is not None and it.kind == 'revision' for _, _, it in found):
+        return None                                         # approved knowledge is reviewed on its own, never together with working data
     removed: dict = {}                                      # digest -> own roots removed by THIS selection
+    taken: dict = {}                                        # digest -> how many retained records THIS selection removes
     chosen = []
     for h, w, it in found:
         recs = w.items if it is None else (it,)
         chosen.append((h, w, it, recs))
         for r in recs:
-            removed.setdefault(r.digest, set()).add(r.own_root)
+            for d in (r.digests or (r.digest,)):
+                removed.setdefault(d, set()).update(_own(r))
+                taken[d] = taken.get(d, 0) + 1
     size = lambda ds: sum(inv.assets[d].size for d in ds if d in inv.assets)
     items, freed_all, backed_all = [], set(), set()
     for h, w, it, recs in chosen:
@@ -159,32 +176,66 @@ def plan(inv: I.Inventory, selection) -> R.Plan | None:
             prot.append(IN_TRANSACTION)
         if not recs:
             prot.append(NOTHING_TO_REMOVE)
+        if it is not None and it.kind == 'revision':
+            if it.approved_current:
+                prot.append(CURRENT_APPROVED)
+            if it.pinned_by:
+                prot.append(USED_BY_PERFORMANCE)
+            if it.in_active:
+                prot.append(IN_ACTIVE)
+            if it.in_previous:
+                prot.append(IN_PREVIOUS)
+            if song is not None and (song.association_unreconstructable or rc['state'] == UNRECOVERABLE):
+                prot.append(UNRECOVERABLE_ASSOCIATION)
         ok = not prot
-        digests = {r.digest for r in recs}
-        klass = {d: classify(inv, d, {r.own_root for r in recs if r.digest == d}, removed) for d in digests if d in inv.assets}
+        revision = it is not None and it.kind == 'revision'
+        digests = {d for r in recs for d in (r.digests or (r.digest,))}
+        klass = {d: classify(inv, d, set().union(*(_own(r) for r in recs if d in (r.digests or (r.digest,)))), removed) for d in digests if d in inv.assets}
+        if revision:                                         # another retained RECORD (any song) naming a document keeps it, whatever the root names say
+            klass = {d: ('protected' if inv.timing_refs.get(d, 0) > taken.get(d, 0) else c) for d, c in klass.items()}
         fr = {d for d, c in klass.items() if c == 'freed'}
         er = inv.receipt(rc['editing_receipt']) if rc['editing_receipt'] else None
         covered = er is not None and rc['covers_editing'] and digests <= set(er.closure)      # ONE verified Full receipt of the exact current state
         name = song.label if song else w.song_id
-        kind = RESET if it is None else OBSERVATION if it.kind == 'observation' else CANDIDATE
-        if it is None:
+        if revision and not covered:
+            prot.append(FULL_BACKUP_REQUIRED)                # approved musical knowledge: a verified Full backup of the song as it is now, never acknowledged away
+            ok = False
+        kind = RESET if it is None else REVISION if revision else OBSERVATION if it.kind == 'observation' else CANDIDATE
+        if revision:
+            label = f'Approved timing revision {it.number} of {name}'
+            remove = [f'approved timing revision {it.number} ({"retired" if it.state == "retired" else "superseded"}; its number is never reused)']
+        elif it is None:
             label, remove = f'Rehearsal knowledge of {name}', _count_text(recs)
         elif it.kind == 'observation':
             label, remove = f'Rehearsal observation {it.number} of {name}', ['1 rehearsal observation']
         else:
             label, remove = f'Working timing profile version {it.number} of {name}', ['1 working timing profile version']
         clears = any(r.current for r in recs)
-        keep = [f'{w.approved_revisions} approved timing revision(s); none is removed',
-                'published performances and their timing pins are unchanged', 'rendered cues and song audio are unchanged']
-        if w.association_cues and not clears:
+        if revision:
+            keep = [f'{w.approved_revisions - len(recs)} other approved timing revision(s) of this song; the current one is never removed',
+                    'every published performance and its timing pins', 'rehearsal observations and working profiles',
+                    'rendered cues and song audio']
+            if it.candidates_based_on:
+                keep.append(f'{it.candidates_based_on} working profile version(s) that began from this revision keep that history unchanged')
+        else:
+            keep = [f'{w.approved_revisions} approved timing revision(s); none is removed',
+                    'published performances and their timing pins are unchanged', 'rendered cues and song audio are unchanged']
+        if w.association_cues and not clears and not revision:
             keep.append('the working association of the current working profile')
         detail = {'removes': remove, 'remains': keep, 'clears_working_association': clears,
                   'recovery': rc['state'], 'covered_by_verified_backup': covered,
                   'frees_storage': bool(fr) and ok,
                   'shared_with_other_working_bytes': size(d for d, c in klass.items() if c == 'joint'),
-                  'approved_revisions_untouched': w.approved_revisions, 'pinned_revisions_untouched': w.pinned_revisions}
+                  'approved_revisions_untouched': w.approved_revisions - (len(recs) if revision else 0), 'pinned_revisions_untouched': w.pinned_revisions}
+        if revision:
+            detail.update({'removes_approved_knowledge': True, 'revision': it.number, 'revision_state': it.state,
+                           'build_dependencies': list(it.pinned_by), 'candidate_dependencies': it.candidates_based_on,
+                           'applicable_backup': {'receipt': rc['editing_receipt'], 'kind': 'full', 'covers_this_revision': covered},
+                           'shared_documents_retained_bytes': size(d for d, c in klass.items() if c == 'protected'),
+                           'future_recovery': ('The revision can be recovered only from the verified Full backup that covers it. This appliance '
+                                               'keeps its number reserved, so a later revision never reuses it.')})
         items.append(TimingItem(h, kind, label, ok, tuple(prot), rc['state'], rc['editing_receipt'] if covered else rc['receipt'], () if covered else tuple(rc['unbacked'] or [I.EDITABLE]),
-                                size(fr) if ok else 0, ('working_timing',), ok and not covered, size(klass),
+                                size(fr) if ok else 0, ('approved_timing_revision',) if revision else ('working_timing',), ok and not covered, size(klass),
                                 size(d for d, c in klass.items() if c == 'protected'), size(d for d, c in klass.items() if c == 'joint'),
                                 size(fr) if ok and covered else 0, size(fr) if ok and not covered else 0, w.song_id, detail))
         if ok:
@@ -196,7 +247,7 @@ def plan(inv: I.Inventory, selection) -> R.Plan | None:
     subset = size(freed)
     freed_bytes = subset if executable else 0
     fb = size(backed_all) if executable else 0
-    ack = any(i.ack_required for i in items)
+    ack = any(i.ack_required for i in items) or any(i.kind == REVISION for i in items)     # approved knowledge: a separate, explicit second confirmation
     basis = {'op': R.REMOVE, 'kind': 'timing', 'rev': inv.revision,
              'items': [[i.entity_id, i.eligible, list(i.protected_by), i.backup, i.covered_by, list(i.unbacked_roles),
                         i.detail['covered_by_verified_backup'], i.detail['approved_revisions_untouched'],
@@ -214,5 +265,5 @@ def selected_records(inv: I.Inventory, selection) -> list:
     for h in selection:
         w, it = _entry(inv, h)
         out.append((h, w.song_id, 'reset' if it is None else it.kind, None if it is None else it.ref))
-    order = {'observation': 0, 'candidate': 1, 'reset': 2}
+    order = {'observation': 0, 'candidate': 1, 'reset': 2, 'revision': 3}
     return sorted(out, key=lambda x: (x[1], order[x[2]], x[3] or ''))

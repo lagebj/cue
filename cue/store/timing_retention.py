@@ -49,16 +49,25 @@ def pins_by_revision(snap) -> dict:
 
 
 def working_inventory(snap, key) -> tuple:
-    """(WorkingSong tuple, timing_roots) for the storage review: the removable working records of every song and, for every timing document,
-    EVERY derived root name that keeps it. Empty when timing is not enabled or the song holds no working data."""
+    """(WorkingSong tuple, timing_roots, timing_refs) for the storage review: the removable working records of every song, its approved revisions
+    as separately reviewable items (ADR 0046), and for every timing document EVERY derived root name that keeps it and how many retained records
+    name it. Empty when timing is not enabled or the song holds nothing removable."""
     if snap.timing is None or snap.library is None:
-        return (), {}
+        return (), {}, {}
     labels = song_labels(snap)
     pinned = pins_by_revision(snap)
-    out, roots = [], {}
+    out, roots, refs = [], {}, {}
     for sid, ts in sorted(snap.timing.songs.items()):
         for d in ts.digests():
             roots[key(d)] = tuple(snap.roots.get(d, ()))
+        for o in ts.observations:
+            refs[key(o.digest)] = refs.get(key(o.digest), 0) + 1
+        for c in ts.candidates:
+            refs[key(c.digest)] = refs.get(key(c.digest), 0) + 1
+        for r in ts.revisions:
+            for d in (r.revision_digest, r.profile_digest):
+                refs[key(d)] = refs.get(key(d), 0) + 1
+    for sid, ts in sorted(snap.timing.songs.items()):
         if sid not in labels:
             continue
         items = []
@@ -68,12 +77,21 @@ def working_inventory(snap, key) -> tuple:
         for n, c in enumerate(ts.candidates, 1):
             items.append(I.WorkingItem(TRV.handle('candidate', sid, c.candidate_id), sid, 'candidate', c.candidate_id, key(c.digest),
                                        f'timing-candidate:{sid}', n, current=(c.candidate_id == ts.current)))
-        if not items:
+        cur = ts.current_approved
+        revs = []
+        for r in ts.revisions:
+            builds = tuple(sorted(pinned.get((sid, r.revision_id), ())))
+            revs.append(I.WorkingItem(TRV.handle('revision', sid, r.revision_id), sid, 'revision', r.revision_id, key(r.revision_digest),
+                                      f'timing-revision:{sid}', r.index, digests=(key(r.revision_digest), key(r.profile_digest)),
+                                      approved_current=(r is cur), pinned_by=builds, in_active=snap.active in builds,
+                                      in_previous=snap.previous in builds,
+                                      candidates_based_on=sum(1 for c in ts.candidates if c.based_on == r.revision_id), state=r.state))
+        if not items and not revs:
             continue
-        out.append(I.WorkingSong(sid, labels[sid], tuple(items), TRV.handle('reset', sid, ''), bool(snap.pending), len(ts.revisions),
-                                 sum(1 for r in ts.revisions if (sid, r.revision_id) in pinned),
-                                 sum(1 for v in ts.working.values() if v is not None)))
-    return tuple(out), roots
+        out.append(I.WorkingSong(sid, labels[sid], tuple(items), TRV.handle('reset', sid, '') if items else '', bool(snap.pending),
+                                 len(ts.revisions), sum(1 for r in ts.revisions if (sid, r.revision_id) in pinned),
+                                 sum(1 for v in ts.working.values() if v is not None), tuple(revs)))
+    return tuple(out), roots, refs
 
 
 def song_state(snap, song_id: str) -> str:
@@ -103,6 +121,24 @@ def _recovery_view(inv, entry) -> dict:
 def _size(snap, d) -> int:
     o = snap.objects.get(d)
     return o.size if o is not None else 0
+
+
+def _revision_removal(inv, sid, r, builds) -> dict:
+    ws = inv.working_song(sid) if inv is not None else None
+    item = next((i for i in ws.revisions if i.ref == r.revision_id), None) if ws is not None else None
+    if inv is None or item is None:
+        return {'eligible': False, 'reasons': [RETENTION_NOT_UNDERSTOOD], 'handle': None, 'estimated_freed_bytes': 0, 'decision': D_T6_1,
+                'requires': list(REMOVAL_REQUIRES)}
+    p = TRV.plan(inv, [item.handle])
+    it = p.items[0]
+    return {'eligible': bool(it.eligible), 'reasons': list(it.protected_by), 'handle': item.handle, 'estimated_freed_bytes': it.reclaimable_bytes,
+            'shared_documents_retained_bytes': it.protected_bytes, 'covered_by_verified_full_backup': it.detail['covered_by_verified_backup'],
+            'candidate_dependencies': item.candidates_based_on, 'build_dependencies': list(builds), 'requires': list(REMOVAL_REQUIRES),
+            'preselected': False, 'decision': D_T6_1}
+
+
+REMOVAL_REQUIRES = ('retired_or_superseded', 'not_current', 'no_retained_build_uses_it', 'verified_full_backup_of_the_song_as_it_is_now',
+                    'explicit_review', 'separate_confirmation_of_approved_knowledge_removal')
 
 
 def _revision_rows(snap, inv, entry, sid, ts, pinned, scope, rc) -> list:
@@ -136,10 +172,10 @@ def _revision_rows(snap, inv, entry, sid, ts, pinned, scope, rc) -> list:
             'stored_bytes': _size(snap, r.revision_digest) + _size(snap, r.profile_digest),
             'backup': None if rc is None else {'obligation': 'playback' if playback else 'editing', 'covered': bool(covered),
                                                'recovery': rc['state']},
-            # An approved revision is never auto-removed, and an individual removal is NOT offered: it conflicts with the accepted lineage
-            # contracts (contiguous stable numbering, supersession naming a retained earlier record, archive validation). Reported, never hidden.
-            'removal': {'available': False, 'estimated_freed_bytes': 0,
-                        'reasons': [REMOVAL_LINEAGE_DECISION] + ([USED_BY_PERFORMANCE] if builds else []), 'decision': D_T6_1},
+            # An approved revision is NEVER removed automatically. `removal` states ELIGIBILITY under the accepted rules (ADR 0046): retired or
+            # superseded, not current, pinned by no retained build, one verified Full backup of the song as it is now, and an explicit reviewed,
+            # separately confirmed removal. Whether the appliance can perform it is the provider's `management` overlay, not this view's claim.
+            'removal': _revision_removal(inv, sid, r, builds),
             'technical': {'revision_digest': r.revision_digest, 'profile_digest': r.profile_digest}})
     return rows
 
@@ -358,5 +394,6 @@ def timing_view(snap, inv) -> dict:
             'total_songs': len(known), 'truncated': len(known) > MAX_ROWS, 'more_via': 'inspect.timing_retention', 'storage': store,
             'limits': {'rehearsal_observations_per_song': LIM['observations'], 'working_profiles_per_song': LIM['candidates'],
                        'approved_revisions_per_song': LIM['revisions'], 'timing_category_ceiling_bytes': LIM['category_ceiling_bytes']},
-            'removal_of_approved_revisions': {'available': False, 'decision': D_T6_1, 'reason': REMOVAL_LINEAGE_DECISION},
+            'removal_of_approved_revisions': {'decision': D_T6_1, 'lineage': 'explicit_gaps', 'automatic': False,
+                                              'numbers_reused': False, 'requires': list(REMOVAL_REQUIRES)},
             **base}

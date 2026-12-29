@@ -120,18 +120,27 @@ class ApprovedKnowledge(Base):
         self.assertEqual(a[3]['used_by_published_performances'], 1)                         # another retained build still pins it
         self.assertEqual(row(self.r)['published_performances']['pinned_revisions'], 3)
 
-    def test_no_approved_revision_is_ever_offered_for_removal_and_the_open_decision_is_named(self):
+    def test_an_approved_revision_is_never_preselected_and_removal_eligibility_follows_the_accepted_rules(self):
+        """D-T6-1 (supersedes the earlier 'always protected' contract): nothing is removed automatically or preselected; the current revision, a
+        pinned one and one without a verified Full backup are not eligible, with stable reasons that no acknowledgement can change."""
         self.r.approved('alpha', 0)
-        self.r.approved('alpha', 1)
+        pinned = self.r.approved('alpha', 1)
+        self.r.approved('alpha', 2)
+        self.r.publish(self.r.pin(pinned))
         t = timing(self.r)
-        for x in row(self.r)['approved']['revisions']:
-            self.assertTrue(x['protected'])
-            self.assertFalse(x['removal']['available'])
-            self.assertEqual(x['removal']['estimated_freed_bytes'], 0)
-            self.assertIn('REVISION_REMOVAL_AWAITS_LINEAGE_DECISION', x['removal']['reasons'])
+        by = {x['revision']: x for x in row(self.r)['approved']['revisions']}
+        for x in by.values():
+            self.assertTrue(x['protected'])                                                    # approved knowledge is protected by default
+            self.assertFalse(x['removal']['preselected'])
             self.assertEqual(x['removal']['decision'], 'D-T6-1')
-        self.assertEqual(t['removal_of_approved_revisions'], {'available': False, 'decision': 'D-T6-1',
-                                                              'reason': 'REVISION_REMOVAL_AWAITS_LINEAGE_DECISION'})
+        self.assertFalse(by[3]['removal']['eligible'])
+        self.assertIn('CURRENT_APPROVED_REVISION', by[3]['removal']['reasons'])
+        self.assertFalse(by[2]['removal']['eligible'])
+        self.assertIn('USED_BY_PUBLISHED_PERFORMANCE', by[2]['removal']['reasons'])
+        self.assertFalse(by[1]['removal']['eligible'])                                          # superseded and unpinned, but no verified Full backup yet
+        self.assertEqual(by[1]['removal']['reasons'], ['FULL_BACKUP_REQUIRED'])
+        self.assertEqual(t['removal_of_approved_revisions']['lineage'], 'explicit_gaps')
+        self.assertFalse(t['removal_of_approved_revisions']['automatic'])
         self.assertFalse(t['automatic_removal'])
 
     def test_a_revision_sharing_documents_with_a_pinned_one_says_so(self):

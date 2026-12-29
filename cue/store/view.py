@@ -214,8 +214,8 @@ def inventory_from_snapshot(snap: Snapshot) -> I.Inventory | None:
                                   r.status if r.status in ('verified', 'failed', 'cancelled', 'unverified', 'interrupted')
                                   else 'unverified', frozenset(key(d) for d in r.closure), r.media_label,
                                   r.exported_bytes, None, {sid: (p, e) for sid, p, e in r.fingerprints}))
-    working, troots = TRT.working_inventory(snap, key)
-    return I.Inventory(snap.revision, stored, tuple(songs), tuple(sls), (), tuple(receipts), {}, _retained_by_roots(snap), working, troots)
+    working, troots, trefs = TRT.working_inventory(snap, key)
+    return I.Inventory(snap.revision, stored, tuple(songs), tuple(sls), (), tuple(receipts), {}, _retained_by_roots(snap), working, troots, trefs)
 
 
 def storage_view(store, shared, cache_parts=None):

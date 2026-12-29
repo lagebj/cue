@@ -1840,15 +1840,18 @@ class BackupService:
                     break
                 gen = snap.generation
             ws = inv.working_song(sid)
-            item = next(i for i in ws.items if i.handle == h) if kind != 'reset' else None
+            item = next(i for i in ws.items + ws.revisions if i.handle == h) if kind != 'reset' else None
             recs = ws.items if kind == 'reset' else (item,)
-            digests = sorted({r.digest[7:] for r in recs})
+            digests = sorted({d[7:] for r in recs for d in (r.digests or (r.digest,))})
             before = {d: fsio.physical_bytes(self.store.objects.path(d)) if os.path.exists(self.store.objects.path(d)) else 0 for d in digests}
             out: dict = {}
             try:
                 if kind == 'reset':
                     cat = self.store.reset(sid, reviewed=sorted(digests), mode='management', authorised=True, idle=self.idle,
                                            expected_generation=gen, outcome=out)
+                elif kind == 'revision':
+                    cat = self.store.remove_revision(sid, ref, reviewed=digests, mode='management', authorised=True, idle=self.idle,
+                                                     expected_generation=gen, outcome=out)
                 elif kind == 'observation':
                     cat = self.store.discard(sid, observation=ref, mode='management', authorised=True, idle=self.idle,
                                              expected_generation=gen, outcome=out)
@@ -1882,8 +1885,10 @@ class BackupService:
                 failure = True
         est = plan.freed_bytes
         outcome = 'removed' if not stopped and len(done) == len(steps) else ('partly_removed' if done else 'refused')
-        return self._removal_result(done, [h for h in ids if h not in done], plan, est, sel_bytes, sel_docs, retained, pending,
-                                    outcome, stopped, unrelated_b, failure or bool(pending), unrelated_o)
+        res = self._removal_result(done, [h for h in ids if h not in done], plan, est, sel_bytes, sel_docs, retained, pending,
+                                   outcome, stopped, unrelated_b, failure or bool(pending), unrelated_o)
+        res['approved_revisions_removed'] = sum(1 for (h, _s, k, _r) in steps if k == 'revision' and h in done)
+        return res
 
     @staticmethod
     def _removal_result(done, not_done, plan, est, got_bytes, docs, retained, pending, outcome, stopped, unrelated_b, cleanup_problem,

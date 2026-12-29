@@ -14,7 +14,13 @@ Conventions (normative; docs/SCHEDULING.md):
   seam at f.
 * A command takes effect at an explicit frame `at` >= `position` (frames below position are already processed: LateCommand).
 * Loops are never expanded: one live event per layer exists at any time, so queue size is bounded by the layer count whatever
-  the cue duration. The scheduler keeps no history; events are returned to the caller, which owns them.
+  the cue duration. The scheduler keeps no history; events are returned to the caller (or streamed to its `sink`), which owns them.
+* Bounded state: at most one live command per kind (stop, abort, fail) exists, the EARLIEST submitted frame standing (a later or
+  equal duplicate is superseded, an earlier one replaces it), so a command flood can neither grow the queue nor starve STOP or
+  abort. Superseded entries (a retimed start, a replaced command) are compacted whenever the queue exceeds 2 * layers + 8.
+* `settle_ends(at)` is the ordering authority for a driver that is about to submit a command at `at`: it processes everything
+  before `at` and the END-phase events at `at`, so the driver (and the engine it feeds) sees a completion that precedes the
+  command before deciding what the command means.
 
 The scheduler decides WHEN and WHAT (frames, source positions, release windows); it neither renders nor talks to a device.
 """
@@ -68,6 +74,7 @@ class CueScheduler:
         self.state = 'running'      # running | stopping | aborting | complete | settled | aborted | failed
         self.stop_frame = self.abort_frame = None
         self._seq = 0
+        self._cmd_live: dict = {}        # kind -> (frame, seq) of the one live command of that kind
         self._heap: list = []
         self._layers = {s.layer_id: _Layer(s, i) for i, s in enumerate(plan.layers)}
         for lay in self._layers.values():
@@ -120,22 +127,57 @@ class CueScheduler:
         self._seq += 1
         heapq.heappush(self._heap, (frame, int(phase), -1 if lay is None else lay.order, self._seq, kind,
                                     None if lay is None else lay.spec.layer_id, None if lay is None else lay.ver, None))
+        self._compact()
 
     def _push_cmd(self, frame, kind, layer_id=None, reason=None):
         self._seq += 1
+        self._cmd_live[kind] = (frame, self._seq)
         heapq.heappush(self._heap, (frame, int(Phase.COMMAND), -1, self._seq, kind, layer_id, None, reason))
+        self._compact()
 
-    def run_until(self, target: int) -> tuple:
-        """Process and return every event with frame < target. Idempotent for a target not beyond `position`."""
+    def _clear(self):
+        self._heap.clear()
+        self._cmd_live.clear()
+
+    def _compact(self):
+        if len(self._heap) > 2 * len(self._layers) + 8:
+            self._purge()
+
+    def _step(self, out) -> None:
+        frame, phase, _, seq, kind, lid, ver, reason = heapq.heappop(self._heap)
+        if phase == Phase.COMMAND:
+            if self._cmd_live.get(kind) != (frame, seq):
+                return              # superseded by an earlier command of the same kind
+            del self._cmd_live[kind]
+        lay = self._layers.get(lid) if lid else None
+        if lay is not None and ver is not None and ver != lay.ver:
+            return                  # superseded by a later decision for this layer
+        self._process(frame, kind, lay, reason, out)
+
+    def run_until(self, target: int, sink=None) -> tuple:
+        """Process and return every event with frame < target. Idempotent for a target not beyond `position`. With a `sink`
+        each event is handed to it as it happens and nothing is collected, so a very large advance holds no event list."""
         _frame(target, 'target')
         out: list = []
         while self._heap and self._heap[0][0] < target:
-            frame, _, _, _, kind, lid, ver, reason = heapq.heappop(self._heap)
-            lay = self._layers.get(lid) if lid else None
-            if lay is not None and ver is not None and ver != lay.ver:
-                continue        # superseded by a later decision for this layer
-            self._process(frame, kind, lay, reason, out)
+            self._step(out)
+            if sink and out:
+                for e in out:
+                    sink(e)
+                out.clear()
         self.position = max(self.position, target)
+        return tuple(out)
+
+    def settle_ends(self, at: int) -> tuple:
+        """Process everything before frame `at` and the END-phase events AT `at` (natural ends, release ends), none of the later
+        phases. The documented order is END < COMMAND, so a driver about to apply a command at `at` calls this first: it then
+        knows whether the cue already completed or settled, and a command that coincides with a completion is never applied to
+        a cue that has already ended."""
+        _frame(at, 'at')
+        out: list = []
+        while self._heap and (self._heap[0][0] < at or (self._heap[0][0] == at and self._heap[0][1] == Phase.END)):
+            self._step(out)
+        self.position = max(self.position, at)
         return tuple(out)
 
     def _command(self, at, kind, layer_id=None, reason=None) -> bool:
@@ -144,6 +186,9 @@ class CueScheduler:
             raise LateCommand(f'frame {at} is before the processed position {self.position}')
         if self.terminal:
             return False
+        live = self._cmd_live.get(kind)
+        if live is not None and live[0] <= at:
+            return True            # an earlier or equal command of this kind already stands: this one is superseded
         self._push_cmd(at, kind, layer_id, reason)
         return True
 
@@ -168,7 +213,7 @@ class CueScheduler:
         if self.state != 'aborting' or at < self.abort_frame:
             return ()
         self.position, self.state = max(self.position, at), 'aborted'
-        self._heap.clear()
+        self._clear()
         return (Event(at, 'abort_acknowledged'),)
 
     def expire(self, frame: int) -> tuple:
@@ -237,14 +282,14 @@ class CueScheduler:
             return
         if self.state == 'running':
             self.state = 'complete'
-            self._heap.clear()
+            self._clear()
             out.append(Event(f, 'cue_complete'))
         elif self.state == 'stopping':
             self._settle(f, out)
 
     def _settle(self, f, out):
         self.state = 'settled'
-        self._heap.clear()
+        self._clear()
         out.append(Event(f, 'cue_settled', None,
                          'released' if self.plan.cue.termination is Termination.OPERATOR_ENDED else 'stopped'))
 
@@ -298,7 +343,9 @@ class CueScheduler:
 
     def _purge(self):
         live = {l.spec.layer_id: l.ver for l in self._layers.values()}
-        self._heap = [x for x in self._heap if x[5] is None or x[6] is None or live.get(x[5]) == x[6]]
+        keep = [x for x in self._heap if (self._cmd_live.get(x[4]) == (x[0], x[3]) if x[1] == Phase.COMMAND
+                                          else x[6] is None or live.get(x[5]) == x[6])]
+        self._heap = keep
         heapq.heapify(self._heap)
 
     def _do_abort(self, f, out):
@@ -314,7 +361,7 @@ class CueScheduler:
                 out.append(Event(f, 'layer_silenced', lay.spec.layer_id))
                 lay.state = 'silenced'
             lay.ver += 1
-        self._heap.clear()
+        self._clear()
 
     def _do_fail(self, f, lay, reason, out):
         if self.state in ('complete', 'settled', 'aborted', 'failed'):
@@ -329,7 +376,7 @@ class CueScheduler:
             if l.state in ('pending', 'sounding', 'releasing'):
                 l.state = 'silenced' if l.state != 'pending' else 'cancelled'
             l.ver += 1
-        self._heap.clear()
+        self._clear()
         out.append(Event(f, 'cue_failed', lay.spec.layer_id if lay else None,
                          ('abort failed: ' if was_abort else '') + (reason or 'failure')))
 

@@ -7,7 +7,7 @@ import weakref
 from cue.domain.model import Termination
 from cue.schedule.sim import Faults, SimulatedPlayback
 from cue.state import State
-from tests.schedrig import AMBIGUOUS, INDETERMINATE, PROFILES, UNAVAILABLE, engine, ilo, make, one_shot, ready, trace
+from tests.schedrig import domain_assets, AMBIGUOUS, INDETERMINATE, PROFILES, UNAVAILABLE, engine, ilo, make, one_shot, ready, trace
 
 F, O = Termination.FINITE, Termination.OPERATOR_ENDED
 
@@ -33,7 +33,8 @@ def rig(kinds, plans, status=None, faults=None):
         data.update(d)
     box = {'st': status or ready('card4')}
     eng = engine(*kinds)
-    pb = SimulatedPlayback(eng, table, data, PROFILES, lambda: box['st'], faults=faults)
+    pb = SimulatedPlayback(eng, table, data, PROFILES, lambda: box['st'], faults=faults,
+                           domain_assets=[a for plan, _ in plans for a in domain_assets(plan)])
     return pb, eng, box
 
 
@@ -273,9 +274,13 @@ class FailureTests(unittest.TestCase):
         pb.go()
         pb.advance(50)
         self.assertFalse(pb.silence_confirmed)
-        pb.stop()                                                        # operator acknowledges the error
+        self.assertIsNone(pb.stop())                                     # an ordinary error acknowledgement cannot establish silence
+        self.assertEqual(eng.state, State.ERROR)
+        self.assertEqual(pb.go().reason, 'ignored: ERROR')
+        self.assertTrue(pb.late_silence_ack())                           # only the backend's late confirmation can
+        pb.stop()
         self.assertEqual(eng.state, State.READY)
-        self.assertEqual(pb.go().reason, 'refused: silence of the previous instance is unconfirmed')
+        self.assertTrue(pb.go().started)
 
 
 class RoutingLifecycleTests(unittest.TestCase):

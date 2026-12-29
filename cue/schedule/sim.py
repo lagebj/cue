@@ -8,26 +8,80 @@ and one backend; `SimulatedPlayback` binds a session to the ADR 0018 `PreparedCu
 It touches no ALSA, mpv, USB device, network, file or thread. It is never wired into the application (test_schedule_isolation).
 The fade curve of a release is a LINEAR reference ramp: the real curve is an open owner decision (docs/SCHEDULING.md).
 """
+import math
+from collections import deque
 from dataclasses import dataclass, field
 
+from cue.domain.model import ContentDigest, DomainError, Violation
 from cue.domain.prepared import PreparedCueEngine
 from cue.state import State
 from cue.status import AudioStatus
 
 from . import plan as P
-from .devices import Admission, DeviceProfile, Purpose, admit, bound_interface_lost
+from .devices import Admission, DeviceProfile, Purpose, Refusal, admit, bound_interface_lost
 from .scheduler import CueScheduler
 
 
 @dataclass(frozen=True)
 class AssetData:
-    """Synthetic stereo samples, one value per frame and channel (linear, -1..1)."""
+    """Synthetic stereo samples, one value per frame and channel (linear, -1..1), bound to the immutable asset it stands for by
+    `digest` (a fixture binding: a real backend must verify actual bytes against the digest, see docs/SCHEDULING.md)."""
     left: tuple
     right: tuple
+    digest: ContentDigest | None = None
 
     @property
     def peak(self) -> float:
         return max(max(abs(x) for x in self.left), max(abs(x) for x in self.right))
+
+
+@dataclass(frozen=True)
+class BoundAssets:
+    """The immutable snapshot an admitted cue executes: validated payloads copied into tuples, so later changes to the caller's
+    mapping or sequences cannot reach playback."""
+    items: tuple
+
+    def get(self, asset_id: str) -> AssetData:
+        return dict(self.items)[asset_id]
+
+
+def _samples_ok(seq) -> bool:
+    return isinstance(seq, (tuple, list)) and all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in seq)
+
+
+def bind_assets(plan: P.CuePlan, data, domain_assets=None):
+    """Bind the approved plan, the immutable asset identities and the actual execution payload BEFORE any layer starts.
+    Returns (BoundAssets or None, refusals). `domain_assets` (the domain Asset values the layers reference) enforces identity and
+    digest agreement (`plan.assets_match`); the payload must carry the same digest, cover exactly the prepared frame count in both
+    channels with finite samples, and not exceed the peak the headroom admission relied on. No layer is ever silently omitted."""
+    out, refusals = [], []
+    if domain_assets is not None:
+        refusals += [Refusal('ASSET_' + v.code.removeprefix('ASSET_'), v.message) for v in P.assets_match(plan, domain_assets)]
+    if not hasattr(data, 'get'):
+        return None, refusals + [Refusal('ASSET_MISSING', 'no asset payload mapping')]
+    prepared = {a.asset_id: a for a in plan.assets}
+    for aid in sorted({l.asset_id for l in plan.cue.layers}):
+        pa, d = prepared[aid], data.get(aid)
+        if not isinstance(d, AssetData):
+            refusals.append(Refusal('ASSET_MISSING', f'no payload for required asset {aid}'))
+            continue
+        if not (_samples_ok(d.left) and _samples_ok(d.right)):
+            refusals.append(Refusal('ASSET_SAMPLE_INVALID', f'{aid} has missing, non-numeric or non-finite samples'))
+            continue
+        if len(d.left) != len(d.right):
+            refusals.append(Refusal('ASSET_CHANNELS_UNEQUAL', f'{aid} left and right differ in length'))
+            continue
+        if len(d.left) != pa.frames:
+            refusals.append(Refusal('ASSET_LENGTH_MISMATCH', f'{aid} has {len(d.left)} frames, the prepared asset {pa.frames}'))
+            continue
+        if d.digest != pa.digest:
+            refusals.append(Refusal('ASSET_UNBOUND', f'{aid} payload is not bound to the prepared asset digest'))
+            continue
+        if max(max(map(abs, d.left)), max(map(abs, d.right))) > pa.peak * (1 + 1e-9) + 1e-12:
+            refusals.append(Refusal('ASSET_PEAK_EXCEEDED', f'{aid} exceeds the peak {pa.peak} on which headroom was admitted'))
+            continue
+        out.append((aid, AssetData(tuple(map(float, d.left)), tuple(map(float, d.right)), d.digest)))
+    return (None if refusals else BoundAssets(tuple(out))), refusals
 
 
 @dataclass
@@ -49,8 +103,8 @@ class _Run:
 
 
 class SimulatedBackend:
-    def __init__(self, plan: P.CuePlan, data: dict, channel_map: dict):
-        self.plan, self.data, self.channel_map = plan, data, channel_map          # channel_map: bus -> (left channel, right channel)
+    def __init__(self, plan: P.CuePlan, assets: BoundAssets, channel_map: dict):
+        self.plan, self.assets, self.channel_map = plan, assets, channel_map      # channel_map: bus -> (left channel, right channel)
         self.gain = {s.layer_id: plan.effective_gain(s.layer_id) for s in plan.layers}   # computed ONCE per layer
         self.runs: dict = {}
 
@@ -69,12 +123,12 @@ class SimulatedBackend:
             run.end = frame if run.end is None else min(run.end, frame)
 
     def sample(self, layer_id: str, frame: int):
-        """(left, right) contributed by one layer at one output frame, or None. Pure function of events, plan and data."""
+        """(left, right) contributed by one layer at one output frame, or None. Pure function of events, plan and bound assets."""
         run = self.runs.get(layer_id)
         if run is None or frame < run.start or (run.end is not None and frame >= run.end):
             return None
         spec = self.plan.layer(layer_id)
-        asset = self.data[self.plan.domain_layer(layer_id).asset_id]
+        asset = self.assets.get(self.plan.domain_layer(layer_id).asset_id)
         ramp = 1.0
         if run.release_at is not None and frame >= run.release_at:
             outro = P.parts(spec)[3]
@@ -85,7 +139,7 @@ class SimulatedBackend:
                 src = outro.start + k
             else:
                 src = P.source_frame(spec, frame - run.start)
-                ramp = 1.0 - k / spec.fade_frames
+                ramp = 1.0 - k / spec.fade_frames          # LINEAR reference ramp (OD-V5-1)
         else:
             src = P.source_frame(spec, frame - run.start)
         if src is None:
@@ -107,18 +161,38 @@ class SimulatedBackend:
 
 
 class SimulatedSession:
-    """One cue instance: scheduler + backend + the deterministic stepping that connects them."""
+    """One cue instance: scheduler + backend + the deterministic stepping that connects them. Raises DomainError (nothing started)
+    when the plan or the asset binding is refused."""
 
-    def __init__(self, plan, data, channel_map, generation=0, faults: Faults | None = None, interface=None):
+    def __init__(self, plan, data, channel_map, generation=0, faults: Faults | None = None, interface=None, domain_assets=None):
+        v = P.validate_plan(plan)
+        if v:
+            raise DomainError(v)
+        bound, refusals = bind_assets(plan, data, domain_assets)
+        if refusals:
+            raise DomainError([Violation(r.code, 'assets', r.detail) for r in refusals])
         self.plan, self.faults, self.interface, self.generation = plan, faults or Faults(), interface, generation
-        self.backend = SimulatedBackend(plan, data, channel_map)
+        self.backend = SimulatedBackend(plan, bound, channel_map)
         self.sched = CueScheduler(plan, generation, starter=self._starter)
         self.now = 0
-        self.silence_confirmed = True
+        self.unconfirmed = False          # backend fact: sound may still be present; the LIFECYCLE authority is the engine
         self._ack_at = None
 
     def _starter(self, kind, layer_id, frame) -> bool:
         return layer_id not in (self.faults.fail_start if kind == 'start' else self.faults.fail_release)
+
+    @property
+    def active(self) -> bool:
+        return not self.sched.terminal
+
+    def sync(self) -> tuple:
+        """Apply the documented ordering (END before COMMAND) at the current frame: a completion or release end that coincides with
+        the next command is processed first, so the caller sees the true state before it commands."""
+        if self.sched.terminal:
+            return ()
+        events = list(self.sched.settle_ends(self.now))
+        self._after(events)
+        return tuple(events)
 
     # commands apply at the current frame; the clock then moves one frame so the command's frame is processed
     def stop(self) -> tuple:
@@ -133,13 +207,19 @@ class SimulatedSession:
         self.sched.fail(layer_id, self.now, reason)
         return self.advance(1)
 
-    def late_abort_ack(self) -> tuple:
-        """The backend finally confirms silence after the bound: only a failed abort can still be confirmed late."""
-        self.silence_confirmed = True
-        return ()
+    def confirm_silence(self) -> bool:
+        """The backend's late confirmation. Accepted only while silence is genuinely owed; anything else changes nothing."""
+        if not self.unconfirmed:
+            return False
+        self.unconfirmed = False
+        self.backend.silence(self.now)
+        return True
 
-    def advance(self, frames: int) -> tuple:
+    def advance(self, frames: int, sink=None) -> tuple:
+        """Advance the clock. Events are returned (caller-owned) unless a `sink` is given, in which case each is streamed to it and
+        nothing is collected: a very long advance of an indefinite cue holds no event list."""
         target, out = self.now + frames, []
+        emit = sink or out.append
         while self.now < target:
             nxt = self.sched.next_event_frame
             stops = [target]
@@ -147,23 +227,27 @@ class SimulatedSession:
                 stops.append(nxt + 1)
             if self._ack_at is not None:
                 stops.append(self._ack_at + 1)
-            if self.sched.abort_deadline is not None and self.sched.state == 'aborting':
+            if self.sched.state == 'aborting':
                 stops.append(self.sched.abort_deadline + 1)
             step = max(min(stops), self.now + 1)
             events = list(self.sched.run_until(step))
             self.now = step
             self._after(events)
-            out += events
+            for e in events:
+                emit(e)
             if self._ack_at is not None and self._ack_at < step:
                 ack = self.sched.acknowledge_abort(self._ack_at)
                 self._ack_at = None
-                self.backend.silence(self.now)
-                self.silence_confirmed = bool(ack) or self.silence_confirmed
-                out += ack
+                if ack:
+                    self.unconfirmed = False
+                    self.backend.silence(self.now)
+                for e in ack:
+                    emit(e)
             late = self.sched.expire(step - 1)
             if late:
-                self.silence_confirmed = False       # an abort past its bound is unconfirmed, never presumed silent
-                out += late
+                self.unconfirmed = True       # an abort past its bound is unconfirmed, never presumed silent
+            for e in late:
+                emit(e)
         return tuple(out)
 
     def _after(self, events) -> None:
@@ -172,19 +256,15 @@ class SimulatedSession:
             if e.kind == 'abort_requested':
                 self.backend.silence(e.frame)
                 self._ack_at = None if self.faults.abort_ack_delay is None else e.frame + self.faults.abort_ack_delay
-                self.silence_confirmed = False
+                self.unconfirmed = True
             elif e.kind == 'cue_failed' and 'abort' not in (e.detail or ''):
                 self.backend.silence(e.frame)
-                self.silence_confirmed = not self.faults.stop_all_fails
+                self.unconfirmed = self.faults.stop_all_fails
 
     def render(self, frames: int):
         a = self.now
         self.advance(frames)
         return self.backend.render(a, self.now)
-
-    @property
-    def active(self) -> bool:
-        return not self.sched.terminal
 
 
 # ---- binding to the ADR 0018 state contract --------------------------------------------------------------------------------
@@ -196,64 +276,128 @@ class GoResult:
     admission: Admission | None = None
 
 
-class SimulatedPlayback:
-    """GO/STOP over the ADR 0018 `PreparedCueEngine`, with routing admission BEFORE any state change or sound."""
+LOG_SEAM_LIMIT = 256       # most recent loop-seam events kept for diagnostics; operational (non-seam) events of an instance are all kept
 
-    def __init__(self, engine: PreparedCueEngine, plans: dict, data: dict, profiles: dict, status, purpose=Purpose.SIMULATION, faults=None):
+
+def _refused(purpose, *refusals, profile=None, interface=None) -> Admission:
+    return Admission(False, tuple(refusals), purpose, profile, interface)
+
+
+def admit_execution(plan, status, profiles, purpose, data, domain_assets):
+    """The whole admission boundary for one cue: plan, routing, device identity and the asset binding. Returns (Admission, BoundAssets)."""
+    adm = admit(plan, status, profiles, purpose)
+    if not adm.ok:
+        return adm, None
+    bound, refusals = bind_assets(plan, data, domain_assets)
+    if refusals:
+        return _refused(purpose, *refusals, profile=adm.profile, interface=adm.interface), None
+    return adm, bound
+
+
+class SimulatedPlayback:
+    """GO/STOP over the ADR 0018 `PreparedCueEngine`, with routing, identity and asset admission BEFORE any state change or sound.
+    The engine is the single lifecycle authority: this controller keeps no silence or completion state of its own."""
+
+    def __init__(self, engine: PreparedCueEngine, plans: dict, data: dict, profiles: dict, status, purpose=Purpose.SIMULATION,
+                 faults=None, *, domain_assets):
         self.engine, self.plans, self.data, self.profiles, self.status = engine, plans, data, profiles, status   # status: () -> AudioStatus
-        self.purpose, self.faults = purpose, faults or Faults()
+        self.domain_assets, self.purpose, self.faults = tuple(domain_assets), purpose, faults or Faults()
         self.session: SimulatedSession | None = None
         self.last_admission: Admission | None = None
-        self.log: list = []              # every event of the CURRENT instance, reset at each GO (the older instance is not retained)
+        self._milestones: list = []
+        self._seams: deque = deque(maxlen=LOG_SEAM_LIMIT)
+        self._count = 0
+        self.seams_dropped = 0
+
+    # -- diagnostics: bounded; events themselves are returned to (or streamed for) the caller ---------------------------------
+    @property
+    def log(self) -> list:
+        """Events of the CURRENT instance: every operational event plus the most recent seams (`seams_dropped` counts the rest)."""
+        return [e for _, e in sorted(self._milestones + list(self._seams), key=lambda x: x[0])]
+
+    def _record(self, e) -> None:
+        self._count += 1
+        if e.kind == 'seam':
+            if len(self._seams) == self._seams.maxlen:
+                self.seams_dropped += 1
+            self._seams.append((self._count, e))
+        else:
+            self._milestones.append((self._count, e))
 
     @property
     def silence_confirmed(self) -> bool:
-        return self.session is None or self.session.silence_confirmed
+        return not self.engine.termination_unconfirmed
 
-    def late_abort_ack(self) -> bool:
-        """The backend finally confirms silence of an instance whose abort overran its bound."""
+    def _cue(self):
+        return self.engine.cues[self.engine.index]
+
+    def sync(self) -> None:
+        """Order authority before every operator-facing action: completions that precede it in the documented order happen first."""
         s = self.session
-        if s is None or s.sched.state != 'failed':
-            return False
-        s.late_abort_ack()
-        return self.engine.event('aborted', s.generation)
-
-    def _cue_id(self):
-        return self.engine.cues[self.engine.index].cue_id
+        if s is not None and s.active:
+            self._deliver(s.sync(), s.generation)
 
     def go(self) -> GoResult:
+        self.sync()
         if self.engine.state != State.READY or self.engine.termination_unconfirmed:
             return GoResult(False, f'ignored: {self.engine.state.name}')       # nothing starts and nothing is queued
-        if not self.silence_confirmed:
-            return GoResult(False, 'refused: silence of the previous instance is unconfirmed')
-        plan = self.plans.get(self._cue_id())
+        cue = self._cue()
+        plan = self.plans.get(cue.cue_id) if hasattr(self.plans, 'get') else None
         if plan is None:
             return GoResult(False, 'refused: no scheduling plan for the cue')
-        adm = self.last_admission = admit(plan, self.status(), self.profiles, self.purpose)
+        ident = []
+        if getattr(getattr(plan, 'cue', None), 'cue_id', None) != cue.cue_id:
+            ident.append(Refusal('CUE_IDENTITY_MISMATCH', f'the plan is for another cue than the armed {cue.cue_id}'))
+        elif plan.cue.termination != cue.termination:
+            ident.append(Refusal('CUE_TERMINATION_MISMATCH', 'the plan and the armed cue disagree on the termination policy'))
+        elif getattr(plan, 'stop_completion', None) != cue.stop_completion:
+            ident.append(Refusal('CUE_STOP_POLICY_MISMATCH', 'the plan and the armed cue disagree on the STOP completion policy'))
+        if ident:
+            adm = self.last_admission = _refused(self.purpose, *ident)
+            return GoResult(False, 'refused before audio: ' + ', '.join(adm.codes), adm)
+        adm, bound = admit_execution(plan, self.status(), self.profiles, self.purpose, self.data, self.domain_assets)
+        self.last_admission = adm
         if not adm.ok:
             return GoResult(False, 'refused before audio: ' + ', '.join(adm.codes), adm)
         if self.engine.command('go') != 'play':
             return GoResult(False, 'refused: the engine did not accept GO')
         gen = self.engine.generation
-        cmap = dict(adm.profile.bus_map)
-        self.session = SimulatedSession(plan, self.data, cmap, gen, Faults(set(self.faults.fail_start), set(self.faults.fail_release),
-                                                                       self.faults.abort_ack_delay, self.faults.stop_all_fails), adm.interface)
-        self.log = []
+        f = self.faults
+        self.session = SimulatedSession(plan, self.data, dict(adm.profile.bus_map), gen,
+                                        Faults(set(f.fail_start), set(f.fail_release), f.abort_ack_delay, f.stop_all_fails), adm.interface,
+                                        self.domain_assets)
+        self._milestones, self._seams, self._count, self.seams_dropped = [], deque(maxlen=LOG_SEAM_LIMIT), 0, 0
         self.engine.event('started', gen)
         self._deliver(self.session.advance(1), gen)          # frame 0: every layer due at the start
         return GoResult(True, None, adm)
 
-    def advance(self, frames: int) -> tuple:
-        if self.session is None:
+    def advance(self, frames: int, collect: bool = True) -> tuple:
+        """Advance the simulated clock. With collect=False events are delivered and recorded but not returned (no list)."""
+        s = self.session
+        if s is None:
             return ()
-        ev = self.session.advance(frames)
-        self._deliver(ev, self.session.generation)
-        return ev
+        got = []
+        def sink(e):
+            self._deliver((e,), s.generation)
+            if collect:
+                got.append(e)
+        s.advance(frames, sink)
+        return tuple(got)
+
+    def command(self, name: str):
+        """GO excepted: reset, next and previous, after the ordering authority has run, so a navigation never applies to a cue that
+        has already ended."""
+        self.sync()
+        return self.engine.command(name)
 
     def stop(self) -> str | None:
+        self.sync()
         intent = self.engine.command('stop')
         s = self.session
         if s is None or intent is None:
+            return intent
+        if not s.active:                       # the two state machines would disagree: fail loudly, never deadlock quietly
+            self.engine.event('error', s.generation, 'lifecycle mismatch: command for a finished instance', unconfirmed=True)
             return intent
         if intent in ('stop', 'release'):
             self._deliver(s.stop(), s.generation)
@@ -264,6 +408,7 @@ class SimulatedPlayback:
     def audio_changed(self) -> None:
         """The existing semantics: only a successful reading that no longer lists the bound interface is a loss. It ends the
         session with an error; recovery never starts audio."""
+        self.sync()
         s = self.session
         if s is not None and s.active and bound_interface_lost(s.interface, self.status()):
             self._deliver(s.fail('audio interface lost'), s.generation)
@@ -272,9 +417,22 @@ class SimulatedPlayback:
         """A delayed completion from some older instance: the engine fences it by generation."""
         return self.engine.event(event, generation)
 
+    def late_silence_ack(self, generation: int | None = None) -> bool:
+        """The backend's late confirmation of silence for an instance whose termination could not be confirmed. The engine decides:
+        a stale, duplicate, wrongly timed or unowed acknowledgement is rejected and changes nothing, here or in the engine."""
+        s = self.session
+        if s is None or not s.unconfirmed or s.sched.state != 'failed':
+            return False
+        if not self.engine.event('aborted', s.generation if generation is None else generation):
+            return False
+        s.confirm_silence()
+        return True
+
+    late_abort_ack = late_silence_ack
+
     def _deliver(self, events, gen) -> None:
-        self.log += events
         for e in events:
+            self._record(e)
             if e.kind == 'cue_complete':
                 self.engine.event('ended', gen)
             elif e.kind == 'cue_settled':
@@ -282,22 +440,26 @@ class SimulatedPlayback:
             elif e.kind == 'abort_acknowledged':
                 self.engine.event('aborted', gen)
             elif e.kind == 'cue_failed':
-                self.engine.event('error', gen, e.detail)
+                self.engine.event('error', gen, e.detail, unconfirmed=bool(self.session and self.session.unconfirmed))
 
 
 class AuthoredPreview:
-    """Simulated preview of an immutable draft-like arrangement on the PERFORMANCE scheduler and backend. It holds no engine,
-    store, setlist, queue cursor or build: selecting does nothing, and sound (here: samples) exists only after `play()`."""
+    """Simulated preview of an immutable draft-like arrangement on the PERFORMANCE scheduler and backend, with the same routing,
+    identity and asset admission. It holds no engine, store, setlist, queue cursor or build: selecting does nothing, and sound
+    (here: samples) exists only after `play()`."""
 
-    def __init__(self, plan: P.CuePlan, data: dict, profile: DeviceProfile, status: AudioStatus):
+    def __init__(self, plan: P.CuePlan, data: dict, profile: DeviceProfile, status: AudioStatus, domain_assets=None):
         self.plan, self.data, self.profile, self.status = plan, data, profile, status
+        self.domain_assets = None if domain_assets is None else tuple(domain_assets)
         self.session: SimulatedSession | None = None
         self.admission: Admission | None = None
         self.log: list = []              # the events of frame 0, produced by play()
 
     def play(self) -> Admission:
-        self.admission = admit(self.plan, self.status, {self.profile.stable_id: self.profile}, Purpose.SIMULATION)
-        if self.admission.ok:
-            self.session = SimulatedSession(self.plan, self.data, dict(self.profile.bus_map), 0, None, self.admission.interface)
+        adm, _ = admit_execution(self.plan, self.status, {self.profile.stable_id: self.profile}, Purpose.SIMULATION, self.data,
+                                 self.domain_assets)
+        self.admission = adm
+        if adm.ok:
+            self.session = SimulatedSession(self.plan, self.data, dict(self.profile.bus_map), 0, None, adm.interface, self.domain_assets)
             self.log = list(self.session.advance(1))
-        return self.admission
+        return adm

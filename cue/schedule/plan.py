@@ -12,7 +12,7 @@ import math
 from dataclasses import dataclass
 from enum import Enum
 
-from cue.domain.model import Asset, ContentDigest, Cue, DomainError, Extent, Layer, Termination, Violation
+from cue.domain.model import Asset, ContentDigest, Cue, DomainError, Extent, Layer, Library, Termination, Violation
 from cue.normalization import CEILING_RANGE, DEFAULT_CEILING_DBTP, MAX_GAIN_DB
 
 LOGICAL_BUSES = ('A', 'B')           # A = samples, B = atmosphere (ADR 0019); the names the domain model already uses
@@ -120,6 +120,7 @@ class CuePlan:
     assets: tuple
     release_bound_frames: int         # authored bound on STOP to full silence; validated against every layer's worst case
     bus_ceiling_dbfs: float = DEFAULT_CEILING_DBTP
+    stop_completion: str | None = None   # explicit authored normal-STOP completion (spec 6.2): None, 'rearm_same' or 'arm_next'
 
     def __post_init__(self):
         for n in ('layers', 'assets'):
@@ -347,8 +348,19 @@ def headroom_db(plan: CuePlan) -> dict:
     return worst
 
 
+STOP_COMPLETIONS = ('rearm_same', 'arm_next')
+
+
 def validate_plan(plan) -> list:
-    """The single validator of scheduler input. Returns every violation; an empty list means the plan may be scheduled."""
+    """The single validator of scheduler input. Returns every violation; an empty list means the plan may be scheduled.
+    Structure that is malformed in a way no specific check anticipated is still a controlled MALFORMED refusal."""
+    try:
+        return _validate_plan(plan)
+    except Exception as e:        # a safety net, not the mechanism: the specific checks below handle the known shapes
+        return [Violation('MALFORMED', 'plan', f'unexpected structure ({type(e).__name__})')]
+
+
+def _validate_plan(plan) -> list:
     if not isinstance(plan, CuePlan) or not isinstance(plan.cue, Cue):
         return [Violation('MALFORMED', 'plan', 'not a cue plan')]
     out: list = []
@@ -360,6 +372,16 @@ def validate_plan(plan) -> list:
         return out + [Violation('MALFORMED', 'plan', 'layers and assets must be sequences')]
     if len(plan.layers) > MAX_LAYERS:
         return out + [Violation('TOO_MANY_LAYERS', 'plan.layers', f'at most {MAX_LAYERS} layers per cue')]
+    if plan.stop_completion is not None and plan.stop_completion not in STOP_COMPLETIONS:
+        out.append(Violation('BAD_STOP_COMPLETION', 'plan.stop_completion', f'must be None or one of {", ".join(STOP_COMPLETIONS)}'))
+    names, dup = set(), set()
+    for a in plan.assets:
+        aid = getattr(a, 'asset_id', None)
+        (dup if aid in names else names).add(aid)
+    for aid in sorted(map(str, dup)):
+        out.append(Violation('DUPLICATE_ASSET', 'plan.assets', f'prepared asset {aid} is declared twice'))
+    # the authoritative domain invariants (identities, bus, extent, termination against extents, asset references): never restated here
+    out += Library._cue_violations((plan.cue,), 'plan', {n for n in names if isinstance(n, str)}, {}, 'plan', False)
     by_id = {l.layer_id: l for l in plan.cue.layers if isinstance(l, Layer)}
     if len(by_id) != sum(isinstance(l, Layer) for l in plan.cue.layers):
         out.append(Violation('DUPLICATE_ID', 'plan.cue', 'the cue repeats a layer id'))

@@ -14,9 +14,15 @@ TWO_BUS = DeviceProfile('card4', (48000,), 4, (('A', (1, 2)), ('B', (3, 4))), Ve
 PROFILES = {'card1': STEREO, 'card4': TWO_BUS}
 
 
+def domain_assets(plan) -> list:
+    """The immutable domain assets a plan's prepared assets stand for."""
+    from cue.domain.model import Asset
+    return [Asset(a.asset_id, a.asset_id + '.wav', a.digest) for a in plan.assets]
+
+
 def ramp(n: int, scale: float = 0.01, sign: int = 1) -> AssetData:
     """Left rises by `scale` per frame; right is `sign` * half of it: the channels, the position and the gain are all legible."""
-    return AssetData(tuple(scale * (i + 1) for i in range(n)), tuple(sign * scale * 0.5 * (i + 1) for i in range(n)))
+    return AssetData(tuple(scale * (i + 1) for i in range(n)), tuple(sign * scale * 0.5 * (i + 1) for i in range(n)), DIGEST)
 
 
 def ready(card: str = 'card4', others: tuple = ()) -> AudioStatus:

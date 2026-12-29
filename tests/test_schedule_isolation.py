@@ -6,7 +6,7 @@ import unittest
 from tests.test_v1_isolation import PKG, imports, modules
 
 SCHED = os.path.join(PKG, 'schedule')
-STDLIB = {'dataclasses', 'enum', 'heapq', 'math'}
+STDLIB = {'collections', 'dataclasses', 'enum', 'heapq', 'math'}
 ALLOWED_CUE = ('cue.domain', 'cue.state', 'cue.status', 'cue.normalization', 'cue.schedule')
 
 

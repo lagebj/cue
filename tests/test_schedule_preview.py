@@ -9,7 +9,7 @@ from cue.schedule import plan as P
 from cue.schedule.devices import Purpose, admit
 from cue.schedule.scheduler import CueScheduler
 from cue.schedule.sim import AuthoredPreview, SimulatedPlayback
-from tests.schedrig import DIGEST, STEREO, TWO_BUS, engine, ready, trace
+from tests.schedrig import domain_assets, DIGEST, STEREO, TWO_BUS, engine, ready, trace
 
 
 def draft_library():
@@ -80,8 +80,9 @@ class PreviewIsolationTests(unittest.TestCase):
         self.assertIs(type(preview.session.sched), CueScheduler)
 
     def test_preview_and_performance_produce_identical_scheduling_for_the_same_arrangement(self):
-        eng = engine(Termination.OPERATOR_ENDED)
-        pb = SimulatedPlayback(eng, {'c1': self.plan}, self.data, {'card4': TWO_BUS}, lambda: ready('card4'))
+        from cue.domain.prepared import PreparedCueEngine, SimCue
+        eng = PreparedCueEngine([SimCue('draft-cue', Termination.OPERATOR_ENDED)])
+        pb = SimulatedPlayback(eng, {'draft-cue': self.plan}, self.data, {'card4': TWO_BUS}, lambda: ready('card4'), domain_assets=domain_assets(self.plan))
         pb.go()
         pb.advance(13)
         pb.stop()

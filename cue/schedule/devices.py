@@ -111,7 +111,15 @@ def admit(plan: P.CuePlan, status: AudioStatus, profiles: dict, purpose: Purpose
         return refuse(Refusal('AMBIGUOUS_DEVICE', status.detail or 'several audio interfaces: no device is chosen for you'))
     if status.state != 'ready' or not status.interface:
         return refuse(Refusal('NO_VERIFIABLE_DEVICE', f'audio state {status.state!r} names no stable device identity'))
-    profile = profiles.get(status.interface)
+    if status.interfaces and status.interface not in status.interfaces:
+        return refuse(Refusal('DEVICE_IDENTITY_INCONSISTENT', f'{status.interface} is selected but not among the discovered interfaces'),
+                      interface=status.interface)
+    profile = profiles.get(status.interface) if hasattr(profiles, 'get') else None
+    if profile is not None and getattr(profile, 'stable_id', None) != status.interface:
+        # a profile is the profile OF a device: being found under the expected key is not identity
+        return refuse(Refusal('PROFILE_IDENTITY_MISMATCH',
+                              f'the profile found for {status.interface} identifies {getattr(profile, "stable_id", None)!r}: routing is never borrowed'),
+                      interface=status.interface)
     if profile is None:
         return refuse(Refusal('PROFILE_UNKNOWN', f'no device profile for {status.interface}: routing is never assumed'), interface=status.interface)
     out = profile_refusals(profile)

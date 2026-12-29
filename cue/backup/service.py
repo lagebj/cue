@@ -37,6 +37,7 @@ from ..domain.model import Cue, Draft, Layer, Library, Setlist, Song, SongRevisi
 from ..media import model as MM
 from ..media import naming
 from ..media.prepare import MediaRefused
+from . import presentation as PRES
 from ..storage import inventory as I
 from ..storage import review as RV
 from ..store import errors as E
@@ -620,6 +621,13 @@ class BackupService:
             return None
 
     @staticmethod
+    def _free_basis(d) -> str:
+        """Where the free-space figure comes from: `reported` (the media subsystem said so), `measured` (the filesystem was asked) or `unknown`."""
+        if d.raw.free_bytes is not None:
+            return 'reported'
+        return 'measured' if d.raw.mount_root is not None else 'unknown'
+
+    @staticmethod
     def _allocation(d) -> CAPY.Allocation:
         """The destination's allocation assumption for capacity planning: what the volume REPORTS, else the documented conservative estimate (F04)."""
         reported = getattr(d.raw, 'allocation_unit', None)
@@ -633,7 +641,17 @@ class BackupService:
     def plan_backup(self, profile: str, media_id: str, *, entity_ids=None, setlist_id=None, build_id=None) -> dict:
         """Read-only. Everything a confirmation rests on is in the plan id, including the identity of the immutable
         published build the export is derived from (F03)."""
-        return self._plan(self.store.snapshot(), profile, media_id, entity_ids, setlist_id, build_id)
+        view = self._plan(self.store.snapshot(), profile, media_id, entity_ids, setlist_id, build_id)
+        refused = set(view.get('refusals') or ())
+        if profile == 'full' and view.get('scope') == 'setlist' and refused & {'BACKUP_NOT_VIABLE', TARGET_INSUFFICIENT} \
+                and len(view.get('songs') or ()) > 1:
+            # T6: a Full setlist that does not fit ONE archive or ONE destination is explained together with the independent groups it can be
+            # divided into (the existing sanctioned planner; read-only; nothing new is exposed or written). Never a performance backup.
+            try:
+                view = {**view, 'grouped': self.plan_backup_groups(media_id, setlist_id)}
+            except ServiceError:
+                pass
+        return view
 
     def plan_backup_groups(self, media_id: str, setlist_id: str) -> dict:
         """Read-only. A Full backup of a setlist that does not fit ONE archive is planned as groups of songs (ADR 0043 11.4): deterministic
@@ -688,13 +706,15 @@ class BackupService:
             out.append({'songs': g, 'required_bytes': need, 'fits_medium': free is not None and need <= free,
                         'recoverability': {'complete_backup': not lost, 'not_recoverable': lost}})
         complete = not oversized and not not_recoverable
-        return {'kind': 'backup_groups', 'profile': 'full', 'setlist': setlist_id, 'allocation': alloc.as_dict(), 'groups': out, 'oversized': oversized,
-                'not_recoverable': not_recoverable,
+        plan = {'kind': 'backup_groups', 'profile': 'full', 'setlist': setlist_id, 'allocation': alloc.as_dict(), 'groups': out, 'oversized': oversized,
+                'free_bytes': free, 'not_recoverable': not_recoverable,
                 'complete': complete, 'splits_published_performance': False, 'starts_audio': False, 'deletes_anything': False,
                 'note': ('Every group is a complete backup of its songs; none replaces a backup of the published performance.'
                          if complete else
                          'Some songs cannot be backed up completely, even on their own, or their archive would not restore faithfully. '
                          'Nothing was written and nothing was removed.')}
+        plan['presentation'] = PRES.groups_presentation(plan, free_basis=self._free_basis(d))      # T6: stable codes and operator descriptions
+        return plan
 
     def _plan(self, snap, profile, media_id, entity_ids, setlist_id, build_id) -> dict:
         """The plan derived from ONE store snapshot: execution plans from the very snapshot it then exports (R03)."""
@@ -764,6 +784,8 @@ class BackupService:
                                    'does not make their material eligible for removal. Back up the published performance instead.'},
                 'recommended': profile == 'full', 'starts_audio': False, 'deletes_anything': False,
                 'format': W.format_of(src), 'timing': self._timing_view(src)}
+        # T6: stable constraint codes, the binding constraint, what can resolve it and whether capacity facts are measured, reported or assumed
+        view['presentation'] = PRES.plan_presentation(view, free_basis=self._free_basis(d), allocation=alloc.as_dict(), song_count=len(src.songs))
         self._plans[plan_id] = view
         while len(self._plans) > MAX_PLANS:
             self._plans.pop(next(iter(self._plans)))

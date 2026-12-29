@@ -1041,3 +1041,73 @@ Feature: Asset lifecycle, storage bounds, publication, backup and rollback
     Given a timing-pinned Performance source and a Full song source with stated or inherited capability requirements
     When they are measured by the one evaluator at, one below and one above the manifest limit
     Then the manifest includes the provenance field exactly or by a proven bound, stated sets with identical effective requirements are distinguished, format 1 and every other dimension are unchanged, a refused publication changes nothing (the T5 writer then measures the real document natively)
+
+  # ---- V4T-T6 (2026-12-29): per-song timing retention view and reviewed reclamation of working timing data ----
+  # Software evidence only (real temporary stores, a simulated medium). Hardware rows, the Android presentation (V11) and removal of an individual
+  # approved revision (ADR 0046, owner decision D-T6-1) are NOT delivered and are not claimed.
+
+  @status:implemented @spec:A117 @adr:0043 @adr:0031 @test:tests.test_storage_timing_view.StatesAreDistinct.test_unavailable_empty_and_absent_are_three_different_answers @test:tests.test_storage_timing_view.StatesAreDistinct.test_a_song_without_timing_knowledge_has_no_row
+  Scenario: An unavailable timing capability, an empty timing section and a song without timing knowledge keep distinct meanings
+    Given a store that has not enabled timing, an enabled store retaining nothing, and an enabled store where one song holds timing knowledge
+    When inspect.library is read
+    Then the first reports the timing section unavailable with its reason and every song `unavailable`, the second reports an available empty section and every song `none`, and the third lists only the song that holds knowledge
+
+  @status:implemented @spec:A117 @adr:0043 @adr:0040 @test:tests.test_storage_timing_view.WorkingKnowledge.test_observations_and_candidates_are_counted_with_their_bounds @test:tests.test_storage_timing_view.WorkingKnowledge.test_stored_bytes_are_the_recorded_object_sizes @test:tests.test_storage_timing_view.WorkingKnowledge.test_a_limit_reached_is_stated_before_it_becomes_a_refusal @test:tests.test_storage_timing_view.WorkingKnowledge.test_the_handles_are_opaque_and_carry_no_digest_or_path
+  Scenario: The retention view explains a song's working timing knowledge in the operator's terms
+    Given a song with several rehearsal observations, several working timing profile versions and a current working association
+    When the retention view is read
+    Then it states each count with its confirmed limit, the stored bytes, the current working version and the association state, whether removal is available and why not otherwise, and offers opaque handles that name no digest or path and preselect nothing
+
+  @status:implemented @spec:A117 @adr:0043 @adr:0040 @adr:0031 @test:tests.test_storage_timing_view.ApprovedKnowledge.test_current_retired_and_pinned_revisions_are_distinct_facts @test:tests.test_storage_timing_view.ApprovedKnowledge.test_active_and_previous_and_other_retained_builds_each_protect @test:tests.test_storage_timing_view.ApprovedKnowledge.test_a_revision_sharing_documents_with_a_pinned_one_says_so @test:tests.test_storage_timing_view.ApprovedKnowledge.test_a_timing_revision_is_not_a_rendered_cue
+  Scenario: The retention view never conflates current, retired, pinned and shared approved knowledge
+    Given a song with several approved revisions, one retired, builds pinning some of them (active, previous and other retained builds) and a revision that reuses a pinned revision's documents
+    When the retention view is read
+    Then each revision reports its stable identity, number, state, current flag, superseded revision, the count of retained builds using it and whether the active or previous build does, why it is protected, and a retired revision is still listed, a logical revision is not its bytes and a timing revision is not a rendered cue
+
+  @status:implemented @spec:A117 @adr:0043 @adr:0040 @test:tests.test_storage_timing_view.ApprovedKnowledge.test_no_approved_revision_is_ever_offered_for_removal_and_the_open_decision_is_named @test:tests.test_storage_timing_review.Selection.test_an_approved_revision_cannot_be_selected_by_any_identifier @test:tests.test_storage_timing_review.Protection.test_every_pinned_revision_and_both_documents_survive_the_removal_and_collection
+  Scenario: No approved revision can be selected for removal while the lineage contract is undecided
+    Given approved revisions, retired and pinned
+    When the retention view is read and a removal of an approved revision is attempted by any identifier
+    Then every revision is protected with the reason that removal awaits the lineage decision, nothing names an approved revision as removable, the attempt is an invalid selection and nothing is changed
+
+  @status:proposed @spec:A117 @decision:0046
+  Scenario: An unpinned retired approved revision is removed explicitly after a verified Full backup
+    Given a retired approved revision that no retained build pins, a verified Full backup of the song as it is now and an operator who selects it in MANAGEMENT
+    When the removal is reviewed, acknowledged and confirmed
+    Then the retained revisions keep their numbers and supersession, no history is rewritten or fabricated, the actual freed bytes are reported and an older archive still restores its lineage
+
+  @status:implemented @spec:A117 @adr:0043 @adr:0031 @test:tests.test_storage_timing_view.StorageRepresentation.test_reclaimable_is_what_a_reset_really_frees_and_never_a_sum_of_references @test:tests.test_storage_timing_view.StorageRepresentation.test_store_wide_figures_count_each_document_once @test:tests.test_storage_timing_view.StorageRepresentation.test_an_uncertain_retention_graph_offers_no_figure_and_no_coverage_claim @test:tests.test_storage_timing_review.Protection.test_content_kept_by_a_retained_build_or_an_approved_revision_stays_and_is_not_promised @test:tests.test_storage_timing_review.Protection.test_content_shared_by_a_second_song_is_freed_only_when_both_are_selected @test:tests.test_storage_timing_review.Protection.test_a_document_with_no_known_roots_is_never_offered
+  Scenario: Storage figures are physical, shared content is counted once and no saving is promised that will not materialise
+    Given working documents kept also by a retained build, an approved revision or another song's records, and a store whose retention graph is not fully understood
+    When the retention view and the reclamation review state what a removal frees
+    Then logical references, unique stored content, shared, protected, potentially reclaimable and actually reclaimable bytes are distinct figures, shared content is freed only when every holder is removed, content kept by any other root is never promised and an uncertain graph offers no figure
+
+  @status:implemented @spec:A117 @adr:0043 @adr:0040 @adr:0031 @adr:0020 @test:tests.test_storage_timing_review.Selection.test_nothing_is_preselected_and_a_review_removes_nothing @test:tests.test_storage_timing_review.Selection.test_unknown_duplicate_empty_and_mixed_selections_are_invalid @test:tests.test_storage_timing_review.Selection.test_a_review_explains_what_goes_what_stays_and_the_backup_state @test:tests.test_storage_timing_review.Individual.test_one_observation_frees_exactly_its_own_bytes @test:tests.test_storage_timing_review.Individual.test_the_current_candidate_clears_its_association_and_never_promotes_an_older_one @test:tests.test_storage_timing_review.Individual.test_a_non_current_candidate_leaves_the_association @test:tests.test_storage_timing_review.Individual.test_several_records_of_different_songs_in_one_review @test:tests.test_storage_timing_review.Reset.test_a_reset_removes_only_working_data_and_nothing_else @test:tests.test_storage_timing_review.Reset.test_the_other_song_and_the_store_format_are_untouched @test:tests.test_storage_timing_review.Reset.test_a_second_run_of_the_same_review_does_nothing
+  Scenario: Working timing data is removed only by an explicit, reviewed and confirmed operation through the existing store operations
+    Given a song with rehearsal observations, working profile versions, approved revisions, a published build and a second song
+    When one observation, one candidate or the whole working set is reviewed, acknowledged and confirmed
+    Then nothing was preselected, the review states what goes and what stays and whether a verified backup covers it, the existing discard and reset operations are the only mutation, the current candidate removal never promotes an older one, approved revisions, builds, rendered cues, other songs and the store format are untouched and the result reports the real outcome
+
+  @status:implemented @spec:A117 @adr:0043 @adr:0031 @test:tests.test_storage_timing_review.Staleness.test_a_new_observation_after_review_makes_it_stale_and_nothing_is_removed @test:tests.test_storage_timing_review.Staleness.test_a_new_pinned_build_after_review_makes_it_stale @test:tests.test_storage_timing_review.Staleness.test_a_changed_backup_coverage_after_review_makes_it_stale @test:tests.test_storage_timing_review.Staleness.test_a_different_review_id_is_refused @test:tests.test_storage_timing_review.Staleness.test_store_generation_is_fenced_at_the_mutation @test:tests.test_storage_timing_review.Protection.test_a_pending_transaction_protects_and_no_acknowledgement_overrides_it @test:tests.test_storage_timing_review.Protection.test_uncertain_retention_offers_no_review_at_all
+  Scenario: A reviewed working-data removal is invalid when anything it rested on changes and no acknowledgement overrides protection
+    Given a reviewed removal and then a new observation, a newly pinned build, a changed backup coverage, a concurrent commit, a pending transaction or an uncertain retention graph
+    When the removal is confirmed
+    Then it is refused as stale or protected with a stable reason, it is never silently refreshed or executed against a changed selection, a new review is required, and acknowledging unbacked material never overrides structural protection
+
+  @status:implemented @spec:A117 @adr:0043 @adr:0036 @test:tests.test_storage_timing_review.Failure.test_a_failure_part_way_reports_the_exact_prefix_and_the_rest_is_intact @test:tests.test_storage_timing_review.Failure.test_a_failure_before_any_change_is_a_plain_refusal @test:tests.test_storage_timing_review.Failure.test_a_refused_collection_is_reported_as_pending_not_as_freed @test:tests.test_storage_timing_review.Authority.test_not_idle_refuses_and_changes_nothing @test:tests.test_storage_timing_review.Authority.test_the_provider_routes_timing_handles_and_still_serves_the_review
+  Scenario: An interrupted, refused or incomplete working-data removal reports exactly what happened
+    Given a removal of several records interrupted part way, refused before any change, not idle or whose physical collection is refused
+    When the result is read
+    Then the removed and the not removed records are listed, nothing else changed, a refused collection is reported pending and never as freed, the actual allocated bytes freed are reported separately from the estimate and a new review of the remainder is honest
+
+  @status:implemented @spec:A117 @adr:0043 @adr:0036 @test:tests.test_storage_timing_review.AutomaticMaintenanceNeverRemovesRootedKnowledge.test_recovery_and_collection_keep_every_retained_record_and_document
+  Scenario: Automatic maintenance never removes rooted timing knowledge
+    Given retained observations, candidates, an approved revision and a pinning build
+    When recovery and collection run
+    Then every retained record and document stays and only unrooted residue is collectable
+
+  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_storage_timing_view.BackupCoverage.test_no_backup_is_missing @test:tests.test_storage_timing_view.BackupCoverage.test_a_full_backup_covers_working_and_approved_knowledge @test:tests.test_storage_timing_view.BackupCoverage.test_a_performance_backup_is_never_presented_as_full @test:tests.test_storage_timing_view.BackupCoverage.test_a_later_change_makes_older_coverage_stale_not_current @test:tests.test_storage_timing_view.BackupCoverage.test_an_older_receipt_without_timing_does_not_cover_timing_knowledge @test:tests.test_backup_plan_presentation.ProductionPlans.test_a_legacy_receipt_without_timing_gives_no_timing_coverage_in_the_retention_view @test:tests.test_backup_plan_presentation.ProductionPlans.test_a_partial_receipt_is_never_combined_into_a_complete_claim
+  Scenario: The retention view states recovery coverage from the one coverage rule and never overstates it
+    Given songs with no backup, a Full backup, a Performance backup, a backup made before timing knowledge existed, a later change and a receipt of another song
+    When the retention view is read
+    Then coverage is missing, full, performance (never presented as full), stale or missing, partial receipts are never combined into a complete claim and recoverability is never presented as playback readiness

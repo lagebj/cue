@@ -128,6 +128,9 @@ def plan(inv: I.Inventory, operation: str, selection) -> Plan | None:
     if operation not in (ARCHIVE, REMOVE) or not isinstance(selection, (list, tuple)) \
             or not 1 <= len(selection) <= MAX_SELECTION or len(set(selection)) != len(selection):
         return None
+    from . import timing_review as TR                  # V4T T6: working timing data is reviewed by the same model (handles never name a song or draft)
+    if any(isinstance(s, str) and s.startswith(TR.HANDLE_PREFIXES) for s in selection):
+        return TR.plan(inv, selection) if operation == REMOVE and TR.is_timing_selection(selection) else None
     found = [(i, _entity(inv, operation, i)) for i in selection]
     if any(e is None for _, e in found):
         return None

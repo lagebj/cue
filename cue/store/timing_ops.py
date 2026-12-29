@@ -427,8 +427,13 @@ class TimingOps:
     def _after_removal(self) -> None:
         """Working documents that no root names any more are ordinary unreferenced objects: collected by the existing recovery
         (which refuses to collect at all unless every root is understood). Total: it can only leave residue behind."""
+        self.last_removal = {'reclaimed_bytes': 0, 'documents_removed': 0, 'physical': 'pending', 'reason': 'CLEANUP_INTERRUPTED'}
         try:
-            self.recover()
+            rep = self.recover()
+            refused = bool(rep.cleanup_refused or rep.collection_refused)
+            # what the collector REALLY freed (T6): reported to the operator in place of the estimate
+            self.last_removal = {'reclaimed_bytes': rep.bytes_freed, 'documents_removed': rep.objects_removed, 'physical': 'pending' if refused else 'complete',
+                                 'reason': 'RETENTION_NOT_UNDERSTOOD' if refused else None}
         except Exception as e:
             self._note_cleanup_failure('timing collection', e)
 

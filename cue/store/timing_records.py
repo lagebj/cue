@@ -366,6 +366,12 @@ def check_export_song(s: TimingSong, sid: str, profile: str) -> None:
         raise _corrupt('a performance export carries no working material', song=sid)
 
 
+def limits() -> dict:
+    """The confirmed retention limits (ADR 0043 section 7) for display; read-only copies of the one source of truth, never a second constant."""
+    return {'observations': T.MAX_OBSERVATIONS_PER_SONG, 'candidates': T.MAX_CANDIDATES_PER_SONG, 'revisions': T.MAX_REVISIONS_PER_SONG,
+            'category_ceiling_bytes': T.TIMING_CATEGORY_CEILING_BYTES}
+
+
 def _check_song(s: TimingSong, sid: str) -> None:
     """Uniqueness, order and referential integrity inside one song (shared by decode and by the store before commit)."""
     for lst, name in ((s.observations, 'observation'), (s.candidates, 'candidate'), (s.revisions, 'revision')):

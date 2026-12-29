@@ -89,6 +89,35 @@ class DraftEntry:
 
 
 @dataclass(frozen=True)
+class WorkingItem:
+    """V4T T6: ONE removable record of a song's WORKING timing data (a retained rehearsal observation or a candidate version). Approved
+    timing revisions are never working items: they are deliberately retained knowledge. `ref` is what the store operation needs (an
+    observation's digest or a candidate id); `own_root` is the retention root name this record alone contributes to its document, so that
+    what a removal really frees is decided from the authoritative derived roots (`Inventory.timing_roots`) and never from sizes."""
+    handle: str            # opaque, stable for the same record; the only identifier a management device ever sends
+    song_id: str
+    kind: str              # 'observation' | 'candidate'
+    ref: str
+    digest: str            # key into Inventory.assets
+    own_root: str
+    number: int            # 1-based position among the song's retained observations or candidate versions, oldest first
+    current: bool = False  # the current working candidate (removing it also clears the working association)
+
+
+@dataclass(frozen=True)
+class WorkingSong:
+    """The working timing data of one song and what is known about its recoverability, as the appliance decides it."""
+    song_id: str
+    label: str
+    items: tuple                      # WorkingItem, observations then candidates, oldest first
+    reset_handle: str                 # the handle of the song-level reset ('' when there is nothing to reset)
+    in_use: bool = False              # a pending transaction names the song
+    approved_revisions: int = 0       # retained approved revisions; informational: a reset never removes them
+    pinned_revisions: int = 0
+    association_cues: int = 0         # cues named by the working association, which a removal of the current candidate also clears
+
+
+@dataclass(frozen=True)
 class Receipt:
     """Evidence that an export finished and was verified, bound to exact song revisions and the asset closure it
     exported. A receipt is historical: it proves what was verified then, not that the medium still exists."""
@@ -117,6 +146,11 @@ class Inventory:
     receipts: tuple = ()
     measured_used: Mapping[str, int] = field(default_factory=dict)   # category -> measured bytes outside the assets
     retained: Mapping[str, tuple] = field(default_factory=dict)      # digest -> reasons some NON-entity root keeps it
+    working: tuple = ()                                              # V4T T6: WorkingSong, songs with removable working timing data
+    timing_roots: Mapping[str, tuple] = field(default_factory=dict)  # V4T T6: timing digest -> EVERY derived root name keeping it (authoritative)
+
+    def working_song(self, song_id):
+        return next((w for w in self.working if w.song_id == song_id), None)
 
     def song(self, song_id):
         return next((s for s in self.songs if s.song_id == song_id), None)

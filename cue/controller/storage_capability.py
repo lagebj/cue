@@ -14,6 +14,7 @@ cannot change under it) and is never a foreground (creative) activity. Nothing h
 from typing import Mapping
 
 from ..storage import review as R
+from ..storage import timing_review as TRV
 from ..storage.view import StorageView
 from .core import CapabilityProvider, Handled
 
@@ -46,14 +47,81 @@ class ArchiveExecutor:
                        'Started. Read the outcome with inspect.transaction.' if not done else 'Done.', r)
 
 
+class WorkingTimingExecutor:
+    """V4T T6: executes an already revalidated, confirmed removal of WORKING timing data through the existing store operations (`Store.discard`
+    and `Store.reset`: the one mutation path, with their own authority, idle, generation and review checks). It owns no policy: it
+    re-derives the review from the CURRENT snapshot immediately before the first mutation, refuses any difference, and reports what really
+    happened (committed metadata, physical reclamation, actual bytes freed), never the estimate. Each record is its own durable
+    transaction, so an interruption leaves a prefix removed and the rest intact, which the result states exactly. Approved revisions are
+    unreachable from here. The reclaim row is MANAGEMENT-only (the operation table), so the store receives mode 'management'."""
+
+    def __init__(self, store, inventory_of, idle=lambda: True):
+        self.store, self.inventory_of, self.idle = store, inventory_of, idle
+
+    def execute(self, op: str, entity_ids, review_id: str) -> Handled:
+        if op != R.REMOVE or not TRV.is_timing_selection(entity_ids):
+            return Handled('rejected', 'SELECTION_INVALID')
+        snap = self.store.snapshot()
+        inv = self.inventory_of(snap)
+        if inv is None:
+            return Handled('rejected', 'CAPABILITY_UNAVAILABLE')
+        why = R.revalidate(inv, op, list(entity_ids), review_id, acknowledged=True)
+        if why:
+            return Handled('rejected', why)
+        plan = R.plan(inv, op, list(entity_ids))
+        steps = TRV.selected_records(inv, list(entity_ids))
+        done, reclaimed, documents, physical, reason, gen = [], 0, 0, 'complete', None, snap.generation
+        for h, sid, kind, ref in steps:
+            try:
+                if kind == 'reset':
+                    ws = inv.working_song(sid)
+                    reviewed = sorted(it.digest[7:] for it in ws.items)
+                    cat = self.store.reset(sid, reviewed=reviewed, mode='management', authorised=True, idle=self.idle,
+                                           expected_generation=gen)
+                elif kind == 'observation':
+                    cat = self.store.discard(sid, observation=ref, mode='management', authorised=True, idle=self.idle,
+                                             expected_generation=gen)
+                else:
+                    cat = self.store.discard(sid, candidate_id=ref, mode='management', authorised=True, idle=self.idle,
+                                             expected_generation=gen)
+            except Exception as e:                      # a store refusal carries a stable `code` and `message`; anything else is a defect and propagates
+                if not isinstance(getattr(e, 'code', None), str) or not hasattr(e, 'detail'):
+                    raise
+                stale = {'TIMING_STALE': 'REVIEW_STALE', 'REVISION_CONFLICT': 'REVIEW_STALE', 'NOT_IDLE': 'NOT_IDLE',
+                                                          'TIMING_UNKNOWN': 'REVIEW_STALE'}.get(e.code)
+                if not done:
+                    return Handled('rejected', stale or 'OPERATION_STATE_INVALID', e.message)
+                return Handled('accepted', None, 'Stopped part way; what was removed is listed. Nothing else was changed.',
+                               {'metadata': 'partly_committed', 'removed': done, 'not_removed': [h for h in entity_ids if h not in done],
+                                'stopped_because': stale or e.code, 'reclaimed_bytes': reclaimed, 'documents_removed': documents,
+                                'estimated_bytes': plan.freed_bytes, 'physical': physical})
+            gen = cat.generation
+            done.append(h)
+            last = getattr(self.store, 'last_removal', None) or {}
+            reclaimed += int(last.get('reclaimed_bytes', 0))
+            documents += int(last.get('documents_removed', 0))
+            if last.get('physical') != 'complete':
+                physical, reason = 'pending', last.get('reason')
+        out = {'metadata': 'committed', 'physical': physical, 'removed': done, 'reclaimed_bytes': reclaimed,
+               'estimated_bytes': plan.freed_bytes, 'documents_removed': documents, 'generation': gen,
+               # `estimated_bytes` is the recorded size of the documents the review promised; `reclaimed_bytes` is what the collector really
+               # freed on the filesystem (allocated blocks, so it is normally at least the estimate). Never the estimate presented as a result.
+               'reclaimed_basis': 'allocated filesystem bytes freed by collection',
+               'approved_revisions_removed': 0, 'performances_changed': 0}
+        if reason:
+            out['reason'] = reason
+        return Handled('accepted', None, 'Removed. The result states what was really freed.', out)
+
+
 def _reason(code: str) -> str:
     from . import codes
     return code if code in codes.REASONS else 'CAPABILITY_UNAVAILABLE'
 
 
 class StorageProvider(CapabilityProvider):
-    def __init__(self, view: StorageView, executor=None, library=None, backup=None):
+    def __init__(self, view: StorageView, executor=None, library=None, backup=None, timing=None):
         self.view = view
+        self.timing = timing         # V4T T6: a WorkingTimingExecutor, or None (working timing data cannot then be removed)
         self.backup = backup         # None: no backup, restore or media capability exists
         self.executor = executor or (ArchiveExecutor(backup) if backup is not None else None)
         self.observe_timeout = 2.0   # seconds the device scan may take before the request is refused (F06)
@@ -64,7 +132,7 @@ class StorageProvider(CapabilityProvider):
             return self.backup is not None
         # F07: `reclaim_remove` (removal that is not an archival) has no durable representation in the production executor
         if row == 'reclaim_remove':
-            return self.executor is not None and not isinstance(self.executor, ArchiveExecutor)
+            return self.timing is not None or (self.executor is not None and not isinstance(self.executor, ArchiveExecutor))
         return row == 'inspect' or (row == 'reclaim' and self.executor is not None)
 
     def foreground_active(self) -> bool:
@@ -215,11 +283,15 @@ class StorageProvider(CapabilityProvider):
             if prepared is None:      # a review or receipt the appliance does not hold
                 return Handled('rejected', 'SELECTION_INVALID')
             return Handled('accepted', None, 'Read-only storage information.', prepared)
-        if operation in ('storage.archive', 'storage.remove') and self.executor is not None:
+        if operation in ('storage.archive', 'storage.remove') and (self.executor is not None or self.timing is not None):
             op = R.ARCHIVE if operation == 'storage.archive' else R.REMOVE
             inv = self.view._inventory()
             if inv is None:
                 return Handled('rejected', 'CAPABILITY_UNAVAILABLE')
+            if TRV.is_timing_selection(payload.get('entity_ids')) and op == R.REMOVE:
+                if self.timing is None:
+                    return Handled('rejected', 'CAPABILITY_UNAVAILABLE')
+                return self.timing.execute(op, list(payload['entity_ids']), payload['review_id'])      # revalidates again, on the live snapshot
             # The core owns the confirmation sequence (`confirmation_stages`): a request reaches this commit only after
             # every stage it needs was confirmed and consumed, so the acknowledgement is not a field a caller can set.
             why = R.revalidate(inv, op, list(payload['entity_ids']), payload['review_id'], acknowledged=True)
@@ -252,6 +324,13 @@ class StorageProvider(CapabilityProvider):
         p = None if inv is None else R.plan(inv, op, list(payload.get('entity_ids', ())))
         if p is None:
             return 'The selection could not be reviewed.'
+        if TRV.is_timing_selection(payload.get('entity_ids')):
+            w = sum(1 for i in p.items)
+            text = (f'{w} item(s) of rehearsal and working timing data would be removed, estimated to free {p.freed_bytes} bytes '
+                    '(the result reports what was really freed). Approved timing revisions, published performances and rendered cues are not changed.')
+            if p.requires_acknowledgement:
+                text += ' Not covered by a verified Full backup of the song as it is now: ' + ', '.join(i.label for i in p.items if i.ack_required)[:200] + '.'
+            return text
         lost = sorted({x for i in p.items for x in i.capabilities_lost})
         unb = [i.label for i in p.items if i.unbacked_roles]
         text = f'{len(p.items)} item(s) would be removed locally, freeing {p.freed_bytes} bytes.'

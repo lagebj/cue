@@ -722,3 +722,30 @@ Feature: Setlist export, archival and restoration
     Given a published build and a later retained revision that needs a structural capability (bus routing, composite scheduling, sustained layers or several) which no build publishes
     When the build is exported under the Full or Performance profile and restored, restarted and exported again
     Then the restored performance equals the original in every immutable respect, a timing-capable store writes format 2 stating the two scopes separately, a store that cannot is refused before anything is written with an actionable reason, a representable export stays format 1 and byte-compatible, and backup coverage and reconciliation agree with the format
+
+  # ---- V4T-T6 (2026-12-29): management-facing presentation of backup plans (stable constraint codes; software evidence only) ----
+  # No new transport: the data rides the existing inspect.backup_plan view. The Android presentation is V11. Real FAT32 and exFAT allocation stays NOT RUN.
+
+  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_backup_plan_presentation.ExactBoundaries.test_the_closure_boundary_8192_is_viable_and_8193_names_the_dimension @test:tests.test_backup_plan_presentation.ExactBoundaries.test_several_simultaneous_constraints_are_all_reported_with_one_binding @test:tests.test_backup_plan_presentation.ExactBoundaries.test_every_archive_dimension_has_a_stable_code_and_a_description @test:tests.test_backup_plan_presentation.ProductionPlans.test_a_song_over_an_archive_limit_is_oversized_and_another_stick_does_not_help
+  Scenario: A plan that cannot be completed names its binding constraint and every other constraint with stable codes
+    Given a selection at exactly 8192 and at 8193 unique digests and one that violates several limits at once
+    When the plan is presented
+    Then the 8193 selection names the violated archive limit with a stable code and an understandable description, all simultaneous constraints are listed with one binding constraint, another USB device is never offered for a limit that is a property of the selection and nothing is written
+
+  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_backup_plan_presentation.ExactBoundaries.test_a_destination_only_shortfall_is_cured_by_a_smaller_selection_or_another_usb_device @test:tests.test_backup_plan_presentation.ExactBoundaries.test_unknown_free_space_is_never_assumed_to_be_enough @test:tests.test_backup_plan_presentation.ExactBoundaries.test_capacity_facts_say_whether_they_are_reported_measured_or_assumed @test:tests.test_backup_plan_presentation.ProductionPlans.test_an_insufficient_destination_reports_the_exact_shortfall_and_writes_nothing @test:tests.test_backup_plan_presentation.ProductionPlans.test_an_assumed_allocation_is_visible_as_conservative @test:tests.test_backup_plan_presentation.ProductionPlans.test_an_executable_plan_has_no_constraints_and_says_where_its_capacity_facts_come_from
+  Scenario: Destination capacity is presented as measured, reported or assumed with the exact shortfall
+    Given a destination with too little free space, unknown free space, a reported allocation unit and an assumed one
+    When the plan is presented
+    Then the shortfall in bytes is exact, unknown space is never assumed sufficient, the basis of the free space and the allocation unit is stated, an assumption is marked conservative and the choice of a smaller selection or another USB device is offered only where it can resolve the problem
+
+  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_backup_plan_presentation.GroupedPresentation.test_independent_groups_an_oversized_song_and_the_performance_note @test:tests.test_backup_plan_presentation.GroupedPresentation.test_a_complete_grouping_is_still_not_a_performance_backup @test:tests.test_backup_plan_presentation.ProductionPlans.test_a_full_setlist_over_a_limit_is_explained_with_its_independent_groups @test:tests.test_backup_plan_presentation.ProductionPlans.test_an_oversized_song_in_a_setlist_is_in_no_group
+  Scenario: A splittable Full setlist is presented as independent groups and an oversized song is in none
+    Given a Full setlist backup that does not fit one archive and a song that cannot fit any single archive
+    When the plan is presented
+    Then each group is shown as an independently valid Full backup with its own constraints, the oversized song is named in no group with its limits, the plan is never described as a backup of the published performance and nothing is written
+
+  @status:implemented @spec:A117 @adr:0043 @adr:0031 @test:tests.test_backup_plan_presentation.ExactBoundaries.test_a_published_performance_is_indivisible_and_never_offered_a_smaller_selection @test:tests.test_backup_plan_presentation.ExactBoundaries.test_the_unrepresentable_performance_refusal_is_presented_without_inventing_a_plan @test:tests.test_backup_plan_presentation.ExactBoundaries.test_unrecoverable_songs_are_named_and_never_called_a_complete_backup @test:tests.test_backup_plan_presentation.ProductionPlans.test_a_published_performance_plan_is_never_split_and_names_itself_a_performance_backup
+  Scenario: A published performance is presented as indivisible and a split is never offered for it
+    Given a published performance that cannot be written within the archive contract or exactly as approved, and songs whose archive cannot restore them faithfully
+    When the plan is presented
+    Then the classification is an indivisible published performance, no smaller selection or grouping is offered, the unrepresentable refusal is stable, unrecoverable songs are named and never called a complete backup, and nothing is written

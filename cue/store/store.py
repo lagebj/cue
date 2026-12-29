@@ -2514,7 +2514,7 @@ class Store(TimingOps, TimingPins):
             if ds & txn:
                 out.append((sid, 'IN_TRANSACTION'))
             if cat.timing is not None and not cat.timing.song(sid).empty:
-                out.append((sid, 'HAS_TIMING_KNOWLEDGE'))     # archive-and-delete would discard knowledge no backup can yet carry
+                out.append((sid, 'HAS_TIMING_KNOWLEDGE'))     # T6: kept on purpose; a receipt alone is not the complete replacement protection (ADR 0043 T6 record)
         return out
 
     def archive_songs(self, song_ids, *, idle, expected_generation: int | None = None, covered_by=None,

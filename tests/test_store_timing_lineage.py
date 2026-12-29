@@ -12,6 +12,7 @@ from cue.store import schema as S
 from cue.store import timing_records as TR
 from cue.store.errors import StoreError
 from tests.pinrig import PinRig
+from tests.removalrig import full_receipt
 from tests.timingarchiverig import ArchRig
 
 
@@ -26,8 +27,11 @@ def approve(r, n, song='alpha'):
     return rec
 
 
-def remove(r, rec, song='alpha'):
-    return r.store.remove_revision(song, rec.revision_id, reviewed=[rec.revision_digest, rec.profile_digest], **kw(r))
+def remove(r, rec, song='alpha', covered_by='real'):
+    """The production invariant (F10): a REAL verified Full backup of the song as it is now backs every removal."""
+    if covered_by == 'real':
+        covered_by = full_receipt(r, song)
+    return r.store.remove_revision(song, rec.revision_id, reviewed=[rec.revision_digest, rec.profile_digest], covered_by=covered_by, **kw(r))
 
 
 def song(r, s='alpha'):
@@ -91,15 +95,16 @@ class Removal(Base):
     def test_the_current_a_pinned_and_an_unreviewed_revision_are_refused_and_nothing_changes(self):
         pinned = self.recs[1]
         self.r.publish(self.r.pin(pinned))
+        rid = full_receipt(self.r)                                                                # real evidence first; the store's state is compared after it
         before = self.r.state()
         with self.assertRaises(StoreError) as e:
-            remove(self.r, pinned)
+            remove(self.r, pinned, covered_by=rid)
         self.assertEqual(e.exception.detail['reason'], 'PINNED_BY_RETAINED_BUILD')
         with self.assertRaises(StoreError) as e:
-            self.r.store.remove_revision('alpha', self.recs[0].revision_id, reviewed=['x'], **kw(self.r))
+            self.r.store.remove_revision('alpha', self.recs[0].revision_id, reviewed=['x'], covered_by=None, **kw(self.r))
         self.assertEqual(e.exception.code, E.TIMING_STALE)
         with self.assertRaises(StoreError) as e:
-            self.r.store.remove_revision('alpha', self.recs[0].revision_id, reviewed=[self.recs[0].revision_digest, self.recs[0].profile_digest],
+            self.r.store.remove_revision('alpha', self.recs[0].revision_id, reviewed=[self.recs[0].revision_digest, self.recs[0].profile_digest], covered_by=None,
                                          **{**kw(self.r), 'mode': 'rehearsal'})
         self.assertEqual(self.r.state(), before)
 

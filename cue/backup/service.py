@@ -1819,6 +1819,53 @@ class BackupService:
         return {i.entity_id: (i.eligible, bool(i.detail['covered_by_verified_backup']), i.detail['pinned_revisions_untouched'])
                 for i in plan.items}
 
+    @staticmethod
+    def _freeze(inv, snap, steps, plan=None) -> dict:
+        """PR 40 F09: the IMMUTABLE reviewed selection. Everything a step is allowed to remove is fixed here, from the snapshot the operator's review
+        was derived from: the exact records and documents (a reset's whole membership, never regenerated later), and the working association a
+        reset clears. A later snapshot may only VALIDATE this; it never redefines it."""
+        out = {}
+        for h, sid, kind, ref in steps:
+            ws = inv.working_song(sid)
+            ts = snap.timing.song(sid)
+            if kind == 'reset':
+                recs = ws.items
+                members = frozenset((r.kind, r.ref, r.digest) for r in recs)
+                digests = tuple(sorted({d[7:] for r in recs for d in (r.digests or (r.digest,))}))
+                assoc = (ts.current, repr(sorted((str(k), repr(v)) for k, v in ts.working.items())))
+            else:
+                r = next(i for i in ws.items + ws.revisions if i.handle == h)
+                members, assoc = frozenset({(r.kind, r.ref, r.digest)}), None
+                digests = tuple(sorted({d[7:] for d in (r.digests or (r.digest,))}))
+            item = next((i for i in (plan.items if plan is not None else ()) if i.entity_id == h), None)
+            out[h] = {'song': sid, 'kind': kind, 'ref': ref, 'members': members, 'digests': digests, 'assoc': assoc,
+                      'covered_by': getattr(item, 'covered_by', None)}            # the receipt the operator's review rested on (F10)
+        return out
+
+    @staticmethod
+    def _still_reviewed(frozen: dict, h: str, inv, snap, removed_by_prefix: dict) -> bool:
+        """The step's own originally reviewed records are still exactly the retained ones (less what THIS operation already removed). Anything
+        added, replaced, removed or re-associated since the review makes the step stale: it is refused entire, never narrowed or expanded."""
+        f = frozen[h]
+        sid = f['song']
+        if inv is None:
+            return False
+        ws = inv.working_song(sid)
+        if ws is None:
+            return False
+        gone = removed_by_prefix.get(sid, frozenset())
+        if f['kind'] == 'reset':
+            live = frozenset((r.kind, r.ref, r.digest) for r in ws.items)
+            if live != f['members'] - gone:
+                return False
+            if not gone:
+                ts = snap.timing.song(sid)
+                if (ts.current, repr(sorted((str(k), repr(v)) for k, v in ts.working.items()))) != f['assoc']:
+                    return False
+            return True
+        live = frozenset((r.kind, r.ref, r.digest) for r in ws.items + ws.revisions)
+        return f['members'] <= live
+
     def _run_timing_removal(self, job: Job, ids, review_id: str, generation: int) -> dict:
         job.phase, job.cancellable = 'reclaiming', False
         snap = self.store.snapshot()
@@ -1828,6 +1875,8 @@ class BackupService:
             return self._removal_result([], ids, plan, 0, 0, 0, 0, 0, 'refused', REVIEW_STALE_CODE, 0, False)
         reviewed = self._facts(plan)
         steps = TRV.selected_records(inv, ids)
+        frozen = self._freeze(inv, snap, steps, plan)
+        removed_by_prefix: dict = {}
         done, gen = [], generation
         sel_bytes = sel_docs = retained = pending = unrelated_b = unrelated_o = 0
         stopped = None
@@ -1837,17 +1886,19 @@ class BackupService:
                 snap = self.store.snapshot()
                 inv = V.inventory_from_snapshot(snap)
                 rest = [x[0] for x in steps[n:]]
+                if snap.generation != gen:                 # F09: only the generation THIS operation produced is acceptable; never adopt another
+                    stopped = REVIEW_STALE_CODE
+                    break
+                if any(not self._still_reviewed(frozen, x, inv, snap, removed_by_prefix) for x in rest):
+                    stopped = REVIEW_STALE_CODE
+                    break
                 now = RV.plan(inv, RV.REMOVE, rest) if inv is not None else None
                 if now is None or not now.executable or any(
                         self._facts(now).get(x) is None or self._facts(now)[x][:1] != reviewed[x][:1]
                         or (reviewed[x][1] and not self._facts(now)[x][1]) or self._facts(now)[x][2] != reviewed[x][2] for x in rest):
                     stopped = REVIEW_STALE_CODE
                     break
-                gen = snap.generation
-            ws = inv.working_song(sid)
-            item = next(i for i in ws.items + ws.revisions if i.handle == h) if kind != 'reset' else None
-            recs = ws.items if kind == 'reset' else (item,)
-            digests = sorted({d[7:] for r in recs for d in (r.digests or (r.digest,))})
+            digests = list(frozen[h]['digests'])                # the REVIEWED documents, never the live membership
             before = {d: fsio.physical_bytes(self.store.objects.path(d)) if os.path.exists(self.store.objects.path(d)) else 0 for d in digests}
             out: dict = {}
             try:
@@ -1855,7 +1906,7 @@ class BackupService:
                     cat = self.store.reset(sid, reviewed=sorted(digests), mode='management', authorised=True, idle=self.idle,
                                            expected_generation=gen, outcome=out)
                 elif kind == 'revision':
-                    cat = self.store.remove_revision(sid, ref, reviewed=digests, mode='management', authorised=True, idle=self.idle,
+                    cat = self.store.remove_revision(sid, ref, reviewed=digests, covered_by=frozen[h]['covered_by'], mode='management', authorised=True, idle=self.idle,
                                                      expected_generation=gen, outcome=out)
                 elif kind == 'observation':
                     cat = self.store.discard(sid, observation=ref, mode='management', authorised=True, idle=self.idle,
@@ -1864,11 +1915,15 @@ class BackupService:
                     cat = self.store.discard(sid, candidate_id=ref, mode='management', authorised=True, idle=self.idle,
                                              expected_generation=gen, outcome=out)
             except StoreError as e:
+                why = (getattr(e, 'detail', None) or {}).get('reason') if isinstance(getattr(e, 'detail', None), dict) else None
                 stopped = {E.TIMING_STALE: REVIEW_STALE_CODE, E.REVISION_CONFLICT: REVIEW_STALE_CODE, E.TIMING_UNKNOWN: REVIEW_STALE_CODE,
                            E.NOT_IDLE: NOT_IDLE}.get(e.code, e.code)
+                if why in ('FULL_BACKUP_REQUIRED', 'TIMING_KNOWLEDGE_NOT_UNDERSTOOD', 'TIMING_KNOWLEDGE_NOT_FAITHFULLY_RECOVERABLE'):
+                    stopped = why                       # F10: the store's own protection, stated exactly
                 break
             gen = cat.generation
             done.append(h)
+            removed_by_prefix[sid] = removed_by_prefix.get(sid, frozenset()) | frozen[h]['members']
             after = self.store.snapshot()
             rep = out.get('report')
             got_b = 0

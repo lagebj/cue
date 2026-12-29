@@ -258,6 +258,22 @@ def plan(inv: I.Inventory, selection) -> R.Plan | None:
     return R.Plan(R.REMOVE, inv.revision, tuple(items), freed_bytes, rid, ack, fb, freed_bytes - fb, subset)
 
 
+def revision_protection(inv: I.Inventory, song_id: str, digests, receipt) -> str | None:
+    """PR 40 F10, the ONE rule for 'a verified Full backup covers this approved revision as the song is now', shared by the review (above) and
+    by the store's authoritative mutation boundary. `digests` are the revision's two document keys (inventory form), `receipt` the receipt id the
+    caller claims; a claim never establishes protection, only the current coverage evaluation does. A stable reason, or None when protected."""
+    song = inv.song(song_id) if inv is not None else None
+    if song is None:
+        return 'TIMING_KNOWLEDGE_NOT_UNDERSTOOD'
+    cov = I.coverage(inv, song)
+    if cov['unrecoverable'] or song.association_unreconstructable:
+        return 'TIMING_KNOWLEDGE_NOT_FAITHFULLY_RECOVERABLE'
+    er = inv.receipt(cov['editing_receipt']) if cov['editing_receipt'] else None
+    if er is None or not cov['covers_editing'] or receipt is None or receipt != er.receipt_id or not set(digests) <= set(er.closure):
+        return FULL_BACKUP_REQUIRED
+    return None
+
+
 def selected_records(inv: I.Inventory, selection) -> list:
     """[(handle, song_id, kind, ref)] in a deterministic execution order, from handles already validated by `plan`: per song, observations then
     candidates (each by reference); a reset names the whole working set of its song."""

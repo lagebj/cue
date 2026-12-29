@@ -694,7 +694,15 @@ class TimingOps:
     # ------------------------------------------------------------------------------------------------------------
     # removal of ONE approved revision (ADR 0046 / D-T6-1): explicit, reviewed, MANAGEMENT only, never automatic
     # ------------------------------------------------------------------------------------------------------------
-    def remove_revision(self, song_id: str, revision_id: str, *, reviewed, mode, authorised, idle, expected_generation,
+    def _revision_recovery_protection(self, song_id: str, r, covered_by) -> str | None:
+        from ..storage import timing_review as TRV
+        from . import view as V
+        inv = V.inventory_from_snapshot(self._snapshot)
+        return TRV.revision_protection(inv, song_id, {f'sha256:{r.revision_digest}' if not r.revision_digest.startswith('sha256:') else r.revision_digest,
+                                                       f'sha256:{r.profile_digest}' if not r.profile_digest.startswith('sha256:') else r.profile_digest},
+                                       covered_by)
+
+    def remove_revision(self, song_id: str, revision_id: str, *, reviewed, covered_by, mode, authorised, idle, expected_generation,
                         outcome: dict | None = None) -> S.Catalog:
         """Remove ONE approved timing revision record that is not the song's current approved revision and that no retained build pins. The
         revision keeps its number in history: nothing is renumbered, no later revision receives it, and no `supersedes` or candidate
@@ -702,9 +710,12 @@ class TimingOps:
         lineage high-water mark guarantees the number is never reused and the revision cannot return by a later restore. The documents become
         ordinary unreferenced objects collected by the existing, root-understanding recovery (shared documents stay while any root names them).
 
-        `reviewed` is the exact [revision digest, profile digest] pair the operator reviewed; a changed pair is refused (TIMING_STALE). The
-        backup evidence of the review is the caller's and is revalidated by it immediately before this call; this method independently refuses
-        everything the store itself can know: the current revision, any retained build that pins it, a pending transaction."""
+        `reviewed` is the exact [revision digest, profile digest] pair the operator reviewed; a changed pair is refused (TIMING_STALE).
+        `covered_by` names the verified Full receipt the review rested on. PR 40 F10: it is a CLAIM, never a bypass: under the store mutex (the
+        same lock every evidence write takes, so no receipt can change between this check and the commit, with or without a generation change) the
+        one coverage evaluator must find that very receipt to be the song's CURRENT verified Full recovery covering this revision's documents; any
+        other receipt, a Performance archive, a stale or unrecoverable one, or none refuses. The store also refuses everything it can know itself:
+        the current revision, any retained build that pins it, a pending transaction."""
         _mode(mode, ('management',), 'removing an approved timing revision')
         _authorised(authorised)
         with self._mutex, self.shared.writers:
@@ -726,6 +737,9 @@ class TimingOps:
             for _bid, (_entries, pins) in self.snapshot().build_timing.items():
                 if any(p.song_id == song_id and p.revision_id == revision_id for p in RC.pins_of(pins)):
                     raise _refuse('PINNED_BY_RETAINED_BUILD', 'a retained published performance uses this revision')
+            why = self._revision_recovery_protection(song_id, r, covered_by)
+            if why:
+                raise _refuse(why, 'a verified Full backup of the song as it is now must cover this approved revision')
             keep = tuple(x for x in ts.revisions if x is not r)
             old = ts.lineage
             allocated = ts.next_index

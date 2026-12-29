@@ -69,3 +69,7 @@ Accepted by the owner on 2026-12-27 on the basis of decisions O1, O7 and O8 and 
 ## Explicitly not decided
 
 Estimator, tracker and stretcher technology; libraries; numerical bounds; the reference channel and feed; the supported layer count; a persisted field or schema; any controller wire operation; whether any of this is Accepted.
+
+## Owner decision recorded 2026-12-29 (PR 42 review)
+
+**OD-V5T-6** (explicitly approved): The future musical timing tracker must supply sufficiently reliable musical-position (beat phase) evidence alongside tempo estimates; tempo alone is insufficient for beat-synchronised execution. This is a capability requirement, not a technology selection: no estimator, library or algorithm is approved by it. Changes no ADR status; no tracker is implemented or selected.

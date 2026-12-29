@@ -8,7 +8,7 @@ import dataclasses
 
 from cue.domain.model import ContentDigest
 from cue.schedule import plan as P
-from cue.schedule.clock import (Ambiguity, ClockRelationship, EstimateReport, MusicalClock, PulseObservation, Signal, SignalReport,
+from cue.schedule.clock import (approved_context, Ambiguity, ClockRelationship, EstimateReport, MusicalClock, PulseObservation, Signal, SignalReport,
                                 TimingMode, TimingPolicy, TimingPrior)
 from cue.schedule.context import TimingContexts
 from cue.schedule.devices import DeviceProfile, Verification
@@ -132,7 +132,7 @@ def armed_contexts(*, relationship=SINGLE_CLOCK, policy=POLICY, pre=(), cap=0, s
     return ctx
 
 
-def verified(tempo=120_000, conf=800, *, passage=PASSAGE, revision_id=None):
+def verified(tempo=120_000, conf=800, *, passage=PASSAGE, revision_id=None, raw=False):
     """A REAL `VerifiedPublishedPin` (the existing verification contracts, not a label): an approved profile whose `passage` opens at `tempo`.
     Returns it; derive the prior with `prior_from_approved(verified(...), PASSAGE)`."""
     from cue.domain import timing as T
@@ -148,8 +148,9 @@ def verified(tempo=120_000, conf=800, *, passage=PASSAGE, revision_id=None):
     rid = revision_id or R.REVISION_ID
     logical = T.LogicalRevision('alpha', rid, rdigest, pdigest)
     pin = T.PublishedTimingPin('alpha', rid, rdigest)
-    return T.verify_published_pin(pin=pin, logical=logical, revision_bytes=rbytes, profile_lookup={pdigest: pbytes}.get, library=lib,
-                                  song_revision_id='r1')
+    pinned = T.verify_published_pin(pin=pin, logical=logical, revision_bytes=rbytes, profile_lookup={pdigest: pbytes}.get, library=lib,
+                                    song_revision_id='r1')
+    return raw and pinned or approved_context(lib, 'alpha', 'r1', pinned)       # bound to the library's song revision: cue ordinals come from there
 
 
 def feed(items):

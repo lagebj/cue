@@ -389,15 +389,14 @@ class F11CandidatePriorBindingTests(unittest.TestCase):
 
     def test_approved_priors_keep_their_verified_pin_requirement_and_passage_association(self):
         p = prior()
-        self.assertIsNone(prior_refusal(p, mode=TimingMode.PERFORMANCE, song_id=SONG, passage_key=PASSAGE, verified=VERIFIED, policy=POLICY))
+        self.assertEqual(prior_refusal(p, mode=TimingMode.PERFORMANCE, song_id=SONG, passage_key=PASSAGE, verified=VERIFIED, policy=POLICY),
+                         'PRIOR_CUE_UNKNOWN')                                    # no cue named: a cue-specific prior is never permitted by omission
         self.assertEqual(prior_refusal(p, mode=TimingMode.PERFORMANCE, song_id=SONG, passage_key=PASSAGE, verified=VERIFIED.meaning, policy=POLICY),
                          'PRIOR_NOT_PINNED')
-        # the revision associates p1 with cue ordinal 0 only: another cue's execution may not use it
-        self.assertIsNone(prior_refusal(p, mode=TimingMode.PERFORMANCE, song_id=SONG, passage_key=PASSAGE, verified=VERIFIED, policy=POLICY, cue_ordinal=0))
-        self.assertEqual(prior_refusal(p, mode=TimingMode.PERFORMANCE, song_id=SONG, passage_key=PASSAGE, verified=VERIFIED, policy=POLICY, cue_ordinal=1),
+        # the revision associates p1 with cue ordinal 0 only: the cue's ordinal is taken from the verified song revision (see F16 tests)
+        self.assertIsNone(prior_refusal(p, mode=TimingMode.PERFORMANCE, song_id=SONG, passage_key=PASSAGE, verified=VERIFIED, policy=POLICY, cue_id='c1'))
+        self.assertEqual(prior_refusal(p, mode=TimingMode.PERFORMANCE, song_id=SONG, passage_key=PASSAGE, verified=VERIFIED, policy=POLICY, cue_id='c2'),
                          'PRIOR_PASSAGE_UNASSOCIATED')
-        pb, eng, r = go([adaptive('p1', P_, opening=Opening(prior_allowed=True))], (), 1, prior=p, verified=VERIFIED, cue_ordinal=1)
-        self.assertEqual(pb.last_timing_admission.prior_refusal, 'PRIOR_PASSAGE_UNASSOCIATED')
 
 
 from cue.domain import timing as TD  # noqa: E402

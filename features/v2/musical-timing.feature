@@ -1,7 +1,8 @@
 # Cue V2 behavioural scenarios: adaptive musical timing, the shared musical clock, rehearsal learning and timing profiles
 # Owner direction of 2026-12-27 (specification refinement): spec §4.2, §7.5, §8.12, §11.6; ADR 0038 to 0041 (all Accepted).
 # NOT executed by a BDD framework. Status tags follow docs/specs/README.md (exactly one per scenario):
-#   @status:planned  agreed behaviour awaiting implementation. EVERY runtime scenario in this file is planned and none is implemented; there are no @test tags.
+#   @status:planned  agreed behaviour awaiting implementation. Scenarios whose software portion V5T implemented carry @status:implemented and resolving @test tags (SIMULATED evidence only);
+#                    the rest of this file stays planned.
 #                    ADR 0038 to 0041 are ACCEPTED (owner, 2026-12-27) as contracts: an accepted contract is not an implementation, a qualification or a stage authorisation.
 #                    A scenario becomes @status:implemented only with a resolving @test of an implementing sub-wave (ROADMAP V2T, V4T, V5T, V6T*, V7T).
 #   @status:hardware physical qualification procedure (docs/V2-QUALIFICATION.md); satisfied only by a dated acceptance record, never by a test
@@ -533,3 +534,71 @@ Feature: Following the band without a click: musical clock, timing states, rehea
     Given an active and a previous performance revision and a rehearsal that produced and approved a new profile
     When the revisions are inspected before publishing
     Then both revisions keep their identity, digests and pinned profile, and only a new publication creates a new immutable revision referencing the new profile and the unchanged assets
+
+  # ---- Owner decisions OD-V5T-1 to OD-V5T-7 (explicitly approved 2026-12-29, PR 42 review; spec 7.5.12a, V2-DECISIONS) -------------
+  # An accepted requirement is not an implemented capability: each scenario is implemented only where a resolving @test exists; hardware is never claimed.
+
+  @status:implemented @spec:A112 @adr:0041 @test:tests.test_timing_owner_decisions.OD1OptionalLayersNeedCompleteAuthoredFallbackTests.test_an_optional_layer_without_complete_coverage_is_refused_before_audio @test:tests.test_timing_owner_decisions.OD1OptionalLayersNeedCompleteAuthoredFallbackTests.test_a_complete_authored_omission_is_admitted_and_is_not_arbitrary_muting
+  Scenario: An optional timing-sensitive layer needs complete authored fallback coverage (OD-V5T-1)
+    Given an optional adaptive layer whose authored fallback is missing or does not cover every applicable situation
+    When the cue is admitted
+    Then it is refused before any sound, because optional never means arbitrary omission, muting or substitution
+
+  @status:implemented @spec:A110 @adr:0041 @test:tests.test_timing_layers.LateEventTests.test_a_late_phase_enters_only_at_the_next_future_entry_never_retroactively @test:tests.test_timing_layers.LateEventTests.test_a_start_with_no_future_entry_follows_the_fallback_it_is_omitted_not_played_late
+  Scenario: A missed musical event is never played retrospectively (OD-V5T-2)
+    Given a timing-sensitive layer whose event time has already passed
+    When the timing decision is made
+    Then the event is not played late and not triggered at a later arbitrary position
+    And the authorised fallback applies or, for an essential layer with none, the cue fails
+
+  @status:implemented @spec:A112 @adr:0041 @test:tests.test_timing_owner_decisions.OD3AndOD2ReentryAndMissedEventsTests.test_unsupported_return_strategies_are_refused_not_ignored @test:tests.test_timing_layers.LateEventTests.test_a_late_phase_enters_only_at_the_next_future_entry_never_retroactively
+  Scenario: Beat-synchronised re-entry only at authored future entry points (OD-V5T-3)
+    Given a beat-synchronised layer
+    When it may start or re-enter
+    Then it does so only at an explicitly authored future entry point on sufficiently reliable timing evidence
+    And an unsupported return strategy is refused at admission, and V5T adds no further re-entry capability
+
+  @status:implemented @spec:A116 @adr:0041 @test:tests.test_timing_owner_decisions.OD4FixedDurationAdaptiveLoopsAreRefusedTests.test_a_loop_of_a_fixed_number_of_frames_is_refused_at_admission @test:tests.test_timing_owner_decisions.OD4FixedDurationAdaptiveLoopsAreRefusedTests.test_a_loop_whose_region_is_not_its_authored_musical_length_is_refused
+  Scenario: Fixed-frame-duration adaptive loops are refused (OD-V5T-4)
+    Given an adaptive layer whose loop is a fixed number of sample frames, or whose region is not its authored musical length
+    When the cue is admitted
+    Then it is refused before any sound until such loops are explicitly implemented and qualified
+
+  @status:implemented @spec:A127 @adr:0041 @test:tests.test_timing_owner_decisions.OD5OneSharedAnchorPositionPerCueTests.test_layers_that_author_different_anchor_positions_are_refused @test:tests.test_timing_remediation.F03PerLayerAnchorAuthorisationTests.test_only_the_layer_that_authorised_the_anchor_starts_from_it_and_admission_agrees_with_execution @test:tests.test_timing_remediation2.F13PerLayerAnchorDisagreementTests.test_a_disagreement_below_the_global_limit_but_above_one_layers_limit_is_that_layers_fallback
+  Scenario: One shared provisional anchor position per cue, authorised per layer (OD-V5T-5)
+    Given a cue whose layers author provisional anchors
+    Then every anchor names the same musical position
+    And each layer keeps its own authorisation, expiry, disagreement tolerance and fallback, and no layer borrows another's anchor
+
+  @status:implemented @spec:A108 @adr:0038 @test:tests.test_timing_layers.TempoAndPhaseAreDifferentClaimsTests.test_a_beat_layer_is_never_started_on_tempo_alone_live @test:tests.test_timing_remediation3.F14OverlappingConditionsNeverBypassARequirementTests.test_profile_disagreement_plus_historical_phase_falls_back_for_the_beat_layer_only
+  Scenario: Tempo alone is insufficient for beat-synchronised execution (OD-V5T-6, consumer side)
+    Given a beat-synchronised layer and a timing source that supplies tempo but no current, reliable musical position
+    Then the layer neither starts nor continues to follow, and its authored fallback applies
+    And this is a capability requirement on the future tracker; no estimator, library or algorithm is selected
+
+  @status:planned @spec:A112 @adr:0018 @adr:0041
+  Scenario: An optional layer's execution failure does not automatically end the cue (OD-V5T-7; implementation in the executor wave)
+    Given an optional layer with an authorised degradation strategy, safely isolated, within admitted resource bounds, whose silence and termination acknowledgements are known
+    When its executor fails
+    Then unaffected layers continue
+    But where isolation, resource bounds or the silence acknowledgement cannot be established the existing controlled cue failure and termination contract applies and no PR 41 guarantee is weakened
+
+  # ---- PR 42 third review pass (F14 to F16): composition, beat-evidence freshness, approved profile identity (SIMULATED) ----------------
+
+  @status:implemented @spec:A112 @adr:0041 @test:tests.test_timing_remediation3.F14OverlappingConditionsNeverBypassARequirementTests.test_profile_disagreement_plus_anchor_disagreement_is_the_layers_fallback @test:tests.test_timing_remediation3.F14OverlappingConditionsNeverBypassARequirementTests.test_a_layer_within_its_limit_keeps_following_live_when_live_disagrees_with_the_profile
+  Scenario: Overlapping timing conditions never bypass a layer's requirement
+    Given a beat-synchronised layer and live evidence that disagrees with the approved profile
+    When the layer's phase is historical, unavailable or beyond its own anchor bound
+    Then it does not follow, and its authored fallback applies
+    But when its prerequisites hold, eligible live timing leads and the profile is never rewritten
+
+  @status:implemented @spec:A127 @adr:0038 @test:tests.test_timing_remediation3.F15PhaseFreshnessIsMeasuredFromTheBeatTests.test_a_beat_that_is_old_on_arrival_is_not_phase_even_when_the_report_alone_is_acceptable @test:tests.test_timing_remediation3.F15PhaseFreshnessIsMeasuredFromTheBeatTests.test_repeated_beat_with_collapsed_phase_confidence_invalidates_phase_and_repeats_cannot_restore_it
+  Scenario: Phase freshness is the age of the beat evidence, not of the report
+    Given a report that names an old beat, or repeats a beat with collapsed phase confidence
+    Then the phase is not current although the report's tempo may be, and repeats never restore it
+
+  @status:implemented @spec:A110 @adr:0040 @adr:0041 @test:tests.test_timing_remediation3.F16ApprovedProfileIdentityTests.test_a_relabelled_approved_meaning_is_refused @test:tests.test_timing_remediation3.F16ApprovedProfileIdentityTests.test_the_wrong_cue_is_refused_whether_or_not_an_ordinal_is_supplied
+  Scenario: An approved timing prior is bound to the actual song revision and cue
+    Given an approved timing meaning verified for one song revision
+    When a prior labelled for another song, or a cue-specific passage of another cue, or with no association information, is offered
+    Then the prior is unavailable with a stable reason and the cue follows its authored opening

@@ -4,7 +4,7 @@ import unittest
 from cue.domain import timing as TD
 
 from cue.schedule.clock import (PULSE_HISTORY, Ambiguity, ClockRelationship, EstimateReport, MusicalClock, PulseObservation, Signal,
-                                SignalReport, TimingMode, TimingPrior, TimingState, prior_from_approved, prior_from_candidate, prior_refusal, SelectedCandidate)
+                                SignalReport, TimingMode, TimingPrior, TimingState, prior_from_approved, prior_from_candidate, prior_refusal, SelectedCandidate, approved_context)
 from tests import timingrig as T
 from tests.v5trig import *
 
@@ -391,8 +391,8 @@ class PriorEligibilityTests(unittest.TestCase):
     def approved(self, **kw):
         return dataclasses.replace(prior_from_approved(self.V, 'p1'), **kw)
 
-    def refusal(self, prior, mode=TimingMode.PERFORMANCE, ver=V, song=SONG, passage='p1', policy=POLICY):
-        return prior_refusal(prior, mode=mode, song_id=song, passage_key=passage, verified=ver, policy=policy)
+    def refusal(self, prior, mode=TimingMode.PERFORMANCE, ver=V, song=SONG, passage='p1', policy=POLICY, cue='c1'):
+        return prior_refusal(prior, mode=mode, song_id=song, passage_key=passage, verified=ver, policy=policy, cue_id=cue)
 
     def test_an_approved_prior_derived_from_a_verified_pin_is_eligible_in_performance(self):
         p = self.approved()
@@ -443,7 +443,9 @@ class PriorEligibilityTests(unittest.TestCase):
 
     def test_an_approved_unpublished_revision_may_serve_a_rehearsal_only_when_verified(self):
         p = prior_from_approved(self.V.meaning, 'p1', song_id=SONG)
-        self.assertIsNone(self.refusal(p, mode=TimingMode.REHEARSAL, ver=self.V.meaning))
+        bound = approved_context(T.library(), 'alpha', 'r1', self.V.meaning)                      # the approved meaning bound to its actual song revision
+        self.assertIsNone(self.refusal(p, mode=TimingMode.REHEARSAL, ver=bound))
+        self.assertEqual(self.refusal(p, mode=TimingMode.REHEARSAL, ver=self.V.meaning), 'PRIOR_SONG_UNVERIFIED')   # a bare meaning names no song
         self.assertEqual(self.refusal(p, mode=TimingMode.REHEARSAL, ver=None), 'PRIOR_UNVERIFIED')
 
     def test_a_candidate_is_held_to_the_same_bounds_as_an_approved_prior(self):

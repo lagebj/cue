@@ -27,7 +27,7 @@ from collections import deque
 from dataclasses import dataclass
 from enum import Enum
 
-from cue.domain.timing import CandidateProfile, TEMPO_MBPM, VerifiedApprovedMeaning, VerifiedPublishedPin, document_digest
+from cue.domain.timing import CandidateProfile, TEMPO_MBPM, VerifiedApprovedMeaning, VerifiedPublishedPin, document_digest, song_revision_structure
 
 from .beatmap import TEMPO_BOUNDS, BeatMap
 
@@ -181,14 +181,66 @@ def _meaning_of(verified):
     return None, None
 
 
+@dataclass(frozen=True)
+class ApprovedContext:
+    """The ACTUAL song context an approved timing meaning was verified against: the song, the exact published revision and that revision's
+    cues in order. A `VerifiedApprovedMeaning` is portable and names no song, and a caller's song label proves nothing; this narrow value is
+    built only by `approved_context`, which checks the meaning's portable structure against the library's own song revision, so the
+    song/cue association comes from the library and never from a label or from a setlist position. No persistence, no management."""
+    song_id: str
+    song_revision_id: str
+    cue_ids: tuple                  # the cue identities of that revision, in order: the position IN THE SONG REVISION is the cue ordinal
+    verified: object                # the VerifiedPublishedPin or VerifiedApprovedMeaning
+
+    @property
+    def meaning(self):
+        return _meaning_of(self.verified)[0]
+
+    @property
+    def pin(self):
+        return _meaning_of(self.verified)[1]
+
+    @property
+    def logical(self):
+        return getattr(self.verified, 'logical', None)
+
+    @property
+    def revision(self):
+        return self.meaning.revision
+
+    @property
+    def profile(self):
+        return self.meaning.profile
+
+    def ordinal_of(self, cue_id):
+        return self.cue_ids.index(cue_id) if cue_id in self.cue_ids and self.cue_ids.count(cue_id) == 1 else None
+
+
+def approved_context(library, song_id: str, song_revision_id: str, verified) -> ApprovedContext:
+    """Bind a verified approved meaning (published pin or unpublished) to a song revision of the library. Refuses (ValueError with a stable
+    code first) a meaning that is not verified, a pin of another song, and a meaning whose portable structure is not that revision's."""
+    meaning, pin = _meaning_of(verified)
+    if meaning is None:
+        raise ValueError('APPROVED_UNVERIFIED: a verified published pin or approved meaning is required')
+    if pin is not None and pin.song_id != song_id:
+        raise ValueError('SONG_CONTEXT_MISMATCH: the pin belongs to another song')
+    structure = song_revision_structure(library, song_id, song_revision_id)
+    if structure != meaning.structure or meaning.revision.context.cue_count != structure.cue_count:
+        raise ValueError('SONG_CONTEXT_MISMATCH: the meaning was not verified against this song revision')
+    song = next(x for x in library.songs if x.song_id == song_id)
+    rev = next(x for x in song.revisions if x.revision_id == song_revision_id)
+    return ApprovedContext(song_id, song_revision_id, tuple(c.cue_id for c in rev.cues), verified)
+
+
 def prior_from_approved(verified, passage_key: str, *, song_id: str | None = None, age_days: int = 0) -> TimingPrior:
     """From a VERIFIED approved revision: a `VerifiedPublishedPin` (the published, authoritative path; its song is the pin's) or a
     `VerifiedApprovedMeaning` (an approved but unpublished revision, REHEARSAL only; the caller names the song). Nothing else is
     accepted: a profile object with a pin label attached is not evidence of anything."""
-    meaning, pin = _meaning_of(verified)
+    ctx = verified if isinstance(verified, ApprovedContext) else None
+    meaning, pin = _meaning_of(ctx.verified if ctx else verified)
     if meaning is None:
         raise ValueError('an approved prior is derived only from a verified published pin or a verified approved meaning')
-    sid = pin.song_id if pin is not None else song_id
+    sid = ctx.song_id if ctx is not None else pin.song_id if pin is not None else song_id
     p = _passage(meaning.profile, passage_key)
     return TimingPrior('approved', sid, passage_key, None if p is None else p.opening.tempo_mbpm,
                        0 if p is None else p.opening.pulse_confidence_ppt, None if pin is None else pin.revision_id,
@@ -220,7 +272,7 @@ def prior_from_candidate(selection, passage_key: str, song_id: str | None = None
                        document_digest(profile))
 
 
-def prior_refusal(prior, *, mode, song_id, passage_key, verified, policy, cue_ordinal=None) -> str | None:
+def prior_refusal(prior, *, mode, song_id, passage_key, verified, policy, cue_id=None) -> str | None:
     """None when the prior is ELIGIBLE (spec 7.5.5a), else the stable refusal code. No bound is ever lowered for a candidate. For an
     approved prior, `verified` is the result of the existing verification contracts and every number and identity of the prior is
     compared with it: PERFORMANCE needs a verified PUBLISHED pin (an approved revision that is not published never serves a performance)."""
@@ -252,11 +304,18 @@ def prior_refusal(prior, *, mode, song_id, passage_key, verified, policy, cue_or
     else:
         if not (prior.provenance_known and prior.revision_digest and prior.profile_digest):
             return 'PRIOR_PROVENANCE_UNKNOWN'
-        meaning, pin = _meaning_of(verified)
+        ctx = verified if isinstance(verified, ApprovedContext) else None
+        meaning, pin = _meaning_of(ctx.verified if ctx else verified)
         if meaning is None:
             return 'PRIOR_NOT_PINNED' if mode is TimingMode.PERFORMANCE else 'PRIOR_UNVERIFIED'
         if mode is TimingMode.PERFORMANCE and pin is None:
             return 'PRIOR_NOT_PINNED'                # in PERFORMANCE only the prior pinned to the selected published revision
+        # WHOSE knowledge is this? A song label is a claim: the song is proven by the pin's own song or by the library-bound context.
+        if ctx is not None:
+            if ctx.song_id != song_id or (pin is not None and pin.song_id != ctx.song_id):
+                return 'PRIOR_WRONG_SONG'
+        elif pin is None:
+            return 'PRIOR_SONG_UNVERIFIED'           # a bare approved meaning names no song: only an ApprovedContext proves it
         if pin is not None and (pin.song_id != song_id or pin.revision_id != prior.revision_id):
             return 'PRIOR_REVISION_MISMATCH'
         if (meaning.revision_digest, meaning.profile_digest) != (prior.revision_digest, prior.profile_digest):
@@ -265,8 +324,19 @@ def prior_refusal(prior, *, mode, song_id, passage_key, verified, policy, cue_or
         if p is None:
             return 'PRIOR_ABSENT'
         assoc = next((a for a in meaning.revision.associations if a.key == passage_key), None)
-        if assoc is None or (cue_ordinal is not None and assoc.cue_ordinal not in (None, cue_ordinal)):
-            return 'PRIOR_PASSAGE_UNASSOCIATED'      # the revision does not associate this passage with this cue
+        if assoc is None:
+            return 'PRIOR_PASSAGE_UNASSOCIATED'      # the revision does not associate this passage with anything
+        if assoc.cue_ordinal is not None:            # cue-specific knowledge: the association must be ESTABLISHED, never assumed
+            if ctx is None:
+                return 'PRIOR_ASSOCIATION_UNVERIFIED'
+            if len(ctx.cue_ids) != meaning.structure.cue_count or len(set(ctx.cue_ids)) != len(ctx.cue_ids):
+                return 'PRIOR_ASSOCIATION_CONTRADICTORY'
+            ordinal = ctx.ordinal_of(cue_id)
+            if ordinal is None:
+                return 'PRIOR_CUE_UNKNOWN'           # this cue is not a cue of the verified song revision
+            if assoc.cue_ordinal != ordinal:
+                return 'PRIOR_PASSAGE_UNASSOCIATED'
+        # a whole-song passage (p0, no cue ordinal) is whole-song knowledge as authored: it is never a fallback for a cue-specific one
         if (p.opening.tempo_mbpm, p.opening.pulse_confidence_ppt) != (prior.tempo_mbpm, prior.pulse_confidence_ppt):
             return 'PRIOR_CONTENT_MISMATCH'          # same label, different profile content
     if prior.pulse_confidence_ppt < policy.prior_min_conf_ppt:
@@ -388,7 +458,7 @@ class MusicalClock:
         self.reason = None               # why the latest evidence was unusable: 'silence' | 'unreliable' | 'ambiguity' | 'low_confidence'
         self.last_capture = {}           # per kind of evidence: strictly increasing capture counters (a duplicate or delayed report is refused)
         self.last_beat = None            # (capture_frame, tick) of the latest ACCEPTED beat claim: a repeated beat is not new phase evidence
-        self.phase_good = None           # mono_ms of the latest report with reliable phase evidence
+        self.phase_good = None           # mono_ms at which the latest NEW beat with reliable phase evidence was CAPTURED
         self.phase_low = False           # the latest report that claimed a beat said its phase confidence is below the bound
         self.last_correction = None      # capture frame of the latest applied tempo or phase correction
         self.live_ever = False
@@ -559,18 +629,22 @@ class MusicalClock:
         shift = 0
         self.phase_conf = r.phase_conf_ppt
         claimed = r.beat_capture_frame is not None
-        fresh_beat = False
+        fresh_beat, beat_mono = False, None
         if claimed:
             repeated = self.last_beat is not None and r.beat_capture_frame == self.last_beat[0]
-            beat_age_ms = (r.capture_frame - r.beat_capture_frame) * 1000 // self.rate
-            # A repeat of the latest beat is information, not NEW phase evidence (it neither refreshes nor clears anything); a beat heard
-            # longer ago than the freshness bound is history. Reports need not carry a new beat: beats are as far apart as the music is.
-            fresh_beat = not repeated and beat_age_ms <= p.stale_ms
+            # PHASE evidence is as old as the BEAT, not as the report that names it: the age at ARRIVAL is the interval from the beat to the
+            # report plus the report's own delivery delay, both on the declared capture clock (independently acceptable delays cannot combine
+            # into evidence beyond the bound). The beat's own capture instant on the monotonic scale is what freshness is measured from.
+            arrival_age_ms = (self.rel.capture_at(now_frame) - r.beat_capture_frame) * 1000 // self.rate
+            beat_mono = mono_ms - (r.capture_frame - r.beat_capture_frame) * 1000 // self.rate
+            # A repeat of the latest beat is information, not NEW phase evidence (it refreshes nothing and can never restore phase); a beat
+            # older than the bound on arrival is history. Reports need not carry a new beat: beats are as far apart as the music is.
+            fresh_beat = not repeated and arrival_age_ms <= p.stale_ms
             if not repeated:
                 self.last_beat = (r.beat_capture_frame, r.beat_tick)
+            if r.phase_conf_ppt < p.min_phase_conf_ppt and (fresh_beat or repeated):
+                self.phase_low = True                                # explicit deterioration, even when naming an old beat: only a NEW reliable beat clears it
         phase_ok = fresh_beat and r.phase_conf_ppt >= p.min_phase_conf_ppt
-        if fresh_beat and not phase_ok:
-            self.phase_low = True                                    # an explicit statement that the phase is NOT reliable now
         if phase_ok and not self._trusted:
             self.phase = 'untrusted' if self.phase != 'measured' else self.phase
             self.finding('PHASE_MAPPING_UNTRUSTED', now_frame)
@@ -579,7 +653,7 @@ class MusicalClock:
         if phase_ok:
             was_current = self.phase_current(mono_ms)
             bf = self.rel.to_playback(r.beat_capture_frame)
-            self.phase_good, self.phase_low = mono_ms, False
+            self.phase_good, self.phase_low = beat_mono, False
             if self.map is None or (self.phase == 'measured' and not was_current):
                 # the first measured phase, or the phase re-established after it had stopped being current: a NEW map from this beat
                 # (the old one was extrapolated history). Started beat layers have already left it; pending ones re-plan from it.

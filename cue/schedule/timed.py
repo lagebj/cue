@@ -41,7 +41,6 @@ class TimingEnvironment:
     contexts: object = None                   # TimingContexts holding the shared clock (evidence gathered before GO); None = a fresh clock. Bound to song, passage, mode, rate and relationship
     requested: frozenset = frozenset()        # further workload classes requested alongside playback and timing
     capability_available: bool = True         # the timing capability exists on this (simulated) configuration
-    cue_ordinal: int | None = None            # the zero-based ordinal of this cue in its song's cue list, when known: an approved passage must be associated with it
     mono_at_go_ms: int = 0                    # the monotonic time of frame 0 of the instance (evidence gathered earlier is older)
 
 
@@ -149,7 +148,7 @@ def admit_timing(plan, env, purpose=Purpose.SIMULATION, *, contexts=None):
     prior, prior_why = None, None
     if env.prior is not None:
         prior_why = prior_refusal(env.prior, mode=env.mode, song_id=plan.timing.song_id, passage_key=plan.timing.passage_key,
-                                  verified=env.verified, policy=env.policy, cue_ordinal=env.cue_ordinal)
+                                  verified=env.verified, policy=env.policy, cue_id=cue_id)
         prior = env.prior if prior_why is None else None
     gate = WorkloadGate(env.workload, asked, len(adaptive))
     resource = gate.timing_degraded

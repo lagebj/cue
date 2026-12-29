@@ -65,6 +65,10 @@ def situation_of(view, cls, *, resource_degraded: bool = False, anchor_ok: bool 
         return S.RESOURCE_EXHAUSTION
     if view.state is TimingState.REFERENCE_LOST:
         return S.REFERENCE_LOST
+    # A beat-synchronised layer's PHASE requirement is a prerequisite of every outcome that has it follow, lead, enter or return: when the
+    # phase is not usable (historical, unreliable, untrusted, an exceeded per-layer anchor bound...) no favourable situation may stand in
+    # for it. The rows of the table are unchanged; only which row applies to the composition is decided here.
+    phase_missing = cls is B_ and not phase_usable(view, anchor_ok, anchor_violated)
     if view.state in (TimingState.LOW_CONFIDENCE, TimingState.RECOVERING, TimingState.TRACKING, TimingState.USING_PRIOR, TimingState.ACQUIRING):
         if view.degraded:
             if view.reason in ('unreliable', 'low_confidence'):
@@ -73,10 +77,10 @@ def situation_of(view, cls, *, resource_degraded: bool = False, anchor_ok: bool 
         if view.live_ever and not view.fresh and view.state in (TimingState.LOW_CONFIDENCE, TimingState.TRACKING):
             return S.STALE
         if view.state is TimingState.RECOVERING:
-            return S.REACQUIRED
-    if view.profile_disagreement and view.tempo_source == 'live':
-        return S.PROFILE_DISAGREEMENT
-    if cls is B_ and not phase_usable(view, anchor_ok, anchor_violated):
+            return S.TEMPO_WITHOUT_PHASE if phase_missing else S.REACQUIRED     # re-entry is only ever on usable phase
+    if view.profile_disagreement and view.tempo_source == 'live' and not phase_missing:
+        return S.PROFILE_DISAGREEMENT               # live leads only while the layer's other prerequisites hold
+    if phase_missing:
         return S.TEMPO_WITHOUT_PHASE
     return None
 

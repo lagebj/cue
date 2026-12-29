@@ -121,6 +121,7 @@ class CuePlan:
     release_bound_frames: int         # authored bound on STOP to full silence; validated against every layer's worst case
     bus_ceiling_dbfs: float = DEFAULT_CEILING_DBTP
     stop_completion: str | None = None   # explicit authored normal-STOP completion (spec 6.2): None, 'rearm_same' or 'arm_next'
+    timing: object = None             # V5T: the authored `timing_plan.TimingSpec`; None = foundational V5 (adaptive classes are refused)
 
     def __post_init__(self):
         for n in ('layers', 'assets'):
@@ -276,10 +277,12 @@ def _layer_violations(plan: CuePlan, spec, i: int, dl: Layer | None, out: list) 
         return
     if not isinstance(spec.timing, Timing):
         out.append(Violation('MALFORMED', p, 'unknown timing class'))
-    elif spec.timing is not Timing.FREE_RUNNING:
-        out.append(Violation('TIMING_UNSUPPORTED', p, f'{spec.timing.value} layers are not supported by foundational V5 (V5T); never degraded silently'))
-    if spec.required is not True:
-        out.append(Violation('OPTIONAL_LAYER_UNSUPPORTED', p, 'every layer is required in V5; optional layers need an explicit future decision'))
+    elif spec.timing is not Timing.FREE_RUNNING and plan.timing is None:
+        out.append(Violation('TIMING_UNSUPPORTED', p, f'{spec.timing.value} layers need an authored timing contract (V5T); never degraded silently'))
+    if not isinstance(spec.required, bool):
+        out.append(Violation('MALFORMED', p, 'required must be a boolean'))
+    elif spec.required is not True and not (plan.timing is not None and spec.timing is not Timing.FREE_RUNNING):
+        out.append(Violation('OPTIONAL_LAYER_UNSUPPORTED', p, 'every layer is required; only an adaptive layer with an authored complete fallback may be optional (V5T)'))
     if not _frames_ok(spec.offset_frames):
         out.append(Violation('BAD_OFFSET', p, 'offset must be a non-negative integer number of frames within the bound'))
     if not _num(spec.gain_db) or spec.gain_db > 0 or spec.gain_db < MAX_GAIN_DB:
@@ -325,9 +328,11 @@ def _layer_violations(plan: CuePlan, spec, i: int, dl: Layer | None, out: list) 
         out.append(Violation('NOT_STEREO', p, f'asset {asset.asset_id} has {asset.channels} channels; every layer is stereo'))
 
 
-def headroom_db(plan: CuePlan) -> dict:
+def headroom_db(plan: CuePlan, windows: dict | None = None) -> dict:
     """Worst-case combined linear peak per bus, over every set of layers that can sound together, as dB re full scale.
-    Conservative: concurrent layers add arithmetically at their peaks. An indefinite layer sounds for ever."""
+    Conservative: concurrent layers add arithmetically at their peaks. An indefinite layer sounds for ever.
+    `windows` (V5T admission only) overrides a layer's (earliest start, latest end, amplitude) with its conservative extent under
+    adaptation; a layer absent from it keeps its authored fixed timeline."""
     worst = {}
     for bus in plan.buses:
         pts = []
@@ -338,8 +343,11 @@ def headroom_db(plan: CuePlan) -> dict:
             amp = (plan.asset(dl.asset_id).peak or 0.0) * plan.effective_gain(spec.layer_id)   # an unmeasured peak is refused separately
             end = body_end(spec)
             tail = parts(spec)[3].length if parts(spec)[3] else 0    # an authored outro may sound past the natural end
-            pts.append((spec.offset_frames, 1, amp))
-            pts.append((math.inf if end is None else spec.offset_frames + end + tail, 0, -amp))
+            first, last = spec.offset_frames, math.inf if end is None else spec.offset_frames + end + tail
+            if windows and spec.layer_id in windows:
+                first, last, amp = windows[spec.layer_id]
+            pts.append((first, 1, amp))
+            pts.append((last, 0, -amp))
         level = peak = 0.0
         for _, _, d in sorted(pts, key=lambda x: (x[0], x[1])):   # ends sort before starts at one frame
             level += d
@@ -414,6 +422,8 @@ def _validate_plan(plan) -> list:
         out.append(Violation('RELEASE_UNBOUNDED', 'plan.release_bound_frames', f'release is bounded to {MAX_RELEASE_SECONDS} s (no indefinite tail)'))
     if not _num(plan.bus_ceiling_dbfs) or not CEILING_RANGE[0] <= plan.bus_ceiling_dbfs <= CEILING_RANGE[1]:
         out.append(Violation('BAD_CEILING', 'plan.bus_ceiling_dbfs', 'bus ceiling must be within the accepted ceiling range'))
+    if plan.timing is not None:
+        out += plan.timing.validate(plan)
     if out:
         return out
     for spec in plan.layers:

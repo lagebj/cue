@@ -756,6 +756,8 @@ class IsolationTests(unittest.TestCase):
                     if 'domain.timing' in text or 'domain import timing' in text:
                         users.append(path)
         persistence = [os.path.join(ROOT, 'cue', 'store', n) for n in ('store.py', 'timing_ops.py', 'timing_records.py', 'timing_pins.py')] + [os.path.join(ROOT, 'cue', 'archive', n) for n in ('viability.py', 'reader.py', 'timing_block.py')]      # T5: the archive reader validates the documents it restores
+        sim = [u for u in users if os.sep + os.path.join('cue', 'schedule') + os.sep in u]       # V5T: the pure simulated clock reuses the document contracts for prior eligibility; imported by no runtime module
+        users = [u for u in users if u not in sim]
         self.assertEqual(sorted(set(users) - set(persistence)), [])       # T2/T3: only the durable store persists and pins documents; no runtime module
         with open(os.path.join(ROOT, 'cue', 'domain', 'model.py')) as fh:
             self.assertNotIn('timing', fh.read().lower())

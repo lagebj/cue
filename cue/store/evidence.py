@@ -115,6 +115,12 @@ class Tombstone:
     backed_by: str | None            # receipt that covered the song's current revision when it was archived
     completed: str | None
     clock: str
+    # PR 40 F13: which ARCHIVE recovers the archived state exactly. Receipts are compacted; the archive's own export identity is therefore kept here, so
+    # that restoring an OLDER archive of the same song identity is recognised as historical long after the receipt is gone. None on a legacy tombstone.
+    archive_export_id: str | None = None
+    # PR 40 F13: a single bounded SUMMARY tombstone stands for every tombstone compaction has dropped ("an unknown number of identities were archived here
+    # before"); it names no song. A destination holding it cannot prove that a song identity was never archived, so it restores that identity as a copy.
+    summary: bool = False
 
 
 def _songs_ok(v, restore=False):
@@ -165,7 +171,8 @@ def encode_tombstone(t: Tombstone, store_id: str) -> bytes:
         'format': FORMAT, 'kind': KIND_TOMBSTONE, 'store_id': store_id, 'tombstone_id': t.tombstone_id, 'seq': t.seq,
         'song_id': t.song_id, 'label': t.label, 'revision_index': t.revision_index,
         'effective_generation': t.effective_generation, 'backed_by': t.backed_by, 'completed': t.completed,
-        'clock': t.clock})
+        'clock': t.clock, **({'archive_export_id': t.archive_export_id} if t.archive_export_id is not None else {}),
+        **({'summary': True} if t.summary else {})})
 
 
 def _check_format(doc):
@@ -228,15 +235,18 @@ def decode(doc: dict, store_id: str, name_id: str):
         return RestoreRecord(name_id, doc['seq'], doc['export_id'], doc['profile'], doc['manifest_sha256'],
                              tuple((a, b, c) for a, b, c in doc['songs']), doc['as_copy'], doc['completed'], doc['clock'])
     if kind == KIND_TOMBSTONE:
-        _exact(doc, ('format', 'kind', 'store_id', 'tombstone_id', 'seq', 'song_id', 'label', 'revision_index',
-                     'effective_generation', 'backed_by', 'completed', 'clock'), 'a tombstone')
-        if (doc['tombstone_id'] != name_id or not is_uuid(name_id) or not _nat(doc['seq']) or doc['seq'] < 1
+        base = ('format', 'kind', 'store_id', 'tombstone_id', 'seq', 'song_id', 'label', 'revision_index',
+                'effective_generation', 'backed_by', 'completed', 'clock')
+        _exact(doc, base + tuple(k for k in ('archive_export_id', 'summary') if k in doc), 'a tombstone')
+        if (('archive_export_id' in doc and not is_uuid(doc['archive_export_id'])) or ('summary' in doc and doc['summary'] is not True)
+                or doc['tombstone_id'] != name_id or not is_uuid(name_id) or not _nat(doc['seq']) or doc['seq'] < 1
                 or bad_id(doc['song_id']) or not _text(doc['label'], 200) or not _nat(doc['revision_index'])
                 or not _nat(doc['effective_generation']) or not (doc['backed_by'] is None or is_uuid(doc['backed_by']))
                 or not _date(doc['completed']) or doc['clock'] not in CLOCKS):
             raise _bad('a tombstone is invalid')
         return Tombstone(name_id, doc['seq'], doc['song_id'], doc['label'], doc['revision_index'],
-                         doc['effective_generation'], doc['backed_by'], doc['completed'], doc['clock'])
+                         doc['effective_generation'], doc['backed_by'], doc['completed'], doc['clock'], doc.get('archive_export_id'),
+                         doc.get('summary', False))
     raise _bad('an evidence document of an unknown kind')
 
 
@@ -269,8 +279,10 @@ def compaction_victims(docs) -> list:
     victims += failed[:max(0, len(failed) - KEEP_FAILED)]
     restores = sorted((d for d in docs if isinstance(d, RestoreRecord)), key=lambda d: d.seq)
     victims += restores[:max(0, len(restores) - KEEP_RESTORES)]
-    tombs = sorted((d for d in docs if isinstance(d, Tombstone)), key=lambda d: d.seq)
+    tombs = sorted((d for d in docs if isinstance(d, Tombstone) and not d.summary), key=lambda d: d.seq)
     victims += tombs[:max(0, len(tombs) - KEEP_TOMBSTONES)]
+    summaries = sorted((d for d in docs if isinstance(d, Tombstone) and d.summary), key=lambda d: d.seq)
+    victims += summaries[:-1]                                                  # one summary only: the newest
     top = max((d.seq for d in docs), default=0)
     out, seen = [], set()
     for v in sorted(victims, key=lambda d: d.seq):

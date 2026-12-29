@@ -84,8 +84,11 @@ class Lifecycle(unittest.TestCase):
             for c in self.st.catalog.timing.song('alpha').candidates:
                 self.st.discard('alpha', candidate_id=c.candidate_id, mode='management', authorised=True, idle=lambda: True,
                                 expected_generation=self.st.catalog.generation)
+        from tests.removalrig import current_receipt
+        self.a.export('full', entity_ids=['alpha'])                                              # real verified Full evidence first (F10)
         self.t.store.remove_revision('alpha', self.recs[1].revision_id, reviewed=[self.recs[1].revision_digest, self.recs[1].profile_digest],
-                                     mode='management', authorised=True, idle=lambda: True, expected_generation=self.st.catalog.generation)
+                                     covered_by=current_receipt(self.t), mode='management', authorised=True, idle=lambda: True,
+                                     expected_generation=self.st.catalog.generation)
         self.t.add_candidate(5, song='alpha', based_on=self.recs[2].revision_id, based_digest=self.recs[2].revision_digest)
         self.before = self.snapshot_of(self.st)
 

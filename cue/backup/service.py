@@ -1228,7 +1228,29 @@ class BackupService:
             raise ServiceError(_media_code(e), 'the medium cannot be used') from e
 
     @staticmethod
-    def _mapping(manifest: A.Manifest, local: Library, selected, conflict):
+    def _archived_identity(snap, manifest: A.Manifest, sid: str) -> str | None:
+        """PR 40 F13: may this archive be restored under the song identity `sid`? A song identity that is absent from the live library is NOT
+        necessarily unused: it may have been archived locally, and an OLDER archive of it would resurrect removed revisions. None when safe (a
+        previously unseen identity on an appliance whose archival history is complete, or THE archive that recovered the archival); otherwise a stable
+        reason, and the restore is offered only as an independent copy. Absence of evidence is never read as safety once history was compacted."""
+        if snap is None:
+            return None
+        tombs = [t for t in snap.tombstones if not t.summary and t.song_id == sid]
+        if tombs:
+            t = max(tombs, key=lambda x: x.seq)
+            exp = t.archive_export_id
+            if exp is None and t.backed_by:
+                r = next((r for r in snap.receipts if r.receipt_id == t.backed_by), None)
+                exp = r.export_id if r is not None else None
+            if exp is None:
+                return 'ARCHIVED_STATE_UNPROVEN'
+            return None if exp == manifest.export_id else 'ARCHIVED_SONG_NEWER_STATE_EXISTS'
+        if any(t.summary for t in snap.tombstones):
+            return 'ARCHIVE_HISTORY_COMPACTED'
+        return None
+
+    @staticmethod
+    def _mapping(manifest: A.Manifest, local: Library, selected, conflict, snap=None):
         """Decide, per selected song, restore-as-is, restore-as-copy or skip, and the identity mapping of the copies. Pure.
         An identity that collides with ANYTHING retained locally is never reused: a conflicting song is restored as a copy
         (new identities everywhere) or skipped; nothing is merged or overwritten."""
@@ -1253,11 +1275,15 @@ class BackupService:
             if so.song_id not in selected:
                 continue
             song = arc.song(so.song_id)
-            clash = (so.song_id in used_songs or bool(inner_ids(song) & taken_inner))
+            archived = None if so.song_id in used_songs else BackupService._archived_identity(snap, manifest, so.song_id)
+            clash = (so.song_id in used_songs or bool(inner_ids(song) & taken_inner) or archived is not None)
             action = 'restore'
             if clash:
                 action = 'copy' if conflict == 'copy' else 'skip'
-            rows.append({'song': so.song_id, 'label': so.label, 'action': action, 'conflict': clash})
+            row = {'song': so.song_id, 'label': so.label, 'action': action, 'conflict': clash}
+            if archived is not None:
+                row['reason'] = archived            # F13: stable reason; the identity is never reused, only a copy (or nothing) is offered
+            rows.append(row)
         return rows, used_assets, used_setlists, taken_assets
 
 
@@ -1389,7 +1415,7 @@ class BackupService:
         sel = set(entity_ids) if entity_ids else have
         if not sel or not sel <= have or (entity_ids and len(set(entity_ids)) != len(entity_ids)):
             raise ServiceError(SELECTION_INVALID, 'a selected song is not in the archive')
-        rows, used_assets, used_setlists, taken_assets = self._mapping(m, snap.library, sel, conflict)
+        rows, used_assets, used_setlists, taken_assets = self._mapping(m, snap.library, sel, conflict, snap)
         reading, refusals = None, {}
         if m.timing is not None:
             target = self._claim(media_id, 'restore-plan')
@@ -1625,7 +1651,7 @@ class BackupService:
             streams.append(view)                                 # the held archive directory is closed with the streams
             m = view.manifest
             sel = set(entity_ids) if entity_ids else {s.song_id for s in m.songs}
-            rows, used_assets, used_setlists, taken_assets = self._mapping(m, snap.library, sel, conflict)
+            rows, used_assets, used_setlists, taken_assets = self._mapping(m, snap.library, sel, conflict, snap)
             reading, refusals = None, {}
             if m.timing is not None:
                 try:

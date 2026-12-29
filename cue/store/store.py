@@ -2296,6 +2296,10 @@ class Store(TimingOps, TimingPins):
         """Bounded history (ADR 0031). Best effort and total: a failure leaves more history, never less evidence."""
         try:
             victims = EV.compaction_victims(self._evidence.values())
+            dropped = [self._evidence[v] for v in victims if isinstance(self._evidence.get(v), EV.Tombstone) and not self._evidence[v].summary]
+            if dropped:                          # F13: bounded history never silently turns into 'this identity was never archived'
+                self._write_tombstone_summary(max(d.seq for d in dropped))
+                victims = EV.compaction_victims(self._evidence.values())
             for v in victims:
                 try:
                     self._drop_evidence(v)
@@ -2308,6 +2312,14 @@ class Store(TimingOps, TimingPins):
                     pass
         except Exception as e:
             self._note_cleanup_failure('receipts', e if isinstance(e, OSError) else OSError(str(e)))
+
+    def _write_tombstone_summary(self, floor: int) -> None:
+        """The ONE summary tombstone: compaction dropped individual archival tombstones up to `floor`. It carries no song and no identity; it makes
+        restore planning conservative (an unseen song identity is restored as a copy) because absence of a tombstone is no longer proof of absence."""
+        old = [d for d in self._evidence.values() if isinstance(d, EV.Tombstone) and d.summary]
+        t = EV.Tombstone(L.new_id(), self._next_seq(), 'compacted-history', 'archival history compacted', 0, 0, None, None,
+                         old[-1].clock if old else 'unavailable', None, True)
+        self._put_evidence(t, EV.encode_tombstone(t, self.store_id))
 
     def _small_admission(self, nbytes: int, extra: int = 0):
         n = L.alloc(nbytes)
@@ -2587,8 +2599,11 @@ class Store(TimingOps, TimingPins):
             before = (cat.generation, self.selection.seq if self.selection else 0)
             now_seq = self._next_seq()
             covered_by = dict(covered_by or {})
+            def _export_of(rid):                                 # the archive's own identity, kept beyond the receipt's compaction (F13)
+                d = self._evidence.get(rid) if rid else None
+                return d.export_id if isinstance(d, EV.Receipt) else None
             tombs = [EV.Tombstone(L.new_id(), now_seq + k, i, by_song[i].label or i, len(by_song[i].revisions),
-                                  cat.generation + 1, covered_by.get(i), completed, clock) for k, i in enumerate(ids)]
+                                  cat.generation + 1, covered_by.get(i), completed, clock, _export_of(covered_by.get(i))) for k, i in enumerate(ids)]
             tomb_data = [EV.encode_tombstone(t, self.store_id) for t in tombs]
             data = S.encode_catalog(new_cat)
             self._check_readable(data, S.decode_catalog, self.store_id)

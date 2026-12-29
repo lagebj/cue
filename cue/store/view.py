@@ -205,7 +205,11 @@ def inventory_from_snapshot(snap: Snapshot) -> I.Inventory | None:
     for x in lib.setlists:
         sls.append(I.SetlistEntry(x.setlist_id, x.label, tuple(x.songs), None))
     live = {s.song_id for s in lib.songs}
-    for t in snap.tombstones:                              # an archived song is a record that holds no local bytes
+    seen_archived = set()
+    for t in sorted(snap.tombstones, key=lambda x: -x.seq):                              # an archived song is a record that holds no local bytes
+        if t.summary or t.song_id in seen_archived:        # the compaction summary names no song; the latest tombstone of a song speaks for it
+            continue
+        seen_archived.add(t.song_id)
         if t.song_id not in live:
             songs.append(I.SongEntry(t.song_id, t.label, t.revision_index, {}, True, archived=True))
     receipts = []

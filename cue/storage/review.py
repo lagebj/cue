@@ -18,6 +18,8 @@ REVIEW_STALE = 'REVIEW_STALE'
 SELECTION_INVALID = 'SELECTION_INVALID'
 ASSET_REFERENCED = 'ASSET_REFERENCED'
 ACK_REQUIRED = 'BACKUP_ACKNOWLEDGEMENT_REQUIRED'
+TIMING_NOT_COVERED = 'TIMING_KNOWLEDGE_NOT_COVERED_BY_FULL_BACKUP'      # D-T6-2: never acknowledged away
+TIMING_UNRECOVERABLE = 'TIMING_KNOWLEDGE_NOT_FAITHFULLY_RECOVERABLE'
 
 
 @dataclass(frozen=True)
@@ -144,8 +146,16 @@ def plan(inv: I.Inventory, operation: str, selection) -> Plan | None:
             if e.archived:
                 prot = ('already_archived',)
             cov = I.coverage(inv, e)
+            if e.has_timing and not e.archived:
+                # D-T6-2: a song with timing knowledge is archivable ONLY with complete replacement protection: ONE verified Full backup of the
+                # song as it is now (judged by the one coverage rule, never combined, never a Performance archive) from which the whole of it,
+                # its approved and working timing knowledge and its history included, can be recovered. An acknowledgement can never replace it.
+                if not cov['covers_editing']:
+                    prot = tuple(prot) + (TIMING_NOT_COVERED,)
+                if cov['unrecoverable'] or e.association_unreconstructable:
+                    prot = tuple(prot) + (TIMING_UNRECOVERABLE,)
             ok = not prot
-            backup, cov_by, unbacked = cov['state'], cov['receipt'], cov['unbacked_roles']
+            backup, cov_by, unbacked = cov['state'], (cov['editing_receipt'] if e.has_timing and cov['covers_editing'] else cov['receipt']), cov['unbacked_roles']
             lost = tuple(x for x in ('editing' if (e.has_editable or I.EDITABLE in e.assets.values()) else None,
                                      'playback' if I.PLAYBACK in e.assets.values() else None) if x)
             ack = bool(unbacked) and e.created and ok

@@ -175,9 +175,11 @@ class TimingCatalog:
         return TimingCatalog(self.songs, MappingProxyType(dict(sorted(d.items()))))
 
     def without_songs(self, song_ids) -> 'TimingCatalog':
-        """The provenance of songs that leave the retained library is not kept (the archive that covered them carries it)."""
+        """The timing records and the provenance of songs that leave the retained library are not kept (D-T6-2: the verified Full archive that covered
+        them carries them, lineage included; a record may only name a retained song)."""
         gone = set(song_ids)
-        return TimingCatalog(self.songs, MappingProxyType({k: v for k, v in self.provenance.items() if k not in gone}))
+        return TimingCatalog(MappingProxyType({k: v for k, v in self.songs.items() if k not in gone}),
+                             MappingProxyType({k: v for k, v in self.provenance.items() if k not in gone}))
 
 
 def _corrupt(msg, **detail):

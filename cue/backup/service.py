@@ -1780,7 +1780,10 @@ class BackupService:
         why = RV.revalidate(inv, RV.ARCHIVE, list(entity_ids), review_id, acknowledged=True)
         if why:
             raise ServiceError(why)
-        covered = {i: I.coverage(inv, inv.song(i))['receipt'] for i in entity_ids}
+        covered = {}
+        for i in entity_ids:
+            c, e = I.coverage(inv, inv.song(i)), inv.song(i)
+            covered[i] = c['editing_receipt'] if e.has_timing else c['receipt']      # a song with timing knowledge: the ONE Full receipt that covers all of it (D-T6-2)
         when, clock = self.clock()
         try:
             out = self.store.archive_songs(list(entity_ids), idle=self.idle, expected_generation=snap.generation,

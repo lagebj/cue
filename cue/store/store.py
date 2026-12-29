@@ -2488,7 +2488,24 @@ class Store(TimingOps, TimingPins):
         cues = [c for r in song.revisions for c in r.cues] + (list(song.draft.cues) if song.draft else [])
         return {by_id[l.asset_id] for c in cues for l in c.layers}
 
-    def _archive_blockers(self, ids) -> list:
+    def _timing_archive_ok(self, sid: str, receipt) -> str | None:
+        """D-T6-2, the store's OWN last word for a song that holds timing knowledge: the named receipt must be the ONE verified Full backup that, judged by
+        the single coverage rule against the retained state as it is NOW, covers everything the song holds (nothing is combined, a Performance archive
+        or an earlier state never counts) and the song's association must be faithfully reconstructable. A stable reason, or None when satisfied."""
+        from ..storage import inventory as I
+        from . import view as V
+        inv = V.inventory_from_snapshot(self._snapshot)
+        entry = inv.song(sid) if inv is not None else None
+        if entry is None:
+            return 'TIMING_KNOWLEDGE_NOT_UNDERSTOOD'
+        cov = I.coverage(inv, entry)
+        if cov['unrecoverable'] or entry.association_unreconstructable:
+            return 'TIMING_KNOWLEDGE_NOT_FAITHFULLY_RECOVERABLE'
+        if not cov['covers_editing'] or receipt is None or receipt != cov['editing_receipt']:
+            return 'TIMING_KNOWLEDGE_NOT_COVERED_BY_FULL_BACKUP'
+        return None
+
+    def _archive_blockers(self, ids, covered_by=None) -> list:
         """The store's OWN, independent check that explicit archival would not release a retention root. The management
         review (`cue.storage.review`) decides what an operator is offered; this is the last word before the commit and
         can never be satisfied by a confirmation. Returns [(song_id, code)]."""
@@ -2514,7 +2531,9 @@ class Store(TimingOps, TimingPins):
             if ds & txn:
                 out.append((sid, 'IN_TRANSACTION'))
             if cat.timing is not None and not cat.timing.song(sid).empty:
-                out.append((sid, 'HAS_TIMING_KNOWLEDGE'))     # T6: kept on purpose; a receipt alone is not the complete replacement protection (ADR 0043 T6 record)
+                why = self._timing_archive_ok(sid, (covered_by or {}).get(sid))
+                if why is not None:                          # D-T6-2: replaced by complete replacement protection; never by a receipt alone
+                    out.append((sid, why))
         return out
 
     def archive_songs(self, song_ids, *, idle, expected_generation: int | None = None, covered_by=None,
@@ -2543,7 +2562,7 @@ class Store(TimingOps, TimingPins):
             unknown = [i for i in ids if i not in by_song]
             if unknown:
                 raise StoreError(E.ARCHIVAL_REFUSED, 'a selected song is not retained', {'reasons': ['SONG_UNKNOWN']})
-            blocked = self._archive_blockers(ids)
+            blocked = self._archive_blockers(ids, covered_by)
             if blocked:
                 raise StoreError(E.ARCHIVAL_REFUSED, 'a retention root keeps the selected material',
                                  {'reasons': sorted({c for _, c in blocked}), 'songs': sorted({s for s, _ in blocked})[:8]})
@@ -2558,12 +2577,13 @@ class Store(TimingOps, TimingPins):
             if bad:
                 raise StoreError(E.ARCHIVAL_REFUSED, 'the library would not be valid afterwards',
                                  {'reasons': ['LIBRARY_INVALID'], 'violations': [f'{v.code} {v.path}' for v in bad][:6]})
+            new_timing = cat.timing.without_songs(ids) if cat.timing is not None else cat.timing       # D-T6-2: the archived songs' timing leaves with them
             new_cat = S.Catalog(cat.store_id, cat.generation + 1, new_lib,
                                 MappingProxyType({d: cat.objects[d] for d in sorted(S.root_digests(S.Catalog(
-                                    cat.store_id, 0, new_lib, MappingProxyType({}), cat.builds, cat.pins, cat.extensions, cat.timing)))}),
-                                cat.builds, cat.pins, cat.extensions,
-                                cat.timing.without_songs(ids) if cat.timing is not None and cat.timing.provenance else cat.timing)
-            gone_digests = tuple(sorted(set().union(*(self._song_digests(by_song[i]) for i in ids))))
+                                    cat.store_id, 0, new_lib, MappingProxyType({}), cat.builds, cat.pins, cat.extensions, new_timing)))}),
+                                cat.builds, cat.pins, cat.extensions, new_timing)
+            gone_digests = tuple(sorted(set().union(*(self._song_digests(by_song[i]) | (cat.timing.song(i).digests() if cat.timing is not None else set())
+                                                      for i in ids))))
             before = (cat.generation, self.selection.seq if self.selection else 0)
             now_seq = self._next_seq()
             covered_by = dict(covered_by or {})

@@ -49,26 +49,26 @@ Feature: Composite cues, layers, silence and termination
     When time passes without a GO
     Then the appliance stays silent and READY, with no automatic next cue
 
-  @status:implemented @spec:A08 @spec:§6.2 @adr:0018 @test:tests.test_schedule_lifecycle.StopAndAdvancementTests.test_13_normal_stop_of_an_operator_ended_cue_releases_then_arms_the_next @test:tests.test_schedule_lifecycle.StopAndAdvancementTests.test_14_stop_during_the_intro_releases_at_the_intro_end @test:tests.test_schedule_lifecycle.StopAndAdvancementTests.test_15_stop_near_a_loop_seam @test:tests.test_schedule_lifecycle.StopAndAdvancementTests.test_17_stop_cancels_a_delayed_layer_before_it_begins @test:tests.test_schedule_scheduler.CancellationAndOrderTests.test_17_stop_cancels_every_delayed_start_permanently
+  @status:implemented @spec:A08 @spec:§6.2 @adr:0018 @test:tests.test_schedule_lifecycle.StopAndAdvancementTests.test_13_normal_stop_of_an_operator_ended_cue_releases_then_arms_the_next @test:tests.test_schedule_lifecycle.StopAndAdvancementTests.test_14_stop_during_the_intro_releases_at_the_intro_end @test:tests.test_schedule_lifecycle.StopAndAdvancementTests.test_15_stop_near_a_loop_seam @test:tests.test_schedule_lifecycle.StopAndAdvancementTests.test_17_stop_cancels_a_delayed_layer_before_it_begins @test:tests.test_schedule_scheduler.CancellationAndOrderTests.test_17_stop_cancels_every_delayed_start_permanently @test:tests.test_schedule_command_boundary.F07CommandBoundaryTests.test_generic_stop_during_indefinite_playback_releases_the_scheduler
   Scenario: STOP ends a sustained prepared cue normally and arms the next cue
     Given a prepared cue with an indefinite required layer and a finished sample
     When the operator presses STOP
     Then every pending start is cancelled and the loop ends with its bounded release
     And the next cue is armed without playing
 
-  @status:implemented @spec:A08 @adr:0018 @test:tests.test_schedule_lifecycle.StopAndAdvancementTests.test_12_early_stop_of_a_finite_cue_rearms_the_same_cue
+  @status:implemented @spec:A08 @adr:0018 @test:tests.test_schedule_lifecycle.StopAndAdvancementTests.test_12_early_stop_of_a_finite_cue_rearms_the_same_cue @test:tests.test_schedule_command_boundary.F07CommandBoundaryTests.test_generic_stop_during_finite_playback_reaches_the_session
   Scenario: Early STOP of a finite prepared cue re-arms the same cue
     Given a finite prepared cue is playing
     When the operator presses STOP
     Then the same cue is armed
 
-  @status:implemented @spec:A09 @spec:§6.1 @adr:0018 @test:tests.test_schedule_lifecycle.StopAndAdvancementTests.test_16_a_second_stop_during_release_aborts_locally_and_rearms_the_interrupted_cue @test:tests.test_schedule_lifecycle.StopAndAdvancementTests.test_the_abort_is_not_reported_before_it_is_acknowledged @test:tests.test_schedule_lifecycle.FailureTests.test_22_an_unconfirmed_abort_is_never_silence_readiness_or_completion
+  @status:implemented @spec:A09 @spec:§6.1 @adr:0018 @test:tests.test_schedule_lifecycle.StopAndAdvancementTests.test_16_a_second_stop_during_release_aborts_locally_and_rearms_the_interrupted_cue @test:tests.test_schedule_lifecycle.StopAndAdvancementTests.test_the_abort_is_not_reported_before_it_is_acknowledged @test:tests.test_schedule_lifecycle.FailureTests.test_22_an_unconfirmed_abort_is_never_silence_readiness_or_completion @test:tests.test_schedule_command_boundary.F07CommandBoundaryTests.test_repeated_generic_stop_during_release_aborts_the_session @test:tests.test_schedule_command_boundary.F10StructuredFailureTests.test_failed_termination_is_unconfirmed_whatever_the_wording
   Scenario: A second STOP during STOPPING aborts locally and no orphan sound follows
     Given a cue is releasing after STOP
     When STOP is pressed again
     Then all in-appliance audio stops at once, delayed starts never occur and the interrupted cue is armed
 
-  @status:implemented @spec:A09 @adr:0018 @test:tests.test_schedule_lifecycle.RepeatedAndStaleTests.test_18_go_while_playing_or_stopping_starts_nothing_and_queues_nothing @test:tests.test_schedule_lifecycle.RepeatedAndStaleTests.test_19_a_late_completion_from_an_older_instance_cannot_affect_a_newer_one
+  @status:implemented @spec:A09 @adr:0018 @test:tests.test_schedule_lifecycle.RepeatedAndStaleTests.test_18_go_while_playing_or_stopping_starts_nothing_and_queues_nothing @test:tests.test_schedule_lifecycle.RepeatedAndStaleTests.test_19_a_late_completion_from_an_older_instance_cannot_affect_a_newer_one @test:tests.test_schedule_command_boundary.F07CommandBoundaryTests.test_generic_go_during_active_playback_is_ignored @test:tests.test_schedule_command_boundary.F07CommandBoundaryTests.test_unsupported_commands_mutate_nothing
   Scenario: GO is ignored while a cue is PLAYING or STOPPING
     Given a composite cue is playing or releasing
     When GO is pressed

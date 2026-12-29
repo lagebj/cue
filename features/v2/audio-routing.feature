@@ -18,7 +18,7 @@ Feature: Independent stereo buses, routing safety and loudness
     When the operator presses GO
     Then the sample plays on Bus A and the atmosphere on Bus B
 
-  @status:implemented @spec:A11 @spec:SP-23 @adr:0019 @test:tests.test_schedule_routing.AdmissionTests.test_28_unsupported_routing_refuses_the_whole_cue_before_any_audio @test:tests.test_schedule_lifecycle.RoutingLifecycleTests.test_28_unsupported_routing_refuses_before_any_state_change_or_sound
+  @status:implemented @spec:A11 @spec:SP-23 @adr:0019 @test:tests.test_schedule_routing.AdmissionTests.test_28_unsupported_routing_refuses_the_whole_cue_before_any_audio @test:tests.test_schedule_lifecycle.RoutingLifecycleTests.test_28_unsupported_routing_refuses_before_any_state_change_or_sound @test:tests.test_schedule_command_boundary.F07CommandBoundaryTests.test_generic_go_with_unavailable_routing_changes_nothing @test:tests.test_schedule_command_boundary.F07CommandBoundaryTests.test_generic_go_with_invalid_assets_changes_nothing @test:tests.test_schedule_command_boundary.F08SnapshotTests.test_replacement_and_mutation_after_admission_render_exactly_the_admitted_snapshot @test:tests.test_schedule_command_boundary.F09RouteTests.test_the_admitted_route_is_canonical_and_immutable_and_is_what_executes
   Scenario: Unsupported routing refuses playback safely
     Given a published cue requiring two independent stereo outputs
     And the interface offers only two outputs

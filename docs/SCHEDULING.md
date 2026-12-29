@@ -91,6 +91,16 @@ Three gains are distinct and never merged: the pinned normalisation gain (`Prepa
 
 **Bounds (F06).** At most one live command per kind (stop, abort, fail) exists, the earliest standing; superseded commands and retimed starts are compacted when the queue exceeds `2 x layers + 8`, so the queue is bounded by the layer count whatever the retiming or flooding, and STOP or abort can never be starved. `run_until(..., sink=)` and `SimulatedPlayback.advance(collect=False)` stream events so a large advance builds no list. `SimulatedPlayback.log` keeps every operational event of the current instance plus the most recent 256 seams (`seams_dropped` counts the rest); a caller needing a complete trace collects the returned events (test-only). No meaningful operational event is dropped. `retime_pending_start` is unchanged (the V5T seam).
 
+## Final admission boundary (PR #41 F07 to F10)
+
+The integrated boundary is one sequence in `SimulatedPlayback.go`: resolve the armed cue; validate the plan's identity, termination and STOP policy against it; `admit_execution` validates the plan, the device identity and route, and the execution material, returning the **admitted route** (`Admission.route`) and the **admitted `BoundAssets` snapshot**; prepare the session from exactly those two objects (the caller's mapping and the profile are never read again); only then commit the lifecycle transition (`engine.command('go')`), attach the committed generation, and execute through the scheduler. A refusal or a preparation failure leaves the engine, generation and session untouched. A failure after the commit is a controlled lifecycle error with unconfirmed silence (nothing is presumed silent), never a half-started instance. `AuthoredPreview.play` follows the same sequence.
+
+**Command boundary (F07).** `SimulatedPlayback.command` is the operator boundary: `go` and `stop` are the integrated `go` and `stop` (admission, scheduler and lifecycle together; STOP and abort always reach the session), `next`, `previous` and `reset` run after the END-before-COMMAND ordering step, and any other name mutates nothing. No method commands the engine around it (a test pins the three engine call sites). The engine object itself remains a public lifecycle value used directly by tests; a production integration must hand operators only this boundary.
+
+**Immutable route (F09).** A profile's bus mapping must be strictly nested tuples of integers: a list or other mutable or malformed nesting is `PROFILE_INVALID` (not trusted, not silently copied). The backend uses only the canonical route in the admission.
+
+**Structured failure (F10).** `Event.cause` on `cue_failed` is `failure`, `abort_failure` or `abort_timeout`; the simulator decides silence from the cause and the fault facts, never from the `detail` wording, which is diagnostics only. A plain failure is confirmed silent unless the backend cannot stop; a failure while aborting or an abort timeout stays unconfirmed until the engine accepts the acknowledgement for that generation.
+
 ## Remaining limitations
 
 Persistence of layer schedules and the STOP completion policy; the late-start policy, per-layer time map and seam rounding (V5T); any physical backend, real asset hashing or decoding, and every physical row (A07, A10, A11, A12, A35, A13) remain open and NOT RUN.

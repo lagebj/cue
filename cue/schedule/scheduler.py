@@ -49,7 +49,10 @@ class Event:
     frame: int
     kind: str
     layer_id: str | None = None
-    detail: str | None = None
+    detail: str | None = None          # human-readable diagnostics only: never parsed, never a lifecycle decision
+    cause: str | None = None           # structured: on cue_failed one of FAIL_CAUSES
+
+FAIL_CAUSES = ('failure', 'abort_failure', 'abort_timeout')   # a cue failure, a failure while aborting, an unacknowledged abort
 
 
 class _Layer:
@@ -220,7 +223,7 @@ class CueScheduler:
         """The driver reports that `frame` has been reached; an unacknowledged abort past its bound is a failure, never silence."""
         if self.state == 'aborting' and frame >= self.abort_deadline:
             self.state, self.position = 'failed', max(self.position, frame)
-            return (Event(frame, 'cue_failed', None, 'abort unconfirmed'),)
+            return (Event(frame, 'cue_failed', None, 'abort unconfirmed', 'abort_timeout'),)
         return ()
 
     def retime_pending_start(self, layer_id: str, frame: int) -> None:
@@ -378,7 +381,7 @@ class CueScheduler:
             l.ver += 1
         self._clear()
         out.append(Event(f, 'cue_failed', lay.spec.layer_id if lay else None,
-                         ('abort failed: ' if was_abort else '') + (reason or 'failure')))
+                         ('abort failed: ' if was_abort else '') + (reason or 'failure'), 'abort_failure' if was_abort else 'failure'))
 
 
 def _frame(v, name):

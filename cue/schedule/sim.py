@@ -164,15 +164,21 @@ class SimulatedSession:
     """One cue instance: scheduler + backend + the deterministic stepping that connects them. Raises DomainError (nothing started)
     when the plan or the asset binding is refused."""
 
-    def __init__(self, plan, data, channel_map, generation=0, faults: Faults | None = None, interface=None, domain_assets=None):
+    def __init__(self, plan, data, channel_map, generation=0, faults: Faults | None = None, interface=None, domain_assets=None, *,
+                 bound: BoundAssets | None = None):
+        """`bound` is the snapshot an admission boundary already validated: it is executed as is and `data` is never read again.
+        Without it (standalone construction) the material is validated here, once, from `data`."""
         v = P.validate_plan(plan)
         if v:
             raise DomainError(v)
-        bound, refusals = bind_assets(plan, data, domain_assets)
-        if refusals:
-            raise DomainError([Violation(r.code, 'assets', r.detail) for r in refusals])
+        if bound is None:
+            bound, refusals = bind_assets(plan, data, domain_assets)
+            if refusals:
+                raise DomainError([Violation(r.code, 'assets', r.detail) for r in refusals])
+        elif not isinstance(bound, BoundAssets):
+            raise DomainError([Violation('ASSET_UNBOUND', 'assets', 'execution material is not an admitted snapshot')])
         self.plan, self.faults, self.interface, self.generation = plan, faults or Faults(), interface, generation
-        self.backend = SimulatedBackend(plan, bound, channel_map)
+        self.backend = SimulatedBackend(plan, bound, {b: (int(c[0]), int(c[1])) for b, c in dict(channel_map).items()})
         self.sched = CueScheduler(plan, generation, starter=self._starter)
         self.now = 0
         self.unconfirmed = False          # backend fact: sound may still be present; the LIFECYCLE authority is the engine
@@ -184,6 +190,10 @@ class SimulatedSession:
     @property
     def active(self) -> bool:
         return not self.sched.terminal
+
+    def bind_generation(self, generation: int) -> None:
+        """The instance is prepared BEFORE the lifecycle commits; the committed generation is attached to it afterwards."""
+        self.generation = self.sched.generation = generation
 
     def sync(self) -> tuple:
         """Apply the documented ordering (END before COMMAND) at the current frame: a completion or release end that coincides with
@@ -257,9 +267,13 @@ class SimulatedSession:
                 self.backend.silence(e.frame)
                 self._ack_at = None if self.faults.abort_ack_delay is None else e.frame + self.faults.abort_ack_delay
                 self.unconfirmed = True
-            elif e.kind == 'cue_failed' and 'abort' not in (e.detail or ''):
-                self.backend.silence(e.frame)
-                self.unconfirmed = self.faults.stop_all_fails
+            elif e.kind == 'cue_failed':
+                # decided by the structured cause, never by the wording of the description
+                if e.cause == 'failure':
+                    self.backend.silence(e.frame)
+                    self.unconfirmed = self.faults.stop_all_fails
+                else:                          # abort_failure / abort_timeout: the abort was still owed an acknowledgement
+                    self.unconfirmed = True
 
     def render(self, frames: int):
         a = self.now
@@ -359,16 +373,27 @@ class SimulatedPlayback:
         self.last_admission = adm
         if not adm.ok:
             return GoResult(False, 'refused before audio: ' + ', '.join(adm.codes), adm)
+        f = self.faults
+        try:                                                  # prepare execution from the ADMITTED snapshot and route, before committing
+            session = SimulatedSession(plan, None, adm.route, 0,
+                                       Faults(set(f.fail_start), set(f.fail_release), f.abort_ack_delay, f.stop_all_fails), adm.interface,
+                                       bound=bound)
+        except DomainError as e:
+            adm = self.last_admission = _refused(self.purpose, Refusal('EXECUTION_PREPARATION_FAILED', str(e)))
+            return GoResult(False, 'refused before audio: EXECUTION_PREPARATION_FAILED', adm)
         if self.engine.command('go') != 'play':
             return GoResult(False, 'refused: the engine did not accept GO')
         gen = self.engine.generation
-        f = self.faults
-        self.session = SimulatedSession(plan, self.data, dict(adm.profile.bus_map), gen,
-                                        Faults(set(f.fail_start), set(f.fail_release), f.abort_ack_delay, f.stop_all_fails), adm.interface,
-                                        self.domain_assets)
+        session.bind_generation(gen)
+        self.session = session
         self._milestones, self._seams, self._count, self.seams_dropped = [], deque(maxlen=LOG_SEAM_LIMIT), 0, 0
-        self.engine.event('started', gen)
-        self._deliver(self.session.advance(1), gen)          # frame 0: every layer due at the start
+        try:
+            self.engine.event('started', gen)
+            self._deliver(session.advance(1), gen)           # frame 0: every layer due at the start
+        except Exception as e:                                # startup failed after the commit: controlled, never half-started
+            session.sched.fail(None, session.now, 'execution startup failed')
+            session.advance(1)                                # the instance is finished: the engine, not this trace, reports the error
+            self.engine.event('error', gen, f'execution startup failed ({type(e).__name__})', unconfirmed=True)
         return GoResult(True, None, adm)
 
     def advance(self, frames: int, collect: bool = True) -> tuple:
@@ -384,11 +409,20 @@ class SimulatedPlayback:
         s.advance(frames, sink)
         return tuple(got)
 
+    NAVIGATION = ('next', 'previous', 'reset')
+
     def command(self, name: str):
-        """GO excepted: reset, next and previous, after the ordering authority has run, so a navigation never applies to a cue that
-        has already ended."""
-        self.sync()
-        return self.engine.command(name)
+        """THE operator command boundary. GO and STOP are the integrated `go` and `stop` (admission, scheduler and lifecycle together);
+        navigation runs after the ordering authority; anything else mutates nothing. The engine is never commanded directly from
+        here, so no operator route bypasses admission or the execution session."""
+        if name == 'go':
+            return 'play' if self.go().started else None
+        if name == 'stop':
+            return self.stop()
+        if name in self.NAVIGATION:
+            self.sync()
+            return self.engine.command(name)
+        return None
 
     def stop(self) -> str | None:
         self.sync()
@@ -456,10 +490,14 @@ class AuthoredPreview:
         self.log: list = []              # the events of frame 0, produced by play()
 
     def play(self) -> Admission:
-        adm, _ = admit_execution(self.plan, self.status, {self.profile.stable_id: self.profile}, Purpose.SIMULATION, self.data,
-                                 self.domain_assets)
-        self.admission = adm
+        adm, bound = admit_execution(self.plan, self.status, {self.profile.stable_id: self.profile}, Purpose.SIMULATION, self.data,
+                                     self.domain_assets)
         if adm.ok:
-            self.session = SimulatedSession(self.plan, self.data, dict(self.profile.bus_map), 0, None, adm.interface, self.domain_assets)
-            self.log = list(self.session.advance(1))
+            try:
+                self.session = SimulatedSession(self.plan, None, adm.route, 0, None, adm.interface, bound=bound)
+                self.log = list(self.session.advance(1))
+            except DomainError as e:
+                adm = _refused(Purpose.SIMULATION, Refusal('EXECUTION_PREPARATION_FAILED', str(e)))
+                self.session = None
+        self.admission = adm
         return adm

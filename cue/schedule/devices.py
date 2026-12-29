@@ -53,6 +53,7 @@ class Admission:
     purpose: Purpose
     profile: DeviceProfile | None = None
     interface: str | None = None
+    route: tuple = ()      # the ADMITTED route: a canonical immutable ((bus, (left, right)), ...) the executor must use, never the profile again
 
     @property
     def codes(self) -> tuple:
@@ -74,11 +75,12 @@ def profile_refusals(p) -> list:
     used: dict = {}
     seen_bus = set()
     for entry in p.bus_map if isinstance(p.bus_map, tuple) else ():
-        try:
-            bus, (l, r) = entry
-        except (TypeError, ValueError):
-            out.append(Refusal('PROFILE_INVALID', f'malformed bus mapping {entry!r}'))
+        # strictly immutable nesting: a list anywhere is refused, never trusted to stay as it was at admission
+        if not (isinstance(entry, tuple) and len(entry) == 2 and isinstance(entry[0], str)
+                and isinstance(entry[1], tuple) and len(entry[1]) == 2):
+            out.append(Refusal('PROFILE_INVALID', f'malformed or mutable bus mapping {entry!r}: entries are (bus, (left, right)) tuples'))
             continue
+        bus, (l, r) = entry
         if bus not in P.LOGICAL_BUSES or bus in seen_bus:
             out.append(Refusal('MAPPING_CONFLICT', f'bus {bus!r} is unknown or mapped twice'))
         seen_bus.add(bus)
@@ -134,7 +136,8 @@ def admit(plan: P.CuePlan, status: AudioStatus, profiles: dict, purpose: Purpose
             out.append(Refusal('MAPPING_UNVERIFIED', f'{profile.stable_id} mapping is {profile.verification.value}; {purpose.value} routing needs {need.value} verification'))
     if out:
         return refuse(*out, profile=profile, interface=status.interface)
-    return Admission(True, (), purpose, profile, status.interface)
+    route = tuple((bus, (int(ch[0]), int(ch[1]))) for bus, ch in profile.bus_map)
+    return Admission(True, (), purpose, profile, status.interface, route)
 
 
 def bound_interface_lost(bound: str | None, status: AudioStatus) -> bool:

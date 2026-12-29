@@ -1,64 +1,121 @@
 # V4T-T6 handover: timing retention, reclamation and operator visibility
 
-Status: implemented in its own PR (software evidence only). Decision record: [ADR 0043 "T6 implementation record"](adr/0043-timing-profile-persistence-and-archive-compatibility.md); open decision: [ADR 0046](adr/0046-individual-approved-timing-revision-removal-and-stable-lineage.md) (D-T6-1, Proposed). Scenarios: `features/v2/assets-and-storage.feature` and `backup-and-archival.feature` (sections "V4T-T6").
+Status: implemented in PR 40 (software evidence only), **remediated** after the independent review of the first commit (874105b). Decision records: [ADR 0043 "T6 implementation record" and "PR 40 remediation record"](adr/0043-timing-profile-persistence-and-archive-compatibility.md), [ADR 0046](adr/0046-individual-approved-timing-revision-removal-and-stable-lineage.md) (D-T6-1, Accepted 2026-12-29), [ADR 0047](adr/0047-timing-aware-complete-song-archival.md) (D-T6-2, Accepted 2026-12-29). Scenarios: `features/v2/assets-and-storage.feature` and `backup-and-archival.feature` (sections "V4T-T6").
 
 ## Is T6 complete?
 
-**Complete in software:** the per-song retention view, the reviewed and confirmed reclamation of working timing data, the recovery-coverage presentation (from the one coverage rule) and the backup-plan presentation.
+**Complete in software, through the production controller boundary:** the per-song retention view (every retained song reachable by `inspect.timing_retention`), reviewed and confirmed reclamation of working timing data as a storage job outside the arbitration lock, reviewed removal of an individual approved revision with an explicit lineage (D-T6-1), timing-aware complete song archival protected by one verified Full backup (D-T6-2), per-obligation coverage, capacity-aware grouped backup planning with measured diagnostics, and the logical restore and recoverability contracts (F08).
 
-**Not complete, deliberately:** (1) removal of an individual approved revision: **blocked by a contract conflict, owner decision D-T6-1 requested** (no approved revision is selectable, the view says why); (2) timing-aware song archival and removal: the `HAS_TIMING_KNOWLEDGE` protection is kept, because the replacement protection is not implemented for archival; (3) the Android presentation (V11); (4) every hardware row (NOT RUN).
+**Not delivered, deliberately:** (1) **production wiring of the controller storage provider on the deployed appliance** (the provider takes the backup service, as in the tests; the appliance entry point is unchanged and no deployment was made, so removal capabilities report what the wired provider can do and nothing on the appliance was exercised); (2) the Android presentation (V11); (3) every hardware row (USB media, FAT32/exFAT allocation, power loss, ENOSPC, clean-appliance restore A117, A21, A22) is **NOT RUN**; (4) CR1 to CR5; (5) any adaptive timing playback (O7 gate unchanged).
 
-## Specification conflicts and owner decisions required
+## Findings and owner decisions: resolution matrix
 
-| ID | Conflict | Needed |
+| ID | Resolution | Key evidence |
 |---|---|---|
-| D-T6-1 | ADR 0043 section 7 promises explicit removal of unpinned approved revisions; the catalog and Full archive require contiguous indexes and `supersedes` naming a retained earlier record | Accept or amend ADR 0046 (recommended: B, explicit lineage gaps). Until then a song at 16 approved revisions cannot approve another and cannot make room. |
-| (information) | Timing-aware song archival (`HAS_TIMING_KNOWLEDGE`) | Whether approved knowledge may leave the appliance with an archived song, and the per-obligation coverage proof; after D-T6-1 |
+| F01 coverage conflated | `inventory.coverage` returns the playback and editing receipts and per-profile verdicts; the view states playback, editing, approved-revision, Performance and Full coverage independently, by logical identity | `test_storage_timing_view.ObligationCoverage` (4) |
+| F02 failed cleanup reported complete | operation-owned outcome, measured per-document result, `partly_removed`, unrelated maintenance separated, no shared `last_removal` | `test_storage_timing_controller` (failure injection) |
+| F03 contradictory grouped plan | capacity-aware groups, 16-entity limit, cumulative fit stated separately, never fewer songs for a published performance, one snapshot and one destination observation | `test_backup_plan_presentation.CapacityAwareGroups` (7) |
+| F04 executor inside the lock | `BackupService.start_timing_removal`: admission only under the lock, work in the storage job | stalled-lock proof in `test_storage_timing_controller` |
+| F05 diagnostics dropped | code, dimension, measured, limit and excess kept; `PERFORMANCE_SEMANTICS_UNREPRESENTABLE` reaches the controller response | `test_backup_refusal_controller` (2) |
+| F06 64-song ceiling | stable generation-fenced paging, all 512 songs manageable, stale cursor `REVIEW_STALE` | `test_storage_timing_paging` (11) |
+| F07 eligibility / availability / executability | three separate facts; provider capabilities propagate (`timing.management`) | view and controller tests |
+| F08 T5 contracts | `restore_presentation`, `recoverability_presentation`, association lists, reason registry | `test_backup_logical_contract` (9) |
+| D-T6-1 | ADR 0046 Accepted; lineage with explicit gaps; catalog and archive format 3 only when a gap exists; reviewed removal through the controller storage job | `test_store_timing_lineage` (17), `ApprovedRevisionRemoval` (7) |
+| D-T6-2 | ADR 0047 Accepted; the unconditional `HAS_TIMING_KNOWLEDGE` archive blocker is replaced by Full-receipt protection | `test_storage_timing_archival` (6) |
+
+### Before and after reproductions (same scripts on 874105b and on this branch; real temporary stores, a simulated medium)
+
+```
+== BEFORE 874105b
+CASE1 song backup: {'state': 'partial', 'covers_playback': False, 'covers_editing': False, 'not_covered': ['editable', 'timing']}
+CASE1 pinned revision backup: {'obligation': 'playback', 'covered': False, 'recovery': 'partial'}
+CASE3 groups: [(['alpha', 'beta'], False)] complete= True presentation.complete= False
+CASE2 reported: physical='complete' removed=1 on_disk_after=n/a
+CASE4 reclamation entered=True; waits while a 1.5s reclamation ran: {'inspect.status': 1.21, 'snapshot': 0.0, 'physical STOP': 0.0}
+== AFTER HEAD
+CASE1 song backup: {'state': 'partial', 'covers_playback': True, 'covers_editing': False, 'not_covered': ['editable', 'timing']}
+CASE1 pinned revision backup: {'obligation': 'playback', 'covered': True, 'recovery': 'partial'}
+CASE3 groups: [(['alpha'], True), (['beta'], True)] complete= True presentation.complete= True
+CASE2 reported: physical='pending' cleanup=mappingproxy({'failed': True, 'reason': 'CLEANUP_FAILED'}) removed=1 awaiting_cleanup=1
+CASE4 waits while a 1.5s reclamation ran: {'inspect.status': 0.0, 'snapshot': 0.0, 'physical STOP': 0.0}
+```
+
+1. Performance coverage: before, a verified Performance backup of the pinned revision left it `covered: False`; after, `covered: True` while the song stays `partial` and editing is not covered.
+2. Cleanup failure: before, an object that could not be unlinked still produced `physical='complete'`; after, `pending` with `CLEANUP_FAILED`, one document counted as awaiting cleanup.
+3. Grouped planning: before, one group the destination could not hold with `complete: True` beside `presentation.complete: False`; after, two groups that each fit, one meaning of `complete`.
+4. Lock: before, an unrelated `inspect.status` waited 1.21 s behind a 1.5 s reclamation; after, 0.00 s (the job runs outside the lock).
+
+## Decisions as implemented (see the ADRs for the full record)
+
+- **Compatibility.** A store or archive that never removed a revision is byte-identical to before (catalog formats 1 and 2, archive formats 1 and 2, fingerprints, golden fixtures). Catalog format 3 and archive format 3 exist only with a lineage gap; an older release refuses them as unsupported without altering anything. A Performance archive never carries a lineage. A clash on restore is always a copy with a new song identity, so a removed revision is never resurrected into an existing lineage.
+- **Bounded.** Markers only while a retained record names them (at most 16 + 4 per song); the high-water mark prevents reuse; 35 approve-and-remove cycles past the 16-revision bound stay bounded. No limit was raised.
+- **Not automatic.** A backup never removes anything; an approved revision or a song is removed only by an explicit, reviewed, separately confirmed MANAGEMENT operation. No acknowledgement overrides a protection.
+
+## Tests edited by this remediation (please confirm)
+
+Existing tests were changed only where an accepted contract changed; each keeps an equivalent negative:
+
+- `tests/test_v2_timing_persistence_spec.py` (first T6 commit): "T6 is unauthorised and not started" became "T6 is owner-assigned and implemented in its own PR".
+- `tests/test_storage_timing_review.py`: the executor is now a thin adapter over the production `BackupService.start_timing_removal`; the provider is built with `backup=`.
+- `tests/test_storage_timing_view.py`: `removal.available` is `eligible`; the "no approved revision is ever offered" test became the D-T6-1 eligibility test.
+- `tests/test_archive_timing_adversarial.py`: format 3 is now a known format; format 4 is the first unsupported one; format 3 without a lineage is refused.
+- `tests/test_store_timing_pin_retention.py`, `tests/test_store_timing_admission.py`: `HAS_TIMING_KNOWLEDGE` became `TIMING_KNOWLEDGE_NOT_COVERED_BY_FULL_BACKUP` (D-T6-2); the refusal without a covering Full backup is still asserted. The separate library-edit guard (`SONG_REMOVED`, reason `HAS_TIMING_KNOWLEDGE`) is unchanged.
+- `tests/test_store_library.py`: the first unknown catalog format is now 4 (3 is the lineage catalog; a format 3 catalog without a lineage is refused as corrupt by `test_store_timing_lineage`).
+- Test doubles of `Measure` gained `excesses()`.
 
 ## What V11 (the ZenPad) consumes
 
-All of it is read-only data on **existing** operations; nothing here is a new transport.
+All of it is read-only data on **existing** operations plus one new read-only inspection; nothing is a new transport.
 
-- `inspect.library` field `timing` (`capability`, `unavailable_because`, `retention_understood`, `songs[]`, `total_songs`, `truncated`, `bounded_by`, `storage`, `limits`, `removal_of_approved_revisions`, `automatic_removal: false`) and `songs[].timing` (`unavailable`/`none`/`knowledge`). Present `unavailable`, an empty section and an absent song differently.
-- Per song: `working` (`rehearsal_observations`, `working_profiles`, `association`, `removal` with `reasons` and `reset_handle`), `approved.revisions[]` (identity, number, state, current, supersedes, builds using it, active/previous, `protected_because`, `backup`, `removal`, `technical`), `published_performances`, `backup` (`state` full|performance|partial|stale|missing|unrecoverable, `covers_playback`, `covers_editing`, `not_covered`, `unrecoverable_association`, `capability_provenance`), `storage`, `at_limit`.
-- Reclamation: `inspect.storage_review` with disposition `remove` and the `tw-`/`tr-` handles, then `storage.remove` with the review id; MANAGEMENT only; two confirmation stages when the material is not covered by a single verified Full backup. The result states `metadata`, `physical`, `removed`, `not_removed`, `reclaimed_bytes` (actual allocated bytes), `estimated_bytes`, `documents_removed`, `reason`.
-- Backup: `inspect.backup_plan` field `presentation` (`classification`, `constraints[]`, `binding`, `resolvable_by`, `capacity`, `nothing_written`, `summary`) and, for a Full setlist that cannot be one archive or one destination, `grouped.presentation` (`groups[]`, `oversized_songs[]`, `complete`, `performance_note`). Constraint codes: `ARCHIVE_LIMIT_<DIMENSION>`, `DESTINATION_TOO_SMALL`, `DESTINATION_SPACE_UNKNOWN`, `DESTINATION_UNUSABLE`, `NOT_RECOVERABLE_BY_THIS_ARCHIVE`, `PERFORMANCE_CANNOT_BE_SPLIT`, `PERFORMANCE_SEMANTICS_UNREPRESENTABLE`. The message strings are not contractual; the codes are. Also still to present (T5 carry-forward): `unrecoverable`, `CAPABILITY_PROVENANCE_*`, the association states, the grouped restore plan and the restore `admission` block.
-- Remaining for V11: the screens themselves; the removal confirmation wording; the `PERFORMANCE_SEMANTICS_UNREPRESENTABLE` refusal text (it is raised before a plan exists and reaches the controller as a refusal, not as `presentation`; `presentation.refusal()` is the ready mapping); wiring a `WorkingTimingExecutor` into the production controller (the production controller has no executor today, so on the deployed appliance the capability reports unavailable).
+- `inspect.library` field `timing` and `songs[].timing`: present `unavailable`, an empty section and an absent song differently; `more_via: inspect.timing_retention`; `removal_of_approved_revisions` (decision, `lineage: explicit_gaps`, `automatic: false`, `numbers_reused: false`, `requires`); `timing.management` (`capabilities`, `transaction_active`, `executable_now`, `wiring`).
+- `inspect.timing_retention` (optional `cursor`, `song_id`): pages of 32 songs; a malformed cursor is `SELECTION_INVALID`, a cursor from another generation `REVIEW_STALE` (restart from the first page).
+- Per song: `working` (`removal.eligible`, `reasons`, `reset_handle`, `association` with `stale`, `unreconstructable`, `ambiguous`, `contextual`, `structure_not_retained`), `approved.revisions[]` (`removal.eligible`, `reasons`, `handle`, `build_dependencies`, `candidate_dependencies`, `requires`), `backup` (`state`, `covers_playback`, `covers_editing`, `performance_coverage`, `full_coverage`, `complete_song_recovery`, `not_covered`), `storage`.
+- Reclamation: `inspect.storage_review` (disposition `remove`) with `tw-`, `tr-` or `tv-` handles (approved revisions are reviewed alone), then `storage.remove`; archival: disposition `archive` then `storage.archive`. MANAGEMENT only, two confirmation stages for approved-knowledge removal. The job result (`inspect.transaction`) states `outcome` (`removed`, `partly_removed`, `refused`), `selection` (estimated and actual bytes, documents removed, retained shared, awaiting cleanup), `physical`, `cleanup`, `unrelated_maintenance`, `stopped_because`, `approved_revisions_removed`.
+- Backup: `inspect.backup_plan` `presentation`, `recoverability_presentation` and, for a Full setlist that cannot be one archive or one destination, `grouped.presentation` (`groups[]`, `oversized_songs[]`, `songs_too_large_for_destination`, `complete`, `all_groups_fit_together`, `each_group_is_a_separate_approved_backup`, `capacity_rechecked_before_each_group`). Constraint codes: `ARCHIVE_LIMIT_<DIMENSION>`, `DESTINATION_TOO_SMALL`, `DESTINATION_SPACE_UNKNOWN`, `DESTINATION_UNUSABLE`, `NOT_RECOVERABLE_BY_THIS_ARCHIVE` (with per-song `CAPABILITY_PROVENANCE_NOT_CARRIED` or `_DIFFERS`), `PERFORMANCE_CANNOT_BE_SPLIT`, `PERFORMANCE_SEMANTICS_UNREPRESENTABLE` (a controller refusal with the full `result`). Message strings are not contractual; codes are.
+- Restore: `inspect.restore_plan` field `presentation` (`recovery.kind` `full_song_recovery` or `performance_recovery`, `format`, `carries_timing_records`, `lineage_gaps`, per song `outcome`, `refusal{code,kind,summary}`, `associations[]`, `revision_numbering[]` with `exact_reconstruction: false`, `reduced_selection`).
+- **V11 must not implement any backup, recovery, retention or storage policy**: render the fields above and send the existing operations. Remaining for V11: the screens, the wording of the two confirmations and the removal result, and showing the unrepresentable-performance refusal text.
 
 ## Dependencies for later waves
 
-CR1 to CR5 are untouched. Creative dependency export, any approved-revision removal, any adaptive timing playback and every hardware qualification are separate steps.
+CR1 to CR5 are untouched. Creative dependency export, adaptive timing playback, production wiring and every hardware qualification are separate steps. Owner decisions still open: none from T6; the hardware qualification of USB backup, restore and archival remains NOT RUN.
 
 ## Example management responses (real output of the production code over a real temporary store and a simulated medium)
 
-**1. A song with rehearsal observations and a candidate**
+**1. A song with rehearsal observations (no backup yet)**
 
 ```json
 {
-  "song": "alpha",
   "rehearsal_observations": {
     "count": 2,
     "limit": 12,
-    "stored_bytes": 3304
-  },
-  "working_profiles": {
-    "count": 1,
-    "limit": 3,
-    "current_version": 1
+    "stored_bytes": 3304,
+    "items": [
+      {
+        "number": 1,
+        "handle": "tw-e3a4a363258384924da580b8",
+        "stored_bytes": 1652
+      },
+      {
+        "number": 2,
+        "handle": "tw-f014fa06a1f6699578ac07e3",
+        "stored_bytes": 1652
+      }
+    ]
   },
   "association": {
-    "state": "current",
-    "cues": 2,
-    "active": false
+    "state": "none",
+    "cues": 0,
+    "active": false,
+    "stale": [],
+    "unreconstructable": [],
+    "ambiguous": [],
+    "contextual": [],
+    "structure_not_retained": []
   },
   "removal": {
-    "available": true,
+    "eligible": true,
     "reasons": [],
-    "reset_handle": "tw-cf96b13c6a71bfc4e827edd2",
-    "estimated_freed_bytes": 4868,
-    "frees_storage": true,
-    "shared_with_other_working_bytes": 0,
-    "protected_bytes": 0,
+    "estimated_freed_bytes": 3304,
     "covered_by_verified_backup": false,
     "removes_approved_knowledge": false,
     "preselected": false
@@ -71,183 +128,209 @@ CR1 to CR5 are untouched. Creative dependency export, any approved-revision remo
       "editable",
       "playback",
       "timing"
-    ],
-    "archive_kind": null,
-    "unrecoverable_association": false,
-    "capability_provenance": {
-      "bound": false,
-      "names": []
-    }
-  },
-  "storage": {
-    "logical_references": 3,
-    "unique_documents": 3,
-    "unique_bytes": 4868,
-    "working_bytes": 4868,
-    "approved_bytes": 0,
-    "shared_bytes": 0,
-    "protected_bytes": 0,
-    "potentially_reclaimable_bytes": 4868,
-    "reclaimable_now_bytes": 4868
+    ]
   }
 }
 ```
 
-**2. A song with approved and pinned timing revisions** (the second revision is current; the first is pinned by a retained build)
+**2. Approved revisions before a Full backup (3 current, 2 retired and unpinned, 1 pinned by a retained build)**
 
 ```json
-{
-  "revisions": [
-    {
-      "revision": 2,
-      "state": "approved",
-      "current": true,
-      "used_by_published_performances": 0,
-      "protected_because": [
-        "APPROVED_KNOWLEDGE_IS_RETAINED",
-        "CURRENT_APPROVED_PROFILE"
-      ],
-      "backup": {
-        "obligation": "editing",
-        "covered": false,
-        "recovery": "missing"
-      },
-      "removal": {
-        "available": false,
-        "estimated_freed_bytes": 0,
-        "reasons": [
-          "REVISION_REMOVAL_AWAITS_LINEAGE_DECISION"
-        ],
-        "decision": "D-T6-1"
-      }
+[
+  {
+    "revision": 3,
+    "current": true,
+    "used_by_published_performances": 0,
+    "protected_because": [
+      "APPROVED_KNOWLEDGE_IS_RETAINED",
+      "CURRENT_APPROVED_PROFILE"
+    ],
+    "backup": {
+      "obligation": "editing",
+      "covered": false,
+      "recovery": "missing"
     },
-    {
-      "revision": 1,
-      "state": "approved",
-      "current": false,
-      "used_by_published_performances": 1,
-      "protected_because": [
-        "APPROVED_KNOWLEDGE_IS_RETAINED",
-        "USED_BY_PUBLISHED_PERFORMANCE"
+    "removal": {
+      "eligible": false,
+      "reasons": [
+        "CURRENT_APPROVED_REVISION",
+        "FULL_BACKUP_REQUIRED"
       ],
-      "backup": {
-        "obligation": "playback",
-        "covered": false,
-        "recovery": "missing"
-      },
-      "removal": {
-        "available": false,
-        "estimated_freed_bytes": 0,
-        "reasons": [
-          "REVISION_REMOVAL_AWAITS_LINEAGE_DECISION",
-          "USED_BY_PUBLISHED_PERFORMANCE"
-        ],
-        "decision": "D-T6-1"
-      }
+      "estimated_freed_bytes": 0,
+      "covered_by_verified_full_backup": false,
+      "build_dependencies": []
     }
-  ],
-  "published_performances": {
-    "using_timing": 1,
-    "pinned_revisions": 1,
-    "active": false,
-    "previous": false
+  },
+  {
+    "revision": 2,
+    "current": false,
+    "used_by_published_performances": 0,
+    "protected_because": [
+      "APPROVED_KNOWLEDGE_IS_RETAINED"
+    ],
+    "backup": {
+      "obligation": "editing",
+      "covered": false,
+      "recovery": "missing"
+    },
+    "removal": {
+      "eligible": false,
+      "reasons": [
+        "FULL_BACKUP_REQUIRED"
+      ],
+      "estimated_freed_bytes": 0,
+      "covered_by_verified_full_backup": false,
+      "build_dependencies": []
+    }
+  },
+  {
+    "revision": 1,
+    "current": false,
+    "used_by_published_performances": 1,
+    "protected_because": [
+      "APPROVED_KNOWLEDGE_IS_RETAINED",
+      "USED_BY_PUBLISHED_PERFORMANCE"
+    ],
+    "backup": {
+      "obligation": "playback",
+      "covered": false,
+      "recovery": "missing"
+    },
+    "removal": {
+      "eligible": false,
+      "reasons": [
+        "USED_BY_PUBLISHED_PERFORMANCE",
+        "FULL_BACKUP_REQUIRED"
+      ],
+      "estimated_freed_bytes": 0,
+      "covered_by_verified_full_backup": false,
+      "build_dependencies": [
+        "e6b92e1f-538e-4c69-b6da-83471d80f6f8"
+      ]
+    }
   }
-}
+]
 ```
 
-**3. A song with eligible working-data reclamation** (`inspect.storage_review`, disposition `remove`)
+**3. The same revisions after one verified Full backup of the song as it is now (revision 2 becomes eligible; 3 and 1 stay protected)**
+
+```json
+[
+  {
+    "revision": 3,
+    "current": true,
+    "used_by_published_performances": 0,
+    "protected_because": [
+      "APPROVED_KNOWLEDGE_IS_RETAINED",
+      "CURRENT_APPROVED_PROFILE"
+    ],
+    "backup": {
+      "obligation": "editing",
+      "covered": true,
+      "recovery": "full"
+    },
+    "removal": {
+      "eligible": false,
+      "reasons": [
+        "CURRENT_APPROVED_REVISION"
+      ],
+      "estimated_freed_bytes": 0,
+      "covered_by_verified_full_backup": true,
+      "build_dependencies": []
+    }
+  },
+  {
+    "revision": 2,
+    "current": false,
+    "used_by_published_performances": 0,
+    "protected_because": [
+      "APPROVED_KNOWLEDGE_IS_RETAINED"
+    ],
+    "backup": {
+      "obligation": "editing",
+      "covered": true,
+      "recovery": "full"
+    },
+    "removal": {
+      "eligible": true,
+      "reasons": [],
+      "estimated_freed_bytes": 1965,
+      "covered_by_verified_full_backup": true,
+      "build_dependencies": []
+    }
+  },
+  {
+    "revision": 1,
+    "current": false,
+    "used_by_published_performances": 1,
+    "protected_because": [
+      "APPROVED_KNOWLEDGE_IS_RETAINED",
+      "USED_BY_PUBLISHED_PERFORMANCE"
+    ],
+    "backup": {
+      "obligation": "playback",
+      "covered": true,
+      "recovery": "full"
+    },
+    "removal": {
+      "eligible": false,
+      "reasons": [
+        "USED_BY_PUBLISHED_PERFORMANCE"
+      ],
+      "estimated_freed_bytes": 0,
+      "covered_by_verified_full_backup": true,
+      "build_dependencies": [
+        "e6b92e1f-538e-4c69-b6da-83471d80f6f8"
+      ]
+    }
+  }
+]
+```
+
+**4. Review of removing revision 2 (inspect.storage_review): a separate confirmation of approved-knowledge removal is always required**
 
 ```json
 {
   "operation": "remove",
-  "freed_bytes": 7996,
-  "freed_backed_up_bytes": 0,
-  "freed_not_backed_up_bytes": 7996,
   "executable": true,
-  "requires_backup_acknowledgement": true,
-  "preselected": [],
-  "default_action": null,
-  "blocked": [],
-  "items": [
-    {
-      "kind": "timing_reset",
-      "label": "Rehearsal knowledge of alpha",
-      "eligible": true,
-      "recovery": "missing",
-      "covered_by_verified_backup": false,
-      "ack_required": true,
-      "reclaimable_bytes": 7996,
-      "protected_bytes": 0,
-      "frees_storage": true,
-      "removes": [
-        "2 rehearsal observation(s)",
-        "3 working timing profile version(s)"
-      ],
-      "remains": [
-        "2 approved timing revision(s); none is removed",
-        "published performances and their timing pins are unchanged",
-        "rendered cues and song audio are unchanged"
-      ],
-      "clears_working_association": true
-    }
-  ]
+  "requires_acknowledgement": true,
+  "freed_bytes": 1965,
+  "item": {
+    "kind": "timing_revision",
+    "eligible": true,
+    "backup": "full",
+    "removes": [
+      "approved timing revision 2 (superseded; its number is never reused)"
+    ],
+    "remains": [
+      "2 other approved timing revision(s) of this song; the current one is never removed",
+      "every published performance and its timing pins",
+      "rehearsal observations and working profiles",
+      "rendered cues and song audio"
+    ],
+    "future_recovery": "The revision can be recovered only from the verified Full backup that covers it. This appliance keeps its number reserved, so a later revision never reuses it."
+  }
 }
 ```
 
-**4. A song protected by retained performance dependencies** (the same song: no approved revision is removable and a reset leaves them)
-
-```json
-{
-  "revisions": [
-    {
-      "revision": 2,
-      "protected": true,
-      "protected_because": [
-        "APPROVED_KNOWLEDGE_IS_RETAINED",
-        "CURRENT_APPROVED_PROFILE"
-      ],
-      "removal": {
-        "available": false,
-        "estimated_freed_bytes": 0,
-        "reasons": [
-          "REVISION_REMOVAL_AWAITS_LINEAGE_DECISION"
-        ],
-        "decision": "D-T6-1"
-      }
-    },
-    {
-      "revision": 1,
-      "protected": true,
-      "protected_because": [
-        "APPROVED_KNOWLEDGE_IS_RETAINED",
-        "USED_BY_PUBLISHED_PERFORMANCE"
-      ],
-      "removal": {
-        "available": false,
-        "estimated_freed_bytes": 0,
-        "reasons": [
-          "REVISION_REMOVAL_AWAITS_LINEAGE_DECISION",
-          "USED_BY_PUBLISHED_PERFORMANCE"
-        ],
-        "decision": "D-T6-1"
-      }
-    }
-  ],
-  "reset_review_remains": [
-    "2 approved timing revision(s); none is removed",
-    "published performances and their timing pins are unchanged",
-    "rendered cues and song audio are unchanged"
-  ],
-  "automatic_removal": false
-}
-```
-
-**5. A grouped backup plan with an oversized song**
+**5. A grouped Full backup plan: each song fits the destination alone, the pair does not (two separate approved backups; one meaning of complete)**
 
 ```json
 {
   "classification": "splittable_full_setlist",
+  "complete": true,
+  "all_groups_fit_together": false,
+  "each_group_is_a_separate_approved_backup": true,
+  "capacity_rechecked_before_each_group": true,
   "groups": [
+    {
+      "songs": [
+        "alpha"
+      ],
+      "independent": true,
+      "complete_on_its_own": true,
+      "required_bytes": 184320
+    },
     {
       "songs": [
         "beta"
@@ -256,56 +339,47 @@ CR1 to CR5 are untouched. Creative dependency export, any approved-revision remo
       "complete_on_its_own": true,
       "required_bytes": 53248
     }
-  ],
-  "oversized_songs": [
-    {
-      "song": "alpha",
-      "constraints": [
-        "ARCHIVE_LIMIT_DIGESTS",
-        "ARCHIVE_LIMIT_CHUNKS"
-      ],
-      "binding": "ARCHIVE_LIMIT_DIGESTS",
-      "resolvable_by": [
-        "reduce_song_content"
-      ],
-      "in_any_group": false
-    }
-  ],
-  "complete": false,
-  "is_performance_backup": false,
-  "capacity": {
-    "allocation_unit_bytes": 4096,
-    "allocation_basis": "reported",
-    "free_bytes": 396942589952,
-    "free_space_basis": "measured",
-    "conservative": false
-  },
-  "summary": "Nothing was written: the selected backup cannot be completed safely."
+  ]
 }
 ```
 
-**6. A backup limitation caused by an indivisible performance**
+**6. A restore plan on a destination that has not enabled timing (stable per-song reason; the independent song is still restorable)**
 
 ```json
 {
-  "classification": "indivisible_published_performance",
-  "executable": false,
-  "nothing_written": true,
-  "summary": "Nothing was written: the selected backup cannot be completed safely.",
-  "is_performance_backup": true,
-  "resolvable_by": [],
-  "constraints": [
+  "recovery": {
+    "kind": "full_song_recovery",
+    "format": 2,
+    "carries_timing_records": true,
+    "lineage_gaps": false,
+    "restores_editable_material": true,
+    "restores_published_performance": false
+  },
+  "reduced_selection": false,
+  "independent_songs_restorable": [
+    "beta"
+  ],
+  "enables_timing": false,
+  "approves_anything": false,
+  "starts_audio": false,
+  "nothing_changed_by_planning": true,
+  "songs": [
     {
-      "code": "ARCHIVE_LIMIT_CHUNKS",
-      "kind": "archive_limit",
-      "resolvable_by": []
+      "song": "alpha",
+      "outcome": "not_restored",
+      "refusal": {
+        "code": "TIMING_NOT_ENABLED",
+        "kind": "destination",
+        "summary": "Timing storage must be enabled on this appliance before this song can be restored; nothing was changed.",
+        "detail": "Timing storage must be enabled before this song's timing knowledge can be restored."
+      }
     },
     {
-      "code": "PERFORMANCE_CANNOT_BE_SPLIT",
-      "kind": "performance",
-      "resolvable_by": []
+      "song": "beta",
+      "outcome": "restored",
+      "refusal": null
     }
-  ],
-  "binding": "PERFORMANCE_CANNOT_BE_SPLIT"
+  ]
 }
 ```
+

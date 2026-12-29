@@ -31,7 +31,6 @@ CURRENT_APPROVED = 'CURRENT_APPROVED_PROFILE'
 SHARES_PINNED_DOCUMENTS = 'SHARES_DOCUMENTS_WITH_PINNED_REVISION'
 RETAINED_KNOWLEDGE = 'APPROVED_KNOWLEDGE_IS_RETAINED'          # approved knowledge is never automatically removed, condensed or replaced
 # why removal of an approved revision is not offered: the ONE open contract conflict (ADR 0043 "T6 implementation record", D-T6-1)
-REMOVAL_LINEAGE_DECISION = 'REVISION_REMOVAL_AWAITS_LINEAGE_DECISION'
 D_T6_1 = 'D-T6-1'
 
 

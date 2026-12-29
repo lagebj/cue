@@ -238,6 +238,18 @@ class SimulatedSession:
         self._ack_at = None
         self.unconfirmed = True
 
+    def acknowledge_abort(self) -> tuple:
+        """The executor's REAL acknowledgement that an aborted instance is silent (V6 seam: a physical path acknowledges only what its
+        device confirmed, never a fault-injected delay). Accepted only while an abort is owed; anything else changes nothing."""
+        if self.sched.state != 'aborting':
+            return ()
+        ack = tuple(self.sched.acknowledge_abort(self.now))
+        if ack:
+            self._ack_at = None
+            self.unconfirmed = False
+            self.backend.silence(self.now)
+        return ack
+
     def confirm_silence(self) -> bool:
         """The backend's late confirmation. Accepted only while silence is genuinely owed; anything else changes nothing."""
         if not self.unconfirmed:
@@ -562,7 +574,29 @@ class SimulatedPlayback:
         self.sync()
         s = self.session
         if s is not None and s.active and bound_interface_lost(s.interface, self.status()):
-            self._deliver(s.fail('audio interface lost'), s.generation)
+            self.report_failure('audio interface lost')
+
+    def report_failure(self, reason: str) -> bool:
+        """The EXECUTOR reports a failure it observed (an output error, an underrun, a lost device): the whole cue fails with an error and
+        silence stays owed until the executor's confirmation is accepted (`late_silence_ack`). Ignored when no instance is running."""
+        self.sync()
+        s = self.session
+        if s is None or not s.active:
+            return False
+        self._deliver(s.fail(reason), s.generation)
+        return True
+
+    def acknowledge_abort(self) -> bool:
+        """The executor confirms an owed hard-abort silence. The engine decides: only a genuinely owed acknowledgement of the
+        current generation is accepted; anything else changes nothing."""
+        s = self.session
+        if s is None or s.sched.state != 'aborting':
+            return False
+        events = s.acknowledge_abort()
+        if not events:
+            return False
+        self._deliver(events, s.generation)
+        return True
 
     def inject_late(self, generation: int, event: str) -> bool:
         """A delayed completion from some older instance: the engine fences it by generation."""

@@ -4,6 +4,10 @@ Status: **implemented as pure software contracts and a SIMULATED engine; not a r
 
 Software completion is not hardware qualification, deployment, operational readiness or concert readiness. No audio backend is selected (ADR 0029 stays Proposed); the deployed USB-only mpv and ALSA path is unchanged; `PLAYBACK_CAPABILITIES` still lists only `legacy_cue`, so a build with a composite, multi-bus or indefinite cue is stored and verified but never ready to play. Nothing in `cue/schedule/` is imported by a runtime module (`tests/test_schedule_isolation.py`).
 
+## Executor seams (V6 preparation)
+
+A physical executor reuses this package unchanged and adds only an output boundary (see [PHYSICAL-PLAYBACK](PHYSICAL-PLAYBACK.md)). Two public seams exist for an executor to report what it actually knows: `SimulatedPlayback.report_failure(reason)` (an observed output failure; `audio_changed` uses the same path) and `SimulatedPlayback.acknowledge_abort()` / `SimulatedSession.acknowledge_abort()` (a hard abort acknowledged only when the device confirmed silence). A physical executor must run with `Faults(abort_ack_delay=None, stop_all_fails=True)` so that no silence is presumed. No backend is selected.
+
 ## Modules
 
 | Module | Responsibility | Reuses |

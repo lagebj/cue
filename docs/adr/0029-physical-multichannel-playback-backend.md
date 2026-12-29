@@ -1,6 +1,6 @@
 # ADR 0029: Select the physical multichannel playback backend after hardware investigation
 
-Status: Proposed (V2; owner approval required). Nothing implemented.
+Status: Proposed (V2; owner approval required). **No backend is selected.** Investigation preparation and an isolated experimental tool exist (2026-12-29, see "Investigation record"); I01 to I05 are NOT RUN on hardware.
 
 Proposal reference: P05 (spec §7.1). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md).
 
@@ -39,6 +39,22 @@ A second playback path means two behaviour contracts to keep equal.
 
 I01-I05 evidence notes; physical acceptance rows.
 
+## Investigation record (2026-12-29, V6 preparation; software and null-device evidence only)
+
+Full record: [PHYSICAL-PLAYBACK](../PHYSICAL-PLAYBACK.md); operator procedure: [PHYSICAL-PLAYBACK-RUNBOOK](../PHYSICAL-PLAYBACK-RUNBOOK.md). This section **proposes an investigation direction; it selects nothing, and the existence of an experimental adapter is not a selection.** The ADR stays Proposed pending independent review and explicit owner acceptance.
+
+**Recommended investigation direction.** Candidate B: one multichannel PCM stream opened on an explicit `hw:` target and fed by a bounded block mixer that consumes the existing ADR 0019 scheduler (the experimental path reuses the one scheduler, the one lifecycle and the one place where gain is applied, and adds only an output boundary). Candidate C (pre-rendered multichannel PCM) is a fallback for composite cues whose every start, loop count and release is authored in advance; it cannot honour STOP at an arbitrary frame or an until-stop loop without B. Candidate A (mpv/ALSA, several sessions) is **not** a composite candidate: it has no shared start frame, would need changed ALSA sharing configuration, and an mpv four-channel graph on ALSA `null` was negotiated down to stereo until `--alsa-ignore-chmap` was given (channel order follows mpv's layout mapping, not Cue's bus map). It stays the production baseline for the stereo USB-only workflow until parity is demonstrated.
+
+**What the software evidence shows (classes 1 and 2, not hardware).** The scheduler's decisions can drive a bounded block pump to an explicitly opened output with every ADR 0019 and ADR 0018 safety semantic preserved on a fake device and on ALSA `null` (no default device, no silent conversion, no downmix or mirroring of an unavailable bus, whole-cue failure on underrun or device loss, silence confirmed only by the device's own answer to a drop, GO refused while silence is unconfirmed). The pure-Python reference renderer is a correctness oracle, not a mixer: 11.7 audio seconds per CPU second for two layers falling to 1.5 for sixteen on the devcontainer (not the OptiPlex), so a real backend needs a measured layer budget and probably native or vectorised mixing (which would be a dependency and need its own ADR).
+
+**Findings that change the contract text, not the status.** A routing verification belongs to the device **and the way it is addressed** (a profile must record its backend path; the mpv layout finding shows the same jacks can be reached through different channel orders). Resynchronisation after an xrun is deliberately not implemented: the discontinuity must be measured first (I04).
+
+**Evidence still required before a selection can be proposed for acceptance** (all hardware, none performed): I02 identity and reported versus opened capabilities for each candidate interface on the OptiPlex; I03 jack-by-jack mapping through the backend path under test, including the interface's own mixer; I01 60 minute run with repeated GO and STOP, device disappearance, startup errors and counted xruns; I04 relative start alignment and drift by loopback or external measurement within one block and at most 1 ms (the established target; no new threshold); I05 STOP and release latency including near loop seams and abort; CPU, memory and worst block time on the OptiPlex at the intended layer count with the other appliance paths running; parity of the stereo workflow. Then: A07, A10, A11, A12 and A35 on the real interface.
+
+**OD-V5T-7** (optional-layer failure isolation) is **not** implemented by this work. Only candidate B could isolate renderer-local faults of one layer; a device-level fault always affects every layer. The established whole-cue failure applies wherever isolation, per-layer silence confirmation and bounded work cannot be established.
+
+**Consequences for ADR 0025 and V6T0 (both unchanged and Proposed; no isolation was qualified).** The audio executor's block budget (5.3 ms in the measured configuration) means a creative worker sharing its core could cause an underrun; process, priority and affinity isolation and the layer budget are V6T0 prerequisites to verify on the OptiPlex.
+
 ## Explicitly not decided
 
-The backend itself.
+The backend itself. The recommendation above is an investigation direction only.

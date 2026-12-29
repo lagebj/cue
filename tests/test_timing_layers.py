@@ -3,8 +3,7 @@ opening situations, tempo-only and anchor-only refusal, provisional anchors, lat
 import dataclasses
 import unittest
 
-from cue.domain.timing import PublishedTimingPin
-from cue.schedule.clock import ClockRelationship, TimingPrior, TimingState as S, prior_from_approved, prior_from_candidate
+from cue.schedule.clock import ClockRelationship, TimingState as S, prior_from_approved, prior_from_candidate
 from cue.schedule.scheduler import CueScheduler
 from cue.state import State
 from tests import timingrig as TR
@@ -27,8 +26,8 @@ def starts(pb):
     return {e.layer_id: e.frame for e in pb.log if e.kind == 'layer_start'}
 
 
-def go(items, ev=(), total=0, *, mode=TimingMode.PERFORMANCE, expect_fault=False, **kw):
-    pb, eng, plan = harness(items, environment=env(mode, ev, **kw))
+def go(items, ev=(), total=0, *, mode=TimingMode.PERFORMANCE, expect_fault=False, kinds=None, **kw):
+    pb, eng, plan = harness(items, kinds=kinds, environment=env(mode, ev, **kw))
     r = pb.go()
     if total and r.started:
         pb.advance(total)
@@ -37,13 +36,13 @@ def go(items, ev=(), total=0, *, mode=TimingMode.PERFORMANCE, expect_fault=False
     return pb, eng, r
 
 
-def pre_go_ctx(*, pre_until=0, rel=REL, phase=True, mbpm=BPM120):
+def pre_go_ctx(*, pre_until=0, rel=REL, phase=True, mbpm=BPM120, song=SONG):
     """Situation A: the band has been playing and an armed song has been listened to for 20000 frames before GO."""
     pre = [(f + OFF, o) for f, o in steady(-20000, pre_until, 2000, mbpm, cap=OFF, origin=OFF, phase=phase)]
-    return armed_contexts(relationship=rel, pre=pre, cap=OFF)
+    return armed_contexts(relationship=rel, pre=pre, cap=OFF, song=song)
 
 
-PIN = PublishedTimingPin(SONG, TR.REVISION_ID, TR.sha(9))
+VERIFIED = verified()                 # a real verified published pin of the timing fixtures' approved profile; passage p1 opens at 120 BPM
 
 
 def band(start, stop, every, mbpm=BPM120, **kw):
@@ -51,8 +50,10 @@ def band(start, stop, every, mbpm=BPM120, **kw):
     return steady(start, stop, every, mbpm, cap=OFF, origin=OFF, **kw)
 
 
-def prior(tempo=120_000, **kw):
-    return TimingPrior('approved', SONG, PASSAGE, tempo, 900, TR.REVISION_ID, TR.sha(9), True, **kw)
+def prior(tempo=120_000, ver=None, **kw):
+    """The approved prior DERIVED from a verified revision (never hand-labelled); `kw` replaces fields to model a bad claim."""
+    v = ver or (VERIFIED if tempo == 120_000 else verified(tempo))
+    return dataclasses.replace(prior_from_approved(v, PASSAGE), **kw)
 
 
 class OpeningSituationTests(unittest.TestCase):
@@ -69,7 +70,7 @@ class OpeningSituationTests(unittest.TestCase):
         self.assertEqual(pb.last_timing_admission.openings, (('p1', 'start', None), ('b1', 'start', None)))
 
     def test_B_the_cue_starts_with_the_band_on_an_eligible_approved_prior(self):
-        pb, eng, r = go([self.pulse], total=1, prior=prior(), pin=PIN)
+        pb, eng, r = go([self.pulse], total=1, prior=prior(), verified=VERIFIED)
         self.assertTrue(r.started)
         self.assertEqual(pb.last_timing_admission.openings, (('p1', 'start', None),))
         self.assertEqual(pb.session.timing.cue_state, S.USING_PRIOR)
@@ -100,10 +101,11 @@ class OpeningSituationTests(unittest.TestCase):
         self.assertIsNone(pb.session)
 
     def test_an_ineligible_prior_is_not_used_and_says_why(self):
-        for bad, code in ((dataclasses.replace(prior(), song_id='other'), 'PRIOR_WRONG_SONG'),
-                          (dataclasses.replace(prior(), pulse_confidence_ppt=100), 'PRIOR_LOW_CONFIDENCE'),
-                          (dataclasses.replace(prior(), revision_digest='zz'), 'PRIOR_REVISION_MISMATCH')):
-            pb, eng, r = go([self.pulse], prior=bad, pin=PIN)
+        for bad, ver, code in ((dataclasses.replace(prior(), song_id='other'), VERIFIED, 'PRIOR_WRONG_SONG'),
+                               (prior(ver=verified(conf=100)), verified(conf=100), 'PRIOR_LOW_CONFIDENCE'),
+                               (dataclasses.replace(prior(), revision_digest=TR.sha(11)), VERIFIED, 'PRIOR_REVISION_MISMATCH'),
+                               (dataclasses.replace(prior(), tempo_mbpm=140_000), VERIFIED, 'PRIOR_CONTENT_MISMATCH')):
+            pb, eng, r = go([self.pulse], prior=bad, verified=ver)
             self.assertEqual(pb.last_timing_admission.prior_refusal, code)
             self.assertEqual(pb.last_timing_admission.openings[0][1], 'authored_rate')      # fell back; the prior did not serve
 
@@ -118,7 +120,7 @@ class OpeningSituationTests(unittest.TestCase):
 
     def test_a_prior_is_used_only_where_the_opening_authorises_it(self):
         no_prior = adaptive('p1', P_, opening=Opening(prior_allowed=False))
-        pb, eng, r = go([no_prior], prior=prior(), pin=PIN)
+        pb, eng, r = go([no_prior], prior=prior(), verified=VERIFIED)
         self.assertEqual(pb.last_timing_admission.openings[0][1], 'authored_rate')
 
     def test_an_environment_is_required_and_nothing_is_assumed(self):
@@ -160,7 +162,7 @@ class TempoAndPhaseAreDifferentClaimsTests(unittest.TestCase):
         self.assertNotIn('b1', starts(pb))                                  # an authored omission: it was not started on tempo alone
 
     def test_a_beat_layer_is_never_started_on_a_prior_alone(self):
-        pb, eng, r = go([self.beat()], total=1, prior=prior(), pin=PIN)
+        pb, eng, r = go([self.beat()], total=1, prior=prior(), verified=VERIFIED)
         self.assertTrue(r.started)
         self.assertEqual(pb.last_timing_admission.openings[0][:2], ('b1', 'authored_rate'))
         self.assertEqual(pb.session.timing.clock.evaluate(0, 0).phase, 'none')           # a prior never supplies phase
@@ -179,7 +181,7 @@ class TempoAndPhaseAreDifferentClaimsTests(unittest.TestCase):
 
     def test_an_authorised_anchor_plus_an_eligible_tempo_source_starts_the_beat_layer_shown_as_provisional(self):
         anch = self.beat(anchor=ProvisionalAnchor(0, 8000, 500), opening=Opening(prior_allowed=True))
-        pb, eng, r = go([anch], total=1, prior=prior(), pin=PIN)
+        pb, eng, r = go([anch], total=1, prior=prior(), verified=VERIFIED)
         self.assertEqual(pb.last_timing_admission.openings[0][:2], ('b1', 'start'))
         v = pb.session.timing.clock.evaluate(1, GO_MONO)
         self.assertEqual((v.phase, v.tempo_source), ('provisional', 'prior'))             # provisional, never "tracking"
@@ -218,7 +220,7 @@ class ProvisionalAnchorLifecycleTests(unittest.TestCase):
         return adaptive('b1', B_, entries=EntryGrid(0, 1920, 100), anchor=ProvisionalAnchor(0, 24000, 600), opening=Opening(prior_allowed=True), **kw)
 
     def run_(self, ev, total, **kw):
-        return go([self.beat(), free('f1', repeat=P.UntilStop())], ev, total, prior=prior(), pin=PIN, **kw)
+        return go([self.beat(), free('f1', repeat=P.UntilStop())], ev, total, prior=prior(), verified=VERIFIED, **kw)
 
     def test_measured_phase_replaces_the_anchor_by_bounded_smooth_correction(self):
         ev = steady(2000, 60000, 2000, phase=True, origin=400)            # the band is 400 frames behind the GO-derived position

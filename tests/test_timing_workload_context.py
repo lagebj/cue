@@ -143,14 +143,14 @@ class TimingWorkerFailureNeverReachesPlaybackTests(unittest.TestCase):
 class ContextTests(unittest.TestCase):
     def ctx(self, armed=True):
         c = MusicalClock(POLICY, RATE, SINGLE_CLOCK)
-        t = TimingContexts(c)
+        t = TimingContexts(c, TimingMode.PERFORMANCE)
         t.select_song(SONG, armed)
         return t
 
     def test_the_five_contexts_are_kept_distinct(self):
         t = self.ctx()
         t.arm_cue('c1', 'p1')
-        self.assertEqual((t.song_id, t.cue_id, t.passage_key, t.generation, t.scope), (SONG, 'c1', 'p1', None, t.scope))
+        self.assertEqual((t.song_id, t.armed_cue, t.passage_key, t.generation, t.scope), (SONG, 'c1', 'p1', None, t.scope))
         t.begin_execution('c1', 7)
         self.assertEqual((t.generation, t.cue_id), (7, 'c1'))
         t.end_execution()
@@ -168,7 +168,7 @@ class ContextTests(unittest.TestCase):
         for i in range(40):
             t.observe(SignalReport(i, Signal.ABSENT), t.scope, i, i * 100)
         v = t.clock.evaluate(0, 4000)
-        self.assertEqual((t.cue_id, t.generation, t.song_id), ('c1', None, SONG))
+        self.assertEqual((t.armed_cue, t.generation, t.song_id), ('c1', None, SONG))
         self.assertIn(v.state, (S.ACQUIRING, S.LOW_CONFIDENCE, S.REFERENCE_LOST))
         self.assertFalse(hasattr(t, 'go') or hasattr(t, 'advance') or hasattr(t, 'navigate'))   # it has no way to command anything
 

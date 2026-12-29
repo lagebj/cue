@@ -30,3 +30,7 @@ Status: **software investigation complete on synthetic traces (2026-12-29, found
 ## V5T resolution (2026-12-29)
 
 Late events, coupled layers, non-integral seams, the per-layer time map, block-size replay and STOP during timing changes are resolved on the production scheduler in V5T (see [MUSICAL-TIMING](MUSICAL-TIMING.md)), still on SIMULATED evidence. Remaining: real clocks, real reference and DSP behaviour (V6T).
+
+## PR 42 review remediation (2026-12-29)
+
+The independent review found that the V5T resolutions above held for the fixtures but not at several boundaries; all eight are corrected and covered by integrated tests in `tests/test_timing_remediation.py` (see [MUSICAL-TIMING](MUSICAL-TIMING.md)): block-size replay now compares full event traces at block sizes 1 to 40000 with a nonzero monotonic origin (F07); STOP during timing changes holds even when the driver and fault handler fail (F06); the headroom window of a beat-synchronised layer is open-ended because no authored datum bounds its start (F08). Still synthetic traces: no estimator, no hardware evidence.

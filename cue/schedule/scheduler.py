@@ -104,6 +104,11 @@ class CueScheduler:
         return len(self._heap)
 
     @property
+    def command_pending(self) -> bool:
+        """A STOP, abort or failure has been requested and not yet processed: from this instant the cue is no longer the timing path's."""
+        return bool(self._cmd_live)
+
+    @property
     def release_deadline(self) -> int | None:
         return None if self.stop_frame is None else self.stop_frame + self.plan.release_bound_frames
 
@@ -413,6 +418,9 @@ class CueScheduler:
         if any(l.state in ('pending', 'sounding', 'releasing') for l in self._layers.values()):
             return
         if self.state == 'running':
+            if self.plan.cue.termination is Termination.OPERATOR_ENDED and self._layers:
+                return                       # ADR 0018: an operator-ended cue ends only by the operator. Deliberate silence (every layer
+                                             # omitted or finished) is a valid running state; it never becomes a natural completion
             self.state = 'complete'
             self._clear()
             out.append(Event(f, 'cue_complete'))

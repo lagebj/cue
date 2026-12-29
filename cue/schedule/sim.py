@@ -20,8 +20,8 @@ from cue.status import AudioStatus
 from . import plan as P
 from .devices import Admission, DeviceProfile, Purpose, Refusal, admit, bound_interface_lost
 from .context import Invalidation
-from .scheduler import CueScheduler
-from .timed import admit_timing
+from .scheduler import CueScheduler, Event
+from .timed import TimingRuntime, admit_timing
 
 
 @dataclass(frozen=True)
@@ -179,6 +179,13 @@ class SimulatedSession:
                 raise DomainError([Violation(r.code, 'assets', r.detail) for r in refusals])
         elif not isinstance(bound, BoundAssets):
             raise DomainError([Violation('ASSET_UNBOUND', 'assets', 'execution material is not an admitted snapshot')])
+        adaptive = any(l.timing is not P.Timing.FREE_RUNNING for l in plan.layers)
+        if adaptive and not (isinstance(timing, TimingRuntime) and timing.plan is plan and timing.sched is None):
+            # THE execution-admission boundary for timed scheduling: adaptive material never runs without an admitted timing contract,
+            # whoever constructs the session, and a session never silently executes adaptive layers as free-running.
+            raise DomainError([Violation('TIMING_NOT_ADMITTED', 'plan.timing', 'adaptive layers execute only under a timing runtime admitted for this plan (admit_timing)')])
+        if timing is not None and not adaptive:
+            raise DomainError([Violation('TIMING_NOT_APPLICABLE', 'plan.timing', 'a cue without adaptive layers has no timing runtime')])
         self.plan, self.faults, self.interface, self.generation = plan, faults or Faults(), interface, generation
         self.backend = SimulatedBackend(plan, bound, {b: (int(c[0]), int(c[1])) for b, c in dict(channel_map).items()})
         self.sched = CueScheduler(plan, generation, starter=self._starter)
@@ -252,7 +259,7 @@ class SimulatedSession:
             stops = [target]
             if nxt is not None:
                 stops.append(nxt + 1)
-            wake = None if self.timing is None else self.timing.next_wake(self.now)
+            wake = self._wake()
             if wake is not None:
                 stops.append(wake)
             if self._ack_at is not None:
@@ -265,8 +272,7 @@ class SimulatedSession:
             self._after(events)
             for e in events:
                 emit(e)
-            if self.timing is not None and not self.sched.terminal:
-                self._timing_step(emit)
+            self._timing_step(emit)
             if self._ack_at is not None and self._ack_at < step:
                 ack = self.sched.acknowledge_abort(self._ack_at)
                 self._ack_at = None
@@ -282,13 +288,33 @@ class SimulatedSession:
                 emit(e)
         return tuple(out)
 
-    def _timing_step(self, emit) -> None:
-        """The timing driver runs between scheduler steps. A failure inside it is a failed timing worker: it is contained here, becomes the
-        authored fallback for resource exhaustion and can never reach the STOP, abort or release path."""
+    def _wake(self):
+        """The timing driver's next decision frame. Only while the cue is `running`: once STOP, abort or failure owns the cue the release path
+        depends on no timing computation, and a failing wake calculation is a failed timing worker, never a failed STOP."""
+        t = self.timing
+        if t is None or t.dead or self.sched.state != 'running' or self.sched.command_pending:
+            return None
         try:
-            evs = self.timing.at(self.now)
+            return t.next_wake(self.now)
+        except Exception:                              # noqa: BLE001 - containment is the point
+            t.dead = True
+            return None
+
+    def _timing_step(self, emit) -> None:
+        """The timing driver runs between scheduler steps, and only while the scheduler is `running`. A failure inside it is a failed timing
+        worker: it is contained here, becomes the authored fallback for resource exhaustion and can never reach the STOP, abort or release
+        path; a failing fault handler is contained too (the layers then keep their last admitted geometry and the worker stays dead)."""
+        t = self.timing
+        if t is None or t.dead or self.sched.state != 'running' or self.sched.command_pending:
+            return
+        try:
+            evs = t.at(self.now)
         except Exception as e:                       # noqa: BLE001 - containment is the point
-            evs = self.timing.fault(self.now, e)
+            try:
+                evs = t.fault(self.now, e)
+            except Exception:                        # noqa: BLE001
+                t.dead = True
+                evs = (Event(self.now, 'timing_worker_failed', None, 'fault handler failed'),)
         self._after(evs)
         for e in evs:
             emit(e)
@@ -552,22 +578,40 @@ class SimulatedPlayback:
 
 class AuthoredPreview:
     """Simulated preview of an immutable draft-like arrangement on the PERFORMANCE scheduler and backend, with the same routing,
-    identity and asset admission. It holds no engine, store, setlist, queue cursor or build: selecting does nothing, and sound
-    (here: samples) exists only after `play()`."""
+    identity, asset and TIMING admission. It holds no engine, store, setlist, queue cursor or build: selecting does nothing, and sound
+    (here: samples) exists only after `play()`. An arrangement with adaptive layers is previewed only under an explicit timing environment
+    (an authored fallback is a decision of the contract; having no environment is not one) and never through a caller-owned timing
+    context: a preview does not touch tracking state."""
 
-    def __init__(self, plan: P.CuePlan, data: dict, profile: DeviceProfile, status: AudioStatus, domain_assets=None):
+    def __init__(self, plan: P.CuePlan, data: dict, profile: DeviceProfile, status: AudioStatus, domain_assets=None, *, timing_env=None):
         self.plan, self.data, self.profile, self.status = plan, data, profile, status
         self.domain_assets = None if domain_assets is None else tuple(domain_assets)
+        self.timing_env = timing_env
         self.session: SimulatedSession | None = None
         self.admission: Admission | None = None
+        self.timing_admission = None
         self.log: list = []              # the events of frame 0, produced by play()
 
     def play(self) -> Admission:
         adm, bound = admit_execution(self.plan, self.status, {self.profile.stable_id: self.profile}, Purpose.SIMULATION, self.data,
                                      self.domain_assets)
+        runtime = None
+        if adm.ok:
+            if getattr(self.timing_env, 'contexts', None) is not None:
+                adm = _refused(Purpose.SIMULATION, Refusal('PREVIEW_CONTEXT_FORBIDDEN', 'a preview never uses or changes a timing context'))
+            else:
+                try:
+                    tadm, runtime = admit_timing(self.plan, self.timing_env, Purpose.SIMULATION)
+                except Exception as e:                       # a timing admission failure is a refusal, never a half start
+                    tadm, runtime = None, None
+                    adm = _refused(Purpose.SIMULATION, Refusal('TIMING_ADMISSION_FAILED', f'{type(e).__name__}: {e}'))
+                else:
+                    self.timing_admission = tadm
+                    if not tadm.ok:
+                        adm = _refused(Purpose.SIMULATION, *tadm.refusals)
         if adm.ok:
             try:
-                self.session = SimulatedSession(self.plan, None, adm.route, 0, None, adm.interface, bound=bound)
+                self.session = SimulatedSession(self.plan, None, adm.route, 0, None, adm.interface, bound=bound, timing=runtime)
                 self.log = list(self.session.advance(1))
             except Exception as e:                            # preview never reports a started session it could not start
                 adm = _refused(Purpose.SIMULATION, Refusal('EXECUTION_PREPARATION_FAILED', f'{type(e).__name__}: {e}'))

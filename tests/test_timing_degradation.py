@@ -6,8 +6,9 @@ import unittest
 from cue.schedule import degrade as D
 from cue.schedule.clock import Ambiguity, ClockRelationship, EstimateReport, Signal, TimingState as S
 from cue.state import State
-from tests.test_timing_layers import GO_MONO, OFF, PIN, REL, band, go, pre_go_ctx, prior, starts, states_of, timing_events
+from tests.test_timing_layers import GO_MONO, OFF, VERIFIED, REL, band, go, pre_go_ctx, prior, starts, states_of, timing_events
 from tests.v5trig import *
+from tests.v5trig import verified
 
 # The table of spec 7.5.12, copied here as literals so the implementation is checked against the specification, not against itself.
 SPEC = {
@@ -153,7 +154,7 @@ class FailureTableScenarioTests(unittest.TestCase):
         ctx = pre_go_ctx(mbpm=140_000)
         ev = band(0, 100000, 2000, 140_000)
         pr = prior(100_000)
-        pb, eng, r = go(three(p_opening=Opening(prior_allowed=True)), ev, 30000, relationship=REL, contexts=ctx, mono_at_go_ms=GO_MONO, prior=pr, pin=PIN)
+        pb, eng, r = go(three(p_opening=Opening(prior_allowed=True)), ev, 30000, relationship=REL, contexts=ctx, mono_at_go_ms=GO_MONO, prior=pr, verified=verified(100_000))
         v = pb.session.timing.clock.evaluate(30000, GO_MONO + 3750)
         self.assertTrue(v.profile_disagreement)
         self.assertEqual(v.tempo_source, 'live')
@@ -360,7 +361,8 @@ class TimingNeverDrivesLifecycleTests(unittest.TestCase):
             pb.advance(1000)
             seen.add(pb.session.timing.cue_state)
             self.assertEqual((eng.state, eng.index, eng.generation), snap)
-        self.assertGreaterEqual(len(seen), 3)                                             # it really did move through several timing states
+        self.assertGreaterEqual(len(seen), 2)                                             # it really did move through several timing states
+        self.assertEqual(pb.session.timing.layer_states(), {'p1': 'following', 'b1': 'fallback'})   # incl. a gradual authored return
 
     def test_a_timing_failure_of_the_cue_does_not_advance_the_setlist_even_for_an_operator_ended_cue(self):
         ctx = pre_go_ctx()

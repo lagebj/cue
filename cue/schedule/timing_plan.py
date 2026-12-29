@@ -65,6 +65,7 @@ class Fallback:
     kind: FallbackKind
     covers: frozenset = frozenset()
     hold_frames: int = 0           # bounded hold of the last estimate on ambiguity (both classes) and on stale evidence (pulse only), then the fallback
+    sustained: bool = False        # AUTHORED_RATE only: the author approves continuing an INDEFINITE layer at its authored rate for as long as the cue runs
 
     def __post_init__(self):
         if isinstance(self.covers, (set, list, tuple)):
@@ -180,6 +181,14 @@ class TimingSpec:
             return out
         if not nn(fb.hold_frames):
             bad('FALLBACK_MALFORMED', 'hold must be a non-negative integer number of frames')
+        if fb.kind is FallbackKind.AUTHORED_RATE and isinstance(spec.playback, (P.Loop, P.IntroLoopOutro)) and isinstance(spec.playback.repeat, P.UntilStop) \
+                and not fb.sustained:
+            bad('INDEFINITE_FALLBACK_UNAPPROVED', 'an indefinite adaptive layer must not continue for ever at an incorrect fixed rate through a generic fallback: '
+                'the author must explicitly approve a sustained authored rate, or choose OMIT')
+        if fb.sustained and fb.kind is not FallbackKind.AUTHORED_RATE:
+            bad('FALLBACK_CONTRADICTORY', 'only an authored-rate fallback can be sustained')
+        if lt.allow_return and fb.kind is not FallbackKind.AUTHORED_RATE and cls is not P.Timing.BEAT_SYNCHRONISED:
+            bad('RETURN_UNSUPPORTED', 'a gradual return needs an authored-rate fallback to return from: an unsupported return strategy is refused, never ignored')
         if lt.allow_return and cls is P.Timing.BEAT_SYNCHRONISED:
             bad('BEAT_RETURN_UNSUPPORTED', 'a started beat-synchronised layer is never re-aligned in V5T: it re-enters only before it starts, at an authored entry')
         if not fb.covers <= APPLICABLE[cls]:
@@ -254,8 +263,27 @@ class TimingSpec:
             n = repeat.n if isinstance(repeat, P.Times) else 1
             body = max(fr(lt.intro_ticks + lt.loop_ticks * n), P.body_end(spec))
         tail = outro.length if outro else spec.fade_frames
-        return {'release_wait': wait + P.release_length(spec), 'earliest': 0 if spec.timing is P.Timing.BEAT_SYNCHRONISED else spec.offset_frames, 'latest_start': latest,
+        if spec.timing is P.Timing.BEAT_SYNCHRONISED:
+            # The start of a beat-synchronised layer is wherever the SHARED MAP places an authorised entry: the map's anchor, tempo and every
+            # later phase correction are evidence-dependent, and a pending start follows the map until it sounds. No safe bound on WHEN it
+            # sounds can be established from the authored data, so the conservative window assumption is that it may overlap anything on its
+            # bus from the first frame to the end of the cue; a combination that does not fit under that assumption is refused.
+            return {'release_wait': wait + P.release_length(spec) + max(0, policy.max_phase_error_frames), 'earliest': 0, 'latest_start': None,
+                    'latest_end': None}
+        return {'release_wait': wait + P.release_length(spec), 'earliest': spec.offset_frames, 'latest_start': latest,
                 'latest_end': None if body is None else latest + body + tail}
+
+    def windows(self, plan, policy) -> dict:
+        """The conservative sounding window of every adaptive layer, `(earliest, latest end, amplitude)`: every executed start and end of the
+        layer, under ANY admitted evidence, lies inside it. A beat-synchronised layer's start follows the shared map, which no authored datum
+        bounds, so its window is open-ended. The amplitude is the larger of the stem's measured peak and the declared adapted peak."""
+        out = {}
+        for lt in self.layers:
+            w = self.worst_frames(plan, lt, policy)
+            orig = plan.asset(plan.domain_layer(lt.layer_id).asset_id).peak or 0.0
+            out[lt.layer_id] = (w['earliest'], math.inf if w['latest_end'] is None else w['latest_end'],
+                                max(lt.adapted_peak or 0.0, orig) * plan.effective_gain(lt.layer_id))
+        return out
 
     def admission_violations(self, plan, policy) -> list:
         """Policy-dependent validation: the release bound and the combined headroom with every adaptive layer at its conservative extent."""
@@ -267,12 +295,7 @@ class TimingSpec:
                                      f"worst-case release {w['release_wait']} frames at the slowest admitted tempo exceeds the cue bound {plan.release_bound_frames}"))
         if out:
             return out
-        windows = {}
-        for lt in self.layers:
-            w = self.worst_frames(plan, lt, policy)
-            orig = plan.asset(plan.domain_layer(lt.layer_id).asset_id).peak or 0.0
-            windows[lt.layer_id] = (w['earliest'], math.inf if w['latest_end'] is None else w['latest_end'],
-                                    max(lt.adapted_peak or 0.0, orig) * plan.effective_gain(lt.layer_id))
+        windows = self.windows(plan, policy)
         for bus, level in P.headroom_db(plan, windows).items():
             if level > plan.bus_ceiling_dbfs + 1e-9:
                 out.append(Violation('TIMING_HEADROOM_EXCEEDED', f'plan.bus.{bus}',

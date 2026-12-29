@@ -37,8 +37,8 @@ class TimingEnvironment:
     feed: object = None                                    # () -> iterable of (arrival_frame, observation[, scope]); the SIMULATED evidence, consumed lazily
     resource_events: tuple = ()
     prior: TimingPrior | None = None
-    pin: object = None                        # the PublishedTimingPin of the selected published revision (PERFORMANCE needs it for a prior)
-    contexts: object = None                   # TimingContexts holding the shared clock (evidence gathered before GO); None = a fresh clock
+    verified: object = None                   # the result of the existing verification contracts (VerifiedPublishedPin; REHEARSAL may use VerifiedApprovedMeaning) an approved prior is checked against
+    contexts: object = None                   # TimingContexts holding the shared clock (evidence gathered before GO); None = a fresh clock. Bound to song, passage, mode, rate and relationship
     requested: frozenset = frozenset()        # further workload classes requested alongside playback and timing
     capability_available: bool = True         # the timing capability exists on this (simulated) configuration
     mono_at_go_ms: int = 0                    # the monotonic time of frame 0 of the instance (evidence gathered earlier is older)
@@ -137,47 +137,56 @@ def admit_timing(plan, env, purpose=Purpose.SIMULATION, *, contexts=None):
     if refuse:
         return TimingAdmission(False, tuple(refuse)), None
     ctx = env.contexts if env.contexts is not None else contexts
-    clock = ctx.clock if ctx is not None else MusicalClock(env.policy, plan.rate, env.relationship)
-    if clock.policy != env.policy:
-        bad('CLOCK_POLICY_MISMATCH', 'the shared clock was built under another policy')
-        return TimingAdmission(False, tuple(refuse)), None
+    cue_id = plan.cue.cue_id
+    if ctx is not None:
+        why = ctx.binding_refusal(song_id=plan.timing.song_id, passage_key=plan.timing.passage_key, cue_id=cue_id, mode=env.mode,
+                                  rate=plan.rate, relationship=env.relationship, policy=env.policy)
+        if why:
+            bad(why, 'the timing context handed to this execution does not belong to it: evidence is never carried across songs, passages, modes, rates or clock relationships')
+            return TimingAdmission(False, tuple(refuse)), None
     prior, prior_why = None, None
     if env.prior is not None:
         prior_why = prior_refusal(env.prior, mode=env.mode, song_id=plan.timing.song_id, passage_key=plan.timing.passage_key,
-                                  pin=env.pin, policy=env.policy)
+                                  verified=env.verified, policy=env.policy)
         prior = env.prior if prior_why is None else None
     gate = WorkloadGate(env.workload, asked, len(adaptive))
     resource = gate.timing_degraded
-    view = clock.evaluate(0, env.mono_at_go_ms)
-    if prior is not None and view.tempo_mbpm is None:                      # the prior is evaluated as it would be installed at GO
-        probe = MusicalClock(env.policy, plan.rate, env.relationship)
+    # Every question below is put to a COPY: a refused (or merely examined) GO never changes the caller-owned clock or context. A repetition
+    # invalidates the earlier tracking context at GO, so readiness never relies on it: the copy is fresh.
+    stale = ctx is None or ctx.would_repeat(cue_id)
+    probe = MusicalClock(env.policy, plan.rate, env.relationship) if stale else ctx.clock.fork()
+    if prior is not None and probe.tempo is None:                          # the prior is evaluated as it would be installed at GO
         probe.install_prior(prior, env.mono_at_go_ms)
-        view = probe.evaluate(0, env.mono_at_go_ms)
+    view = probe.evaluate(0, env.mono_at_go_ms)
     openings = []
-    for s in adaptive:
-        lt = plan.timing.for_layer(s.layer_id)
-        dec, sit = _opening(view, lt, s.timing, anchor_ok=True, hypothetical_anchor=True, resource=resource)
-        openings.append((s.layer_id, dec, None if sit is None else sit.value))
+    for s_ in adaptive:
+        lt = plan.timing.for_layer(s_.layer_id)
+        dec, sit = _opening(view, lt, s_.timing, anchor_ok=lt.anchor is not None, hypothetical_anchor=True, resource=resource)
+        openings.append((s_.layer_id, dec, None if sit is None else sit.value))
         if dec == 'fail_cue':
-            bad('NOT_READY', f'layer {s.layer_id}: {sit.value} and no authored strategy: GO is refused and nothing starts')
+            bad('NOT_READY', f'layer {s_.layer_id}: {sit.value} and no authored strategy: GO is refused and nothing starts')
     if refuse:
         return TimingAdmission(False, tuple(refuse), prior_why, tuple(openings)), None
-    rt = TimingRuntime(plan, env, clock, gate, prior)
+    rt = TimingRuntime(plan, env, ctx, gate, prior)
     return TimingAdmission(True, (), prior_why, tuple(openings)), rt
 
 
 class TimingRuntime:
-    def __init__(self, plan, env: TimingEnvironment, clock: MusicalClock, gate: WorkloadGate, prior):
-        self.plan, self.policy, self.mode = plan, env.policy, env.mode
+    """The per-instance driver. Built by `admit_timing` only and INERT until `activate`: construction and binding touch nothing the caller owns
+    (no clock, no context, no feed), so a GO that is refused after admission leaves everything as it was."""
+
+    def __init__(self, plan, env: TimingEnvironment, ctx, gate: WorkloadGate, prior):
+        self.plan, self.policy, self.mode, self.env = plan, env.policy, env.mode, env
         self.rate = plan.rate
-        self.clock, self.gate, self.prior = clock, gate, prior
+        self.ctx, self.gate, self.prior = ctx, gate, prior
+        self.clock = None                  # the shared clock: the context's once activated, else a private one
         self._resources = sorted(env.resource_events, key=lambda e: e.frame)
         self._ri = 0
-        self._feed = iter(env.feed() if env.feed else ())
+        self._feed = iter(())
         self._next_item = None
-        self._advance_feed()
         self.layers = [_L(plan.timing.for_layer(s.layer_id), s) for s in plan.layers if s.timing is not P.Timing.FREE_RUNNING]
         self.sched = None
+        self.active = False
         self.cue_state = TimingState.NOT_REQUIRED
         self.failing = False
         self.dead = False                  # the timing path has failed: no further timing work, authored fallbacks already applied
@@ -185,20 +194,33 @@ class TimingRuntime:
         self.last_event = None
         self.refused = 0                   # observations refused (scope, suspension, order): a bounded counter, not a history
         self.late_omitted = 0
-        self.scope = clock.scope
+        self.scope = None
         self.mono0 = env.mono_at_go_ms
         self.mono = lambda f: self.mono0 + f * 1000 // self.rate
 
-    # ---- binding --------------------------------------------------------------------------------------------------------------
+    # ---- binding and activation --------------------------------------------------------------------------------------------------
     def bind(self, sched) -> None:
+        """Attach to this instance's own scheduler (never to anything the caller owns) and take the adaptive starts from the default offset."""
         self.sched = sched
+        for l in self.layers:
+            sched.hold_pending_start(l.spec.layer_id)          # adaptive starts are decided here, never by the default offset
+
+    def activate(self) -> None:
+        """At the first frame of the committed execution: attach the shared clock and install what the execution is authorised to install.
+        Evidence without a scope of its own is bound to THIS activation's scope, never relabelled with a later one."""
+        if self.active:
+            return
+        self.active = True
+        ctx, env = self.ctx, self.env
+        self.clock = ctx.clock if ctx is not None else MusicalClock(env.policy, self.plan.rate, env.relationship)
+        self.scope = self.clock.scope
         if self.prior is not None:
             self.clock.install_prior(self.prior, self.mono0)
         anchors = [l.lt.anchor for l in self.layers if l.lt.anchor is not None]
         if anchors:
-            self.clock.declare_anchor(anchors[0].position_tick, 0)
-        for l in self.layers:
-            sched.hold_pending_start(l.spec.layer_id)          # adaptive starts are decided here, never by the default offset
+            self.clock.declare_anchor(anchors[0].position_tick, 0)        # one shared POSITION; each layer's use of it is authorised separately
+        self._feed = iter(env.feed() if env.feed else ())
+        self._advance_feed()
 
     # ---- feed -----------------------------------------------------------------------------------------------------------------
     def _advance_feed(self):
@@ -208,8 +230,8 @@ class TimingRuntime:
         while self._next_item is not None and self._next_item[0] <= now:
             item = self._next_item
             self._advance_feed()
-            scope = item[2] if len(item) > 2 else self.clock.scope
-            r = self.clock.observe(item[1], scope, now, self.mono(item[0]))
+            scope = item[2] if len(item) > 2 else self.scope
+            r = self.clock.observe(item[1], scope, item[0], self.mono(item[0]))
             if r != 'accepted':
                 self.refused += 1
         while self._ri < len(self._resources) and self._resources[self._ri].frame <= now:
@@ -219,8 +241,8 @@ class TimingRuntime:
 
     # ---- the wake contract ------------------------------------------------------------------------------------------------------
     def next_wake(self, now: int) -> int | None:
-        if self.dead or self.sched is None or self.sched.terminal:
-            return None
+        if self.dead or not self.active or self.sched is None or self.sched.state != 'running':
+            return None                        # once STOP, abort or failure owns the cue the timing path is not consulted at all
         c = []
         if self._next_item is not None:
             c.append(self._next_item[0])
@@ -228,7 +250,7 @@ class TimingRuntime:
             c.append(self._resources[self._ri].frame)
         d = self.clock.next_deadline(self.mono(now))
         if d is not None:
-            c.append(_ceil_frame(d, self.rate))
+            c.append(_ceil_frame(d - self.mono0, self.rate))      # d is on the MONOTONIC scale: frame 0 of this instance is mono0
         for l in self.layers:
             if l.state == 'waiting' and l.lt.opening.wait_frames > now:
                 c.append(l.lt.opening.wait_frames)
@@ -244,19 +266,19 @@ class TimingRuntime:
         """Evaluate at frame `now` == the scheduler's position, BEFORE the events of `now` are processed. Returns timing events."""
         out: list = []
         sched = self.sched
-        if self.dead or sched.terminal:
+        if self.dead or sched.state != 'running':
             return ()
+        self.activate()
         self._deliver(now)
         view = self.clock.evaluate(now, self.mono(now))
-        self._cue_state(view, now, out)
-        if sched.state != 'running' or self.failing:
-            return tuple(out)                  # STOP, abort and failure own the cue: timing changes nothing from here on
-        revisions = self.clock.take_revisions()
-        resource = self.gate.timing_degraded
-        for l in self.layers:
-            if sched.terminal or self.failing or sched.state != 'running':
-                break
-            self._layer(l, view, now, revisions, resource, out)
+        if sched.state == 'running' and not self.failing:      # STOP, abort and failure own the cue: timing changes nothing from here on
+            revisions = self.clock.take_revisions()
+            resource = self.gate.timing_degraded
+            for l in self.layers:
+                if sched.terminal or self.failing or sched.state != 'running':
+                    break
+                self._layer(l, view, now, revisions, resource, out)
+        self._cue_state(view, now, out)         # AFTER the layers: the summary names this frame's decisions, whatever the caller's block size
         return tuple(out)
 
     def fault(self, now: int, exc) -> tuple:
@@ -279,8 +301,10 @@ class TimingRuntime:
     # ---- per-layer decisions ----------------------------------------------------------------------------------------------------
     def _anchor_ok(self, l, view, now) -> bool:
         a = l.lt.anchor
-        if a is None or view.phase == 'measured':
-            return True
+        if view.phase == 'measured':
+            return True                    # reliable measured phase may satisfy every independently eligible layer
+        if a is None:
+            return False                   # a layer that did not author a provisional anchor never borrows another layer's
         if now - self.go_frame >= a.expire_frames:
             return False
         return not (view.phase_error_frames is not None and abs(view.phase_error_frames) > a.max_disagreement_frames)

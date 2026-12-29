@@ -29,12 +29,12 @@ P_, B_, F_ = P.Timing.PULSE_FOLLOWING, P.Timing.BEAT_SYNCHRONISED, P.Timing.FREE
 POLICY = TimingPolicy(origin='synthetic_fixture', min_mbpm=60_000, max_mbpm=200_000, min_tempo_conf_ppt=600, min_phase_conf_ppt=600,
                       stale_ms=2000, hold_ms=3000, lost_ms=6000, prior_hold_ms=4000, recover_updates=3, max_tempo_step_mbpm=2000,
                       max_phase_step_frames=100, max_phase_error_frames=3000, disagree_ppt=100, prior_min_conf_ppt=500,
-                      prior_max_age_days=365, max_drift_ppm=50)
+                      prior_max_age_days=365, max_drift_ppm=50, min_correction_interval_frames=1000)
 FULL = frozenset({Workload.PLAYBACK, Workload.CONTROL, Workload.OBSERVATION, Workload.CLOCK, Workload.TRANSFORM})
 WORKLOAD = WorkloadPolicy('synthetic_fixture', 100, ((Workload.PLAYBACK, 40), (Workload.CONTROL, 10), (Workload.OBSERVATION, 10),
                                                     (Workload.CLOCK, 10), (Workload.TRANSFORM, 5)), (FULL,))
 SINGLE_CLOCK = ClockRelationship('single_clock')
-SONG, PASSAGE = 'song1', 'p1'
+SONG, PASSAGE = 'alpha', 'p1'      # 'alpha' is the song of the timing fixtures' real domain library: approved priors are VERIFIED against it
 
 
 def ticks_frames(ticks, mbpm=BPM120, rate=RATE):
@@ -56,7 +56,7 @@ def free(lid='f1', *, frames=4000, bus='A', aid=None, repeat=None, offset=0):
 
 def adaptive(lid, cls, *, loop_ticks=1920, intro_ticks=0, repeat=None, offset=0, importance=Importance.ESSENTIAL, kind=FallbackKind.AUTHORED_RATE,
              covers=None, hold=0, opening=None, anchor=None, entries=None, start_tick=0, group=None, stop=P.StopAt.IMMEDIATE, fade=0,
-             bus='B', peak=0.2, allow_return=False, source_mbpm=BPM120):
+             bus='B', peak=0.2, allow_return=False, source_mbpm=BPM120, sustained=True):
     """One adaptive layer: (schedrig layer tuple, LayerTiming). `repeat` None = until stop."""
     aid = 'a_' + lid
     n = ticks_frames(loop_ticks, source_mbpm)
@@ -68,13 +68,13 @@ def adaptive(lid, cls, *, loop_ticks=1920, intro_ticks=0, repeat=None, offset=0,
         pb = P.Loop(P.Region(0, n), rep)
     spec = P.LayerSpec(lid, offset, pb, stop, fade, 0.0, cls, importance is Importance.ESSENTIAL)
     covers = APPLICABLE[cls] if covers is None else frozenset(covers)
-    fb = Fallback(kind, frozenset() if kind is FallbackKind.NONE else covers, hold)
+    fb = Fallback(kind, frozenset() if kind is FallbackKind.NONE else covers, hold, sustained and kind is FallbackKind.AUTHORED_RATE)
     lt = LayerTiming(lid, importance, fb, opening or Opening(), start_tick, intro_ticks, loop_ticks, source_mbpm, anchor, entries, group, peak,
                      allow_return)
     return (lid, bus, aid, spec), lt
 
 
-def timed_plan(items, *, cue_id='c1', bound=40000, song=SONG, passage=PASSAGE, ceiling=-2.0):
+def timed_plan(items, *, cue_id='c1', bound=40000, song=SONG, passage=PASSAGE, ceiling=-2.0, peaks=None):
     """items: iterable of (layer tuple, LayerTiming | None, ...) from `free` / `adaptive`. Returns (plan, data)."""
     layers = [i[0] for i in items]
     lts = [i[1] for i in items if i[1] is not None]
@@ -82,7 +82,7 @@ def timed_plan(items, *, cue_id='c1', bound=40000, song=SONG, passage=PASSAGE, c
     for (lid, bus, aid, spec) in layers:
         pb = spec.playback
         n = pb.region.end if isinstance(pb, (P.OneShot, P.Loop)) else pb.loop.end
-        data[aid] = data_for(n)
+        data[aid] = data_for(n, (peaks[lid] / n) if peaks and lid in peaks else 0.00002)
     plan, data = make(layers, data=data, bound=bound, cue_id=cue_id, rate=RATE, ceiling=ceiling)
     return dataclasses.replace(plan, timing=TimingSpec(song, passage, tuple(lts)) if lts else None), data
 
@@ -121,15 +121,35 @@ def varying(segments, start, stop, every, *, cap=0, phase=True, conf=900, pconf=
     return out
 
 
-def armed_contexts(*, relationship=SINGLE_CLOCK, policy=POLICY, pre=(), cap=0, song=SONG):
+def armed_contexts(*, relationship=SINGLE_CLOCK, policy=POLICY, pre=(), cap=0, song=SONG, mode=TimingMode.PERFORMANCE):
     """A TimingContexts holding a shared clock that has already listened to the band (situation A) before GO. `pre` are
     (capture_frame, observation) pairs of the SAME capture counter; the instance's frame 0 is capture frame `cap`."""
     clock = MusicalClock(policy, RATE, relationship)
-    ctx = TimingContexts(clock)
+    ctx = TimingContexts(clock, mode)
     ctx.select_song(song, True)
     for cf, obs in pre:
         assert ctx.observe(obs, ctx.scope, cf - cap, cf * 1000 // RATE) == 'accepted'
     return ctx
+
+
+def verified(tempo=120_000, conf=800, *, passage=PASSAGE, revision_id=None):
+    """A REAL `VerifiedPublishedPin` (the existing verification contracts, not a label): an approved profile whose `passage` opens at `tempo`.
+    Returns it; derive the prior with `prior_from_approved(verified(...), PASSAGE)`."""
+    from cue.domain import timing as T
+    from tests import timingrig as R
+    lib = R.library()
+    passages = tuple(R.passage(i, **({'opening': T.OpeningPrior(tempo, conf), 'tempo': T.TempoRange(tempo - 10_000, tempo, tempo + 10_000)} if f'p{i}' == passage else {})) for i in range(3))
+    prof = R.profile(passages=passages)
+    pbytes = T.encode_document(prof)
+    pdigest = T.content_digest(pbytes)
+    st = T.song_revision_structure(lib, 'alpha', 'r1')
+    rbytes = T.encode_document(R.revision(pdigest, st.digest, st.cue_count))
+    rdigest = T.content_digest(rbytes)
+    rid = revision_id or R.REVISION_ID
+    logical = T.LogicalRevision('alpha', rid, rdigest, pdigest)
+    pin = T.PublishedTimingPin('alpha', rid, rdigest)
+    return T.verify_published_pin(pin=pin, logical=logical, revision_bytes=rbytes, profile_lookup={pdigest: pbytes}.get, library=lib,
+                                  song_revision_id='r1')
 
 
 def feed(items):

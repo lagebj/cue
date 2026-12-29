@@ -823,6 +823,7 @@ class BackupService:
                 'recommended': profile == 'full', 'starts_audio': False, 'deletes_anything': False,
                 'format': W.format_of(src), 'timing': self._timing_view(src)}
         # T6: stable constraint codes, the binding constraint, what can resolve it and whether capacity facts are measured, reported or assumed
+        view['recoverability_presentation'] = PRES.recoverability_presentation(view.get('recoverability'))
         view['presentation'] = PRES.plan_presentation(view, free_basis=self._free_basis(d), allocation=alloc.as_dict(), song_count=len(src.songs))
         self._plans[plan_id] = view
         while len(self._plans) > MAX_PLANS:
@@ -1439,6 +1440,7 @@ class BackupService:
                                  'note': 'Restored material is kept as retained approved audio; nothing is regenerated.'},
                     'executable': executable, 'activates': False, 'starts_audio': False,
                     'created': m.created, 'archive_clock': m.clock}
+        view_out['presentation'] = PRES.restore_presentation(view_out)                  # PR 40 F08: the stable logical contract; nothing recomputed
         return view_out
 
     @staticmethod

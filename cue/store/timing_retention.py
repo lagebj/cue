@@ -210,7 +210,7 @@ def song_row(snap, inv, sid, label, ts, pinned, build_info) -> dict:
     removal_reasons = []
     if inv is None:
         removal_reasons.append(RETENTION_NOT_UNDERSTOOD)
-    elif ws is None:
+    elif ws is None or not ws.items:
         removal_reasons.append(TRV.NOTHING_TO_REMOVE)
     elif reset_item is not None:
         removal_reasons += list(reset_item.protected_by)
@@ -232,7 +232,11 @@ def song_row(snap, inv, sid, label, ts, pinned, build_info) -> dict:
             'working_profiles': {'count': len(ts.candidates), 'limit': LIM['candidates'],
                                  'stored_bytes': sz({c.digest for c in ts.candidates}),
                                  'current_version': next((x['version'] for x in cands if x['current']), None), 'versions': cands},
-            'association': {'state': assoc['state'], 'cues': len([v for v in ts.working.values() if v is not None]), 'active': False},
+            'association': {'state': assoc['state'], 'cues': len([v for v in ts.working.values() if v is not None]), 'active': False,
+                            # the meaning of each part of the association, as the one `association_status` rule decided it (never recomputed here)
+                            'stale': list(assoc.get('stale', ())), 'unreconstructable': list(assoc.get('unresolved', ())),
+                            'ambiguous': list(assoc.get('ambiguous', ())), 'contextual': list(assoc.get('contextual', ())),
+                            'structure_not_retained': list(assoc.get('structure_not_retained', ()))},
             'removal': {'eligible': bool(ws is not None and reset_item is not None and reset_item.eligible and inv is not None),
                         'reasons': removal_reasons, 'reset_handle': ws.reset_handle if ws else None,
                         'estimated_freed_bytes': reset_item.reclaimable_bytes if reset_item else 0,

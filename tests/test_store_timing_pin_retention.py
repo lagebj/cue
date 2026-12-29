@@ -151,7 +151,7 @@ class RemovalAndLibraryTests(Base):
         self.assertEqual(c.exception.code, E.DESTRUCTIVE_TRANSITION)
         self.assertEqual(self.r.state(), before)
         self.assertIn('IN_PUBLISHED_BUILD', [b for _, b in self.st._archive_blockers(['alpha'])])
-        self.assertIn('HAS_TIMING_KNOWLEDGE', [b for _, b in self.st._archive_blockers(['alpha'])])
+        self.assertIn('TIMING_KNOWLEDGE_NOT_COVERED_BY_FULL_BACKUP', [b for _, b in self.st._archive_blockers(['alpha'])])   # D-T6-2: the replacement protection
 
     def test_the_management_review_offers_nothing_for_a_song_a_build_pins(self):
         inv = inventory_from_snapshot(self.st.snapshot())

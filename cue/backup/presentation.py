@@ -111,7 +111,8 @@ def plan_presentation(plan: dict, *, free_basis: str, allocation: dict | None, s
     if lost:
         cs.append(constraint(NOT_RECOVERABLE, 'recoverability',
                              'This backup would be verified, but it cannot restore these songs faithfully; it is not a complete backup of them.',
-                             songs=list(lost)))
+                             songs=[x['song'] if isinstance(x, dict) else x for x in lost],
+                             reasons=[{'song': x['song'], 'code': x['reason']} for x in lost if isinstance(x, dict)]))
     profile, scope = plan.get('profile'), plan.get('scope')
     if profile == 'performance' and scope == 'setlist':
         klass = INDIVISIBLE_PUBLISHED_PERFORMANCE
@@ -165,7 +166,9 @@ def groups_presentation(plan: dict, *, free_basis: str) -> dict:
         if not (g.get('recoverability') or {}).get('complete_backup', True):
             cs.append(constraint(NOT_RECOVERABLE, 'recoverability',
                                  'This group would be verified, but a restore cannot keep these songs faithfully.',
-                                 songs=list((g.get('recoverability') or {}).get('not_recoverable') or [])))
+                                 songs=[x['song'] if isinstance(x, dict) else x for x in (g.get('recoverability') or {}).get('not_recoverable') or []],
+                                 reasons=[{'song': x['song'], 'code': x['reason']} for x in (g.get('recoverability') or {}).get('not_recoverable') or []
+                                          if isinstance(x, dict)]))
         groups.append({'group': n, 'songs': list(g['songs']), 'independent': True, 'complete_on_its_own': not cs,
                        'required_bytes': g.get('required_bytes'), 'constraints': cs, 'binding': binding(cs),
                        'resolvable_by': sorted({r for c in cs for r in c['resolvable_by']})})
@@ -208,3 +211,73 @@ def refusal(code: str, message: str = '') -> dict:
     c = constraint(code, 'destination', message or code)
     return {'classification': ORDINARY, 'constraints': [c], 'binding': c, 'resolvable_by': [], 'nothing_written': True,
             'summary': NOTHING_WRITTEN, 'detail': message}
+
+
+# --------------------------------------------------------------------------------------------------------------------------------------------
+# Restoration and recoverability (PR 40 F08): the logical, stable-coded contract of what the appliance decided. Nothing here decides anything;
+# every fact comes from the restore plan or the backup plan, which already carry the authoritative decision. V11 renders these fields and
+# implements no backup, recovery, retention or storage policy of its own.
+# --------------------------------------------------------------------------------------------------------------------------------------
+_REASONS = {
+    'TIMING_NOT_ENABLED': ('destination', 'Timing storage must be enabled on this appliance before this song can be restored; nothing was changed.'),
+    'TIMING_DOCUMENT_INVALID': ('archive', 'A timing document in the archive is not valid, so this song is not restored.'),
+    'TIMING_UNSUPPORTED': ('archive', 'The archive holds timing knowledge this release does not support, so this song is not restored.'),
+    'TIMING_ASSOCIATION_UNRECONSTRUCTABLE': ('recoverability', 'The cue association cannot be reconstructed faithfully, so this song is not restored.'),
+    'CAPABILITY_PROVENANCE_NOT_CARRIED': ('recoverability', 'This archive cannot carry the musical requirements this song needs, so it is not a faithful backup.'),
+    'CAPABILITY_PROVENANCE_DIFFERS': ('recoverability', 'The musical requirements of this song changed since this archive was written.'),
+    'CAPABILITY_PROVENANCE': ('recoverability', 'The musical requirements of this material could not be established or conflict.'),
+}
+
+
+def reason(code: str, explanation: str = '') -> dict:
+    kind, text = _REASONS.get(code, ('archive', explanation or code))
+    return {'code': code, 'kind': kind, 'summary': text, 'detail': explanation or None}
+
+
+def recoverability_presentation(recoverability: dict | None) -> dict:
+    """The recoverable-or-not statement of a backup plan: verified is not recoverable. `songs` names each unrecoverable song with its stable reason."""
+    r = recoverability or {}
+    lost = r.get('not_recoverable') or []
+    rows = [{'song': (x['song'] if isinstance(x, dict) else x), **reason(x['reason'] if isinstance(x, dict) else 'CAPABILITY_PROVENANCE')} for x in lost]
+    return {'complete_backup': bool(r.get('complete_backup', not lost)), 'unrecoverable': rows}
+
+
+def restore_presentation(plan: dict) -> dict:
+    """The presentation of a restore plan (`plan_restore`): which kind of recovery the archive is (Full song recovery or Performance recovery), what
+    happens to each song and why, the reduced selection, the association states, the local revision numbering and a format 2 archive without timing
+    records. Stable codes; messages are not contractual."""
+    prof, fmt = plan.get('profile'), plan.get('format')
+    t = plan.get('timing')
+    rows = []
+    by_refusal = {x['song']: x for x in ((t or {}).get('refused') or [])}
+    by_admission = {x['song']: x for x in ((plan.get('admission') or {}).get('refused') or [])}
+    numbering: dict = {}
+    for n in (t or {}).get('local_revision_numbering') or []:
+        numbering.setdefault(n['song'], []).append({'revision': n['revision'], 'archived_number': n['archived_index'], 'local_number': n['local_index'],
+                                                    'predecessor_not_in_archive': n['predecessor_not_in_archive'], 'exact_reconstruction': False})
+    assoc: dict = {}
+    for a in (t or {}).get('historical_associations') or []:
+        assoc.setdefault(a['song'], []).append({'state': a['state'], 'passages': list(a['passages']), 'active': False})
+    for r in plan.get('songs') or []:
+        sid, why = r['song'], None
+        if sid in by_refusal:
+            why = reason(by_refusal[sid]['reason'], by_refusal[sid].get('explanation', ''))
+        elif sid in by_admission:
+            a = by_admission[sid]
+            why = {**reason(a['reason'], a.get('explanation', '')), 'constraint': a.get('constraint')}
+        elif r.get('reason'):
+            why = reason(r['reason'], r.get('explanation', ''))
+        rows.append({'song': sid, 'label': r.get('label'), 'outcome': {'restore': 'restored', 'copy': 'restored_as_a_copy', 'skip': 'not_restored'}.get(r['action'], r['action']),
+                     'conflict': bool(r.get('conflict')), 'refusal': why, 'associations': assoc.get(sid, []), 'revision_numbering': numbering.get(sid, []),
+                     'revision_numbering_is_local': bool(numbering.get(sid))})
+    adm = plan.get('admission') or {}
+    carries = t is not None and (t.get('enabled_here') is not None)
+    return {'recovery': {'kind': 'full_song_recovery' if prof == 'full' else 'performance_recovery', 'format': fmt,
+                         'carries_timing_records': t is not None, 'lineage_gaps': fmt == 3,
+                         'restores_editable_material': prof == 'full', 'restores_published_performance': prof == 'performance'},
+            'songs': rows, 'reduced_selection': bool(adm.get('reduced_selection')),
+            'independent_songs_restorable': list(adm.get('independent_songs_restorable') or []),
+            'performance_recoverable': (plan.get('build') or {}).get('performance_recoverable'),
+            'executable': bool(plan.get('executable')), 'enables_timing': False, 'approves_anything': False, 'starts_audio': False,
+            'timing_enabled_here': (t or {}).get('enabled_here') if carries else None,
+            'nothing_changed_by_planning': True}

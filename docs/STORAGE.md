@@ -257,3 +257,5 @@ The downloaded sound-resource category (`instruments`, creative filesystem only)
 ## Creative sound-resource admission (D-CR-10)
 
 `StorageDomains.probe(domain, requests)` is the read-only twin of `admit` (same refusals, no reservation) and `StorageDomains.creative_root()` returns the creative directory only while the domain is `available` and its identity is verified (never `shared`, never the performance device); resource management reads and writes its state only through it, so a missing mount cannot cause a write to the system filesystem. See ADR 0045.
+
+Provisioning reservations go through `StorageDomains.admit` for bytes the issuing manager re-derives from its registered plan, never from caller-held amounts (F14).

@@ -25,6 +25,8 @@ import os
 import re
 import tempfile
 import threading
+import uuid
+from collections import OrderedDict
 from dataclasses import dataclass, field
 
 from ..storage import domains as D
@@ -53,6 +55,7 @@ NO_SUPPORTED_ENGINE = 'no_supported_engine'
 DISABLED_BY_OPERATOR = 'disabled_by_operator'
 PACKAGE_DISABLED = 'package_disabled'
 CREATIVE_STORAGE_UNAVAILABLE = 'creative_storage_unavailable'
+RESOURCE_STATE_UNREADABLE = 'resource_state_unreadable'
 UNKNOWN_RESOURCE = 'unknown_resource'
 
 # refusals of an operation
@@ -66,6 +69,8 @@ CAPABILITY_UNAVAILABLE = 'CAPABILITY_UNAVAILABLE'
 STORAGE_ADMISSION_REFUSED = 'STORAGE_ADMISSION_REFUSED'
 STORAGE_UNAVAILABLE = 'STORAGE_DOMAIN_UNAVAILABLE'
 PLAN_STALE = 'PLAN_STALE'
+PLAN_MODIFIED = 'PLAN_MODIFIED'
+MAX_ISSUED_PLANS = 32
 EVIDENCE_INVALID = 'EVIDENCE_INVALID'
 
 
@@ -346,6 +351,11 @@ def _valid_size(v) -> bool:
     return type(v) is int and v >= 0
 
 
+def _obligations(facts: dict) -> tuple:
+    """(final bytes, largest coexisting archive) of registered per-package measurements: the single derivation, used by planning and again by reservation."""
+    return sum(f['expanded'] - f['shared'] for f in facts.values()), max((f['archive'] for f in facts.values()), default=0)
+
+
 class Hold:
     """The authoritative reservation of a provisioning plan (a thin handle over the storage-domain `Reservation`). An executor (not implemented here)
     must `recheck` before each large write, treat ENOSPC as normal, and `release` with what it left behind or `commit` the actual bytes."""
@@ -371,6 +381,7 @@ class Manager:
         self.supported = frozenset(tuple(a) for a in supported_adapters)
         self.store = Store(domains, cat)
         self._lock = threading.RLock()
+        self._plans = OrderedDict()          # plans this manager issued that fit, by unguessable id (single use, bounded)
 
     # -- storage facts, from the authority and nowhere else -----------------------------------------------------------------------
     def _creative_state(self):
@@ -399,17 +410,37 @@ class Manager:
         return self.store.load()
 
     # -- reads -------------------------------------------------------------------------------------------------------------------
+    def _view(self):
+        """(state or None, why). `None` is UNKNOWN, never empty: with unavailable creative storage, or a persisted document that cannot be read, nothing is
+        read as installed or qualified, nothing is reset or recreated, and every source is unavailable for the real reason. The catalogue itself needs no
+        storage."""
+        if not self.storage_ok():
+            return None, CREATIVE_STORAGE_UNAVAILABLE
+        try:
+            return self._state(), None
+        except ResourceError as e:
+            if e.code in (STATE_UNREADABLE, STORAGE_UNAVAILABLE):
+                return None, CREATIVE_STORAGE_UNAVAILABLE if e.code == STORAGE_UNAVAILABLE else RESOURCE_STATE_UNREADABLE
+            raise
+
+    def _storage_facts(self) -> dict:
+        st = self._creative_state()
+        return {'state': st.state, 'reason': st.reason}
+
+    def _unknown(self, source_id: str, why: str) -> tuple:
+        return False, ((UNKNOWN_RESOURCE,) if source_id not in self.cat.sources else (why,))
+
     def overview(self, ctx: Context) -> dict:
-        ok = self.storage_ok()
+        st, why = self._view()
         ceiling, reserve = self.ceiling(), self.reserve()
+        ok = self.storage_ok()
         base = {'creative_storage': 'available' if ok else 'unavailable', 'ceiling_bytes': ceiling, 'creative_reserve_bytes': reserve,
-                'packages': len(self.cat.packages), 'sources': len(self.cat.sources)}
-        if not ok:
-            st = self._creative_state()
-            return {**base, 'storage_state': st.state, 'storage_reason': st.reason, 'footprint_bytes': None, 'available_sources': 0,
-                    'unavailable_sources': len(self.cat.sources), 'unavailable_reasons': {CREATIVE_STORAGE_UNAVAILABLE: len(self.cat.sources)},
-                    'families': {}, 'creative_free_bytes': None, 'pending_bytes': None}
-        st = self._state()
+                'packages': len(self.cat.packages), 'sources': len(self.cat.sources), 'state_known': st is not None, 'storage': self._storage_facts()}
+        if st is None:
+            n = len(self.cat.sources)
+            return {**base, 'storage_state': base['storage']['state'], 'storage_reason': base['storage']['reason'], 'footprint_bytes': None,
+                    'pending_bytes': None, 'creative_free_bytes': None, 'available_sources': 0, 'unavailable_sources': n,
+                    'unavailable_reasons': {why: n}, 'installed_packages': None, 'recorded_installed_bytes': None, 'families': {}}
         ledger = self.domains.authority(D.CREATIVE).ledger
         used = self.footprint()
         health = ledger.health()
@@ -418,14 +449,14 @@ class Manager:
         avail = 0
         reasons: dict = {}
         for sid, src in self.cat.sources.items():
-            okk, why = effective(self.cat, st, sid, adapters=self.supported, storage_ok=True)
+            okk, why_ = effective(self.cat, st, sid, adapters=self.supported, storage_ok=True)
             f = fam.setdefault(src['family'], {'sources': 0, 'available': 0})
             f['sources'] += 1
             if okk:
                 avail += 1
                 f['available'] += 1
             else:
-                for w in why:
+                for w in why_:
                     reasons[w] = reasons.get(w, 0) + 1
         pend = pend_by.get(CATEGORY, 0)
         return {**base, 'revision': st.revision, 'footprint_bytes': used, 'pending_bytes': pend,
@@ -438,49 +469,49 @@ class Manager:
                 'pending_qualification': sum(1 for sid in self.cat.sources if qualification(st.package(self.cat.sources[sid]['package_id']), st.source(sid), self.supported) != 'qualified'),
                 'families': dict(sorted(fam.items()))}
 
-    def _view(self):
-        """(state or None, storage_ok): with unavailable creative storage nothing is read and every source is unavailable for that real reason."""
-        if not self.storage_ok():
-            return None, False
-        return self._state(), True
-
     def list_sources(self, ctx: Context, *, family=None, tonal=None, character=None, role=None, text=None, available_only: bool = True) -> list:
-        """Musical meaning first (display name and summary); original names are searchable aliases only. Unavailable sources are hidden by default and
-        listed, with their reasons, when `available_only` is false."""
-        st, ok = self._view()
+        """Musical meaning first (display name and summary); original names are searchable aliases only. The catalogue is application data and is browsable
+        whether or not creative storage is mounted: without it every source is unavailable with the real reason (`state_known` False: the installed and
+        qualified state is UNKNOWN, not empty), and `available_only` therefore returns nothing."""
+        st, why = self._view()
         rows = []
         needle = (text or '').casefold()
         for sid, s in sorted(self.cat.sources.items()):
-            avail, why = effective(self.cat, st, sid, adapters=self.supported, storage_ok=False) if st is None else \
-                effective(self.cat, st, sid, adapters=self.supported, storage_ok=True)
+            avail, reasons = self._unknown(sid, why) if st is None else effective(self.cat, st, sid, adapters=self.supported, storage_ok=True)
             if available_only and not avail:
                 continue
             if family and s['family'] != family or tonal and s['tonal'] != tonal or character and character not in s['character'] or role and role not in s['roles']:
                 continue
             if needle and not any(needle in x.casefold() for x in (s['display_name'], s['summary'], *s['upstream_names'], self.cat.packages[s['package_id']]['display_name'])):
                 continue
-            rows.append({'source_id': sid, 'label': s['display_name'], 'summary': s['summary'], 'family': s['family'], 'tonal': s['tonal'], 'available': avail, 'reasons': list(why)})
+            rows.append({'source_id': sid, 'label': s['display_name'], 'summary': s['summary'], 'family': s['family'], 'tonal': s['tonal'], 'available': avail,
+                         'reasons': list(reasons), 'state_known': st is not None})
         return rows
 
     def detail(self, source_id: str, ctx: Context) -> dict:
         s = self.cat.sources.get(source_id)
         if s is None:
             raise ResourceError(UNKNOWN_ID, source_id)
-        st, ok = self._view()
+        st, why = self._view()
         pk = self.cat.packages[s['package_id']]
-        avail, why = effective(self.cat, st or State(), source_id, adapters=self.supported, storage_ok=ok)
-        ps, ss = (st.package(pk['package_id']), st.source(source_id)) if st else (PackageState(), SourceState())
-        lic_ok = licence_applies(ps) and ps.licence.verdict == 'permitted'
+        known = st is not None
+        avail, reasons = effective(self.cat, st, source_id, adapters=self.supported, storage_ok=True) if known else self._unknown(source_id, why)
+        ps, ss = (st.package(pk['package_id']), st.source(source_id)) if known else (PackageState(), SourceState())
+        lic_ok = known and licence_applies(ps) and ps.licence.verdict == 'permitted'
+        unknown = 'unknown'
         return {'source_id': source_id, 'label': s['display_name'], 'summary': s['summary'], 'upstream_names': list(s['upstream_names']), 'package': pk['display_name'],
                 'package_id': pk['package_id'], 'publisher': pk['publisher'], 'capabilities': s['capabilities'], 'recommended_use': s['recommended_use'], 'avoid_when': s['avoid_when'],
-                'state': {'acquisition': 'installed' if ps.installed else 'not_installed', 'integrity': ps.integrity,
-                          'licence': ('permitted' if lic_ok else 'pending') if ps.licence is None or licence_applies(ps) else 'pending',
-                          'qualification': qualification(ps, ss, self.supported), 'operator_enabled': ss.enabled, 'package_enabled': ps.enabled,
-                          'installed_version': ps.installed.version if ps.installed else None},
-                'effective_available': avail, 'unavailable_reasons': list(why),
-                'licence_review': {'claimed': pk['licence']['claimed'], 'evidence_url': pk['licence']['evidence_url'], 'attribution': (ps.licence.attribution if ps.licence else None) or pk['licence']['attribution'],
-                                   'exact_artifact_verdict': ps.licence.verdict if licence_applies(ps) else None,
-                                   'verified_for_exact_artifact': lic_ok},
+                'state_known': known, 'storage': self._storage_facts(),
+                'state': {'acquisition': (('installed' if ps.installed else 'not_installed') if known else unknown), 'integrity': ps.integrity if known else unknown,
+                          'licence': (('permitted' if lic_ok else 'pending') if known else unknown),
+                          'qualification': qualification(ps, ss, self.supported) if known else unknown,
+                          'operator_enabled': ss.enabled if known else None, 'package_enabled': ps.enabled if known else None,
+                          'installed_version': (ps.installed.version if ps.installed else None) if known else None},
+                'effective_available': avail, 'unavailable_reasons': list(reasons),
+                'licence_review': {'claimed': pk['licence']['claimed'], 'evidence_url': pk['licence']['evidence_url'],
+                                   'attribution': ((ps.licence.attribution if ps.licence else None) or pk['licence']['attribution']) if known else pk['licence']['attribution'],
+                                   'exact_artifact_verdict': ps.licence.verdict if known and licence_applies(ps) else None,
+                                   'verified_for_exact_artifact': bool(lic_ok)},
                 'acquisition': {'route': pk['acquisition']['route'], 'unattended': pk['acquisition']['unattended'], 'official_page': pk['acquisition']['official_page'],
                                 'instructions': pk['acquisition']['instructions']}}
 
@@ -632,31 +663,44 @@ class Manager:
                                                           self._clear_package_evidence(cur, package_id)))
 
     # -- provisioning: a read-only plan, then the authoritative reservation --------------------------------------------------------
-    def plan_provisioning(self, package_ids, ctx: Context, *, measured: dict) -> dict:
+    def plan_provisioning(self, package_ids, ctx: Context, *, measured: dict, sharing_verifier=None) -> dict:
         """READ-ONLY (it reserves, creates and writes nothing). One authoritative decision for the whole selection: the creative ledger's own `probe` of
-        a single request whose final bytes are every package's expansion (less any bytes physically shared with content already held) and whose peak adds
-        the largest archive that coexists with its extraction (staging is serial). Installed bytes, retained versions and pending reservations are the
-        ledger's own (nothing is counted twice or left out); the 50 GiB category ceiling and the creative reserve are the policy's. Sizes that are unknown or
-        invalid, an unmeasurable filesystem or an unavailable, unsafe or unverified creative domain are never a fit. It never raises the ceiling, never drops
-        a package and never evicts. `measured[package] = {'archive': bytes, 'expanded': bytes, 'shared': bytes (optional, default 0)}`."""
+        a single request whose final bytes are every package's expansion and whose peak adds the largest archive that coexists with its extraction
+        (staging is serial). Installed bytes, retained versions and pending reservations are the ledger's own (nothing is counted twice or left out); the
+        50 GiB category ceiling and the creative reserve are the policy's. Sizes that are unknown or invalid, an unmeasurable filesystem or an unavailable,
+        unsafe or unverified creative domain are never a fit. It never raises the ceiling, never drops a package and never evicts.
+
+        PROVISIONAL CONTRACT (CR1 owns acquisition): `measured[package] = {'archive': bytes, 'expanded': bytes, 'archive_sha256'/'content_sha256': optional,
+        'shared': bytes}` is what the CALLER says; no executor exists yet to measure it. A `shared` deduction (bytes physically shared with content already
+        held) is honoured only when `sharing_verifier(package_id, shared_bytes)` establishes it; otherwise it is ignored and reported, so a plan never
+        understates what an executor may write. Artifact digests are recorded only when supplied and well formed, never invented. A plan that fits is
+        REGISTERED here and receives an unguessable identifier; `reserve_provisioning` trusts only that registration, never the dictionary it is handed."""
         self._admit(ctx, mutating=False)
         ids = list(dict.fromkeys(package_ids))
         for pid in ids:
             if pid not in self.cat.packages:
                 raise ResourceError(UNKNOWN_ID, pid)
         st = self._creative_state()
-        reasons, unknown, invalid, final, archive = [], [], [], 0, 0
+        reasons, unknown, invalid, ignored = [], [], [], {}
+        facts = {}
         for pid in ids:
             m = measured.get(pid)
             if not m:
                 unknown.append(pid)
                 continue
             a, x, sh = m.get('archive'), m.get('expanded'), m.get('shared', 0)
-            if not (_valid_size(a) and _valid_size(x) and _valid_size(sh)) or a == 0 or x == 0 or sh > x:
+            digests = {k: m.get(k) for k in ('archive_sha256', 'content_sha256') if m.get(k) is not None}
+            if not (_valid_size(a) and _valid_size(x) and _valid_size(sh)) or a == 0 or x == 0 or sh > x or not all(_sha(v) for v in digests.values()):
                 invalid.append(pid)
                 continue
-            final += x - sh
-            archive = max(archive, a)
+            if sh:
+                if sharing_verifier is not None and sharing_verifier(pid, sh) is True:
+                    pass
+                else:
+                    ignored[pid] = sh
+                    sh = 0
+            facts[pid] = {'archive': a, 'expanded': x, 'shared': sh, **digests}
+        final, archive = _obligations(facts)
         request = Request(CATEGORY, final, final + archive, None)
         decision = None
         if unknown:
@@ -670,34 +714,56 @@ class Manager:
             if not decision.ok:
                 reasons.extend(decision.reasons)
         fits = not reasons and decision is not None and decision.ok
-        body = {'selected': ids, 'final_bytes': final, 'peak_bytes': final + archive, 'size_unknown': unknown, 'size_invalid': invalid,
-                'operator_assisted': [p for p in ids if self.cat.packages[p]['acquisition']['route'] not in DIRECT_ROUTES],
-                'ceiling_bytes': self.ceiling(), 'creative_reserve_bytes': self.reserve(),
-                'binding': {'device': st.device, 'generation': st.generation}}
-        pid_ = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
-        return {**body, 'plan_id': pid_, 'fits': fits, 'fit_asserted': fits, 'conflicts': reasons, 'detail': dict(decision.detail) if decision is not None else {},
-                'ceiling_changed': False, 'evicts_anything': False, 'writes_anything': False,
-                'note': 'a read-only plan: nothing was reserved, fetched or written'}
+        public = {'selected': ids, 'packages': {k: dict(v) for k, v in sorted(facts.items())}, 'final_bytes': final, 'peak_bytes': final + archive,
+                  'size_unknown': unknown, 'size_invalid': invalid, 'shared_bytes_ignored': dict(sorted(ignored.items())),
+                  'operator_assisted': [p for p in ids if self.cat.packages[p]['acquisition']['route'] not in DIRECT_ROUTES],
+                  'ceiling_bytes': self.ceiling(), 'creative_reserve_bytes': self.reserve(),
+                  'binding': {'device': st.device, 'generation': st.generation},
+                  'measurements': 'caller_supplied_provisional: an executor must re-measure and never write beyond final_bytes and peak_bytes',
+                  'fits': fits, 'fit_asserted': fits, 'conflicts': list(reasons), 'detail': dict(decision.detail) if decision is not None else {},
+                  'ceiling_changed': False, 'evicts_anything': False, 'writes_anything': False,
+                  'note': 'a read-only plan: nothing was reserved, fetched or written'}
+        plan_id = uuid.uuid4().hex
+        public = {**public, 'plan_id': plan_id}
+        if fits:
+            with self._lock:
+                self._plans[plan_id] = {'public': json.loads(json.dumps(public)), 'facts': {k: dict(v) for k, v in facts.items()}, 'ids': tuple(ids)}
+                while len(self._plans) > MAX_ISSUED_PLANS:
+                    self._plans.popitem(last=False)
+        return public
 
-    def reserve_provisioning(self, plan: dict, ctx: Context) -> Hold:
-        """Begin execution of a plan: revalidate that the creative domain is still the one the plan was made for, then acquire the AUTHORITATIVE reservation
-        (the ledger's `admit`, which counts installed bytes, every pending reservation and the reserve). The returned hold must be released or committed
-        by whatever executes the plan; no executor exists in this build."""
+    def reserve_provisioning(self, plan, ctx: Context) -> Hold:
+        """Begin execution of a plan THIS manager issued: the amounts to reserve are re-derived from the registered measurements, never read from what the
+        caller holds. A plan that is unregistered, already used, evicted, or different in ANY field from what was issued (`PLAN_MODIFIED`), whose
+        creative domain is no longer the one it was made for, or whose policy assumptions changed (`PLAN_STALE`), is refused. The authoritative
+        reservation (the ledger's `admit`, which counts installed bytes, every pending reservation and the reserve) is then acquired for exactly the
+        re-derived bytes; the hold must be released or committed by whatever executes the plan (no executor exists in this build). A plan is single-use."""
         self._admit(ctx)
-        if not isinstance(plan, dict) or not plan.get('fits') or not (_valid_size(plan.get('final_bytes')) and _valid_size(plan.get('peak_bytes'))) \
-                or plan['peak_bytes'] < plan['final_bytes']:
-            raise ResourceError(PLAN_STALE, 'only a plan that fits and is well formed can be reserved')
-        root, why = self.domains.creative_root()
-        st = self._creative_state()
-        if root is None:
-            raise ResourceError(STORAGE_UNAVAILABLE, why or '')
-        if plan.get('binding') != {'device': st.device, 'generation': st.generation}:
-            raise ResourceError(PLAN_STALE, 'the creative storage domain changed since the plan was made')
-        request = Request(CATEGORY, plan['final_bytes'], plan['peak_bytes'], None)
-        d = self.domains.admit(D.CREATIVE, request)
-        if not d.ok:
-            raise ResourceError(STORAGE_ADMISSION_REFUSED, ','.join(d.reasons))
-        return Hold(d.reservation, request)
+        pid = plan.get('plan_id') if isinstance(plan, dict) else plan
+        with self._lock:
+            rec = self._plans.get(pid) if isinstance(pid, str) else None
+            if rec is None:
+                raise ResourceError(PLAN_STALE, 'this plan was not issued by this manager, was already used or has expired; plan again')
+            if isinstance(plan, dict) and json.loads(json.dumps(plan, default=str)) != rec['public']:
+                raise ResourceError(PLAN_MODIFIED, 'the plan differs from the one that was issued')
+            final, archive = _obligations(rec['facts'])
+            pub = rec['public']
+            if (final, final + archive) != (pub['final_bytes'], pub['peak_bytes']) or not pub['fits']:
+                raise ResourceError(PLAN_MODIFIED, 'the plan does not match its registered measurements')
+            root, why = self.domains.creative_root()
+            st = self._creative_state()
+            if root is None:
+                raise ResourceError(STORAGE_UNAVAILABLE, why or '')
+            if pub['binding'] != {'device': st.device, 'generation': st.generation}:
+                raise ResourceError(PLAN_STALE, 'the creative storage domain changed since the plan was made')
+            if (pub['ceiling_bytes'], pub['creative_reserve_bytes']) != (self.ceiling(), self.reserve()):
+                raise ResourceError(PLAN_STALE, 'the storage policy changed since the plan was made')
+            request = Request(CATEGORY, final, final + archive, None)
+            d = self.domains.admit(D.CREATIVE, request)
+            if not d.ok:
+                raise ResourceError(STORAGE_ADMISSION_REFUSED, ','.join(d.reasons))
+            del self._plans[pid]
+            return Hold(d.reservation, request)
 
     def reduce_ceiling(self, new_ceiling: int) -> dict:
         """A ceiling lowered below what is held is reported as a needed operator resolution; nothing is evicted."""

@@ -220,8 +220,11 @@ class PersistenceTests(Base):
             self.assertEqual(e.exception.code, M.STATE_UNREADABLE)
         with open(path, 'w') as f:
             f.write('{broken')
-        with self.assertRaises(M.ResourceError):
-            self.mgr.overview(MGMT)
+        o = self.mgr.overview(MGMT)                                                    # browsing reports UNKNOWN, never an empty installation
+        self.assertEqual((o['state_known'], o['available_sources'], o['unavailable_reasons']), (False, 0, {M.RESOURCE_STATE_UNREADABLE: 3}))
+        with self.assertRaises(M.ResourceError) as e:
+            self.mgr.set_source_enabled('fx.one.a', False, MGMT)                       # but nothing is ever changed over a document that cannot be read
+        self.assertEqual(e.exception.code, M.STATE_UNREADABLE)
         self.assertEqual(open(path).read(), '{broken')
 
     def test_evidence_bound_to_a_digest_the_artifact_does_not_have_is_inapplicable_even_if_persisted(self):
@@ -356,22 +359,23 @@ class FailClosedStorageTests(Base):
         replacement = {'fx.one': {'archive': 2 * GiB, 'expanded': 4 * GiB}}              # version 2 is staged beside it: 45 + 4 + 2 > 50
         p = self.mgr.plan_provisioning(['fx.one'], MGMT, measured=replacement)
         self.assertEqual((p['fits'], p['conflicts']), (False, [P.CATEGORY_CEILING_EXCEEDED]))
-        shared = {'fx.one': {'archive': 2 * GiB, 'expanded': 4 * GiB, 'shared': 3 * GiB}}   # but 3 GiB are physically shared with what is installed
-        self.assertTrue(self.mgr.plan_provisioning(['fx.one'], MGMT, measured=shared)['fits'])   # counted once: 45 + 1 + 2 <= 50
+        shared = {'fx.one': {'archive': 2 * GiB, 'expanded': 4 * GiB, 'shared': 3 * GiB}}   # but 3 GiB are claimed to be physically shared with what is installed
+        self.assertFalse(self.mgr.plan_provisioning(['fx.one'], MGMT, measured=shared)['fits'])    # an unverified claim is never trusted
+        self.assertTrue(self.mgr.plan_provisioning(['fx.one'], MGMT, measured=shared, sharing_verifier=lambda p, n: True)['fits'])   # counted once: 45 + 1 + 2 <= 50
 
     def test_concurrent_admission_never_over_commits_and_a_failure_releases_its_reservation(self):
         self.rig.set_used(42 * GiB)
-        plan = self.mgr.plan_provisioning(['fx.one'], MGMT, measured={'fx.one': {'archive': GiB, 'expanded': 3 * GiB}})   # 4 GiB peak each
-        self.assertTrue(plan['fits'])
+        plans = [self.mgr.plan_provisioning(['fx.one'], MGMT, measured={'fx.one': {'archive': GiB, 'expanded': 3 * GiB}}) for _ in range(4)]   # 4 GiB peak each
+        self.assertTrue(all(p['fits'] for p in plans))
         results, holds = [], []
 
-        def go():
+        def go(plan):
             try:
                 holds.append(self.mgr.reserve_provisioning(plan, MGMT))
                 results.append('ok')
             except M.ResourceError as e:
                 results.append(e.code)
-        ts = [threading.Thread(target=go) for _ in range(4)]
+        ts = [threading.Thread(target=go, args=(p,)) for p in plans]
         [t.start() for t in ts]
         [t.join() for t in ts]
         self.assertEqual(sorted(results), [M.STORAGE_ADMISSION_REFUSED, M.STORAGE_ADMISSION_REFUSED, 'ok', 'ok'])   # 42 + 4 + 4 = 50 fits; a third is 54 > 50
@@ -406,8 +410,8 @@ class FailClosedStorageTests(Base):
         self.assertEqual(e.exception.code, M.PLAN_STALE)
         forged = {**p, 'fits': True}
         with self.assertRaises(M.ResourceError) as e:
-            self.mgr.reserve_provisioning(forged, MGMT)                                   # even a forged "fits" meets the authoritative ledger
-        self.assertEqual(e.exception.code, M.STORAGE_ADMISSION_REFUSED)
+            self.mgr.reserve_provisioning(forged, MGMT)                                   # a plan that never fitted was never registered
+        self.assertEqual(e.exception.code, M.PLAN_STALE)
 
     def test_execution_requires_management_and_idle_and_lowering_the_ceiling_evicts_nothing(self):
         plan = self.mgr.plan_provisioning(['fx.one'], MGMT, measured=self.measured())

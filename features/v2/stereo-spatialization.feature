@@ -80,7 +80,7 @@ Feature: Creative stereo spatialization
     When the gain is applied
     Then both channels change by the same dB
 
-  @status:planned @spec:A36 @spec:SP-23 @adr:0019
+  @status:implemented @spec:A36 @spec:SP-23 @adr:0019 @test:tests.test_schedule_routing.AdmissionTests.test_28_unsupported_routing_refuses_the_whole_cue_before_any_audio @test:tests.test_schedule_lifecycle.RoutingLifecycleTests.test_28_unsupported_routing_refuses_before_any_state_change_or_sound
   Scenario: Reject unsupported stereo routing
     Given a published cue requiring independent stereo outputs
     And the required audio routing cannot be satisfied

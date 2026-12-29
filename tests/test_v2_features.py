@@ -608,8 +608,10 @@ class FinalOwnerDecisionTests(unittest.TestCase):
     def test_no_unrelated_proposed_adr_was_accepted(self):
         recs, _ = g.adrs(ROOT)
         accepted = {n for n, r in recs.items() if r['status'] == 'accepted'}
-        for n in ('0019', '0024', '0025', '0026', '0027', '0033'):
+        for n in ('0024', '0025', '0026', '0027', '0033'):
             self.assertEqual(recs[n]['status'], 'proposed', n)
+        self.assertEqual(recs['0019']['status'], 'accepted')    # owner decision 2026-12-29 (V5 prompt); ADR 0029 (the backend) stays Proposed
+        self.assertEqual(recs['0029']['status'], 'proposed')
         for n in ('0020', '0031', '0035', '0036', '0037'):     # owner decisions of 2026-12-26 (V4 prompt; 0037 at the PR 27 review); persistence stays Proposed
             self.assertEqual(recs[n]['status'], 'accepted', n)
         self.assertIn('0034', accepted)

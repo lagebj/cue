@@ -12,13 +12,13 @@
 
 Feature: Independent stereo buses, routing safety and loudness
 
-  @status:planned @spec:A07 @spec:SP-20 @adr:0019
+  @status:implemented @spec:A07 @spec:SP-20 @adr:0019 @test:tests.test_schedule_routing.AdmissionTests.test_25_26_27_each_bus_alone_and_both_buses_on_a_two_bus_profile @test:tests.test_schedule_routing.RenderedEvidenceTests.test_27_simultaneous_buses_are_independent_with_no_hidden_mixing @test:tests.test_schedule_routing.RenderedEvidenceTests.test_26_bus_b_alone_uses_only_its_own_channels
   Scenario: Imported and generated audio play simultaneously on independent stereo buses
     Given a composite cue with an imported stereo sample and an approved atmospheric layer
     When the operator presses GO
     Then the sample plays on Bus A and the atmosphere on Bus B
 
-  @status:planned @spec:A11 @spec:SP-23 @adr:0019
+  @status:implemented @spec:A11 @spec:SP-23 @adr:0019 @test:tests.test_schedule_routing.AdmissionTests.test_28_unsupported_routing_refuses_the_whole_cue_before_any_audio @test:tests.test_schedule_lifecycle.RoutingLifecycleTests.test_28_unsupported_routing_refuses_before_any_state_change_or_sound @test:tests.test_schedule_command_boundary.F07CommandBoundaryTests.test_generic_go_with_unavailable_routing_changes_nothing @test:tests.test_schedule_command_boundary.F07CommandBoundaryTests.test_generic_go_with_invalid_assets_changes_nothing @test:tests.test_schedule_command_boundary.F08SnapshotTests.test_replacement_and_mutation_after_admission_render_exactly_the_admitted_snapshot @test:tests.test_schedule_command_boundary.F09RouteTests.test_the_admitted_route_is_canonical_and_immutable_and_is_what_executes
   Scenario: Unsupported routing refuses playback safely
     Given a published cue requiring two independent stereo outputs
     And the interface offers only two outputs
@@ -32,7 +32,7 @@ Feature: Independent stereo buses, routing safety and loudness
     When discovery is ambiguous before GO, indeterminate, a second device appears during playback, or the bound device is confirmed removed
     Then ambiguity and indeterminate reads refuse GO, neither aborts a running cue, a second device does not interrupt it, and confirmed removal ends the session as an error with nothing resumed
 
-  @status:planned @spec:A11 @spec:SP-20 @adr:0019
+  @status:implemented @spec:A11 @spec:SP-20 @adr:0019 @test:tests.test_schedule_routing.AdmissionTests.test_29_ambiguous_and_30_indeterminate_and_unavailable_devices_refuse @test:tests.test_schedule_routing.DeviceEventSemanticsTests.test_32_an_unrelated_additional_device_is_not_a_loss @test:tests.test_schedule_routing.DeviceEventSemanticsTests.test_31_a_reading_that_no_longer_lists_the_bound_device_is_a_loss @test:tests.test_schedule_lifecycle.RoutingLifecycleTests.test_29_30_ambiguous_indeterminate_and_missing_devices_refuse_go @test:tests.test_schedule_lifecycle.RoutingLifecycleTests.test_31_device_loss_ends_the_session_with_an_error_and_recovery_starts_nothing @test:tests.test_schedule_lifecycle.RoutingLifecycleTests.test_32_an_additional_unrelated_device_does_not_interrupt_playback
   Scenario: Composite playback applies the same four discovery outcomes to its device profile
     Given a composite cue bound to a device profile
     When discovery is ambiguous before GO, indeterminate, another device appears during playback, or the bound device is confirmed removed
@@ -221,3 +221,18 @@ Feature: Independent stereo buses, routing safety and loudness
     Given a layer gain request that would amplify beyond the attenuation-only guarantee
     When it is submitted
     Then it is refused as out of bounds because layer gain is attenuation-only (owner decision O6) and no amplification policy exists
+
+  # ---- Foundational V5 additions (simulated engine; ADR 0019 Accepted) -----------------------------------------
+
+  @status:implemented @spec:A116 @spec:§7.1 @adr:0019 @adr:0041 @test:tests.test_schedule_plan.HeadroomTests.test_overlapping_layers_on_one_bus_add_at_their_peaks @test:tests.test_schedule_plan.HeadroomTests.test_authored_gain_restores_headroom_and_no_limiter_is_applied @test:tests.test_schedule_plan.HeadroomTests.test_an_unmeasured_peak_is_never_assumed_safe @test:tests.test_schedule_routing.RenderedEvidenceTests.test_35_the_combined_bus_peak_never_exceeds_the_validated_worst_case
+  Scenario: Combined free-running layer peaks on each bus are validated against the headroom ceiling and no limiter is applied
+    Given layers whose peaks overlap on one bus
+    When the cue plan is validated
+    Then a cue whose worst-case combined peak exceeds the ceiling or whose peak was not measured is refused and nothing is limited or normalised automatically
+    # Adaptation extremes (the rest of A116) belong to V5T and stay planned above.
+
+  @status:implemented @spec:A116 @spec:SP-22 @adr:0041 @adr:0022 @test:tests.test_schedule_routing.RenderedEvidenceTests.test_34_authored_and_pinned_gain_apply_exactly_once @test:tests.test_schedule_routing.RenderedEvidenceTests.test_33_left_and_right_stay_distinct_and_the_gain_is_exact @test:tests.test_schedule_plan.GainTests.test_authored_gain_is_attenuation_only @test:tests.test_schedule_plan.GainTests.test_the_pinned_normalisation_gain_cannot_amplify @test:tests.test_schedule_routing.RenderedEvidenceTests.test_gain_and_routing_are_identical_on_both_sides_of_a_loop_seam
+  Scenario: Authored layer gain and the pinned normalisation gain are applied once, attenuate only and keep the stereo channels distinct
+    Given a stereo layer with an authored gain and an asset with a pinned normalisation gain
+    When the cue is rendered on the simulated engine, across loop seams
+    Then the effective gain is their sum applied once, no amplification is accepted and left and right keep their own samples and channels

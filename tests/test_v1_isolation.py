@@ -42,9 +42,10 @@ class IsolationTests(unittest.TestCase):
                 offenders.append(os.path.relpath(p, PKG))
         # V4.2: the durable store persists the domain model; it is itself imported by no runtime module (see
         # tests/test_store_compat.py), so ordinary playback still has no path to the domain package.
+        # V5: the simulated scheduling package uses the domain model and is imported by no runtime module (tests/test_schedule_isolation.py)
         # V4.3: the management-only archive, backup and media packages use the domain model too (tests/test_backup_isolation.py)
         self.assertEqual([o for o in offenders
-                          if not o.startswith(tuple(d + os.sep for d in ('store', 'archive', 'backup', 'media')))], [])
+                          if not o.startswith(tuple(d + os.sep for d in ('store', 'archive', 'backup', 'media', 'schedule')))], [])
 
     def test_the_domain_package_uses_only_the_standard_library_and_the_pure_state_enum(self):
         allowed_cue = {'cue', 'cue.state'}

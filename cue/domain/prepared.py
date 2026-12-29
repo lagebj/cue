@@ -25,8 +25,12 @@ from .model import Build, Termination
 
 @dataclass(frozen=True)
 class SimCue:
+    """`stop_completion` is the explicit authored normal-STOP completion policy of spec 6.2 (None = the default of the cue kind:
+    a finite cue re-arms on early STOP, an operator-ended cue arms the next after its release). 'rearm_same' and 'arm_next' override
+    the default for a prepared cue; a legacy cue never carries one. A hard abort always re-arms the interrupted cue."""
     cue_id: str
     termination: Termination
+    stop_completion: str | None = None
 
 
 class PreparedCueEngine:
@@ -70,6 +74,9 @@ class PreparedCueEngine:
         self._release = self._abort = self._unconfirmed = False
         self.generation += 1
         return True
+
+    def _policy(self) -> str | None:
+        return self.cues[self.index].stop_completion if self.cues else None
 
     def _kind(self) -> Termination | None:
         return self.cues[self.index].termination if self.cues else None
@@ -120,12 +127,15 @@ class PreparedCueEngine:
             self._arm(self.index + 1)
         self._release = False
 
-    def event(self, event: str, generation: int, detail: str | None = None) -> bool:
+    def event(self, event: str, generation: int, detail: str | None = None, unconfirmed: bool = False) -> bool:
+        """`unconfirmed` is evidence from the executor that silence could not be established when it reported the error (any path, not
+        only a failed abort). It makes the error carry the same protection as a failed abort: only a late `aborted` acknowledgement for
+        this instance confirms silence. Without it the behaviour is exactly the earlier contract."""
         if generation != self.generation:
             return False
         if event == 'error' and self.active:
             self.state, self.error = State.ERROR, detail or 'playback error'
-            self._unconfirmed, self._abort, self._release = self._abort, False, False
+            self._unconfirmed, self._abort, self._release = self._abort or bool(unconfirmed), False, False
         elif event == 'aborted' and self.state == State.STOPPING and self._abort:
             self._arm(self.index)
         elif event == 'aborted' and self.state == State.ERROR and self._unconfirmed:
@@ -133,9 +143,9 @@ class PreparedCueEngine:
         elif event == 'started' and self.state == State.STARTING:
             self.state = State.PLAYING
         elif event == 'stopped' and self.state == State.STOPPING and not self._release and not self._abort:
-            self._arm(self.index)
+            self._advance() if self._policy() == 'arm_next' else self._arm(self.index)
         elif event == 'released' and self.state == State.STOPPING and self._release and not self._abort:
-            self._advance()
+            self._arm(self.index) if self._policy() == 'rearm_same' else self._advance()
         elif event == 'ended' and self.state == State.PLAYING and self._kind() != Termination.OPERATOR_ENDED:
             self._advance()
         else:

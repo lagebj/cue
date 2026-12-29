@@ -364,3 +364,7 @@ Recommended scope of the first implementation PR (an in-memory domain model plus
 | ADR 0026 (transport), Proposed; ADR 0023 (controller protocol) Accepted 2026-12-26 | Any physical transport or change to the read-only display boundary (V11) | The logical protocol is accepted and simulated; the display boundary and any physical transport change only after ADR 0026 |
 
 Until each of those is accepted by the owner, the dependent scenarios stay `planned` or `proposed` and nothing implements them.
+
+## PR 39 second remediation and creative resource catalogue (owner, 2026-12-29)
+
+Recorded status only; the V2 development authorisation record above is not touched. **V4T-T5** (PR 39, open, not merged): second remediation F06 to F08 and owner decisions D-T5-5 and D-T5-6 implemented and tested (ADR 0043 second remediation record); hardware rows stay NOT RUN; T6 not started. **Creative resource catalogue** (ADR 0045, [RESOURCE-CATALOGUE](RESOURCE-CATALOGUE.md)): catalogue data, validator, secure install, lifecycle and management service and the 50 GiB ceiling are implemented with synthetic fixtures; no engine selected, nothing acquired or qualified; protocol and display integration, fetching tooling and creative dependency export are later waves.

@@ -1,0 +1,352 @@
+schema: 1
+engines:
+- engine_id: sfizz
+  display_name: sfizz (native SFZ renderer)
+  formats:
+  - sfz
+  - flac
+  - wav
+  status: investigation_candidate
+  notes: 'Native SFZ library and offline `sfizz_render` (release page and build docs in section 10 of the owner catalogue). SFZ v1 mostly supported; v2/ARIA partially.
+    Qualification: FLAC, sample path case, loops, articulations, round robins, CCs, release, polyphony, CPU, errors, offline renderer; unsupported opcodes must be
+    reported, never approximated. No GUI. Pin the exact revision. Not selected.'
+  section: '10'
+- engine_id: fluidsynth
+  display_name: FluidSynth (SF2/SF3 renderer)
+  formats:
+  - sf2
+  - sf3
+  status: investigation_candidate
+  notes: 'SF2/SF3 renderer and API, native Linux, Debian package available; pin version. Qualification: bank/program/message selection, actual SF2 provenance, quality
+    versus the richer SFZ edition. Rendering happens in preparation, never live. Not selected.'
+  section: '10'
+- engine_id: sforzando
+  display_name: Sforzando (SFZ/ARIA reference)
+  formats:
+  - sfz
+  - aria
+  status: compatibility_candidate
+  notes: 'Proprietary Linux x86-64 beta per the vendor page; reference comparison only, never a mandatory Cue sampler: no live dependency, no Wine, no online licence
+    check. Offline/headless operation, CPU compatibility and licence must be verified before any integration. Karoryfer bank XML is preserved unchanged. Not selected.'
+  section: '10'
+- engine_id: decent-sampler
+  display_name: Decent Sampler
+  formats:
+  - dspreset
+  - dslibrary
+  status: compatibility_candidate
+  notes: Free proprietary x86-64 Linux player for dspreset/dslibrary. Offline operation, no account or activation during rendering, deterministic parameter mapping
+    and reliable headless hosting are NOT established. A native candidate only if compatible with the accepted architecture; otherwise external render imported via
+    USB. Protected packaging is never bypassed. Not selected.
+  section: '10'
+- engine_id: surge-xt
+  display_name: Surge XT (native synthesiser)
+  formats:
+  - native_synthesis
+  - preset_collection
+  status: native_candidate
+  notes: Open-source synthesiser (LV2/VST3/CLAP), pinned stable release, never nightly. Candidate for evolving analogue and spectral atmospheres; evaluate CPU, worker
+    hosting, preset and wavetable licensing, parameters, modulation, automation and repeatability. Software licence (GPL) and asset licence are separate. Not selected.
+  section: '10'
+- engine_id: ripplerx
+  display_name: RipplerX (physical modelling)
+  formats:
+  - physical_model
+  status: native_candidate
+  notes: Open-source physical-modelling synthesiser, nine resonators, pinned x86-64 release. Candidate for ringing plates, steel, strings, tubes, membranes and tuned
+    percussion. Qualify parameter ranges, decay, stable pitch, stereo, CPU and effects; named source profiles (resonant steel plate, bow-like resonant string, tuned
+    membrane) exist only if supported and tested. Not selected.
+  section: '10'
+- engine_id: proprietary-sampler-as-requirement
+  display_name: A proprietary sampler or Wine as a requirement
+  formats:
+  - kontakt_library
+  status: rejected_as_requirement
+  notes: 'Rejected by ADR 0033 and the owner decisions: no proprietary sampler application, plugin host or Wine is required by the appliance; Kontakt-only material
+    is listed honestly and stays unusable natively.'
+  section: '10'
+profiles:
+- profile_id: the-depths
+  display_name: 'The Depths: organic heavy sound bed'
+  summary: Ironface about 55%, Caveman about 30%, Magnetic Fields about 15% (relative prominence, not gain). Avoid competing for low frequencies with bass and kick.
+  proposed_sources:
+  - karoryfer.string-cyborgs.ironface
+  - karoryfer.caveman-cosmonaut.unstable-organ-drone
+  - 99sounds.magnetic-fields.dusty-mechanical-soundscape
+  parameters:
+    prominence:
+      karoryfer.string-cyborgs.ironface: 55
+      karoryfer.caveman-cosmonaut.unstable-organ-drone: 30
+      99sounds.magnetic-fields.dusty-mechanical-soundscape: 15
+    attack_release: slow
+    density: low_to_medium
+    status: proposal
+  section: '11.5'
+  version: 1
+- profile_id: ritual
+  display_name: 'Ritual: primitive plucked rhythm and reeds'
+  summary: Horse Pulse about 45%, Gogodze about 30%, Cowsynth about 25%. Sparse plucked pulses, hand percussion, reed-like undertone; real playing variation preserved;
+    rhythm follows an explicit approved timing policy or stays free-running.
+  proposed_sources:
+  - karoryfer.horse-pulse.pizzicato-pulse
+  - karoryfer.gogodze-phu-vol-i.cajon-strike
+  - karoryfer.cowsynth.fancy-organ
+  parameters:
+    prominence:
+      karoryfer.horse-pulse.pizzicato-pulse: 45
+      karoryfer.gogodze-phu-vol-i.cajon-strike: 30
+      karoryfer.cowsynth.fancy-organ: 25
+    timing_class: explicit_policy_or_free_running
+    status: proposal
+  section: '11.5'
+  version: 1
+- profile_id: desolation
+  display_name: 'Desolation: fragile cold melody'
+  summary: Osiris about 45%, genuinely sampled muted trumpet about 30%, Felt & Fog about 25%. Long silences, isolated motifs, distant brass and fading texture; no
+    pressure to harmonise every gap.
+  proposed_sources:
+  - sfzinstruments.osiris-piano.quiet-grand
+  - sgossner.vsco2-ce.harmon-trumpet
+  - decentsamples.felt-and-fog-free.intimate-felted-upright
+  parameters:
+    prominence:
+      sfzinstruments.osiris-piano.quiet-grand: 45
+      sgossner.vsco2-ce.harmon-trumpet: 30
+      decentsamples.felt-and-fog-free.intimate-felted-upright: 25
+    silence: valid_choice
+    status: proposal
+  section: '11.5'
+  version: 1
+- profile_id: the-buried-machine
+  display_name: 'The Buried Machine: industrial decay'
+  summary: The Warehouse about 40%, DarkElectric about 35%, Dark Engine about 25%. Mechanical movement and resonant punctuation, intermittent feedback instead of
+    static; filter sharp highs, use natural tails.
+  proposed_sources:
+  - 99sounds.the-warehouse.machinery-movement
+  - shld.korg-minilogue-xd.darkelectric
+  - 99sounds.dark-engine.analog-feedback-texture
+  parameters:
+    prominence:
+      99sounds.the-warehouse.machinery-movement: 40
+      shld.korg-minilogue-xd.darkelectric: 35
+      99sounds.dark-engine.analog-feedback-texture: 25
+    status: proposal
+  section: '11.5'
+  version: 1
+- profile_id: cathedral
+  display_name: 'Cathedral: solemn acoustic space'
+  summary: Harmonium, organ, solo cello, tubular bells. Sustained harmonic support and infrequent ringing notes; real pipe organ and sampled emulation stay distinct.
+  proposed_sources:
+  - cabled-mess.yale-harmonium.drones
+  - freepats.pipe-organ.church-organ
+  - karoryfer.bigcat-cello.expressive-sustained
+  - freepats.tubular-bells.tubular-bells
+  parameters:
+    ringing_notes: infrequent
+    status: proposal
+  section: '11.5'
+  version: 1
+- profile_id: frozen-earth
+  display_name: 'Frozen Earth: icy suspended textures'
+  summary: FrozenToundra, bowed psaltery, Winter Voices. Slowly crossfading cold pads, fragile high strings and frozen voices; no overpowering choir.
+  proposed_sources:
+  - shld.arturia-minifreak.frozentoundra
+  - sgossner.vcsl.bowed-psaltery
+  - pianobook.winter-voices.frozen-human-vocal-textures
+  parameters:
+    crossfade: slow
+    status: proposal
+  section: '11.5'
+  version: 1
+- profile_id: the-procession
+  display_name: 'The Procession: monumental low percussion and brass'
+  summary: Tuba, frame drums, timpani, Horse Pulse. Sparse, accent-driven rhythm that respects live bass and kick and any approved adaptive timing.
+  proposed_sources:
+  - karoryfer.war-tuba.rough-tuba
+  - sgossner.vcsl.frame-drum
+  - sgossner.vcsl.timpani
+  - karoryfer.horse-pulse.pizzicato-pulse
+  parameters:
+    rhythm: sparse
+    status: proposal
+  section: '11.5'
+  version: 1
+- profile_id: black-tide
+  display_name: 'Black Tide: slow abstract environmental motion'
+  summary: Hell Drones, ocean drum, InterSpace. Let wet textures develop, avoid duplicate reverbs, subtle stereo movement, verified mono compatibility.
+  proposed_sources:
+  - pianobook.hell-drones.evolving-dark-drones
+  - sgossner.vcsl.ocean-drum
+  - 99sounds.interspace.atmosphere
+  parameters:
+    stereo_movement: slow
+    status: proposal
+  section: '11.5'
+  version: 1
+- profile_id: decay
+  display_name: 'Decay: unsettling resonances'
+  summary: Scarypiano, Magnetic Fields, bowed cymbals. Sparse notes and decaying metal with occasional transitions; no constant foreground effects.
+  proposed_sources:
+  - karoryfer.scarypiano.distorted-eerie-piano
+  - 99sounds.magnetic-fields.dusty-mechanical-soundscape
+  - 99sounds.percussa-toolbox.bowed-cymbal-swell
+  parameters:
+    foreground_effects: occasional
+    status: proposal
+  section: '11.5'
+  version: 1
+- profile_id: wandering-light
+  display_name: 'Wandering Light: warm acoustic accents'
+  summary: Dusty Flugelhorn (if qualified), harp, Osiris. Soft breath-length brass phrases, plucked detail, quiet piano. If the flugelhorn is unavailable the profile
+    shows its dependency; trumpet is never substituted automatically.
+  proposed_sources:
+  - pianobook.dusty-flugelhorn.warm-solo-flugelhorn
+  - sgossner.vcsl.harp
+  - sfzinstruments.osiris-piano.quiet-grand
+  parameters:
+    substitution: never_silent
+    status: proposal
+  section: '11.5'
+  version: 1
+- profile_id: ancient-voices
+  display_name: 'Ancient Voices: ritual vocal and reed atmosphere'
+  summary: Choir of the Fallen, Cowsynth, resonant percussion. Distant human sound, restrained tuning and density, no vocal masking.
+  proposed_sources:
+  - pianobook.choir-of-the-fallen.low-throat-singing-texture
+  - karoryfer.cowsynth.lonely-pad
+  - sgossner.vcsl.tubular-bells
+  parameters:
+    vocal_masking: avoid
+    status: proposal
+  section: '11.5'
+  version: 1
+qualification_tasks:
+- task_id: Q1-source-and-licence
+  summary: 'For each package: acquire the exact official artifact (direct or operator-assisted), record version, publisher digest if any, the locally derived digest,
+    and licence evidence for the acquired edition (commercial use, required credit, redistribution, shared use, model training).'
+  applies_to: all packages
+- task_id: Q2-footprint
+  summary: Measure installed bytes, dependencies and extraction overhead; verify mappings, media and absence of executable side effects; exercise rollback.
+  applies_to: all packages
+- task_id: Q3-mapping-inspection
+  summary: 'Inspect every mapping: referenced sample files and case, unsupported opcodes and controllers, real note ranges, articulations, dynamics, round robins,
+    loop metadata, release, stereo. Surface unsupported features; confirm the muted trumpet is genuine and distinct from filtered emulation.'
+  applies_to: all sources
+- task_id: Q4-audition
+  summary: Generate a short demonstration from authorised test events (sustained, isolated, dynamic, repeated); measure loudness, peaks, clipping, channel mapping,
+    silence or corruption, loop seams, release and cancellation; record the band approval. No mandatory upward normalisation.
+  applies_to: all sources
+- task_id: Q5-renderer-and-hardware
+  summary: Qualify the exact renderer version and profile, CPU and RAM throughput, layer counts, isolation, cancellation and fully offline rendering on the appliance.
+    Requires the engine decision and physical evidence; no simulated test claims it.
+  applies_to: engines
+- task_id: Q6-engine-decision
+  summary: An engine for each resource kind is selected only by an accepted ADR after investigation; until then no source can be effectively available.
+  applies_to: engines
+- task_id: Q7-unresolved-sources
+  summary: Resolve the unresolved package references (candidate gaps and pages without a stable artifact URL) from publisher sources without inventing URLs.
+  applies_to: unresolved packages
+- task_id: Q8-shared-use
+  summary: Confirm the intended shared-band arrangement for single-user licences (Pianobook, Decent Samples) before any enablement.
+  applies_to: licences with shared_use restrictions
+completeness:
+- section: '10'
+  name: sfizz (native SFZ renderer)
+  kind: engine
+  id: sfizz
+  note: null
+- section: '10'
+  name: FluidSynth (SF2/SF3 renderer)
+  kind: engine
+  id: fluidsynth
+  note: null
+- section: '10'
+  name: Sforzando (SFZ/ARIA reference)
+  kind: engine
+  id: sforzando
+  note: null
+- section: '10'
+  name: Decent Sampler
+  kind: engine
+  id: decent-sampler
+  note: null
+- section: '10'
+  name: Surge XT (native synthesiser)
+  kind: engine
+  id: surge-xt
+  note: null
+- section: '10'
+  name: RipplerX (physical modelling)
+  kind: engine
+  id: ripplerx
+  note: null
+- section: '10'
+  name: A proprietary sampler or Wine as a requirement
+  kind: engine
+  id: proprietary-sampler-as-requirement
+  note: null
+- section: '11.5'
+  name: 'The Depths: organic heavy sound bed'
+  kind: profile
+  id: the-depths
+  note: null
+- section: '11.5'
+  name: 'Ritual: primitive plucked rhythm and reeds'
+  kind: profile
+  id: ritual
+  note: null
+- section: '11.5'
+  name: 'Desolation: fragile cold melody'
+  kind: profile
+  id: desolation
+  note: null
+- section: '11.5'
+  name: 'The Buried Machine: industrial decay'
+  kind: profile
+  id: the-buried-machine
+  note: null
+- section: '11.5'
+  name: 'Cathedral: solemn acoustic space'
+  kind: profile
+  id: cathedral
+  note: null
+- section: '11.5'
+  name: 'Frozen Earth: icy suspended textures'
+  kind: profile
+  id: frozen-earth
+  note: null
+- section: '11.5'
+  name: 'The Procession: monumental low percussion and brass'
+  kind: profile
+  id: the-procession
+  note: null
+- section: '11.5'
+  name: 'Black Tide: slow abstract environmental motion'
+  kind: profile
+  id: black-tide
+  note: null
+- section: '11.5'
+  name: 'Decay: unsettling resonances'
+  kind: profile
+  id: decay
+  note: null
+- section: '11.5'
+  name: 'Wandering Light: warm acoustic accents'
+  kind: profile
+  id: wandering-light
+  note: null
+- section: '11.5'
+  name: 'Ancient Voices: ritual vocal and reed atmosphere'
+  kind: profile
+  id: ancient-voices
+  note: null
+- section: '11.3'
+  name: Illustrative SFZ mappings (harmonium, round-robin percussion)
+  kind: reference
+  id: null
+  note: Illustrative placeholders, not shipped mappings; no loop endpoints are invented
+- section: '11.2'
+  name: Documented MIDI controller examples (Caveman Cosmonaut CC table and others)
+  kind: reference
+  id: null
+  note: Publisher facts that need engine tests; extracted from the installed edition at qualification, never copied as a global CC schema

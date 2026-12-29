@@ -87,3 +87,35 @@ Feature: Factory instrument library, capability catalogue and offline provisioni
     Given an operator-authorised temporary evaluation of a candidate in a scratch location on the OptiPlex
     When it measures resources, footprint, isolation and impact on existing playback and is then removed
     Then the installed Cue, its configuration, the recovery set and the V1 baseline tag are unchanged and no audio played without the operator
+
+  # ADR 0045 (owner decisions CR-01 to CR-08, 2026-12-29): the creative sound-resource catalogue. Implemented with synthetic fixtures only; nothing is acquired, installed, licensed, qualified or physically verified.
+
+  @status:implemented @spec:A56 @spec:§8.5 @adr:0045 @test:tests.test_resource_catalogue.ShippedCatalogueTests.test_a_genuine_muted_trumpet_is_its_own_source_and_distinct_from_open_brass @test:tests.test_resource_catalogue.ShippedCatalogueTests.test_display_names_explain_the_sound_and_originals_stay_as_aliases @test:tests.test_resource_catalogue.ShippedCatalogueTests.test_every_owner_named_product_family_is_present @test:tests.test_resource_catalogue.ShippedCatalogueTests.test_every_package_and_every_source_is_mapped_by_the_completeness_report @test:tests.test_resource_catalogue.ShippedCatalogueTests.test_it_loads_and_validates_with_no_problems @test:tests.test_resource_catalogue.ShippedCatalogueTests.test_no_engine_is_selected_and_nothing_is_marked_verified_or_unattended_without_a_url @test:tests.test_resource_catalogue.ShippedCatalogueTests.test_profiles_are_versioned_recipes_without_a_fixed_key_or_tempo @test:tests.test_resource_catalogue.ShippedCatalogueTests.test_the_counts_come_from_the_data_and_are_consistent @test:tests.test_resource_catalogue.ShippedCatalogueTests.test_the_repository_holds_no_third_party_payload @test:tests.test_resource_catalogue.ShippedCatalogueTests.test_the_validator_rejects_dishonest_entries @test:tests.test_resource_catalogue.ShippedCatalogueTests.test_unknown_facts_stay_explicit_and_proposed_defaults_are_labelled
+  Scenario: The complete catalogue is present, honest and mapped
+    Given the shipped structured catalogue of provider packages and sound sources
+    When it is loaded and validated
+    Then every concrete named candidate is a package or source with a completeness row, unknown facts are explicit, no licence is marked verified, no engine is selected and no payload is in the repository
+
+  @status:implemented @spec:A56 @adr:0045 @test:tests.test_resources_manager.SecureInstallTests.test_a_clean_archive_installs_atomically_and_records_identity @test:tests.test_resources_manager.SecureInstallTests.test_bombs_budgets_digests_and_sizes_are_bounded @test:tests.test_resources_manager.SecureInstallTests.test_collisions_executables_and_missing_samples_fail_closed @test:tests.test_resources_manager.SecureInstallTests.test_html_error_pages_and_unsupported_or_corrupt_archives_are_refused_honestly @test:tests.test_resources_manager.SecureInstallTests.test_nothing_in_the_archive_is_ever_run @test:tests.test_resources_manager.SecureInstallTests.test_unsafe_members_are_all_refused_and_nothing_is_extracted
+  Scenario: A provider archive is validated and installed safely or refused
+    Given an archive that is a web page, unsupported, unsafe, colliding, executable, a bomb or mismatched
+    When it is inspected and installed
+    Then it is refused with stable reasons, nothing is extracted or run, and a valid archive installs atomically and never replaces an installed version in place
+
+  @status:implemented @spec:A56 @adr:0045 @test:tests.test_resources_manager.EffectiveAvailabilityTests.test_all_gates_make_it_available_and_there_is_no_force_flag @test:tests.test_resources_manager.EffectiveAvailabilityTests.test_no_engine_selected_means_nothing_is_effective_on_engine_grounds @test:tests.test_resources_manager.EffectiveAvailabilityTests.test_nothing_is_available_until_every_gate_is_satisfied_and_each_reason_is_specific @test:tests.test_resources_manager.EffectiveAvailabilityTests.test_unavailable_storage_blocks_everything_without_a_fallback @test:tests.test_resources_manager.EnablementTests.test_a_group_toggle_never_overwrites_a_childs_own_choice @test:tests.test_resources_manager.EnablementTests.test_changes_need_management_mode_and_an_idle_appliance_and_a_current_revision @test:tests.test_resources_manager.EnablementTests.test_disabling_is_reversible_persistent_and_leaves_everything_else_alone @test:tests.test_resources_manager.EnablementTests.test_unknown_ids_are_refused_and_the_state_survives_a_corrupt_file_unreset
+  Scenario: Availability is derived and enablement is reversible, persistent and group-safe
+    Given installed, verified, licensed and qualified sources
+    When a source or a package group is disabled and re-enabled, in and out of MANAGEMENT or idle
+    Then availability is derived with specific reasons, there is no force flag, a group switch never overwrites a child's own choice, nothing else changes, and non-management or busy requests are refused
+
+  @status:implemented @spec:A56 @adr:0045 @test:tests.test_resources_manager.CeilingTests.test_the_ceiling_is_exactly_fifty_gibibytes_and_distinct_from_the_reserve @test:tests.test_resources_manager.ProvisioningPlanTests.test_a_failed_removal_leaves_the_state_unchanged @test:tests.test_resources_manager.ProvisioningPlanTests.test_a_plan_counts_archive_and_expansion_reports_conflicts_and_never_raises_the_ceiling @test:tests.test_resources_manager.ProvisioningPlanTests.test_lowering_the_ceiling_below_use_needs_an_operator_and_evicts_nothing @test:tests.test_resources_manager.ProvisioningPlanTests.test_the_creative_reserve_and_free_space_bound_the_plan @test:tests.test_resources_manager.ProvisioningPlanTests.test_uninstall_previews_impact_needs_confirmation_and_keeps_enablement_choices @test:tests.test_resources_manager.ProvisioningPlanTests.test_unknown_sizes_are_never_asserted_to_fit
+  Scenario: The 50 GiB ceiling bounds provisioning plans and never evicts
+    Given sizes known and unknown for the selected packages
+    When a provisioning plan is made, or the ceiling is lowered below usage
+    Then conflicts are reported with exact bytes, unknown sizes are never asserted to fit, the ceiling never rises and nothing is evicted
+
+  @status:implemented @spec:A56 @adr:0045 @test:tests.test_resources_manager.IndependenceTests.test_no_performance_path_module_imports_the_resource_package @test:tests.test_resources_manager.IndependenceTests.test_the_resource_package_has_no_network_or_process_capability @test:tests.test_resources_manager.IndependenceTests.test_the_state_document_is_plain_json_on_the_creative_filesystem_only
+  Scenario: Approved playback never depends on the resource catalogue
+    Given the playback and appliance modules
+    When their imports are examined
+    Then none imports the resource package, and the resource package has no network or process capability

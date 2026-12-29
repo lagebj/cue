@@ -1,0 +1,3093 @@
+# Catalogue transcription: owner document sections 5 (organic drones, synthesis and textures) and 8 (atmospheres, ambience and industrial sound design).
+# Documented facts only; `unknown` where the document is silent. Nothing here is acquired, licence-verified, installed or qualified.
+schema: 1
+packages:
+- package_id: karoryfer.string-cyborgs
+  section: '5.1'
+  display_name: String Cyborgs (organic bowed-string synthesizers)
+  summary: Three processed bowed-string instruments (double-bass and cello) played as oscillator-based drones and tension textures.
+  publisher: Karoryfer Samples
+  upstream_names:
+  - String Cyborgs
+  - Karoryfer String Cyborgs
+  resource_kind: sfz
+  engine:
+    candidates:
+    - sfizz
+    - Sforzando
+    selected: null
+    note: SFZ/sfizz and Sforzando are investigation or compatibility candidates only; no engine is selected by the catalogue. Compare with Sforzando where ARIA extensions
+      are needed. Sustained notes, detune/unison/noise and release behaviour must be confirmed in the chosen engine.
+  acquisition:
+    route: official_versioned_archive
+    unattended: true
+    official_page: https://shop.karoryfer.com/pages/free-string-cyborgs
+    artifact_url: https://github.com/sfzinstruments/karoryfer.string-cyborgs/releases/download/v1.001/Karoryfer.String_Cyborgs.v1.001.zip
+    version: '1.001'
+    expected_digest: null
+    instructions: Fetch the pinned v1.001 ZIP from the official GitHub release during authorised preparation only. Extract the entire release.
+  licence:
+    claimed: CC0-1.0 (publisher states CC0 for its free libraries)
+    evidence_url: https://shop.karoryfer.com/pages/free-samples
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: claimed_permitted
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Research licence from the owner catalogue (section 4): the publisher states CC0 for its free libraries. Not verified against the exact downloaded archive;
+      check the downloaded file and the official statement. No model-training permission is inferred. Cue never redistributes the raw assets regardless of the licence
+      (CR-02).'
+  install:
+    archive_type: zip
+    expected_bytes: null
+    notes: Stated 60 MB download, 224 WAV files, 43 presets (document; exact byte count not given). Extract the entire release; preserve programs, samples, presets
+      and bank registration files. Identify the named programs.
+  sources:
+  - source_id: karoryfer.string-cyborgs.ironface
+    display_name: Warm bowed double-bass drone
+    summary: Organic sustained low strings with a blendable distortion layer.
+    upstream_names:
+    - Ironface
+    family: organic_drone
+    tonal: tonal
+    character:
+    - dark
+    - warm
+    - bowed
+    - evolving
+    roles:
+    - harmonic_bed
+    - gradual_swell
+    - organic_texture
+    recommended_use: Slow harmonic bed under the band; warm double-bass character with a distortion blend. Do not treat as interchangeable with the other two String
+      Cyborgs patches.
+    avoid_when: Filter unnecessary sub frequencies while guitars and bass play.
+    registers: Low (warm double-bass); exact note range unknown
+    density: Slow, sustained bed; suited to sparse use
+    capabilities:
+      note_range: unknown
+      articulations: Processed and looped bowed double-bass used as oscillator, with distortion blend (publisher description)
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown (controller map must be extracted and verified from the SFZ; the document claims no CC numbers)
+      round_robins: unknown
+      sustain_release: Sustained looped notes; release behaviour to be confirmed in the chosen engine
+      loop: Looped bowed strings used as oscillators (publisher description)
+      tempo: unknown
+      polyphony: unknown
+    defaults:
+      status: proposal
+      proposal: One tonal centre or restrained intervals, slow fades, low layer gain, controlled detune; filter unnecessary subs while guitars and bass play.
+    notes: Detune, unison and noise behaviour must be confirmed in the chosen engine.
+  - source_id: karoryfer.string-cyborgs.blackheart
+    display_name: Cello noise and spectral tension
+    summary: Higher bowed cello with a noise layer for sporadic mid and high texture.
+    upstream_names:
+    - Blackheart
+    family: organic_drone
+    tonal: tonal
+    character:
+    - tense
+    - noisy
+    - bowed
+    - spectral
+    roles:
+    - sporadic_texture
+    - tension
+    - organic_texture
+    recommended_use: Sporadic mid/high texture; higher cello with noise. Not interchangeable with Ironface or Zinc.
+    avoid_when: unknown
+    registers: Mid to high (higher cello); exact note range unknown
+    density: Sporadic
+    capabilities:
+      note_range: unknown
+      articulations: Processed and looped bowed cello with noise (publisher description)
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown (controller map must be extracted and verified from the SFZ; the document claims no CC numbers)
+      round_robins: unknown
+      sustain_release: Release behaviour to be confirmed in the chosen engine
+      loop: Looped bowed strings used as oscillators (publisher description)
+      tempo: unknown
+      polyphony: unknown
+    defaults:
+      status: proposal
+      proposal: Restrained intervals, slow fades, low layer gain, controlled detune; use sporadically.
+  - source_id: karoryfer.string-cyborgs.zinc
+    display_name: Harsh bowed double-bass tension
+    summary: Hard-bowed bass with a bow-noise layer for aggressive tension and swells.
+    upstream_names:
+    - Zinc
+    family: organic_drone
+    tonal: tonal
+    character:
+    - harsh
+    - aggressive
+    - bowed
+    - noisy
+    roles:
+    - climax_swell
+    - tension
+    - organic_texture
+    recommended_use: Swells at climaxes; hard-bowed bass with a bow-noise layer. Not interchangeable with the other two String Cyborgs patches.
+    avoid_when: Filter unnecessary sub frequencies while guitars and bass play.
+    registers: Low (bass); exact note range unknown
+    density: Occasional swells
+    capabilities:
+      note_range: unknown
+      articulations: Processed and looped hard-bowed double-bass with bow-noise layer (publisher description)
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown (controller map must be extracted and verified from the SFZ; the document claims no CC numbers)
+      round_robins: unknown
+      sustain_release: Release behaviour to be confirmed in the chosen engine
+      loop: Looped bowed strings used as oscillators (publisher description)
+      tempo: unknown
+      polyphony: unknown
+    defaults:
+      status: proposal
+      proposal: Slow fades and low layer gain, controlled detune; reserve for climactic swells.
+  notes: Extract and verify controller maps from the SFZ; no CC numbers are claimed. Route distinct acoustic/processed variants into actual source profiles, preserving
+    upstream names.
+- package_id: karoryfer.caveman-cosmonaut
+  section: '5.2'
+  display_name: Caveman Cosmonaut (vintage transistor-organ synthesizer)
+  summary: Oscillator-based synthesizer built from recordings of a 1983 Polish Unitra B 11 transistor organ.
+  publisher: Karoryfer Samples
+  upstream_names:
+  - Caveman Cosmonaut
+  - Karoryfer Caveman Cosmonaut
+  resource_kind: sfz
+  engine:
+    candidates:
+    - Sforzando
+    - sfizz
+    selected: null
+    note: SFZ/sfizz and Sforzando are investigation or compatibility candidates only; no engine is selected by the catalogue. The publisher requires Sforzando 1.967+
+      for intended behaviour. Confirm controls against the renderer; WAVs may be usable for a new CC0 mapping if complex opcodes fail.
+  acquisition:
+    route: official_versioned_archive
+    unattended: true
+    official_page: https://shop.karoryfer.com/pages/free-caveman-cosmonaut
+    artifact_url: https://github.com/sfzinstruments/karoryfer.caveman-cosmonaut/releases/download/v1.001/Karoryfer.Caveman_Cosmonaut.v1.001.zip
+    version: '1.001'
+    expected_digest: null
+    instructions: 'Fetch the pinned v1.001 ZIP from the official GitHub release during authorised preparation only. Keep the archive intact. Repository with the CC
+      mapping: https://github.com/sfzinstruments/karoryfer.caveman-cosmonaut'
+  licence:
+    claimed: CC0-1.0 (publisher states CC0 for its free libraries)
+    evidence_url: https://shop.karoryfer.com/pages/free-samples
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: claimed_permitted
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Research licence from the owner catalogue (section 4): the publisher states CC0 for its free libraries. Not verified against the exact downloaded archive;
+      check the downloaded file and the official statement. No model-training permission is inferred. Cue never redistributes the raw assets regardless of the licence
+      (CR-02).'
+  install:
+    archive_type: zip
+    expected_bytes: null
+    notes: Stated 93 MB download, 370 samples (document; exact byte count not given). Keep the archive intact; use the actual SFZ programs; use the Sforzando bank
+      only when testing the original.
+  sources:
+  - source_id: karoryfer.caveman-cosmonaut.unstable-organ-drone
+    display_name: Unstable vintage organ drone
+    summary: Oscillator-based transistor-organ sound that breathes rather than sitting as a static chord.
+    upstream_names:
+    - Caveman Cosmonaut
+    - Unitra B 11
+    family: organic_drone
+    tonal: tonal
+    character:
+    - unstable
+    - vintage
+    - breathing
+    - dark
+    roles:
+    - organ_drone
+    - evolving_pad
+    - tonal_pulse
+    recommended_use: 'An organ that breathes rather than a static chord: light oscillator/unison variation, darker cutoff, long events. Curated subpatches are to
+      be labelled pad, tonal pulse, organ or evolving synth by their actual sound.'
+    avoid_when: unknown
+    registers: unknown
+    density: Long events (document); exact density unknown
+    capabilities:
+      note_range: unknown
+      articulations: Oscillator-based instrument recorded from a 1983 Polish Unitra B 11 transistor organ; 370 samples; exact program list unknown until the release
+        is inspected
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: A documented MIDI CC table exists (owner document section 11.2, not part of this assignment); some controllers overlap with standard MIDI parameter/channel-mode
+        semantics, so measured compatibility is required. No CC numbers are recorded here.
+      round_robins: unknown
+      sustain_release: unknown
+      loop: Oscillator-based instrument; loop behaviour not stated
+      tempo: unknown
+      polyphony: unknown
+    defaults:
+      status: proposal
+      proposal: Light oscillator/unison variation, darker cutoff, long events.
+    notes: Curated subpatches (pad, tonal pulse, organ, evolving synth) are not individually named in the owner document; they are to be catalogued as separate sources
+      by actual sound once the programs are inspected.
+- package_id: karoryfer.cowsynth
+  section: '5.3'
+  display_name: Cowsynth (medieval bagpipe-derived synthesizer)
+  summary: Bagpipe samples used as oscillators, in one-voice and eight-voice and natural and equal-tempered variants.
+  publisher: Karoryfer Samples
+  upstream_names:
+  - Cowsynth
+  - Karoryfer Cowsynth
+  resource_kind: sfz
+  engine:
+    candidates:
+    - Sforzando
+    - sfizz
+    selected: null
+    note: SFZ/sfizz and Sforzando are investigation or compatibility candidates only; no engine is selected by the catalogue. The developer warns that advanced controls
+      are Sforzando oriented. Qualify each preset individually.
+  acquisition:
+    route: official_versioned_archive
+    unattended: true
+    official_page: https://shop.karoryfer.com/pages/free-cowsynth
+    artifact_url: https://github.com/sfzinstruments/karoryfer.cowsynth/releases/download/v1.001/Karoryfer.Cowsynth.v1.001.zip
+    version: '1.001'
+    expected_digest: null
+    instructions: 'Fetch the pinned v1.001 ZIP from the official GitHub release during authorised preparation only. Actual filenames and notes: https://github.com/sfzinstruments/karoryfer.cowsynth'
+  licence:
+    claimed: CC0-1.0 (publisher states CC0 for its free libraries)
+    evidence_url: https://shop.karoryfer.com/pages/free-samples
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: claimed_permitted
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Research licence from the owner catalogue (section 4): the publisher states CC0 for its free libraries. Not verified against the exact downloaded archive;
+      check the downloaded file and the official statement. No model-training permission is inferred. Cue never redistributes the raw assets regardless of the licence
+      (CR-02).'
+  install:
+    archive_type: zip
+    expected_bytes: null
+    notes: 'Stated 13 MB (document; exact byte count not given). There is no generic plugin installer: keep the natural and tuned sample directories beside the SFZ
+      mappings.'
+  sources:
+  - source_id: karoryfer.cowsynth.lonely-pad
+    display_name: Sparse tuned pipe pad
+    summary: Sparse, desolate bagpipe-derived pad.
+    upstream_names:
+    - Cowsynth Lonely Pad
+    - cowsynth_lonely_pad.sfz
+    family: organic_drone
+    tonal: tonal
+    character:
+    - sparse
+    - desolate
+    - reedy
+    roles:
+    - pad
+    - sparse_bed
+    recommended_use: Sparse desolation.
+    avoid_when: Tame abrasive upper harmonics; favour slow swells.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: Bagpipe samples used as oscillators; one-voice and eight-voice, natural and equal-tempered variants exist in the package (which file is which
+        is not stated except as noted)
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: Advanced controls are Sforzando-oriented (developer warning); not mapped here
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults:
+      status: proposal
+      proposal: Slow swells, abrasive upper harmonics tamed; use equal temperament when the musical context dictates it.
+    notes: 'Source mapping file: cowsynth_lonely_pad.sfz. Never label a natural-tuned mapping as equal-tempered.'
+  - source_id: karoryfer.cowsynth.wheezy-pad
+    display_name: Unstable pipe pad
+    summary: Wheezing, unstable bagpipe-derived pad.
+    upstream_names:
+    - Cowsynth Wheezy Pad
+    - cowsynth_wheezy_pad.sfz
+    family: organic_drone
+    tonal: tonal
+    character:
+    - unstable
+    - wheezy
+    - reedy
+    roles:
+    - pad
+    - unease
+    recommended_use: Unstable pad texture.
+    avoid_when: Tame abrasive upper harmonics; favour slow swells.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: Bagpipe samples used as oscillators; one-voice and eight-voice, natural and equal-tempered variants exist in the package (which file is which
+        is not stated except as noted)
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: Advanced controls are Sforzando-oriented (developer warning); not mapped here
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults:
+      status: proposal
+      proposal: Slow swells, abrasive upper harmonics tamed; use equal temperament when the musical context dictates it.
+    notes: 'Source mapping file: cowsynth_wheezy_pad.sfz. Never label a natural-tuned mapping as equal-tempered.'
+  - source_id: karoryfer.cowsynth.asthmatic-pad
+    display_name: Dense ritual pipe pad
+    summary: Dense bagpipe-derived pad with a ritual feel.
+    upstream_names:
+    - Cowsynth Asthmatic Pad
+    - cowsynth_asthmatic_pad.sfz
+    family: organic_drone
+    tonal: tonal
+    character:
+    - dense
+    - ritualistic
+    - reedy
+    roles:
+    - pad
+    - ritual_bed
+    recommended_use: Dense pad texture.
+    avoid_when: Tame abrasive upper harmonics; favour slow swells.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: Bagpipe samples used as oscillators; one-voice and eight-voice, natural and equal-tempered variants exist in the package (which file is which
+        is not stated except as noted)
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: Advanced controls are Sforzando-oriented (developer warning); not mapped here
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults:
+      status: proposal
+      proposal: Slow swells, abrasive upper harmonics tamed; use equal temperament when the musical context dictates it.
+    notes: 'Source mapping file: cowsynth_asthmatic_pad.sfz. Never label a natural-tuned mapping as equal-tempered.'
+  - source_id: karoryfer.cowsynth.shifty-pad
+    display_name: Wide detuned pipe pad
+    summary: Detuned bagpipe-derived pad with a wide, shifting sound.
+    upstream_names:
+    - Cowsynth Shifty Pad
+    - cowsynth_shifty_pad.sfz
+    family: organic_drone
+    tonal: tonal
+    character:
+    - detuned
+    - wide
+    - shifting
+    roles:
+    - pad
+    - unease
+    recommended_use: Detuned pad texture.
+    avoid_when: Tame abrasive upper harmonics; favour slow swells.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: Bagpipe samples used as oscillators; one-voice and eight-voice, natural and equal-tempered variants exist in the package (which file is which
+        is not stated except as noted)
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: Advanced controls are Sforzando-oriented (developer warning); not mapped here
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults:
+      status: proposal
+      proposal: Slow swells, abrasive upper harmonics tamed; use equal temperament when the musical context dictates it.
+    notes: 'Source mapping file: cowsynth_shifty_pad.sfz. Never label a natural-tuned mapping as equal-tempered.'
+  - source_id: karoryfer.cowsynth.fancy-organ
+    display_name: Dark pipe organ
+    summary: Dark organ-like sound derived from bagpipe samples.
+    upstream_names:
+    - Cowsynth Fancy Organ
+    - cowsynth_fancy_organ.sfz
+    family: organic_drone
+    tonal: tonal
+    character:
+    - dark
+    - organ_like
+    - reedy
+    roles:
+    - organ_drone
+    - harmonic_bed
+    recommended_use: Dark organ.
+    avoid_when: Tame abrasive upper harmonics; favour slow swells.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: Bagpipe samples used as oscillators; one-voice and eight-voice, natural and equal-tempered variants exist in the package (which file is which
+        is not stated except as noted)
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: Advanced controls are Sforzando-oriented (developer warning); not mapped here
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults:
+      status: proposal
+      proposal: Slow swells, abrasive upper harmonics tamed; use equal temperament when the musical context dictates it.
+    notes: 'Source mapping file: cowsynth_fancy_organ.sfz. Never label a natural-tuned mapping as equal-tempered.'
+  - source_id: karoryfer.cowsynth.baggy
+    display_name: Medieval reed-like drone (Baggy variant)
+    summary: Bagpipe-style reed drone that simulates drone and keyswitch behaviour.
+    upstream_names:
+    - Cowsynth Baggy
+    - Baggy
+    family: organic_drone
+    tonal: tonal
+    character:
+    - medieval
+    - reedy
+    - droning
+    roles:
+    - reed_drone
+    - harmonic_bed
+    recommended_use: Medieval reed-like drone. Simulates bagpipe drone/keyswitch behaviour and requires exact tuning, range and keyswitch checks.
+    avoid_when: Tame abrasive upper harmonics; favour slow swells.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: Bagpipe samples used as oscillators; one-voice and eight-voice, natural and equal-tempered variants exist in the package (which file is which
+        is not stated except as noted)
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: Advanced controls are Sforzando-oriented (developer warning); not mapped here
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults:
+      status: proposal
+      proposal: Slow swells, abrasive upper harmonics tamed; use equal temperament when the musical context dictates it.
+    notes: The document names this variant without a filename or further detail; tuning, range and keyswitch behaviour are unknown until checked. Never label a natural-tuned
+      mapping as equal-tempered.
+  - source_id: karoryfer.cowsynth.doc
+    display_name: Medieval reed-like drone (Doc variant)
+    summary: Bagpipe-style reed drone that simulates drone and keyswitch behaviour.
+    upstream_names:
+    - Cowsynth Doc
+    - Doc
+    family: organic_drone
+    tonal: tonal
+    character:
+    - medieval
+    - reedy
+    - droning
+    roles:
+    - reed_drone
+    - harmonic_bed
+    recommended_use: Medieval reed-like drone. Simulates bagpipe drone/keyswitch behaviour and requires exact tuning, range and keyswitch checks.
+    avoid_when: Tame abrasive upper harmonics; favour slow swells.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: Bagpipe samples used as oscillators; one-voice and eight-voice, natural and equal-tempered variants exist in the package (which file is which
+        is not stated except as noted)
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: Advanced controls are Sforzando-oriented (developer warning); not mapped here
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults:
+      status: proposal
+      proposal: Slow swells, abrasive upper harmonics tamed; use equal temperament when the musical context dictates it.
+    notes: The document names this variant without a filename or further detail; tuning, range and keyswitch behaviour are unknown until checked. Never label a natural-tuned
+      mapping as equal-tempered.
+- package_id: shld.arturia-minifreak
+  section: '5.4'
+  display_name: Arturia MiniFreak sampled patches (SHLD free pack)
+  summary: 'Free SFZ multi-sampled MiniFreak patches: frozen, mechanical and soft atmospheric pads.'
+  publisher: SHLD (drolez.com)
+  upstream_names:
+  - Arturia MiniFreak
+  - MiniFreak free sampled pack
+  - SHLD
+  resource_kind: sfz
+  engine:
+    candidates:
+    - sfizz
+    - Sforzando
+    selected: null
+    note: SFZ/sfizz and Sforzando are investigation or compatibility candidates only; no engine is selected by the catalogue. SFZ multi-samples recorded from hardware
+      (16 or 24 bit according to the publisher). Retain correct patch identifiers, especially when rendered versions differ.
+  acquisition:
+    route: operator_assisted_checkout
+    unattended: false
+    official_page: https://drolez.com/blog/music/ableton-free-sound-packs.php
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: 'Obtain the free SFZ sampled edition from the official free pack list with acquisition links (https://drolez.com/blog/music/ableton-free-sound-packs.php);
+      an account or click-through may be required. No direct artifact URL, size or version is known from the owner document and none is to be guessed; resolve the
+      actual link from the official free links on a connected preparation host. Select only the free sampled edition (not hardware-preset-only, Ableton-only, paid
+      Patreon or commercial bundles). MiniFreak details: https://drolez.com/blog/music/arturia-minifreak-presets-samples.php'
+  licence:
+    claimed: CC0 (publisher states CC0 for its free sampled packs)
+    evidence_url: https://drolez.com/blog/music/ableton-free-sound-packs.php
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: claimed_permitted
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Research licence from the owner catalogue (section 4): CC0 for published free sampled packs; only the listed free edition, not paid Patreon bundles; verify
+      each individual archive. Not verified for any exact artifact. No model-training permission is inferred.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Actual size and version unknown (to be resolved from the official free links). Preserve the sample directory; verify loop and root pitch metadata. No DAW
+      or original hardware is required for a supported SFZ rendition. Factory controls of the original hardware are not implied by a sampled edition.
+  sources:
+  - source_id: shld.arturia-minifreak.frozentoundra
+    display_name: Frozen electronic atmosphere
+    summary: Cold, wide electronic texture.
+    upstream_names:
+    - FrozenToundra
+    - Arturia MiniFreak FrozenToundra
+    family: sampled_synth
+    tonal: tonal
+    character:
+    - cold
+    - wide
+    - frozen
+    roles:
+    - atmosphere
+    - pad
+    recommended_use: Cold, wide textures during quieter parts.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: Multi-sampled hardware patch (SFZ); individual patch layers unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: Factory controls of the original hardware are not implied by a sampled edition; unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: Loop and root pitch metadata must be verified; not stated
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+  - source_id: shld.arturia-minifreak.hillsfactory
+    display_name: Mechanical cinematic pad
+    summary: Pad with a mechanical, cinematic movement.
+    upstream_names:
+    - HillsFactory
+    - Arturia MiniFreak HillsFactory
+    family: sampled_synth
+    tonal: tonal
+    character:
+    - mechanical
+    - cinematic
+    - tense
+    roles:
+    - pad
+    - industrial_movement
+    recommended_use: Audition for industrial movement and tension.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: Multi-sampled hardware patch (SFZ); individual patch layers unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: Factory controls of the original hardware are not implied by a sampled edition; unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: Loop and root pitch metadata must be verified; not stated
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+  - source_id: shld.arturia-minifreak.verdantmeadows
+    display_name: Soft atmospheric synth pad (Verdant Meadows)
+    summary: Soft, airy pad for spacious transitional layers.
+    upstream_names:
+    - VerdantMeadows
+    - Arturia MiniFreak VerdantMeadows
+    family: sampled_synth
+    tonal: tonal
+    character:
+    - soft
+    - airy
+    - spacious
+    roles:
+    - pad
+    - transition_layer
+    recommended_use: Contrasting air and spacious transitional layers. Confirm individual sonic characteristics by audition.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: Multi-sampled hardware patch (SFZ); individual patch layers unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: Factory controls of the original hardware are not implied by a sampled edition; unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: Loop and root pitch metadata must be verified; not stated
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: The document groups VerdantMeadows, SereneLake and LushValley under one label; individual characters are unconfirmed.
+  - source_id: shld.arturia-minifreak.serenelake
+    display_name: Soft atmospheric synth pad (Serene Lake)
+    summary: Soft, airy pad for spacious transitional layers.
+    upstream_names:
+    - SereneLake
+    - Arturia MiniFreak SereneLake
+    family: sampled_synth
+    tonal: tonal
+    character:
+    - soft
+    - airy
+    - spacious
+    roles:
+    - pad
+    - transition_layer
+    recommended_use: Contrasting air and spacious transitional layers. Confirm individual sonic characteristics by audition.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: Multi-sampled hardware patch (SFZ); individual patch layers unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: Factory controls of the original hardware are not implied by a sampled edition; unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: Loop and root pitch metadata must be verified; not stated
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: The document groups VerdantMeadows, SereneLake and LushValley under one label; individual characters are unconfirmed.
+  - source_id: shld.arturia-minifreak.lushvalley
+    display_name: Soft atmospheric synth pad (Lush Valley)
+    summary: Soft, airy pad for spacious transitional layers.
+    upstream_names:
+    - LushValley
+    - Arturia MiniFreak LushValley
+    family: sampled_synth
+    tonal: tonal
+    character:
+    - soft
+    - airy
+    - spacious
+    roles:
+    - pad
+    - transition_layer
+    recommended_use: Contrasting air and spacious transitional layers. Confirm individual sonic characteristics by audition.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: Multi-sampled hardware patch (SFZ); individual patch layers unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: Factory controls of the original hardware are not implied by a sampled edition; unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: Loop and root pitch metadata must be verified; not stated
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: The document groups VerdantMeadows, SereneLake and LushValley under one label; individual characters are unconfirmed.
+- package_id: shld.korg-wavestate
+  section: '5.4'
+  display_name: Korg Wavestate sampled patches (SHLD free pack)
+  summary: 'Free SFZ multi-sampled Wavestate patches: drifting, dark organic and rain-like pads.'
+  publisher: SHLD (drolez.com)
+  upstream_names:
+  - Korg Wavestate
+  - Wavestate free sampled pack
+  - SHLD
+  resource_kind: sfz
+  engine:
+    candidates:
+    - sfizz
+    - Sforzando
+    selected: null
+    note: SFZ/sfizz and Sforzando are investigation or compatibility candidates only; no engine is selected by the catalogue. SFZ multi-samples recorded from hardware
+      (16 or 24 bit according to the publisher). Retain correct patch identifiers, especially when rendered versions differ.
+  acquisition:
+    route: operator_assisted_checkout
+    unattended: false
+    official_page: https://drolez.com/blog/music/ableton-free-sound-packs.php
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Obtain the free SFZ sampled edition from the official free pack list with acquisition links (https://drolez.com/blog/music/ableton-free-sound-packs.php);
+      an account or click-through may be required. No direct artifact URL, size or version is known from the owner document and none is to be guessed; resolve the
+      actual link from the official free links on a connected preparation host. Select only the free sampled edition (not hardware-preset-only, Ableton-only, paid
+      Patreon or commercial bundles).
+  licence:
+    claimed: CC0 (publisher states CC0 for its free sampled packs)
+    evidence_url: https://drolez.com/blog/music/ableton-free-sound-packs.php
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: claimed_permitted
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Research licence from the owner catalogue (section 4): CC0 for published free sampled packs; only the listed free edition, not paid Patreon bundles; verify
+      each individual archive. Not verified for any exact artifact. No model-training permission is inferred.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Actual size and version unknown (to be resolved from the official free links). Preserve the sample directory; verify loop and root pitch metadata. No DAW
+      or original hardware is required for a supported SFZ rendition. Factory controls of the original hardware are not implied by a sampled edition.
+  sources:
+  - source_id: shld.korg-wavestate.mistymountain
+    display_name: Mountain-like drifting synth pad
+    summary: Foggy, sustained drifting pad for the background.
+    upstream_names:
+    - MistyMountain
+    - Korg Wavestate MistyMountain
+    family: sampled_synth
+    tonal: tonal
+    character:
+    - foggy
+    - drifting
+    - sustained
+    roles:
+    - pad
+    - background_bed
+    recommended_use: Foggy sustained background.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: Multi-sampled hardware patch (SFZ); individual patch layers unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: Factory controls of the original hardware are not implied by a sampled edition; unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: Loop and root pitch metadata must be verified; not stated
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+  - source_id: shld.korg-wavestate.mossyforest
+    display_name: Dark organic electronic pad
+    summary: Subtly evolving dark electronic texture with an organic feel.
+    upstream_names:
+    - MossyForest
+    - Korg Wavestate MossyForest
+    family: sampled_synth
+    tonal: tonal
+    character:
+    - dark
+    - organic
+    - evolving
+    roles:
+    - pad
+    - texture
+    recommended_use: Subtly evolving texture; qualify character by ear.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: Multi-sampled hardware patch (SFZ); individual patch layers unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: Factory controls of the original hardware are not implied by a sampled edition; unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: Loop and root pitch metadata must be verified; not stated
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Character is described only loosely in the document; qualify by ear.
+  - source_id: shld.korg-wavestate.electricrain
+    display_name: Rain-like electronic atmosphere
+    summary: Textural, rain-like electronic motion rather than a melody.
+    upstream_names:
+    - ElectricRain
+    - Korg Wavestate ElectricRain
+    family: sampled_synth
+    tonal: tonal
+    character:
+    - rainy
+    - textural
+    - electronic
+    roles:
+    - atmosphere
+    - texture
+    recommended_use: Textural motion rather than a foreground melody.
+    avoid_when: As a foreground melody.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: Multi-sampled hardware patch (SFZ); individual patch layers unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: Factory controls of the original hardware are not implied by a sampled edition; unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: Loop and root pitch metadata must be verified; not stated
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+- package_id: shld.korg-minilogue-xd
+  section: '5.4'
+  display_name: Korg Minilogue XD sampled patches (SHLD free pack)
+  summary: 'Free SFZ multi-sampled Minilogue XD patch: dark, chaotic industrial synth atmosphere.'
+  publisher: SHLD (drolez.com)
+  upstream_names:
+  - Korg Minilogue XD
+  - Minilogue XD free sampled pack
+  - SHLD
+  resource_kind: sfz
+  engine:
+    candidates:
+    - sfizz
+    - Sforzando
+    selected: null
+    note: SFZ/sfizz and Sforzando are investigation or compatibility candidates only; no engine is selected by the catalogue. SFZ multi-samples recorded from hardware
+      (16 or 24 bit according to the publisher). Retain correct patch identifiers, especially when rendered versions differ.
+  acquisition:
+    route: operator_assisted_checkout
+    unattended: false
+    official_page: https://drolez.com/blog/music/ableton-free-sound-packs.php
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Obtain the free SFZ sampled edition from the official free pack list with acquisition links (https://drolez.com/blog/music/ableton-free-sound-packs.php);
+      an account or click-through may be required. No direct artifact URL, size or version is known from the owner document and none is to be guessed; resolve the
+      actual link from the official free links on a connected preparation host. Select only the free sampled edition (not hardware-preset-only, Ableton-only, paid
+      Patreon or commercial bundles).
+  licence:
+    claimed: CC0 (publisher states CC0 for its free sampled packs)
+    evidence_url: https://drolez.com/blog/music/ableton-free-sound-packs.php
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: claimed_permitted
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Research licence from the owner catalogue (section 4): CC0 for published free sampled packs; only the listed free edition, not paid Patreon bundles; verify
+      each individual archive. Not verified for any exact artifact. No model-training permission is inferred.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Actual size and version unknown (to be resolved from the official free links). Preserve the sample directory; verify loop and root pitch metadata. No DAW
+      or original hardware is required for a supported SFZ rendition. Factory controls of the original hardware are not implied by a sampled edition.
+  sources:
+  - source_id: shld.korg-minilogue-xd.darkelectric
+    display_name: Chaotic industrial synth atmosphere
+    summary: Mechanical tension with decaying electronics and dissonant interludes.
+    upstream_names:
+    - DarkElectric
+    - Korg Minilogue XD DarkElectric
+    family: sampled_synth
+    tonal: tonal
+    character:
+    - chaotic
+    - industrial
+    - dissonant
+    - decaying
+    roles:
+    - atmosphere
+    - tension
+    - interlude
+    recommended_use: Mechanical tension, decaying electronics, dissonant interludes.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: Multi-sampled hardware patch (SFZ); individual patch layers unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: Factory controls of the original hardware are not implied by a sampled edition; unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: Loop and root pitch metadata must be verified; not stated
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+- package_id: shld.behringer-pro-1
+  section: '5.4'
+  display_name: Behringer Pro-1 sampled patches (SHLD free packs)
+  summary: Free SFZ multi-sampled Behringer Pro-1 analog synth packs; the exact patch list is to be verified.
+  publisher: SHLD (drolez.com)
+  upstream_names:
+  - Behringer Pro-1
+  - Pro-1 free sampled packs
+  - SHLD
+  resource_kind: sfz
+  engine:
+    candidates:
+    - sfizz
+    - Sforzando
+    selected: null
+    note: SFZ/sfizz and Sforzando are investigation or compatibility candidates only; no engine is selected by the catalogue. SFZ multi-samples recorded from hardware
+      (16 or 24 bit according to the publisher). Retain correct patch identifiers, especially when rendered versions differ.
+  acquisition:
+    route: operator_assisted_checkout
+    unattended: false
+    official_page: https://drolez.com/blog/music/ableton-free-sound-packs.php
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Obtain the free SFZ sampled edition from the official free pack list with acquisition links (https://drolez.com/blog/music/ableton-free-sound-packs.php);
+      an account or click-through may be required. No direct artifact URL, size or version is known from the owner document and none is to be guessed; resolve the
+      actual link from the official free links on a connected preparation host. Select only the free sampled edition (not hardware-preset-only, Ableton-only, paid
+      Patreon or commercial bundles). The actual free Pro-1 patch list is unverified.
+  licence:
+    claimed: CC0 (publisher states CC0 for its free sampled packs)
+    evidence_url: https://drolez.com/blog/music/ableton-free-sound-packs.php
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: claimed_permitted
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Research licence from the owner catalogue (section 4): CC0 for published free sampled packs; only the listed free edition, not paid Patreon bundles; verify
+      each individual archive. Not verified for any exact artifact. No model-training permission is inferred.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Actual size and version unknown (to be resolved from the official free links). Preserve the sample directory; verify loop and root pitch metadata. No DAW
+      or original hardware is required for a supported SFZ rendition. Factory controls of the original hardware are not implied by a sampled edition.
+  sources:
+  - source_id: shld.behringer-pro-1.free-sampled-patches
+    display_name: Low-density analog synth pad or pulse
+    summary: Analog synth pad or pulse with low-density tonal movement; the actual free patch list is unverified.
+    upstream_names:
+    - Behringer Pro-1 free sampled packs
+    - Greenpad (if present)
+    family: analogue_synth
+    tonal: tonal
+    character:
+    - analog
+    - low_density
+    - moving
+    roles:
+    - pad
+    - tonal_pulse
+    recommended_use: Low-density tonal movement; check the actual free patch list and samples (for example Greenpad if present).
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: Multi-sampled hardware patch (SFZ); individual patch layers unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: Factory controls of the original hardware are not implied by a sampled edition; unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: Loop and root pitch metadata must be verified; not stated
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: The document does not name verified Pro-1 patches. This is a placeholder for the verified free patches (for example Greenpad if present); split into one
+      source per verified patch once the official list is checked.
+- package_id: karoryfer.scarypiano
+  section: '5.5'
+  display_name: Scarypiano (processed acoustic piano textures)
+  summary: Processed University of Iowa public-domain piano samples with three voice levels and release control.
+  publisher: Karoryfer Samples
+  upstream_names:
+  - Scarypiano
+  - Karoryfer Scarypiano
+  resource_kind: sfz
+  engine:
+    candidates:
+    - sfizz
+    - Sforzando
+    selected: null
+    note: SFZ/sfizz and Sforzando are investigation or compatibility candidates only; no engine is selected by the catalogue. The developer states Sforzando 1.822+.
+      Register the bank XML only if using Sforzando; do not modify the signed XML; create new open mappings independently if needed. Verify sfizz behaviour.
+  acquisition:
+    route: official_versioned_archive
+    unattended: true
+    official_page: https://github.com/sfzinstruments/karoryfer.scarypiano
+    artifact_url: https://github.com/sfzinstruments/karoryfer.scarypiano/releases/download/v1.002/Karoryfer.Scarypiano.v1.002.zip
+    version: '1.002'
+    expected_digest: null
+    instructions: 'Fetch the pinned v1.002 ZIP from the official GitHub release during authorised preparation only. Keep the release intact. README: https://github.com/sfzinstruments/karoryfer.scarypiano'
+  licence:
+    claimed: CC0-1.0 (publisher states CC0 for its free libraries)
+    evidence_url: https://shop.karoryfer.com/pages/free-samples
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_permitted
+    shared_use: claimed_permitted
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Research licence from the owner catalogue (section 4): the publisher states CC0 for its free libraries. Not verified against the exact downloaded archive;
+      check the downloaded file and the official statement. No model-training permission is inferred. Cue never redistributes the raw assets regardless of the licence
+      (CR-02). The samples are processed University of Iowa public-domain piano recordings.'
+  install:
+    archive_type: zip
+    expected_bytes: null
+    notes: Size not stated. Keep the release intact; register the bank XML only if using Sforzando and never modify the signed XML.
+  sources:
+  - source_id: karoryfer.scarypiano.distorted-eerie-piano
+    display_name: Distorted, eerie piano texture
+    summary: Processed acoustic piano for disquieting hits, fading resonance and distant fragments.
+    upstream_names:
+    - Scarypiano
+    - Karoryfer Scarypiano
+    family: processed_piano
+    tonal: tonal
+    character:
+    - eerie
+    - distorted
+    - disquieting
+    roles:
+    - unsettling_hit
+    - fading_resonance
+    - sparse_fragment
+    recommended_use: Occasional disquieting hits between sections, slow fading resonance or sparse distant fragments. Variant labels are to come from the actual programs.
+    avoid_when: unknown
+    registers: Use actual patch ranges (not stated in the document)
+    density: Occasional or sparse
+    capabilities:
+      note_range: unknown
+      articulations: Processed University of Iowa public-domain piano samples; three voice levels and release control documented; program list unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: Three voice levels (volumes on CC101/CC102/CC103)
+      controllers: 'Documented: CC100 controls release; CC101, CC102 and CC103 control the three voice volumes. Test whether the host intercepts these; avoid exposing
+        the controls until qualified.'
+      round_robins: unknown
+      sustain_release: Release control on CC100 (documented by the developer)
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults:
+      status: proposal
+      proposal: Occasional hits between sections or sparse distant fragments; slow fading resonance.
+    notes: Variant labels are to be derived from the actual programs, which the document does not list.
+- package_id: 99sounds.the-warehouse
+  section: '8'
+  display_name: The Warehouse (abandoned warehouse one-shots)
+  summary: 'SFZ/WAV one-shot collection of an abandoned warehouse: empty spaces, metal, electric lift and resonant impacts.'
+  publisher: 99Sounds
+  upstream_names:
+  - The Warehouse
+  resource_kind: sfz
+  engine:
+    candidates:
+    - sfizz
+    selected: null
+    note: SFZ/sfizz is an investigation candidate only; no engine is selected by the catalogue. Inspect the included SFZ maps; use permitted mappings and local indexing
+      rather than resaving into a distributed library.
+  acquisition:
+    route: operator_assisted_checkout
+    unattended: false
+    official_page: https://99sounds.org/the-warehouse/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Obtain from the official individual free download page; most expose a free archive or an external free checkout, and the page may require manual
+      interaction. Record the source URL and the actual archive version and hash once obtained; do not invent a direct link. No redistribution of the source audio.
+  licence:
+    claimed: '99Sounds licence: royalty-free for personal and commercial composition and sound design; modifications permitted'
+    evidence_url: https://99sounds.org/license/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Research licence from the owner catalogue (section 4): no standalone redistribution (including separate attachments); no restricted noise or sleep-app
+      use; private operator acquisition; no raw library export. Verify the exact music use. Not verified for any exact artifact. Shared use and model training are
+      not stated.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Stated 116 one-shots, 24-bit, 104 MB archive and 216 MB extracted (document; exact bytes not given). Archive type not stated. Keep exact format and original
+      samples; register original filenames under meaningful runtime labels; check sample rate, normalization, DC offset, headroom, clipping and mono fold-down.
+  sources:
+  - source_id: 99sounds.the-warehouse.natural-space
+    display_name: Abandoned industrial warehouse - natural space
+    summary: Empty, unsettling warehouse room tone with long natural reverberation.
+    upstream_names:
+    - The Warehouse
+    family: environmental
+    tonal: non_tonal
+    character:
+    - unsettling
+    - empty
+    - rusty
+    - spacious
+    roles:
+    - environment
+    - empty_space
+    recommended_use: Unsettling empty spaces. Natural acoustic reverberation is a feature; avoid automatically adding huge tails.
+    avoid_when: Adding large artificial reverb tails on top.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: SFZ group/key mapping of one-shots; groups unknown until the SFZ is inspected
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: One-shots (document); distinguish short and sustained events
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: The document gives these three display names for the package without stating which of the 116 one-shots belong to each; the mapping to SFZ groups is unknown
+      until inspected.
+  - source_id: 99sounds.the-warehouse.metal-strike
+    display_name: Warehouse metal strike
+    summary: Resonant metal impact from an abandoned warehouse.
+    upstream_names:
+    - The Warehouse
+    family: industrial_mechanical
+    tonal: non_tonal
+    character:
+    - metallic
+    - resonant
+    - rusty
+    roles:
+    - impact
+    - accent
+    recommended_use: Resonant impacts. Distinguish short and sustained events; validate noisy one-shots.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: SFZ group/key mapping of one-shots; groups unknown until the SFZ is inspected
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: One-shots (document); distinguish short and sustained events
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: 'See the note on the natural-space source: group membership is unknown.'
+  - source_id: 99sounds.the-warehouse.machinery-movement
+    display_name: Warehouse machinery movement
+    summary: Electric lift and mechanical movement sounds in a large empty space.
+    upstream_names:
+    - The Warehouse
+    family: industrial_mechanical
+    tonal: non_tonal
+    character:
+    - mechanical
+    - rusty
+    - electric
+    roles:
+    - movement
+    - texture
+    recommended_use: Rust and electric lift movement. Validate noisy one-shots; distinguish short and sustained events.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: SFZ group/key mapping of one-shots; groups unknown until the SFZ is inspected
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: One-shots (document); distinguish short and sustained events
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: 'See the note on the natural-space source: group membership is unknown.'
+  notes: Preserve SFZ group/key mapping.
+- package_id: 99sounds.cinematic-textures
+  section: '8'
+  display_name: Cinematic Textures (dark drones, synthesis and textures)
+  summary: WAV collection of drones, synthesis, textures and effects by Dronny Darko.
+  publisher: 99Sounds
+  upstream_names:
+  - Cinematic Textures
+  resource_kind: wav
+  engine:
+    candidates: []
+    selected: null
+    note: No engine is named by the document for these WAV files; no engine is selected by the catalogue. Use local indexing and permitted mappings; retain embedded
+      loop/root/BPM metadata.
+  acquisition:
+    route: operator_assisted_checkout
+    unattended: false
+    official_page: https://99sounds.org/cinematic-textures/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Obtain from the official individual free download page; most expose a free archive or an external free checkout, and the page may require manual
+      interaction. Record the source URL and the actual archive version and hash once obtained; do not invent a direct link. No redistribution of the source audio.
+  licence:
+    claimed: '99Sounds licence: royalty-free for personal and commercial composition and sound design; modifications permitted'
+    evidence_url: https://99sounds.org/license/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Research licence from the owner catalogue (section 4): no standalone redistribution (including separate attachments); no restricted noise or sleep-app
+      use; private operator acquisition; no raw library export. Verify the exact music use. Not verified for any exact artifact. Shared use and model training are
+      not stated.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: 'Stated 40 files, 24-bit/44.1 kHz, 429 MB content (document; exact bytes not given). Author: Dronny Darko. Archive type not stated. Keep exact format and
+      original samples; register original filenames under meaningful runtime labels; check sample rate, normalization, DC offset, headroom, clipping and mono fold-down.'
+  sources:
+  - source_id: 99sounds.cinematic-textures.dark-drone
+    display_name: Dark cinematic drone
+    summary: Deep, abstract darkness without an explicit melody.
+    upstream_names:
+    - Cinematic Textures
+    - Drone section
+    family: organic_drone
+    tonal: unknown
+    character:
+    - dark
+    - abstract
+    - deep
+    roles:
+    - drone
+    - dark_bed
+    recommended_use: Deep, abstract darkness without an explicit melody. Test tonal character.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: Long slow crossfade only where loops are prepared (document); loop status unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Section-to-label mapping is inferred from the section names (Drone, Synthesis, Textures, Effects); the document does not state it explicitly.
+  - source_id: 99sounds.cinematic-textures.abstract-texture
+    display_name: Abstract atmospheric texture
+    summary: Abstract atmospheric texture without an explicit melody.
+    upstream_names:
+    - Cinematic Textures
+    - Textures section
+    family: ambient_texture
+    tonal: unknown
+    character:
+    - abstract
+    - atmospheric
+    roles:
+    - texture
+    - bed
+    recommended_use: Deep, abstract darkness without an explicit melody; test tonal character.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: Long slow crossfade only where loops are prepared (document); loop status unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Section-to-label mapping is inferred; see the drone source.
+  - source_id: 99sounds.cinematic-textures.synthetic-ambience
+    display_name: Synthetic moving ambience
+    summary: Synthesised ambience with slow movement.
+    upstream_names:
+    - Cinematic Textures
+    - Synthesis section
+    family: ambient_texture
+    tonal: unknown
+    character:
+    - synthetic
+    - moving
+    - abstract
+    roles:
+    - texture
+    - movement
+    recommended_use: Abstract atmosphere without a melody; test tonal character.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: Long slow crossfade only where loops are prepared (document); loop status unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Section-to-label mapping is inferred; see the drone source.
+  - source_id: 99sounds.cinematic-textures.effects
+    display_name: Cinematic effect sounds
+    summary: Effect sounds from the Effects section of the collection.
+    upstream_names:
+    - Cinematic Textures
+    - Effects section
+    family: sound_design_one_shots
+    tonal: unknown
+    character:
+    - cinematic
+    roles:
+    - effect
+    - accent
+    recommended_use: unknown
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: Long slow crossfade only where loops are prepared (document); loop status unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: The document tells the Effects section to be curated separately but gives it no display name or description; this entry is implied and its character is
+      unknown.
+  notes: Curate the sections Drone, Synthesis, Textures and Effects separately.
+- package_id: 99sounds.magnetic-fields
+  section: '8'
+  display_name: Magnetic Fields (dusty mechanical soundscapes)
+  summary: WAV collection of 50 processed soundscapes by Matt Bowdler / The Unfinished.
+  publisher: 99Sounds
+  upstream_names:
+  - Magnetic Fields
+  resource_kind: wav
+  engine:
+    candidates: []
+    selected: null
+    note: No engine is named by the document for these WAV files; no engine is selected by the catalogue. Use local indexing and permitted mappings; retain embedded
+      loop/root/BPM metadata.
+  acquisition:
+    route: operator_assisted_checkout
+    unattended: false
+    official_page: https://99sounds.org/magnetic-fields/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Obtain from the official individual free download page; most expose a free archive or an external free checkout, and the page may require manual
+      interaction. Record the source URL and the actual archive version and hash once obtained; do not invent a direct link. No redistribution of the source audio.
+      Kontakt patches in the package are not required and cannot be consumed.
+  licence:
+    claimed: '99Sounds licence: royalty-free for personal and commercial composition and sound design; modifications permitted'
+    evidence_url: https://99sounds.org/license/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Research licence from the owner catalogue (section 4): no standalone redistribution (including separate attachments); no restricted noise or sleep-app
+      use; private operator acquisition; no raw library export. Verify the exact music use. Not verified for any exact artifact. Shared use and model training are
+      not stated.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Stated 50 processed soundscapes (document; size not stated). Kontakt patches are included but not required. Archive type not stated. Keep exact format
+      and original samples; register original filenames under meaningful runtime labels; check sample rate, normalization, DC offset, headroom, clipping and mono
+      fold-down.
+  sources:
+  - source_id: 99sounds.magnetic-fields.dusty-mechanical-soundscape
+    display_name: Dusty mechanical soundscape
+    summary: Processed soundscape of mechanical decay and distant motion.
+    upstream_names:
+    - Magnetic Fields
+    - Magnetic Fields soundscapes
+    family: ambient_texture
+    tonal: unknown
+    character:
+    - dusty
+    - mechanical
+    - decaying
+    - distant
+    roles:
+    - soundscape
+    - background
+    recommended_use: Mechanical decay and distant motion. Low gain and selective stereo placement; use sparingly. Some sources are processed vocal, field or rhythm
+      recordings; inspect tonal and tempo data instead of assuming unpitched.
+    avoid_when: Heavy or constant use.
+    registers: unknown
+    density: Sparse (use sparingly)
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown (some sources are processed rhythm recordings; inspect, do not assume)
+      polyphony: unknown
+    defaults:
+      status: proposal
+      proposal: Low gain and selective stereo placement; use sparingly.
+    notes: 50 processed soundscapes by Matt Bowdler / The Unfinished; the document does not split them into separately named groups.
+- package_id: 99sounds.interspace
+  section: '8'
+  display_name: InterSpace (abstract ambience, movement and one-shots)
+  summary: SFZ/WAV collection of 87 sounds in Atmosphere, Movement and Oneshot groups.
+  publisher: 99Sounds
+  upstream_names:
+  - InterSpace
+  resource_kind: sfz
+  engine:
+    candidates:
+    - sfizz
+    selected: null
+    note: SFZ/sfizz is an investigation candidate only; no engine is selected by the catalogue. Inspect the included SFZ maps; use permitted mappings and local indexing
+      rather than resaving into a distributed library.
+  acquisition:
+    route: operator_assisted_checkout
+    unattended: false
+    official_page: https://99sounds.org/interspace/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Obtain from the official individual free download page; most expose a free archive or an external free checkout, and the page may require manual
+      interaction. Record the source URL and the actual archive version and hash once obtained; do not invent a direct link. No redistribution of the source audio.
+      Verify official checkout availability; historic download-link issues have been reported.
+  licence:
+    claimed: '99Sounds licence: royalty-free for personal and commercial composition and sound design; modifications permitted'
+    evidence_url: https://99sounds.org/license/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Research licence from the owner catalogue (section 4): no standalone redistribution (including separate attachments); no restricted noise or sleep-app
+      use; private operator acquisition; no raw library export. Verify the exact music use. Not verified for any exact artifact. Shared use and model training are
+      not stated.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Stated 87 sounds, 24-bit (document; size not stated). Archive type not stated. Keep exact format and original samples; register original filenames under
+      meaningful runtime labels; check sample rate, normalization, DC offset, headroom, clipping and mono fold-down.
+  sources:
+  - source_id: 99sounds.interspace.atmosphere
+    display_name: Dystopian abstract ambience
+    summary: Abstract, dystopian atmosphere as a supportive bed.
+    upstream_names:
+    - InterSpace
+    - InterSpace Atmosphere group
+    family: ambient_texture
+    tonal: unknown
+    character:
+    - dystopian
+    - abstract
+    - atmospheric
+    roles:
+    - supportive_bed
+    recommended_use: Use atmosphere as a supportive bed.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: SFZ maps included; group mapping to be inspected
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: The document names three groups (Atmosphere, Movement, Oneshot) and three display labels; pairing is by role.
+  - source_id: 99sounds.interspace.movement
+    display_name: Distant moving texture
+    summary: Distant moving texture for transitions.
+    upstream_names:
+    - InterSpace
+    - InterSpace Movement group
+    family: ambient_texture
+    tonal: unknown
+    character:
+    - distant
+    - moving
+    roles:
+    - transition
+    recommended_use: Use movement for transitions.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: SFZ maps included; group mapping to be inspected
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+  - source_id: 99sounds.interspace.oneshot
+    display_name: Alien-like sonic accent
+    summary: Alien-sounding one-shot accent.
+    upstream_names:
+    - InterSpace
+    - InterSpace Oneshot group
+    family: sound_design_one_shots
+    tonal: unknown
+    character:
+    - alien
+    - abstract
+    roles:
+    - accent
+    recommended_use: Use one-shots for accents.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: SFZ maps included; group mapping to be inspected
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: One-shots (group name Oneshot)
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+  notes: Inspect the included SFZ maps.
+- package_id: 99sounds.project-pegasus
+  section: '8'
+  display_name: Project Pegasus (looped atmospheres, instruments and arps)
+  summary: 'WAV and Kontakt collection of 122 looped 24-bit samples: 19 arps, 50 atmospheres, 53 instruments.'
+  publisher: 99Sounds
+  upstream_names:
+  - Project Pegasus
+  resource_kind: wav
+  engine:
+    candidates: []
+    selected: null
+    note: No engine is named by the document for these WAV files; no engine is selected by the catalogue. Use local indexing and permitted mappings; retain embedded
+      loop/root/BPM metadata.
+  acquisition:
+    route: operator_assisted_checkout
+    unattended: false
+    official_page: https://99sounds.org/project-pegasus/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Obtain from the official individual free download page; most expose a free archive or an external free checkout, and the page may require manual
+      interaction. Record the source URL and the actual archive version and hash once obtained; do not invent a direct link. No redistribution of the source audio.
+      The Kontakt patches in the package are not required and cannot be consumed.
+  licence:
+    claimed: '99Sounds licence: royalty-free for personal and commercial composition and sound design; modifications permitted'
+    evidence_url: https://99sounds.org/license/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Research licence from the owner catalogue (section 4): no standalone redistribution (including separate attachments); no restricted noise or sleep-app
+      use; private operator acquisition; no raw library export. Verify the exact music use. Not verified for any exact artifact. Shared use and model training are
+      not stated.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Stated 122 looped 24-bit samples, 294 MB installed (document; exact bytes not given). Archive type not stated. Keep exact format and original samples;
+      register original filenames under meaningful runtime labels; check sample rate, normalization, DC offset, headroom, clipping and mono fold-down.
+  sources:
+  - source_id: 99sounds.project-pegasus.atmospheres
+    display_name: Looped atmospheric pad
+    summary: Looped atmospheric pads, mainly monophonic.
+    upstream_names:
+    - Project Pegasus
+    - Pegasus Atmospheres
+    family: ambient_texture
+    tonal: unknown
+    character:
+    - atmospheric
+    - looped
+    roles:
+    - pad
+    - bed
+    recommended_use: Atmospheric pad layers. Avoid extreme pitch-shift.
+    avoid_when: Extreme pitch-shift.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: Looped 24-bit samples; WAV loop metadata must be validated
+      tempo: unknown
+      polyphony: Mainly monophonic (author)
+    defaults: null
+    notes: 50 atmospheres (document count).
+  - source_id: 99sounds.project-pegasus.instruments
+    display_name: Sustained tonal instrument
+    summary: Sustained tonal instruments from the package instrument folder, suited to polyphony.
+    upstream_names:
+    - Project Pegasus
+    - Pegasus Instruments
+    family: sampled_synth
+    tonal: tonal
+    character:
+    - sustained
+    - tonal
+    roles:
+    - instrument
+    - harmonic_bed
+    recommended_use: Instrument folder suited to polyphony. Avoid extreme pitch-shift.
+    avoid_when: Extreme pitch-shift.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: Looped 24-bit samples; WAV loop metadata must be validated
+      tempo: unknown
+      polyphony: Suited to polyphony (author)
+    defaults: null
+    notes: 53 instruments (document count).
+  - source_id: 99sounds.project-pegasus.arps
+    display_name: Analog rhythmic arpeggio
+    summary: Analog-style arpeggio loops with an original tempo.
+    upstream_names:
+    - Project Pegasus
+    - Pegasus Arps
+    family: rhythmic_loop
+    tonal: tonal
+    character:
+    - analog
+    - arpeggiated
+    - rhythmic
+    roles:
+    - arpeggio
+    - rhythmic_movement
+    recommended_use: Arps referenced to C2; identify the original tempo separately. Avoid extreme pitch-shift. Kontakt host sync is not reproduced by raw playback.
+    avoid_when: Extreme pitch-shift; assuming it follows a band clock.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: Arps referenced to C2 (document)
+      articulations: unknown
+      tuning: Referenced to C2
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: Looped 24-bit samples; WAV loop metadata must be validated
+      tempo: Tempo-labelled loops; original tempo to be identified separately; Kontakt host sync is not reproduced by raw playback
+      polyphony: unknown
+    defaults: null
+    notes: 19 arps (document count).
+- package_id: 99sounds.samples-of-tenalach
+  section: '8'
+  display_name: Samples of Tenalach (experimental sound-design samples)
+  summary: SFZ/WAV royalty-free sample pack of 91 sounds in four categories, SFZ mapping by Avner M.
+  publisher: 99Sounds
+  upstream_names:
+  - Samples of Tenalach
+  resource_kind: sfz
+  engine:
+    candidates:
+    - sfizz
+    selected: null
+    note: SFZ/sfizz is an investigation candidate only; no engine is selected by the catalogue. Inspect the included SFZ maps; use permitted mappings and local indexing
+      rather than resaving into a distributed library.
+  acquisition:
+    route: operator_assisted_checkout
+    unattended: false
+    official_page: https://99sounds.org/samples-of-tenalach/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Obtain from the official individual free download page; most expose a free archive or an external free checkout, and the page may require manual
+      interaction. Record the source URL and the actual archive version and hash once obtained; do not invent a direct link. No redistribution of the source audio.
+      Use the separately released royalty-free sample pack only.
+  licence:
+    claimed: '99Sounds licence: royalty-free for personal and commercial composition and sound design; modifications permitted'
+    evidence_url: https://99sounds.org/license/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Research licence from the owner catalogue (section 4): no standalone redistribution (including separate attachments); no restricted noise or sleep-app
+      use; private operator acquisition; no raw library export. Verify the exact music use. Not verified for any exact artifact. Shared use and model training are
+      not stated.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Stated 91 sounds (document; size not stated). Archive type not stated. Keep exact format and original samples; register original filenames under meaningful
+      runtime labels; check sample rate, normalization, DC offset, headroom, clipping and mono fold-down.
+  sources:
+  - source_id: 99sounds.samples-of-tenalach.textural-movement
+    display_name: Otherworldly textural movement
+    summary: Unusual textural movement for transitional tension.
+    upstream_names:
+    - Samples of Tenalach
+    family: sound_design_one_shots
+    tonal: unknown
+    character:
+    - otherworldly
+    - unusual
+    roles:
+    - transition
+    - tension
+    recommended_use: Transitional tension, unusual sound design, non-standard textures. Inspect mapping and individual tonal metadata.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: The document names four categories without listing them; the split between the two display labels is unknown.
+  - source_id: 99sounds.samples-of-tenalach.accent
+    display_name: Experimental tonal or percussive accent
+    summary: Experimental accent sound, either tonal or percussive.
+    upstream_names:
+    - Samples of Tenalach
+    family: sound_design_one_shots
+    tonal: unknown
+    character:
+    - experimental
+    roles:
+    - accent
+    recommended_use: Unusual sound design accents. Inspect mapping and individual tonal metadata.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: The document names four categories without listing them; the split between the two display labels is unknown.
+- package_id: 99sounds.atmospherik-mekanisms
+  section: '8'
+  display_name: Atmospherik Mekanisms (found-object and mechanical sounds)
+  summary: 'WAV collection of 123 24-bit samples: field recordings, processed household and mechanical sounds, synthetic tones, risers and rhythmic material.'
+  publisher: 99Sounds
+  upstream_names:
+  - Atmospherik Mekanisms
+  resource_kind: wav
+  engine:
+    candidates: []
+    selected: null
+    note: No engine is named by the document for these WAV files; no engine is selected by the catalogue. Use local indexing and permitted mappings; retain embedded
+      loop/root/BPM metadata.
+  acquisition:
+    route: operator_assisted_checkout
+    unattended: false
+    official_page: https://99sounds.org/atmospherik-mekanisms/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Obtain from the official individual free download page; most expose a free archive or an external free checkout, and the page may require manual
+      interaction. Record the source URL and the actual archive version and hash once obtained; do not invent a direct link. No redistribution of the source audio.
+  licence:
+    claimed: '99Sounds licence: royalty-free for personal and commercial composition and sound design; modifications permitted'
+    evidence_url: https://99sounds.org/license/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Research licence from the owner catalogue (section 4): no standalone redistribution (including separate attachments); no restricted noise or sleep-app
+      use; private operator acquisition; no raw library export. Verify the exact music use. Not verified for any exact artifact. Shared use and model training are
+      not stated.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Stated 123 24-bit samples, 299 MB archive (document; exact bytes not given). Archive type not stated. Keep exact format and original samples; register
+      original filenames under meaningful runtime labels; check sample rate, normalization, DC offset, headroom, clipping and mono fold-down.
+  sources:
+  - source_id: 99sounds.atmospherik-mekanisms.found-object
+    display_name: Found-object atmosphere
+    summary: Processed household and found-object sounds forming an atmosphere.
+    upstream_names:
+    - Atmospherik Mekanisms
+    family: ambient_texture
+    tonal: non_tonal
+    character:
+    - found_object
+    - processed
+    roles:
+    - atmosphere
+    recommended_use: Field recordings and processed household/mechanical sounds. Do not make all material pitched.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown (rhythmic and tonal status to be inspected)
+      polyphony: unknown
+    defaults: null
+    notes: Group-to-label mapping not stated in the document; labelled by role.
+  - source_id: 99sounds.atmospherik-mekanisms.mechanical-field
+    display_name: Mechanical field recording
+    summary: Field recordings of mechanical sounds.
+    upstream_names:
+    - Atmospherik Mekanisms
+    family: industrial_mechanical
+    tonal: non_tonal
+    character:
+    - mechanical
+    - field_recording
+    roles:
+    - environment
+    - texture
+    recommended_use: Field recordings and processed mechanical sounds. Do not make all material pitched.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown (rhythmic and tonal status to be inspected)
+      polyphony: unknown
+    defaults: null
+    notes: Group-to-label mapping not stated in the document; labelled by role.
+  - source_id: 99sounds.atmospherik-mekanisms.reversed-resonance
+    display_name: Reversed resonance
+    summary: Reversed tails, risers and synthetic tones.
+    upstream_names:
+    - Atmospherik Mekanisms
+    family: sound_design_one_shots
+    tonal: unknown
+    character:
+    - reversed
+    - resonant
+    roles:
+    - riser
+    - transition
+    recommended_use: Reverse tails and movement selectively; inspect tonal status.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown (rhythmic and tonal status to be inspected)
+      polyphony: unknown
+    defaults: null
+    notes: Group-to-label mapping not stated in the document; labelled by role.
+  - source_id: 99sounds.atmospherik-mekanisms.experimental-rhythm
+    display_name: Experimental rhythm
+    summary: Experimental rhythmic material.
+    upstream_names:
+    - Atmospherik Mekanisms
+    family: rhythmic_loop
+    tonal: unknown
+    character:
+    - experimental
+    - rhythmic
+    roles:
+    - rhythm
+    recommended_use: Inspect rhythmic and tonal status before use.
+    avoid_when: Assuming it follows a band clock.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown (rhythmic material; tempo status to be inspected)
+      polyphony: unknown
+    defaults: null
+    notes: Group-to-label mapping not stated in the document; labelled by role.
+  notes: Register by real group with meaningful labels; do not make all material pitched.
+- package_id: 99sounds.cinematic-sound-effects
+  section: '8'
+  display_name: Cinematic Sound Effects (impacts and transitions)
+  summary: SFZ/WAV collection of 50 designed sounds.
+  publisher: 99Sounds
+  upstream_names:
+  - Cinematic Sound Effects
+  resource_kind: sfz
+  engine:
+    candidates:
+    - sfizz
+    selected: null
+    note: SFZ/sfizz is an investigation candidate only; no engine is selected by the catalogue. Inspect the included SFZ maps; use permitted mappings and local indexing
+      rather than resaving into a distributed library.
+  acquisition:
+    route: operator_assisted_checkout
+    unattended: false
+    official_page: https://99sounds.org/cinematic-sound-effects/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Obtain from the official individual free download page; most expose a free archive or an external free checkout, and the page may require manual
+      interaction. Record the source URL and the actual archive version and hash once obtained; do not invent a direct link. No redistribution of the source audio.
+  licence:
+    claimed: '99Sounds licence: royalty-free for personal and commercial composition and sound design; modifications permitted'
+    evidence_url: https://99sounds.org/license/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Research licence from the owner catalogue (section 4): no standalone redistribution (including separate attachments); no restricted noise or sleep-app
+      use; private operator acquisition; no raw library export. Verify the exact music use. Not verified for any exact artifact. Shared use and model training are
+      not stated.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Stated 50 designed sounds (document; size not stated). Archive type not stated. Keep exact format and original samples; register original filenames under
+      meaningful runtime labels; check sample rate, normalization, DC offset, headroom, clipping and mono fold-down.
+  sources:
+  - source_id: 99sounds.cinematic-sound-effects.impact
+    display_name: Cinematic impact
+    summary: Designed cinematic impact for sparse structural accents.
+    upstream_names:
+    - Cinematic Sound Effects
+    family: sound_design_one_shots
+    tonal: non_tonal
+    character:
+    - cinematic
+    - impactful
+    roles:
+    - impact
+    - accent
+    recommended_use: Sparse structure accents.
+    avoid_when: Generic oversized trailer impacts dominating the band.
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown (do not assume tempo)
+      polyphony: unknown
+    defaults: null
+    notes: The document lists three display names for 50 designed sounds without stating which sounds belong to which; confirm actual mapping and levels.
+  - source_id: 99sounds.cinematic-sound-effects.tension-transition
+    display_name: Tension transition
+    summary: Designed transition building tension.
+    upstream_names:
+    - Cinematic Sound Effects
+    family: sound_design_one_shots
+    tonal: unknown
+    character:
+    - tense
+    - cinematic
+    roles:
+    - transition
+    - tension
+    recommended_use: Tension and transitions.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown (do not assume tempo)
+      polyphony: unknown
+    defaults: null
+    notes: The document lists three display names for 50 designed sounds without stating which sounds belong to which; confirm actual mapping and levels.
+  - source_id: 99sounds.cinematic-sound-effects.abstract-effect
+    display_name: Abstract effect
+    summary: Abstract designed effect sound.
+    upstream_names:
+    - Cinematic Sound Effects
+    family: sound_design_one_shots
+    tonal: unknown
+    character:
+    - abstract
+    roles:
+    - accent
+    recommended_use: Sparse accents.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown (do not assume tempo)
+      polyphony: unknown
+    defaults: null
+    notes: The document lists three display names for 50 designed sounds without stating which sounds belong to which; confirm actual mapping and levels.
+- package_id: 99sounds.rain-and-thunder
+  section: '8'
+  display_name: Rain and Thunder (natural rain and thunder)
+  summary: WAV collection of 64 stereo 24-bit/44.1 kHz rain and thunder sounds.
+  publisher: 99Sounds
+  upstream_names:
+  - Rain and Thunder
+  resource_kind: wav
+  engine:
+    candidates: []
+    selected: null
+    note: No engine is named by the document for these WAV files; no engine is selected by the catalogue. Use local indexing and permitted mappings; retain embedded
+      loop/root/BPM metadata.
+  acquisition:
+    route: operator_assisted_checkout
+    unattended: false
+    official_page: https://99sounds.org/rain-and-thunder/
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: Obtain from the official individual free download page; most expose a free archive or an external free checkout, and the page may require manual
+      interaction. Record the source URL and the actual archive version and hash once obtained; do not invent a direct link. No redistribution of the source audio.
+  licence:
+    claimed: '99Sounds licence: royalty-free for personal and commercial composition and sound design; modifications permitted'
+    evidence_url: https://99sounds.org/license/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Research licence from the owner catalogue (section 4): no standalone redistribution (including separate attachments); no restricted noise or sleep-app
+      use; private operator acquisition; no raw library export. Verify the exact music use. Not verified for any exact artifact. Shared use and model training are
+      not stated.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Stated 64 stereo 24-bit/44.1 kHz sounds, 659 MB content (document; exact bytes not given). Archive type not stated. Keep exact format and original samples;
+      register original filenames under meaningful runtime labels; check sample rate, normalization, DC offset, headroom, clipping and mono fold-down.
+  sources:
+  - source_id: 99sounds.rain-and-thunder.thunder
+    display_name: Distant thunder
+    summary: Thunder hits with very high peak levels.
+    upstream_names:
+    - Rain and Thunder
+    - Thunder
+    family: environmental
+    tonal: non_tonal
+    character:
+    - distant
+    - low
+    - natural
+    roles:
+    - impact
+    - environment
+    recommended_use: Natural environment, low-density intros. Level-match and validate; thunder hits may have very high peak levels, so do not assume normalized means
+      safe. Check unnecessary lows (around or below 60 Hz).
+    avoid_when: Literal weather effects unless useful.
+    registers: Check lows around and below 60 Hz
+    density: Low density
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: Stereo (64 stereo 24-bit/44.1 kHz sounds, document)
+      dynamics: Thunder hits may have very high peak levels; normalized does not mean safe
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Distinguish designed rain loops from thunder hits.
+  - source_id: 99sounds.rain-and-thunder.rain
+    display_name: Rain ambience - natural environment
+    summary: Natural rain environment, with designed rain loops.
+    upstream_names:
+    - Rain and Thunder
+    - Rain
+    family: environmental
+    tonal: non_tonal
+    character:
+    - natural
+    - rainy
+    roles:
+    - environment
+    - background
+    recommended_use: Natural environment and low-density intros; distinguish designed rain loops. Check unnecessary lows (around or below 60 Hz).
+    avoid_when: Literal weather effects unless useful.
+    registers: Check lows around and below 60 Hz
+    density: Low density
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: Stereo (64 stereo 24-bit/44.1 kHz sounds, document)
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: Designed rain loops exist (document); loop points to be verified
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: Distinguish designed rain loops from thunder hits.
+- package_id: 99sounds.antigen
+  section: '8'
+  display_name: Antigen (99Sounds collection)
+  summary: Otherworldly ambient drone and noise textures by Dronny Darko.
+  publisher: 99Sounds
+  upstream_names:
+  - Antigen
+  resource_kind: wav
+  engine:
+    candidates: []
+    selected: null
+    note: No engine is named by the document for these WAV files; no engine is selected by the catalogue. Use local indexing and permitted mappings; retain embedded
+      loop/root/BPM metadata.
+  acquisition:
+    route: unresolved
+    unattended: false
+    official_page: null
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: 'The owner document lists this collection only under the official 99Sounds catalogue (https://99sounds.org/sounds/) without a confirmed product-specific
+      URL or edition. No official artifact URL is known: use the named item in the official source catalogue and resolve its official archive or free checkout during
+      integration. Do not invent URLs. Collection to resolve: Antigen.'
+  licence:
+    claimed: '99Sounds licence: royalty-free for personal and commercial composition and sound design; modifications permitted'
+    evidence_url: https://99sounds.org/license/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Research licence from the owner catalogue (section 4): no standalone redistribution (including separate attachments); no restricted noise or sleep-app
+      use; private operator acquisition; no raw library export. Verify the exact music use. Not verified for any exact artifact. Shared use and model training are
+      not stated.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: 'Exact edition and size not stated (document: exact edition/URL from the official catalogue). Archive type not stated. Keep exact format and original samples;
+      register original filenames under meaningful runtime labels; check sample rate, normalization, DC offset, headroom, clipping and mono fold-down.'
+  sources:
+  - source_id: 99sounds.antigen.main
+    display_name: Dark ambient drone and noise
+    summary: Otherworldly ambient drone and noise textures by Dronny Darko.
+    upstream_names:
+    - Antigen
+    family: organic_drone
+    tonal: unknown
+    character:
+    - dark
+    - otherworldly
+    - noisy
+    roles:
+    - drone
+    - texture
+    recommended_use: Otherworldly ambient textures; inspect sustained or intermittent behaviour and keep the mix safe. Resolve the collection-specific official link
+      prior to automated install.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown (inspect sustained versus intermittent behaviour)
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: 'Author: Dronny Darko (document).'
+- package_id: 99sounds.drones
+  section: '8'
+  display_name: Drones (99Sounds collection)
+  summary: Long, low, evolving atmospheric drone layers.
+  publisher: 99Sounds
+  upstream_names:
+  - Drones
+  resource_kind: wav
+  engine:
+    candidates: []
+    selected: null
+    note: No engine is named by the document for these WAV files; no engine is selected by the catalogue. Use local indexing and permitted mappings; retain embedded
+      loop/root/BPM metadata.
+  acquisition:
+    route: unresolved
+    unattended: false
+    official_page: null
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: 'The owner document lists this collection only under the official 99Sounds catalogue (https://99sounds.org/sounds/) without a confirmed product-specific
+      URL or edition. No official artifact URL is known: use the named item in the official source catalogue and resolve its official archive or free checkout during
+      integration. Do not invent URLs. Collection to resolve: Drones.'
+  licence:
+    claimed: '99Sounds licence: royalty-free for personal and commercial composition and sound design; modifications permitted'
+    evidence_url: https://99sounds.org/license/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Research licence from the owner catalogue (section 4): no standalone redistribution (including separate attachments); no restricted noise or sleep-app
+      use; private operator acquisition; no raw library export. Verify the exact music use. Not verified for any exact artifact. Shared use and model training are
+      not stated.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: 'Exact edition not stated (document: exact edition from the official catalogue). Archive type not stated. Keep exact format and original samples; register
+      original filenames under meaningful runtime labels; check sample rate, normalization, DC offset, headroom, clipping and mono fold-down.'
+  sources:
+  - source_id: 99sounds.drones.main
+    display_name: Deep evolving drone - Red Fog
+    summary: Long, low, evolving atmospheric drone layers.
+    upstream_names:
+    - Drones
+    - Red Fog
+    family: organic_drone
+    tonal: unknown
+    character:
+    - deep
+    - evolving
+    - foggy
+    roles:
+    - drone
+    - atmospheric_layer
+    recommended_use: Long low-density atmospheric layers. Check pitch, loopability and whether wet effects are already baked.
+    avoid_when: unknown
+    registers: unknown
+    density: Low density
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown (check pitch)
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown (check loopability)
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+    notes: The document labels this "Deep evolving drone - Red Fog"; "Red Fog" is retained as an upstream alias, its exact meaning (edition or title) is not stated.
+- package_id: 99sounds.underground-sounds
+  section: '8'
+  display_name: Underground Sounds (99Sounds collection)
+  summary: Organic earth and ground vibration texture from Icelandic geophone recordings.
+  publisher: 99Sounds
+  upstream_names:
+  - Underground Sounds
+  resource_kind: wav
+  engine:
+    candidates: []
+    selected: null
+    note: No engine is named by the document for these WAV files; no engine is selected by the catalogue. Use local indexing and permitted mappings; retain embedded
+      loop/root/BPM metadata.
+  acquisition:
+    route: unresolved
+    unattended: false
+    official_page: null
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: 'The owner document lists this collection only under the official 99Sounds catalogue (https://99sounds.org/sounds/) without a confirmed product-specific
+      URL or edition. No official artifact URL is known: use the named item in the official source catalogue and resolve its official archive or free checkout during
+      integration. Do not invent URLs. Collection to resolve: Underground Sounds.'
+  licence:
+    claimed: '99Sounds licence: royalty-free for personal and commercial composition and sound design; modifications permitted'
+    evidence_url: https://99sounds.org/license/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Research licence from the owner catalogue (section 4): no standalone redistribution (including separate attachments); no restricted noise or sleep-app
+      use; private operator acquisition; no raw library export. Verify the exact music use. Not verified for any exact artifact. Shared use and model training are
+      not stated.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: Icelandic geophone recordings; exact edition from the catalogue (document). Archive type not stated. Keep exact format and original samples; register original
+      filenames under meaningful runtime labels; check sample rate, normalization, DC offset, headroom, clipping and mono fold-down.
+  sources:
+  - source_id: 99sounds.underground-sounds.main
+    display_name: Subterranean environmental recordings
+    summary: Organic earth and ground vibration texture from Icelandic geophone recordings.
+    upstream_names:
+    - Underground Sounds
+    family: environmental
+    tonal: non_tonal
+    character:
+    - subterranean
+    - organic
+    - rumbling
+    roles:
+    - environment
+    - texture
+    recommended_use: Organic earth/ground vibration texture; control rumble and headroom. Verify source characteristics and actual loop points before sustain.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown (verify actual loop points before sustaining)
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+- package_id: 99sounds.electromagnetic-sounds
+  section: '8'
+  display_name: Electromagnetic Sounds (99Sounds collection)
+  summary: Sparse, unstable electronic noise and glitches.
+  publisher: 99Sounds
+  upstream_names:
+  - Electromagnetic Sounds
+  resource_kind: wav
+  engine:
+    candidates: []
+    selected: null
+    note: No engine is named by the document for these WAV files; no engine is selected by the catalogue. Use local indexing and permitted mappings; retain embedded
+      loop/root/BPM metadata.
+  acquisition:
+    route: unresolved
+    unattended: false
+    official_page: null
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: 'The owner document lists this collection only under the official 99Sounds catalogue (https://99sounds.org/sounds/) without a confirmed product-specific
+      URL or edition. No official artifact URL is known: use the named item in the official source catalogue and resolve its official archive or free checkout during
+      integration. Do not invent URLs. Collection to resolve: Electromagnetic Sounds.'
+  licence:
+    claimed: '99Sounds licence: royalty-free for personal and commercial composition and sound design; modifications permitted'
+    evidence_url: https://99sounds.org/license/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Research licence from the owner catalogue (section 4): no standalone redistribution (including separate attachments); no restricted noise or sleep-app
+      use; private operator acquisition; no raw library export. Verify the exact music use. Not verified for any exact artifact. Shared use and model training are
+      not stated.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: 'Exact edition not stated (document: exact edition from the catalogue). Archive type not stated. Keep exact format and original samples; register original
+      filenames under meaningful runtime labels; check sample rate, normalization, DC offset, headroom, clipping and mono fold-down.'
+  sources:
+  - source_id: 99sounds.electromagnetic-sounds.main
+    display_name: Electrical static and electromagnetic glitches
+    summary: Sparse, unstable electronic noise and glitches.
+    upstream_names:
+    - Electromagnetic Sounds
+    family: sound_design_one_shots
+    tonal: non_tonal
+    character:
+    - unstable
+    - harsh
+    - glitchy
+    roles:
+    - accent
+    - noise
+    recommended_use: Sparse unstable electronic noise, not a tonal synth by default. Control harsh highs.
+    avoid_when: Constant hiss.
+    registers: unknown
+    density: Sparse
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+- package_id: 99sounds.radiophonic-atmospheres
+  section: '8'
+  display_name: Radiophonic Atmospheres (99Sounds collection)
+  summary: Old-school electronic movement and contrast.
+  publisher: 99Sounds
+  upstream_names:
+  - Radiophonic Atmospheres
+  resource_kind: wav
+  engine:
+    candidates: []
+    selected: null
+    note: No engine is named by the document for these WAV files; no engine is selected by the catalogue. Use local indexing and permitted mappings; retain embedded
+      loop/root/BPM metadata.
+  acquisition:
+    route: unresolved
+    unattended: false
+    official_page: null
+    artifact_url: null
+    version: null
+    expected_digest: null
+    instructions: 'The owner document lists this collection only under the official 99Sounds catalogue (https://99sounds.org/sounds/) without a confirmed product-specific
+      URL or edition. No official artifact URL is known: use the named item in the official source catalogue and resolve its official archive or free checkout during
+      integration. Do not invent URLs. Collection to resolve: Radiophonic Atmospheres.'
+  licence:
+    claimed: '99Sounds licence: royalty-free for personal and commercial composition and sound design; modifications permitted'
+    evidence_url: https://99sounds.org/license/
+    attribution: null
+    commercial_use: claimed_permitted
+    redistribution: claimed_not_permitted
+    shared_use: unverified
+    modification: claimed_permitted
+    model_training: unverified
+    verified_for_exact_artifact: false
+    notes: 'Research licence from the owner catalogue (section 4): no standalone redistribution (including separate attachments); no restricted noise or sleep-app
+      use; private operator acquisition; no raw library export. Verify the exact music use. Not verified for any exact artifact. Shared use and model training are
+      not stated.'
+  install:
+    archive_type: unknown
+    expected_bytes: null
+    notes: 'Exact edition not stated (document: exact edition from the catalogue). Archive type not stated. Keep exact format and original samples; register original
+      filenames under meaningful runtime labels; check sample rate, normalization, DC offset, headroom, clipping and mono fold-down.'
+  sources:
+  - source_id: 99sounds.radiophonic-atmospheres.main
+    display_name: Experimental radiophonic textures
+    summary: Old-school electronic movement and contrast.
+    upstream_names:
+    - Radiophonic Atmospheres
+    family: ambient_texture
+    tonal: unknown
+    character:
+    - experimental
+    - old_school
+    - electronic
+    roles:
+    - texture
+    - contrast
+    recommended_use: Unusual old-school electronic movement and contrast; identify sustained versus transient elements.
+    avoid_when: unknown
+    registers: unknown
+    density: unknown
+    capabilities:
+      note_range: unknown
+      articulations: unknown
+      tuning: unknown
+      stereo: unknown
+      dynamics: unknown
+      controllers: unknown
+      round_robins: unknown
+      sustain_release: unknown
+      loop: unknown
+      tempo: unknown
+      polyphony: unknown
+    defaults: null
+completeness:
+- section: '5.1'
+  name: String Cyborgs
+  kind: package
+  id: karoryfer.string-cyborgs
+  note: null
+- section: '5.1'
+  name: Ironface
+  kind: source
+  id: karoryfer.string-cyborgs.ironface
+  note: null
+- section: '5.1'
+  name: Blackheart
+  kind: source
+  id: karoryfer.string-cyborgs.blackheart
+  note: null
+- section: '5.1'
+  name: Zinc
+  kind: source
+  id: karoryfer.string-cyborgs.zinc
+  note: null
+- section: '5.2'
+  name: Caveman Cosmonaut
+  kind: package
+  id: karoryfer.caveman-cosmonaut
+  note: null
+- section: '5.2'
+  name: Caveman Cosmonaut organ drone
+  kind: source
+  id: karoryfer.caveman-cosmonaut.unstable-organ-drone
+  note: null
+- section: '5.2'
+  name: Caveman Cosmonaut curated subpatches (pad, tonal pulse, organ, evolving synth)
+  kind: reference
+  id: null
+  note: Subpatch names are not given in the document; they are to be catalogued as sources once the programs are inspected. The single structured source covers the
+    organ.
+- section: '5.3'
+  name: Cowsynth
+  kind: package
+  id: karoryfer.cowsynth
+  note: null
+- section: '5.3'
+  name: Lonely Pad (cowsynth_lonely_pad.sfz)
+  kind: source
+  id: karoryfer.cowsynth.lonely-pad
+  note: null
+- section: '5.3'
+  name: Wheezy Pad (cowsynth_wheezy_pad.sfz)
+  kind: source
+  id: karoryfer.cowsynth.wheezy-pad
+  note: null
+- section: '5.3'
+  name: Asthmatic Pad (cowsynth_asthmatic_pad.sfz)
+  kind: source
+  id: karoryfer.cowsynth.asthmatic-pad
+  note: null
+- section: '5.3'
+  name: Shifty Pad (cowsynth_shifty_pad.sfz)
+  kind: source
+  id: karoryfer.cowsynth.shifty-pad
+  note: null
+- section: '5.3'
+  name: Fancy Organ (cowsynth_fancy_organ.sfz)
+  kind: source
+  id: karoryfer.cowsynth.fancy-organ
+  note: null
+- section: '5.3'
+  name: Baggy
+  kind: source
+  id: karoryfer.cowsynth.baggy
+  note: null
+- section: '5.3'
+  name: Doc
+  kind: source
+  id: karoryfer.cowsynth.doc
+  note: null
+- section: '5.4'
+  name: Arturia MiniFreak
+  kind: package
+  id: shld.arturia-minifreak
+  note: null
+- section: '5.4'
+  name: Korg Wavestate
+  kind: package
+  id: shld.korg-wavestate
+  note: null
+- section: '5.4'
+  name: Korg Minilogue XD
+  kind: package
+  id: shld.korg-minilogue-xd
+  note: null
+- section: '5.4'
+  name: Behringer Pro-1
+  kind: package
+  id: shld.behringer-pro-1
+  note: null
+- section: '5.4'
+  name: Arturia MiniFreak - FrozenToundra
+  kind: source
+  id: shld.arturia-minifreak.frozentoundra
+  note: null
+- section: '5.4'
+  name: Arturia MiniFreak - HillsFactory
+  kind: source
+  id: shld.arturia-minifreak.hillsfactory
+  note: null
+- section: '5.4'
+  name: Arturia MiniFreak - VerdantMeadows
+  kind: source
+  id: shld.arturia-minifreak.verdantmeadows
+  note: null
+- section: '5.4'
+  name: Arturia MiniFreak - SereneLake
+  kind: source
+  id: shld.arturia-minifreak.serenelake
+  note: null
+- section: '5.4'
+  name: Arturia MiniFreak - LushValley
+  kind: source
+  id: shld.arturia-minifreak.lushvalley
+  note: null
+- section: '5.4'
+  name: Korg Wavestate - MistyMountain
+  kind: source
+  id: shld.korg-wavestate.mistymountain
+  note: null
+- section: '5.4'
+  name: Korg Wavestate - MossyForest
+  kind: source
+  id: shld.korg-wavestate.mossyforest
+  note: null
+- section: '5.4'
+  name: Korg Wavestate - ElectricRain
+  kind: source
+  id: shld.korg-wavestate.electricrain
+  note: null
+- section: '5.4'
+  name: Korg Minilogue XD - DarkElectric
+  kind: source
+  id: shld.korg-minilogue-xd.darkelectric
+  note: null
+- section: '5.4'
+  name: Behringer Pro-1 - free sampled packs
+  kind: source
+  id: shld.behringer-pro-1.free-sampled-patches
+  note: null
+- section: '5.4'
+  name: SHLD official free pack list
+  kind: reference
+  id: null
+  note: Official list of free packs with acquisition links (https://drolez.com/blog/music/ableton-free-sound-packs.php); a discovery page, not permission to catalogue
+    every product on it.
+- section: '5.4'
+  name: SHLD hardware-preset-only, Ableton-only, paid Patreon and commercial bundle editions
+  kind: excluded
+  id: null
+  note: The document selects only free sampled SFZ editions and excludes hardware preset-only, Ableton-only, paid Patreon collections and commercial bundles.
+- section: '5.4'
+  name: SHLD author larger paid multilayer drone collection
+  kind: excluded
+  id: null
+  note: Not to be included as free without exact evidence (document).
+- section: '5.5'
+  name: Scarypiano
+  kind: package
+  id: karoryfer.scarypiano
+  note: null
+- section: '5.5'
+  name: Scarypiano processed piano texture
+  kind: source
+  id: karoryfer.scarypiano.distorted-eerie-piano
+  note: null
+- section: '5.5'
+  name: Scarypiano distorted piano program variants
+  kind: reference
+  id: null
+  note: Variant program names are not given in the document; labels are to come from the actual programs.
+- section: '8'
+  name: The Warehouse
+  kind: package
+  id: 99sounds.the-warehouse
+  note: null
+- section: '8'
+  name: The Warehouse - natural space
+  kind: source
+  id: 99sounds.the-warehouse.natural-space
+  note: null
+- section: '8'
+  name: The Warehouse - metal strike
+  kind: source
+  id: 99sounds.the-warehouse.metal-strike
+  note: null
+- section: '8'
+  name: The Warehouse - machinery movement
+  kind: source
+  id: 99sounds.the-warehouse.machinery-movement
+  note: null
+- section: '8'
+  name: Cinematic Textures
+  kind: package
+  id: 99sounds.cinematic-textures
+  note: null
+- section: '8'
+  name: Cinematic Textures - Drone
+  kind: source
+  id: 99sounds.cinematic-textures.dark-drone
+  note: null
+- section: '8'
+  name: Cinematic Textures - Textures
+  kind: source
+  id: 99sounds.cinematic-textures.abstract-texture
+  note: null
+- section: '8'
+  name: Cinematic Textures - Synthesis
+  kind: source
+  id: 99sounds.cinematic-textures.synthetic-ambience
+  note: null
+- section: '8'
+  name: Cinematic Textures - Effects
+  kind: source
+  id: 99sounds.cinematic-textures.effects
+  note: null
+- section: '8'
+  name: Magnetic Fields
+  kind: package
+  id: 99sounds.magnetic-fields
+  note: null
+- section: '8'
+  name: Magnetic Fields (sound source)
+  kind: source
+  id: 99sounds.magnetic-fields.dusty-mechanical-soundscape
+  note: null
+- section: '8'
+  name: InterSpace
+  kind: package
+  id: 99sounds.interspace
+  note: null
+- section: '8'
+  name: InterSpace - Atmosphere
+  kind: source
+  id: 99sounds.interspace.atmosphere
+  note: null
+- section: '8'
+  name: InterSpace - Movement
+  kind: source
+  id: 99sounds.interspace.movement
+  note: null
+- section: '8'
+  name: InterSpace - Oneshot
+  kind: source
+  id: 99sounds.interspace.oneshot
+  note: null
+- section: '8'
+  name: Project Pegasus
+  kind: package
+  id: 99sounds.project-pegasus
+  note: null
+- section: '8'
+  name: Project Pegasus - Atmospheres
+  kind: source
+  id: 99sounds.project-pegasus.atmospheres
+  note: null
+- section: '8'
+  name: Project Pegasus - Instruments
+  kind: source
+  id: 99sounds.project-pegasus.instruments
+  note: null
+- section: '8'
+  name: Project Pegasus - Arps
+  kind: source
+  id: 99sounds.project-pegasus.arps
+  note: null
+- section: '8'
+  name: Samples of Tenalach
+  kind: package
+  id: 99sounds.samples-of-tenalach
+  note: null
+- section: '8'
+  name: Samples of Tenalach - textural movement
+  kind: source
+  id: 99sounds.samples-of-tenalach.textural-movement
+  note: null
+- section: '8'
+  name: Samples of Tenalach - experimental accent
+  kind: source
+  id: 99sounds.samples-of-tenalach.accent
+  note: null
+- section: '8'
+  name: Tenalach artist's track or album
+  kind: excluded
+  id: null
+  note: Use the separately released royalty-free sample pack only, not the artist's track or album (document).
+- section: '8'
+  name: Atmospherik Mekanisms
+  kind: package
+  id: 99sounds.atmospherik-mekanisms
+  note: null
+- section: '8'
+  name: Atmospherik Mekanisms - found-object atmosphere
+  kind: source
+  id: 99sounds.atmospherik-mekanisms.found-object
+  note: null
+- section: '8'
+  name: Atmospherik Mekanisms - mechanical field recording
+  kind: source
+  id: 99sounds.atmospherik-mekanisms.mechanical-field
+  note: null
+- section: '8'
+  name: Atmospherik Mekanisms - reversed resonance
+  kind: source
+  id: 99sounds.atmospherik-mekanisms.reversed-resonance
+  note: null
+- section: '8'
+  name: Atmospherik Mekanisms - experimental rhythm
+  kind: source
+  id: 99sounds.atmospherik-mekanisms.experimental-rhythm
+  note: null
+- section: '8'
+  name: Cinematic Sound Effects
+  kind: package
+  id: 99sounds.cinematic-sound-effects
+  note: null
+- section: '8'
+  name: Cinematic Sound Effects - impact
+  kind: source
+  id: 99sounds.cinematic-sound-effects.impact
+  note: null
+- section: '8'
+  name: Cinematic Sound Effects - tension transition
+  kind: source
+  id: 99sounds.cinematic-sound-effects.tension-transition
+  note: null
+- section: '8'
+  name: Cinematic Sound Effects - abstract effect
+  kind: source
+  id: 99sounds.cinematic-sound-effects.abstract-effect
+  note: null
+- section: '8'
+  name: Rain and Thunder
+  kind: package
+  id: 99sounds.rain-and-thunder
+  note: null
+- section: '8'
+  name: Rain and Thunder - thunder
+  kind: source
+  id: 99sounds.rain-and-thunder.thunder
+  note: null
+- section: '8'
+  name: Rain and Thunder - rain
+  kind: source
+  id: 99sounds.rain-and-thunder.rain
+  note: null
+- section: '8'
+  name: Antigen
+  kind: package
+  id: 99sounds.antigen
+  note: null
+- section: '8'
+  name: Antigen (sound source)
+  kind: source
+  id: 99sounds.antigen.main
+  note: null
+- section: '8'
+  name: Drones
+  kind: package
+  id: 99sounds.drones
+  note: null
+- section: '8'
+  name: Drones (sound source)
+  kind: source
+  id: 99sounds.drones.main
+  note: null
+- section: '8'
+  name: Underground Sounds
+  kind: package
+  id: 99sounds.underground-sounds
+  note: null
+- section: '8'
+  name: Underground Sounds (sound source)
+  kind: source
+  id: 99sounds.underground-sounds.main
+  note: null
+- section: '8'
+  name: Electromagnetic Sounds
+  kind: package
+  id: 99sounds.electromagnetic-sounds
+  note: null
+- section: '8'
+  name: Electromagnetic Sounds (sound source)
+  kind: source
+  id: 99sounds.electromagnetic-sounds.main
+  note: null
+- section: '8'
+  name: Radiophonic Atmospheres
+  kind: package
+  id: 99sounds.radiophonic-atmospheres
+  note: null
+- section: '8'
+  name: Radiophonic Atmospheres (sound source)
+  kind: source
+  id: 99sounds.radiophonic-atmospheres.main
+  note: null
+- section: '8'
+  name: 99Sounds official catalogue (https://99sounds.org/sounds/)
+  kind: reference
+  id: null
+  note: Discovery catalogue for Antigen, Drones, Underground Sounds, Electromagnetic Sounds and Radiophonic Atmospheres; product-specific URLs unconfirmed. Not permission
+    to download every product on it.
+- section: '8'
+  name: Optional additional catalogues
+  kind: reference
+  id: null
+  note: Optional additional catalogues are not blanket-download sources (document); nothing is catalogued from them.
+- section: '8'
+  name: General WAV installation rules
+  kind: reference
+  id: null
+  note: 'Applies to every WAV package here: keep exact format and original samples, retain loop/root/BPM metadata, validate clip limits, channels, sample rate, DC
+    offset and headroom; store lossless original bytes.'

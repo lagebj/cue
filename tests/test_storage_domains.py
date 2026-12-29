@@ -173,9 +173,9 @@ class BothDomainsTests(unittest.TestCase):
         self.assertEqual(self.d.admit(D.CREATIVE, r).reasons, (D.CATEGORY_NOT_IN_DOMAIN,))
 
     def test_reservations_are_independent_per_filesystem(self):
-        a = self.d.admit(D.CREATIVE, req('instruments', 150 * GiB))
+        a = self.d.admit(D.CREATIVE, req('synthesis', 150 * GiB))
         self.assertTrue(a.ok)
-        self.assertFalse(self.d.admit(D.CREATIVE, req('instruments', 30 * GiB)).ok)          # creative pending is counted ...
+        self.assertFalse(self.d.admit(D.CREATIVE, req('synthesis', 30 * GiB)).ok)          # creative pending is counted ...
         self.assertTrue(self.d.admit(D.PERFORMANCE, req('published', 20 * GiB)).ok)          # ... and does not touch performance
         self.assertEqual(self.d.health(D.PERFORMANCE).pending, 20 * GiB)
         self.assertEqual(self.d.health(D.CREATIVE).pending, 150 * GiB)

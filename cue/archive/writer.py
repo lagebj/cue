@@ -95,6 +95,8 @@ def format_of(source: 'ExportSource') -> int:
         return A.FORMAT
     held = any(ts is not None and not ts.empty for ts in t.songs.values())
     independent = any(n or r for n, r in (t.provenance or {}).values())      # D-T5-5: independently retained song provenance exists in format 2 only
+    if held and any(getattr(ts, 'lineage', None) is not None for ts in t.songs.values()):
+        return A.FORMAT_LINEAGE          # ADR 0046: ONLY an export that carries a lineage with gaps; everything else is byte-identical to before
     return A.FORMAT_TIMING if held or t.pins or t.scope or independent or distinct else A.FORMAT
 
 
@@ -168,7 +170,7 @@ def manifest_document(source: ExportSource, assets: dict, export_id: str, create
     required = list(source.required or A.required_capabilities(source.library))
     caps = {'required': required, 'reserved': dict(source.reserved or {})}
     extra = {}
-    if fmt == A.FORMAT_TIMING:
+    if fmt in A.TIMING_FORMATS:
         # D-T4-2: stated or inherited names and the names derived from the timing dependency are kept apart; adaptive_timing is DERIVED only
         if CAP.ADAPTIVE_TIMING not in required:
             required = sorted(set(required) | {CAP.ADAPTIVE_TIMING})
@@ -192,7 +194,7 @@ def manifest_document(source: ExportSource, assets: dict, export_id: str, create
                 'build_id': source.build.build_id, 'setlist_id': source.build.setlist_id,
                 'library_generation': source.build.library_generation, 'policy': dict(source.build.policy),
                 'entries': [list(e) for e in source.build.entries],
-                **(_build_caps(source.build) if fmt == A.FORMAT_TIMING else {})},
+                **(_build_caps(source.build) if fmt in A.TIMING_FORMATS else {})},
             'receipt': {'export_id': export_id, 'profile': source.profile,
                         'songs': {s.song_id: s.revision_index for s in source.songs}, 'closure': closure}}
 

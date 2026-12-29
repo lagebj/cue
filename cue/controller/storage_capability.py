@@ -47,17 +47,6 @@ class ArchiveExecutor:
                        'Started. Read the outcome with inspect.transaction.' if not done else 'Done.', r)
 
 
-def _refusal_result(e) -> dict | None:
-    """The bounded, structured facts of a refusal raised before any plan exists: its stable code, the operator-language presentation (the same
-    contract a plan carries) and the measured detail. No plan is invented and nothing was started."""
-    from ..backup import presentation as PRES
-    out = {'refusal': e.code, 'presentation': PRES.refusal(e.code, e.message), 'nothing_written': True, 'starts_audio': False}
-    d = getattr(e, 'detail', None)
-    if isinstance(d, dict):
-        out['detail'] = {k: v for k, v in d.items() if isinstance(v, (str, int, bool, list)) and k != 'path'}
-    return out
-
-
 def _reason(code: str) -> str:
     from . import codes
     return code if code in codes.REASONS else 'CAPABILITY_UNAVAILABLE'
@@ -83,7 +72,7 @@ class StorageProvider(CapabilityProvider):
     def timing_removal_available(self) -> bool:
         """Whether the appliance can actually perform a reviewed removal of working timing data: it runs as a storage job of the attached backup
         service (never inside the arbitration lock). Without that service the review is still readable and nothing is offered as executable."""
-        return self.backup is not None
+        return self.backup is not None and getattr(self.backup.store.snapshot(), 'timing', None) is not None
 
     def removal_capabilities(self) -> dict:
         """What is AVAILABLE here (an operational capability), as distinct from what the retained material is ELIGIBLE for and what can be
@@ -218,7 +207,7 @@ class StorageProvider(CapabilityProvider):
         except Exception as e:
             if not getattr(e, 'is_refusal', False):
                 raise
-            return {'_refused': _reason(e.code), '_message': e.message, '_result': _refusal_result(e)}
+            return {'_refused': _reason(e.code), '_message': e.message, '_result': self.backup.refusal_result(e) if self.backup is not None else None}
 
     def _handle_backup_op(self, op: str, p: Mapping, prepared) -> Handled:
         b = self.backup

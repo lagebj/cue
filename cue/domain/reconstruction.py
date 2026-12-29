@@ -151,7 +151,7 @@ def song_records(song_id: str, ts) -> dict:
     `cue.archive.timing_block.block` is built from this function, so the archive and the identities cannot interpret timing differently):
     `profiles`, `candidates` and `observations` (each ordered by its commit sequence, which each record still carries as `seq`) and
     `working` (the one current candidate's association, or None). Duck-typed over the store's `TimingSong` record (this module imports nothing from the store)."""
-    return {
+    out = {
         'profiles': [{'song_id': song_id, 'revision_id': r.revision_id, 'index': r.index, 'revision_digest': r.revision_digest,
                       'profile_digest': r.profile_digest, 'state': r.state, 'supersedes': r.supersedes}
                      for r in sorted(ts.revisions, key=lambda r: r.index)],
@@ -162,6 +162,11 @@ def song_records(song_id: str, ts) -> dict:
         'working': ({'candidate_id': ts.current, 'cues': dict(ts.working),
                      **({'context': {k: TR_context_document(c) for k, c in sorted(ts.context.items())}} if getattr(ts, 'context', None) else {})}
                     if ts.current is not None else None)}
+    lin = getattr(ts, 'lineage', None)
+    if lin is not None:          # ADR 0046: present ONLY for a song whose lineage has gaps; every other song's records (and identities) are unchanged
+        out['lineage'] = {'song_id': song_id, 'next_index': lin.next_index,
+                          'removed': [{'revision_id': m.revision_id, 'index': m.index} for m in lin.removed]}
+    return out
 
 
 def TR_context_document(c) -> dict:

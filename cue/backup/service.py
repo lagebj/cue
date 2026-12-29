@@ -641,6 +641,16 @@ class BackupService:
                 reported = None
         return CAPY.resolve(reported)
 
+    @staticmethod
+    def refusal_result(e) -> dict:
+        """The bounded, structured facts of a refusal raised before any plan exists: its stable code, the operator-language presentation (the same
+        contract a plan carries) and the measured detail. No plan is invented and nothing was started."""
+        out = {'refusal': e.code, 'presentation': PRES.refusal(e.code, e.message), 'nothing_written': True, 'starts_audio': False}
+        d = getattr(e, 'detail', None)
+        if isinstance(d, dict):
+            out['detail'] = {k: v for k, v in d.items() if isinstance(v, (str, int, bool, list)) and k != 'path'}
+        return out
+
     def plan_backup(self, profile: str, media_id: str, *, entity_ids=None, setlist_id=None, build_id=None) -> dict:
         """Read-only. Everything a confirmation rests on is in the plan id, including the identity of the immutable
         published build the export is derived from (F03)."""
@@ -828,7 +838,7 @@ class BackupService:
         if profile != 'full':
             return {}
         out = {}
-        if fmt == A.FORMAT_TIMING:
+        if fmt in A.TIMING_FORMATS:
             for sid, (n, r) in ((timing.provenance if timing is not None else None) or {}).items():
                 if n or r:
                     out[sid] = (tuple(sorted(n)), dict(r))
@@ -1325,18 +1335,30 @@ class BackupService:
                 taken_rev.add(nid)
                 rmap[(sid, rec.revision_id)] = nid
             carried = {rec.revision_id for rec in ts.revisions}
+            # ADR 0046: a Full archive of a lineage with gaps is restored AS IT IS: the numbers are the archive's own (never renumbered), the removed
+            # predecessors stay explicit (never turned into "no predecessor"), and the high-water mark is carried so the numbers are never reused.
+            lin = ts.lineage
+            marks = {m.revision_id: m for m in (lin.removed if lin else ())}
+            mmap = {}
+            for mid in marks:
+                mmap[mid] = mid if mid not in taken_rev else L.new_id()
+                taken_rev.add(mmap[mid])
             for i, rec in enumerate(sorted(ts.revisions, key=lambda x: x.index), 1):
-                revs.append(TR.RevisionRecord(rmap[(sid, rec.revision_id)], i, rec.revision_digest, rec.profile_digest, rec.seq, rec.state,
-                                              rmap[(sid, rec.supersedes)] if rec.supersedes in carried else None))
+                sup = rmap[(sid, rec.supersedes)] if rec.supersedes in carried else mmap.get(rec.supersedes)
+                revs.append(TR.RevisionRecord(rmap[(sid, rec.revision_id)], rec.index if lin is not None else i, rec.revision_digest,
+                                              rec.profile_digest, rec.seq, rec.state, sup))
             cmap = {}
             for c in ts.candidates:
                 cmap[c.candidate_id] = c.candidate_id if c.candidate_id not in taken_cand else L.new_id()
                 taken_cand.add(cmap[c.candidate_id])
             for c in sorted(ts.candidates, key=lambda x: x.seq):
-                cands.append(TR.CandidateRecord(cmap[c.candidate_id], c.digest, rmap[(sid, c.based_on)] if c.based_on in carried else None, c.seq))
+                cands.append(TR.CandidateRecord(cmap[c.candidate_id], c.digest,
+                                                rmap[(sid, c.based_on)] if c.based_on in carried else mmap.get(c.based_on), c.seq))
             working = {k: (v + suf if (v is not None and suf) else v) for k, v in ts.working.items()}
             songs[order_map[sid]] = TR.TimingSong(ts.observations, tuple(cands), tuple(revs), MappingProxyType(working),
-                                                  cmap.get(ts.current) if ts.current else None, ts.context)
+                                                  cmap.get(ts.current) if ts.current else None, ts.context,
+                                                  None if lin is None else TR.Lineage(lin.next_index, tuple(
+                                                      TR.RemovedRevision(mmap[m.revision_id], m.index, 0) for m in lin.removed)))
             st = (reading.associations.get(sid) if reading is not None else None) or {}
             if st.get('state') == TR.STALE:
                 hist.append({'song': sid, 'passages': list(st['stale']), 'state': 'stale', 'active': False})
@@ -1426,7 +1448,7 @@ class BackupService:
         not keep (no build to attach it to) makes the restore REFUSED before anything is changed, never silently dropped."""
         from ..domain import capabilities as CAP
         derived = set(CAP.required_for_library(m.library))
-        if m.format == A.FORMAT_TIMING:
+        if m.format in A.TIMING_FORMATS:
             # D-T4-2: only what the archive STATES or INHERITS is metadata that needs a build to be kept; adaptive_timing is DERIVED from the timing
             # records, which are restored as records, so it is reconstructed rather than carried
             # D-T5-5: what a Full archive carries PER SONG is retained on the songs themselves, so it no longer needs a published build
@@ -1700,7 +1722,7 @@ class BackupService:
         # knowledge and for the provenance of other builds that include its songs). That song-level provenance is retained on the SONGS
         # (D-T5-5), where it applies to later publications without ever becoming a requirement of this historical performance. A format 1 archive
         # records only its aggregate, which is what V4.3 has always restored onto its build.
-        if m.format == A.FORMAT_TIMING and b.required is not None:
+        if m.format in A.TIMING_FORMATS and b.required is not None:
             own_required, own_stated, own_reserved = tuple(sorted(b.required)), tuple(sorted(b.stated)), dict(b.reserved or {})
         else:
             own_required, own_stated, own_reserved = m.required, tuple(m.stated), dict(m.reserved)
@@ -1714,7 +1736,7 @@ class BackupService:
                 'entries': [(order_map[sid], rid) for sid, rid in b.entries],
                 'gains': {amap[a]: dict(g) for a, g in m.gains.items()}, 'policy': b.policy,
                 'required': own_required, 'reserved': own_reserved, 'pins': pins, 'stated': own_stated,
-                'exact': m.format == A.FORMAT_TIMING and b.required is not None}
+                'exact': m.format in A.TIMING_FORMATS and b.required is not None}
 
     @staticmethod
     def _restore_plan_id(snap, manifest_sha, media_id, topo, sel, conflict, rows) -> str:

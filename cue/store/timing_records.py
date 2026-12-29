@@ -58,6 +58,28 @@ class RevisionRecord:
     supersedes: str | None
 
 
+MAX_REVISION_INDEX = 1_000_000          # the lineage's high-water mark is a plain integer; this bound is documented and never approached in practice
+MAX_REMOVED_MARKERS = T.MAX_REVISIONS_PER_SONG + T.MAX_CANDIDATES_PER_SONG    # every marker is named by a retained record, so this can never be a dead end
+
+
+@dataclass(frozen=True)
+class RemovedRevision:
+    """ADR 0046 (D-T6-1): an intentionally removed approved revision that a retained record still NAMES as its predecessor (`supersedes`) or origin
+    (`based_on`). It states honestly that the named identity was removed on purpose; it carries no timing content and is dropped as soon as nothing
+    names it (the lineage's high-water mark, not the marker, is what keeps a number from being reused or a removed revision from returning)."""
+    revision_id: str
+    index: int
+    generation: int            # the catalog generation of the removal (the existing single monotonic revision)
+
+
+@dataclass(frozen=True)
+class Lineage:
+    """Present only once a revision of the song was ever removed (a store that never removed one is byte-identical to before). `next_index` is the
+    monotonic allocation high-water mark: the next approved revision receives exactly this number, whatever is retained, and it never decreases."""
+    next_index: int
+    removed: tuple = ()        # RemovedRevision, ordered by index; bounded and each one named by a retained record
+
+
 @dataclass(frozen=True)
 class TimingSong:
     observations: tuple = ()
@@ -72,10 +94,19 @@ class TimingSong:
     # in the structure the song had when the association was made or explicitly changed. Present only for associations established with context;
     # an association that lacks it (legacy state) keeps its conservative classification and is never given a context retrospectively.
     context: object = field(default_factory=lambda: MappingProxyType({}))
+    lineage: Lineage | None = None     # ADR 0046; see `Lineage`. A song that holds only a lineage is NOT empty: the high-water mark is state
 
     @property
     def empty(self) -> bool:
-        return not (self.observations or self.candidates or self.revisions or self.working or self.current)
+        return not (self.observations or self.candidates or self.revisions or self.working or self.current or self.lineage)
+
+    @property
+    def next_index(self) -> int:
+        """The number the next approved revision receives: the lineage's high-water mark, else the legacy rule (count + 1)."""
+        return self.lineage.next_index if self.lineage is not None else len(self.revisions) + 1
+
+    def removed_marker(self, revision_id) -> 'RemovedRevision | None':
+        return next((m for m in (self.lineage.removed if self.lineage else ()) if m.revision_id == revision_id), None)
 
     def digests(self) -> set:
         out = {o.digest for o in self.observations} | {c.digest for c in self.candidates}
@@ -167,6 +198,10 @@ def encode(tc: TimingCatalog) -> dict:
             'working': {k: ({'cue_id': v, 'context': context_document(s.context[k])} if k in s.context else {'cue_id': v})
                         for k, v in sorted(s.working.items(), key=lambda kv: T._knum(kv[0]))},
             'current': s.current}
+        if s.lineage is not None:          # absent for every song that never removed a revision: those bytes are unchanged
+            songs[sid]['lineage'] = {'next_index': s.lineage.next_index,
+                                     'removed': [{'revision_id': m.revision_id, 'index': m.index, 'generation': m.generation}
+                                                 for m in s.lineage.removed]}
     out = {'songs': songs}
     if tc.provenance:                      # absent for every catalog without independently retained provenance: those bytes are unchanged
         out['provenance'] = {sid: {'required': list(p.names), 'reserved': {k: p.reserved[k] for k in sorted(p.reserved)}}
@@ -242,6 +277,21 @@ def _natural(v) -> bool:
     return type(v) is int and v >= 0
 
 
+def parse_lineage(doc, generation: int) -> Lineage:
+    """Strict: exact keys and types, bounded; ordering and referential rules are `_check_song`'s (they need the song's records)."""
+    _exact(doc, ('next_index', 'removed'), 'a revision lineage')
+    if type(doc['next_index']) is not int or not 2 <= doc['next_index'] <= MAX_REVISION_INDEX or not isinstance(doc['removed'], list) \
+            or len(doc['removed']) > MAX_REMOVED_MARKERS:
+        raise _corrupt('a revision lineage is invalid')
+    out = []
+    for m in doc['removed']:
+        _exact(m, ('revision_id', 'index', 'generation'), 'a removed-revision marker')
+        if not is_uuid(m['revision_id']) or type(m['index']) is not int or m['index'] < 1 or not _natural(m['generation']) or m['generation'] > generation:
+            raise _corrupt('a removed-revision marker is invalid')
+        out.append(RemovedRevision(m['revision_id'], m['index'], m['generation']))
+    return Lineage(doc['next_index'], tuple(out))
+
+
 def decode(doc, generation: int, song_ids) -> TimingCatalog:
     """Strict. `song_ids`: the retained songs of the library (a record may only name a retained song)."""
     if isinstance(doc, dict) and set(doc) == {'songs', 'provenance'}:
@@ -256,6 +306,11 @@ def decode(doc, generation: int, song_ids) -> TimingCatalog:
     for sid, rec in doc['songs'].items():
         if not isinstance(sid, str) or bad_id(sid) or sid not in song_ids:
             raise _corrupt('a timing record names a song that is not retained')
+        if isinstance(rec, dict) and 'lineage' in rec:
+            lin = parse_lineage(rec['lineage'], generation)
+            rec = {k: v for k, v in rec.items() if k != 'lineage'}
+        else:
+            lin = None
         _exact(rec, ('observations', 'candidates', 'revisions', 'working', 'current'), 'a song timing record')
         if not (rec['current'] is None or is_uuid(rec['current'])):
             raise _corrupt('the current candidate identity is invalid')
@@ -276,7 +331,7 @@ def decode(doc, generation: int, song_ids) -> TimingCatalog:
             cands.append(CandidateRecord(c['candidate_id'], c['digest'], c['based_on'], c['seq']))
         for k, r in enumerate(rec['revisions']):
             _exact(r, ('revision_id', 'index', 'revision_digest', 'profile_digest', 'seq', 'state', 'supersedes'), 'a revision record')
-            if (not is_uuid(r['revision_id']) or type(r['index']) is not int or r['index'] != k + 1 or not is_sha(r['revision_digest'])
+            if (not is_uuid(r['revision_id']) or type(r['index']) is not int or r['index'] < 1 or not is_sha(r['revision_digest'])
                     or not is_sha(r['profile_digest']) or not _natural(r['seq']) or r['seq'] > generation
                     or r['state'] not in STATES or not (r['supersedes'] is None or is_uuid(r['supersedes']))):
                 raise _corrupt('a revision record is invalid')
@@ -299,7 +354,7 @@ def decode(doc, generation: int, song_ids) -> TimingCatalog:
         if not set(ctx) <= {k for k, v in working.items() if v is not None}:
             raise _corrupt('a working association context belongs to no associated cue')
         song = TimingSong(tuple(obs), tuple(cands), tuple(revs), MappingProxyType(dict(sorted(working.items(), key=lambda kv: T._knum(kv[0])))),
-                          rec['current'], MappingProxyType(dict(sorted(ctx.items(), key=lambda kv: T._knum(kv[0])))))
+                          rec['current'], MappingProxyType(dict(sorted(ctx.items(), key=lambda kv: T._knum(kv[0])))), lin)
         _check_song(song, sid)
         if song.empty:
             raise _corrupt('a timing record for a song holds no record')
@@ -354,16 +409,14 @@ def check_export_song(s: TimingSong, sid: str, profile: str) -> None:
         if not is_sha(o.digest) or not is_uuid(o.run_id):
             raise _corrupt('an observation record is invalid', song=sid)
     if profile == 'full':
-        _check_song(s, sid)
-        if [r.index for r in s.revisions] != list(range(1, len(s.revisions) + 1)):
-            raise _corrupt('revision indexes are not consecutive', song=sid)
+        _check_song(s, sid)                  # indexes: consecutive without a lineage, strictly increasing and explained with one
         check_working(s.working)
         return
     ids = [r.revision_id for r in s.revisions]
     if len(set(ids)) != len(ids) or len({r.index for r in s.revisions}) != len(ids):
         raise _corrupt('duplicate logical revision', song=sid)
-    if s.candidates or s.observations or s.working or s.current:
-        raise _corrupt('a performance export carries no working material', song=sid)
+    if s.candidates or s.observations or s.working or s.current or s.lineage is not None:
+        raise _corrupt('a performance export carries no working material or lineage', song=sid)
 
 
 def limits() -> dict:
@@ -385,20 +438,62 @@ def _check_song(s: TimingSong, sid: str) -> None:
     ids = [r.revision_id for r in s.revisions]
     if len(set(ids)) != len(ids):
         raise _corrupt('duplicate logical revision', song=sid)       # equal document bytes are allowed; equal identities are not
-    seen = set()
-    for r in s.revisions:
-        if r.supersedes is not None and r.supersedes not in seen:
-            raise _corrupt('a revision supersedes one that is not an earlier record', song=sid)
-        seen.add(r.revision_id)
-    for c in s.candidates:
-        if c.based_on is not None and c.based_on not in ids:
-            raise _corrupt('a candidate is based on a revision that is not retained', song=sid)
+    _check_lineage(s, sid, ids)
     if s.working and not s.candidates:
         raise _corrupt('a working association exists without a candidate', song=sid)
     if s.current is not None and s.current not in {c.candidate_id for c in s.candidates}:
         raise _corrupt('the current candidate is not a retained candidate', song=sid)
     if bool(s.working) != (s.current is not None):
         raise _corrupt('a working association and a current candidate exist together or not at all', song=sid)
+
+
+def advance_lineage(lin: Lineage | None, allocated: int) -> Lineage | None:
+    """The lineage after `allocated` was just given to a new revision: unchanged for a song that never removed one (the legacy rule stays exact),
+    otherwise the high-water mark moves past it. It never decreases."""
+    return None if lin is None else Lineage(allocated + 1, lin.removed)
+
+
+def _check_lineage(s: TimingSong, sid: str, ids: list) -> None:
+    """Revision numbering and provenance (ADR 0046 / D-T6-1). Without a lineage the legacy rule is exact: indexes are 1..n in order and every
+    reference names a retained earlier record. With one: indexes are strictly increasing and below the high-water mark; a removed predecessor is
+    accepted ONLY when an explicit marker states it was removed on purpose (and only while a retained record names it); anything else that is
+    missing is an unexplained dangling reference and is corrupt. Nothing is renumbered, rewritten or fabricated to make a list look contiguous."""
+    idx = [r.index for r in s.revisions]
+    lin = s.lineage
+    if lin is None:
+        if idx != list(range(1, len(idx) + 1)):
+            raise _corrupt('revision indexes are not consecutive', song=sid)
+        marks: dict = {}
+    else:
+        if idx != sorted(set(idx)) or (idx and idx[-1] >= lin.next_index):
+            raise _corrupt('revision indexes are not strictly increasing below the allocation high-water mark', song=sid)
+        mi = [m.index for m in lin.removed]
+        if mi != sorted(set(mi)) or set(mi) & set(idx) or (mi and mi[-1] >= lin.next_index) or len({m.revision_id for m in lin.removed}) != len(mi) \
+                or {m.revision_id for m in lin.removed} & set(ids) or len(mi) > MAX_REMOVED_MARKERS:
+            raise _corrupt('removed-revision markers are inconsistent with the retained revisions', song=sid)
+        if idx == list(range(1, len(idx) + 1)) and lin.next_index == len(idx) + 1 and not lin.removed:
+            raise _corrupt('a revision lineage that explains nothing is not the canonical form', song=sid)
+        marks = {m.revision_id: m for m in lin.removed}
+    index_of = {r.revision_id: r.index for r in s.revisions}
+    seen: set = set()
+    named: set = set()
+    for r in s.revisions:
+        if r.supersedes is not None:
+            if r.supersedes in marks:
+                if marks[r.supersedes].index >= r.index:
+                    raise _corrupt('a revision supersedes a removed one that is not earlier', song=sid)
+                named.add(r.supersedes)
+            elif r.supersedes not in seen:
+                raise _corrupt('a revision supersedes one that is not an earlier record', song=sid)
+        seen.add(r.revision_id)
+    for c in s.candidates:
+        if c.based_on is not None:
+            if c.based_on in marks:
+                named.add(c.based_on)
+            elif c.based_on not in index_of:
+                raise _corrupt('a candidate is based on a revision that is not retained', song=sid)
+    if set(marks) != named:
+        raise _corrupt('a removed-revision marker is named by no retained record (or a reference is unexplained)', song=sid)
 
 
 def role_conflict(tc: TimingCatalog) -> str | None:
@@ -543,4 +638,6 @@ def rebase(ts: TimingSong, base: int) -> TimingSong:
     from dataclasses import replace
     return TimingSong(tuple(replace(o, seq=base + 1 + i) for i, o in enumerate(ts.observations)),
                       tuple(replace(c, seq=base + 1 + i) for i, c in enumerate(ts.candidates)),
-                      tuple(replace(r, seq=base + 1 + i) for i, r in enumerate(ts.revisions)), ts.working, ts.current, ts.context)
+                      tuple(replace(r, seq=base + 1 + i) for i, r in enumerate(ts.revisions)), ts.working, ts.current, ts.context,
+                      None if ts.lineage is None else Lineage(ts.lineage.next_index, tuple(replace(m, generation=min(m.generation, base))
+                                                                                             for m in ts.lineage.removed)))

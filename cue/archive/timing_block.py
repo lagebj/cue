@@ -35,6 +35,9 @@ def block(songs: dict, pins=()) -> dict:
         if rec['working'] is not None:
             out['working'][sid] = rec['working']
     out['pins'] = [{'song_id': s, 'revision_id': r, 'revision_digest': d} for s, r, d in sorted(pins)]
+    lin = [RC.song_records(sid, songs[sid])['lineage'] for sid in sorted(songs) if getattr(songs[sid], 'lineage', None) is not None]
+    if lin:                      # ADR 0046: only an archive of a song with lineage gaps (format 3); every other block is unchanged
+        out['lineage'] = lin
     return out
 
 
@@ -70,6 +73,7 @@ _PROFILE = ('song_id', 'revision_id', 'index', 'revision_digest', 'profile_diges
 _CANDIDATE = ('song_id', 'candidate_id', 'digest', 'based_on', 'seq')
 _OBSERVATION = ('song_id', 'digest', 'run_id', 'seq')
 _WORKING = ('candidate_id', 'cues')
+_LINEAGE = ('song_id', 'next_index', 'removed')
 _PIN = ('song_id', 'revision_id', 'revision_digest')
 _SCOPE = ('song_id', 'revision_id', 'revision_digest', 'profile_digest')
 MAX_ROWS = T.MAX_LOGICAL_DOCUMENT_REFERENCES       # no list can name more rows than the store's own confirmed ceiling of logical references
@@ -98,7 +102,9 @@ def _nat(v):
 def parse(doc, profile: str) -> tuple:
     """(songs {song_id: TimingSong}, pins tuple of Pin) of a format 2 `timing` block. Raises BlockError. A pin without the revision record
     it names, or naming other digests, is refused."""
-    _need(isinstance(doc, dict) and set(doc) == set(KEYS), 'the timing block has unexpected or missing fields')
+    _need(isinstance(doc, dict) and set(doc) in (set(KEYS), set(KEYS) | {'lineage'}), 'the timing block has unexpected or missing fields')
+    lineage_rows = _rows(doc['lineage'], _LINEAGE, 'timing.lineage') if 'lineage' in doc else []
+    _need('lineage' not in doc or (lineage_rows and profile == 'full'), 'a timing lineage is carried only by a Full archive, and never empty')
     prof = _rows(doc['profiles'], _PROFILE, 'timing.profiles')
     cands = _rows(doc['candidates'], _CANDIDATE, 'timing.candidates')
     obs = _rows(doc['observations'], _OBSERVATION, 'timing.observations')
@@ -142,6 +148,18 @@ def parse(doc, profile: str) -> tuple:
         except Exception as e:
             raise BlockError('a working association is invalid') from e
         cur[sid] = (w['candidate_id'], dict(w['cues']), ctx)
+    lins: dict = {}
+    for r in lineage_rows:
+        sid = r['song_id']
+        _need(isinstance(sid, str) and not bad_id(sid) and sid not in lins and sid in by, 'a lineage names an invalid, repeated or unknown song')
+        _need(type(r['next_index']) is int and 2 <= r['next_index'] <= TR.MAX_REVISION_INDEX and isinstance(r['removed'], list)
+              and len(r['removed']) <= TR.MAX_REMOVED_MARKERS, 'a lineage is invalid')
+        marks = []
+        for m in r['removed']:
+            _need(isinstance(m, dict) and set(m) == {'revision_id', 'index'} and is_uuid(m['revision_id']) and type(m['index']) is int and m['index'] >= 1,
+                  'a removed-revision marker is invalid')
+            marks.append(TR.RemovedRevision(m['revision_id'], m['index'], 0))
+        lins[sid] = TR.Lineage(r['next_index'], tuple(marks))
     songs = {}
     for sid in sorted(by):
         d = by[sid]
@@ -149,7 +167,8 @@ def parse(doc, profile: str) -> tuple:
         songs[sid] = TR.TimingSong(tuple(d['observations']), tuple(d['candidates']), tuple(d['revisions']),
                                    MappingProxyType(dict(sorted(c[1].items(), key=lambda kv: T._knum(kv[0])))) if c else MappingProxyType({}),
                                    c[0] if c else None,
-                                   MappingProxyType(dict(sorted(c[2].items(), key=lambda kv: T._knum(kv[0])))) if c else MappingProxyType({}))
+                                   MappingProxyType(dict(sorted(c[2].items(), key=lambda kv: T._knum(kv[0])))) if c else MappingProxyType({}),
+                                   lins.get(sid))
     out = []
     for p in pins:
         _need(is_uuid(p['revision_id']) and is_sha(p['revision_digest']) and isinstance(p['song_id'], str) and not bad_id(p['song_id']),

@@ -92,7 +92,7 @@ _ALL = (
        ('MEDIA_READ_ONLY', 'The medium is read-only: it can be restored from but not backed up to.'),
        ('NO_PUBLISHED_BUILD', 'This setlist has no published build to back up; publish one first.'),
        ('EVIDENCE_NOT_RECORDED', 'The archive is complete but the appliance could not record it; it is not counted as a backup.'),
-       ('PERFORMANCE_SEMANTICS_UNREPRESENTABLE', 'This published performance cannot be written exactly as approved by the archive format available here; nothing was written.'),
+       ('PERFORMANCE_SEMANTICS_UNREPRESENTABLE', 'This performance cannot be written exactly as approved by the archive format here; nothing was written.'),
        ('CAPABILITY_PROVENANCE', 'The musical requirements of this material could not be established or conflict; nothing was changed.'),
        ('STORAGE_UNRESPONSIVE', 'The storage or media subsystem did not answer in time; nothing was changed.')) +
     _r('revision', 'matrix',

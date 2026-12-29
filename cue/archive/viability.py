@@ -175,7 +175,7 @@ def measure_source(src: W.ExportSource, timing_songs: dict | None = None, pins=(
         payload, biggest = sum(sizes.values()), max(sizes.values(), default=0)
         assets_n, gains_n = len(src.library.assets), len(src.gains or {})
         required = list(src.required or A.required_capabilities(src.library))
-        native = W.format_of(src) == A.FORMAT_TIMING       # T5: the export itself carries timing; the REAL writer document is measured
+        native = W.format_of(src) in A.TIMING_FORMATS       # T5: the export itself carries timing; the REAL writer document is measured
         if native and not timing_songs:
             timing_songs = {sid: ts for sid, ts in src.timing.songs.items() if ts is not None and not ts.empty}
         if timing_songs and TB.CAPABILITY not in required:

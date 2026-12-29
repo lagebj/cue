@@ -40,7 +40,10 @@ class Base(unittest.TestCase):
 class StructuralTests(Base):
     def test_unknown_top_level_keys_and_a_foreign_format_are_refused(self):
         self.refuses(lambda m: m.update(extra=1))
-        self.refuses(lambda m: m.update(format=3), (A.UNSUPPORTED_FORMAT, A.MANIFEST_MISMATCH))
+        # format 3 is now the lineage format (ADR 0046); the first format this release does not know is 4. A format 3 manifest whose timing block
+        # carries no lineage is not a canonical form and is refused too (one representation: format 3 exactly when a lineage exists).
+        self.refuses(lambda m: m.update(format=4), (A.UNSUPPORTED_FORMAT, A.MANIFEST_MISMATCH))
+        self.refuses(lambda m: m.update(format=3), (A.MANIFEST_INVALID, A.MANIFEST_MISMATCH))
 
     def test_a_format_2_manifest_without_its_blocks_is_refused(self):
         self.refuses(lambda m: m.pop('timing'))

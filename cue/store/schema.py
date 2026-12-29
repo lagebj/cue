@@ -15,7 +15,7 @@ from ..domain.model import (Asset, Build, ContentDigest, Library, Setlist, Song,
 from . import errors as E
 from . import fsio
 from . import timing_records as TR
-from .layout import BUILD_FORMAT_TIMING, CATALOG_FORMAT_TIMING, FORMAT, RESERVED_KINDS, TIMING_CATEGORY, is_category, is_sha, is_uuid
+from .layout import BUILD_FORMAT_TIMING, CATALOG_FORMAT_LINEAGE, CATALOG_FORMAT_TIMING, FORMAT, RESERVED_KINDS, TIMING_CATEGORY, is_category, is_sha, is_uuid
 
 MIGRATIONS: dict = {}       # {from_format: callable} - empty: no durable V2 format other than 1 has ever existed
 GAIN_STATES = ('disabled', 'applied', 'unity', 'bypassed')   # the playable states of cue.normalization
@@ -106,7 +106,8 @@ def empty_catalog(store_id: str) -> Catalog:
 
 def encode_catalog(cat: Catalog) -> bytes:
     doc = {
-        'format': FORMAT if cat.timing is None else CATALOG_FORMAT_TIMING, 'kind': 'catalog', 'store_id': cat.store_id, 'generation': cat.generation,
+        'format': FORMAT if cat.timing is None else (CATALOG_FORMAT_LINEAGE if any(s.lineage is not None for s in cat.timing.songs.values())
+                                                     else CATALOG_FORMAT_TIMING), 'kind': 'catalog', 'store_id': cat.store_id, 'generation': cat.generation,
         'library': M.dump_manifest(cat.library),
         'objects': {d: {'size': o.size, 'category': o.category} for d, o in sorted(cat.objects.items())},
         'builds': [{'build_id': b.build_id, 'setlist_id': b.setlist_id, 'manifest_sha256': b.manifest_sha256,
@@ -126,9 +127,10 @@ def _natural(v) -> bool:
 
 def decode_catalog(doc: dict, store_id: str) -> Catalog:
     """Validate and freeze. Raises StoreError: UNSUPPORTED_FORMAT for a newer format, STORE_CORRUPT otherwise."""
-    fmt = check_format(doc, 'the catalog', CATALOG_FORMAT_TIMING)
+    fmt = check_format(doc, 'the catalog', CATALOG_FORMAT_LINEAGE)
+    has_timing = fmt in (CATALOG_FORMAT_TIMING, CATALOG_FORMAT_LINEAGE)
     _exact(doc, ('format', 'kind', 'store_id', 'generation', 'library', 'objects', 'builds', 'pins', 'extensions')
-           + (('timing',) if fmt == CATALOG_FORMAT_TIMING else ()), 'the catalog')
+           + (('timing',) if has_timing else ()), 'the catalog')
     if doc['kind'] != 'catalog' or doc['store_id'] != store_id or not _natural(doc['generation']):
         raise _corrupt('the catalog identity or generation is invalid')
     try:
@@ -180,7 +182,9 @@ def decode_catalog(doc: dict, store_id: str) -> Catalog:
             sub[i] = tuple(a)
         ext[kind] = MappingProxyType(sub)
     timing = (TR.decode(doc['timing'], doc['generation'], {s.song_id for s in loaded.library.songs})
-              if fmt == CATALOG_FORMAT_TIMING else None)
+              if has_timing else None)
+    if timing is not None and any(x.lineage is not None for x in timing.songs.values()) != (fmt == CATALOG_FORMAT_LINEAGE):
+        raise _corrupt('the catalog format does not match the revision lineage it holds')       # one canonical form: format 3 exactly when a lineage exists
     cat = Catalog(store_id, doc['generation'], loaded.library, MappingProxyType(objects), tuple(builds), tuple(pins),
                   MappingProxyType(ext), timing)
     tdig = timing_digests(cat)

@@ -477,3 +477,6 @@ CR1 to CR5 are untouched. Creative dependency export, adaptive timing playback, 
 }
 ```
 
+## Owner decision after the merge (2026-12-29) and status
+
+PR 40 was merged as 1f476e5. The owner then decided (recorded in [ROADMAP](ROADMAP.md) "Creative-store commissioning" and [V2-DECISIONS](V2-DECISIONS.md)) that the appliance has no operational creative or timing data to preserve, that migrating pre-ledger creative and timing data is **not required** for initial commissioning, that a fresh initialisation of the creative store is acceptable, and that the archival ledger must exist from the beginning of operational use and be preserved by every future upgrade. The remaining pre-ledger compatibility aspects of F17 and F19 are accepted as outside the initial commissioning requirements. **They are not fixed**, the reproductions in the F17 section above for a store that predates the ledger still describe the fallback behaviour (evidence rules, never "complete"), and no store was erased, migrated or initialised. F19 is cited by the owner; this handover records F01 to F18.

@@ -1,6 +1,10 @@
 # ADR 0019: Define logical stereo buses, device profiles and deterministic composite cue scheduling independently of the playback technology
 
-Status: Proposed (V2; owner approval required). Nothing implemented.
+Status: Accepted (owner, 2026-12-29, V5 milestone prompt). Contract as written below; foundational V5 implements the logical buses, device-profile admission and deterministic scheduling against a SIMULATED engine only. The physical playback backend (ADR 0029) remains Proposed and nothing here selects or authorises one.
+
+## Acceptance history
+
+- **2026-12-29, owner (V5 milestone prompt):** accepted "as currently written": logical stereo buses, device profiles and deterministic composite cue scheduling independently of the playback technology. This authorises **foundational V5 implementation**. It does **not** select, install or authorise a physical playback backend (ADR 0029 stays Proposed), qualify any interface or channel mapping (A07, A11, A12, A35 stay NOT RUN), accept ADR 0024 or ADR 0025, or declare the appliance operationally or concert ready.
 
 Proposal reference: P05 (spec §7.1, §6.4). Specification: [creative-performance-appliance](../specs/creative-performance-appliance.md). Register: [V2-DECISIONS](../V2-DECISIONS.md).
 
@@ -43,3 +47,15 @@ Simulated-engine tests of scheduling, STOP, cancellation and refusal; hardware r
 ## Explicitly not decided
 
 Backend, framework, process architecture, device list.
+
+## Implementation record (foundational V5, 2026-12-29; software evidence only)
+
+Implemented in `cue/schedule/` as pure, stdlib-only code that no runtime module imports; the normative contracts are in [SCHEDULING](../SCHEDULING.md). The USB-only mpv and ALSA path is unchanged, `PLAYBACK_CAPABILITIES` still lists only `legacy_cue`, and no persistent show is activated (ADR 0017, 0020).
+
+- **Logical buses.** Bus names are the ones the domain model already uses: `A` (samples) and `B` (atmosphere). Any other name is refused; a cue never names a device, ALSA identifier or connector.
+- **Device profiles and admission.** `DeviceProfile` (stable identity, supported rates, channel count, bus-to-channel map, verification status) and `admit()` validate the COMPLETE routing of a cue before any sound: unavailable, ambiguous, indeterminate, unknown, conflicting, rate-incompatible or unverified routing refuses the whole cue with every reason. The existing `AudioStatus` discovery outcomes are reused unchanged. `Verification.SIMULATED` is never physical qualification: a PERFORMANCE admission needs `Verification.PHYSICAL`, which nothing in V5 can produce.
+- **Scheduler.** One `CueScheduler` per cue instance on one sample-frame timeline, with one live event per layer, a documented same-frame ordering, no wall clock and no history.
+- **Simulated engine.** `SimulatedBackend`, `SimulatedSession`, `SimulatedPlayback` (bound to the ADR 0018 `PreparedCueEngine`) and `AuthoredPreview` (OD-02: the same scheduler for an immutable draft-like arrangement; IC1 is not complete).
+- **Edge behaviours that needed a product decision.** No musical policy was invented: where release begins (`StopAt.IMMEDIATE` or `NEXT_BOUNDARY`) and whether a layer releases by fade or by an authored outro are explicit authored fields with no default; loop crossfade is not supported (the seam must be pre-rendered); the fade CURVE of the simulated release is a linear reference ramp and is an **open owner decision** (OD-V5-1), to be settled by listening at A10.
+
+**Not decided here, still open:** the playback backend and process architecture (ADR 0029), the release fade curve, the numerical authored-gain floor (the existing -60 dB validation limit is reused, not a product bound), optional layers, cross-cue overlap, and adaptive timing (V5T; ADR 0038 and 0041 contracts, I33 evidence in [INVESTIGATIONS-I33](../INVESTIGATIONS-I33.md)).

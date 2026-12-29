@@ -23,10 +23,13 @@ import stat
 from dataclasses import dataclass
 from typing import Callable, Mapping
 
+from ..domain import capabilities as CAP
 from ..domain import manifest as M
+from ..domain import reconstruction as RC
 from ..store import fsio
 from . import reader
 from . import schema as A
+from . import timing_block as TB
 from .schema import ArchiveError, bad
 
 NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)
@@ -58,6 +61,21 @@ class ExportSource:
     def closure(self) -> tuple:
         return tuple(sorted({d for s in self.songs for d in s.assets}))
 
+    @property
+    def format(self) -> int:
+        return format_of(self)
+
+
+def format_of(source: 'ExportSource') -> int:
+    """THE lowest-compatible-format rule (ADR 0043 section 4.3), from the AUTHORITATIVE content of the export and from nothing else: format 2 exactly
+    when the export carries timing records, pins or a coverage scope; otherwise format 1, byte for byte as V4.3 wrote it, whatever the store's own
+    format is. An opaque legacy `adaptive_timing` declaration is not timing content and never makes a format 2 archive."""
+    t = source.timing
+    if t is None:
+        return A.FORMAT
+    held = any(ts is not None and not ts.empty for ts in t.songs.values())
+    return A.FORMAT_TIMING if held or t.pins or t.scope else A.FORMAT
+
 
 @dataclass(frozen=True)
 class ExportResult:
@@ -76,8 +94,21 @@ def estimate(source: ExportSource, chunk_size: int) -> dict:
     data = sum(source.sizes[d] for d in source.closure())
     chunks = sum(max(1, -(-source.sizes[d] // chunk_size)) if source.sizes[d] else 0 for d in source.closure())
     return {'payload_bytes': data, 'chunks': chunks,
-            'required_bytes': data + chunks * PER_CHUNK_OVERHEAD + FIXED_OVERHEAD}
+            'required_bytes': data + chunks * PER_CHUNK_OVERHEAD + FIXED_OVERHEAD + manifest_allowance(source, chunk_size)}
 
+
+def manifest_allowance(source: ExportSource, chunk_size: int) -> int:
+    """The bytes a format 2 manifest needs BEYOND the format 1 fixed allowance (T5): measured on the actual document that will be written,
+    with the exact arithmetic of the chunk lists (`viability.chunk_list_bytes`), never assumed. Zero for a format 1 archive, so every V4.3
+    estimate is unchanged. Allocation is accounted for in whole blocks."""
+    if format_of(source) != A.FORMAT_TIMING:
+        return 0
+    from . import viability as VB
+    closure = source.closure()
+    doc = manifest_document(source, {d: {'size': source.sizes[d], 'chunks': []} for d in closure}, '0' * 8 + '-0000-4000-8000-' + '0' * 12,
+                            '2000-01-01T00:00:00Z', 'unreliable')
+    n = len(fsio.dumps(doc)) + sum(VB.chunk_list_bytes(source.sizes[d], chunk_size) for d in closure)
+    return -(-n // 4096) * 4096 + 2 * 4096
 
 def effective_chunk_size(target, requested: int) -> int:
     limit = getattr(target, 'max_file_bytes', None)
@@ -107,14 +138,26 @@ def manifest_document(source: ExportSource, assets: dict, export_id: str, create
         songs.append({'song_id': s.song_id, 'label': s.label, 'revision_id': s.revision_id,
                       'revision_index': s.revision_index, 'assets': list(s.assets)})
     closure = list(source.closure())
-    return {'format': A.FORMAT, 'kind': A.KIND, 'profile': source.profile,
+    fmt = format_of(source)
+    required = list(source.required or A.required_capabilities(source.library))
+    caps = {'required': required, 'reserved': dict(source.reserved or {})}
+    extra = {}
+    if fmt == A.FORMAT_TIMING:
+        # D-T4-2: stated or inherited names and the names derived from the timing dependency are kept apart; adaptive_timing is DERIVED only
+        if CAP.ADAPTIVE_TIMING not in required:
+            required = sorted(set(required) | {CAP.ADAPTIVE_TIMING})
+        caps = {'required': required, 'stated': sorted(source.stated or ()), 'reserved': dict(source.reserved or {})}
+        t = source.timing
+        songs_t = {sid: ts for sid, ts in t.songs.items() if ts is not None and not ts.empty}
+        extra = {'timing': TB.block(songs_t, [(p.song_id, p.revision_id, p.revision_digest) for p in RC.declared_pins(t.pins)]),
+                 'coverage': TB.coverage_block(t.scope) if source.profile == 'full' else None}
+    return {'format': fmt, 'kind': A.KIND, 'profile': source.profile, **extra,
             'export': {'id': export_id, 'created': created, 'clock': clock},
             'writer': {'application': A.APPLICATION, 'version': source.version},
             'scope': {'kind': source.scope, 'setlist_id': source.setlist_id},
             'library': M.dump_manifest(source.library), 'songs': songs,
             'gains': {k: dict(v) for k, v in (source.gains or {}).items()},
-            'capabilities': {'required': list(source.required or A.required_capabilities(source.library)),
-                             'reserved': dict(source.reserved or {})},
+            'capabilities': caps,
             'creative': dict(source.creative or {}),
             'assets': assets,
             'build': None if source.build is None else {
@@ -293,11 +336,23 @@ def export(source: ExportSource, target, name: str, *, export_id: str, created: 
                 raise
             raise ArchiveError(A.VERIFICATION_FAILED, 'a chunk read back from the medium does not match what was written',
                                {'reason': e.code}, stage='verifying', partial=name + A.PARTIAL) from e
+        if got.timing is not None:              # the timing documents read back are VALID timing knowledge, not merely bytes that hash
+            try:
+                problems = reader.read_timing(reader.ArchiveView(name, partial, got, mdigest, mbytes, got.format),
+                                              guard=lambda: check('verifying'), cancel=cancel).problems
+            except ArchiveError as e:
+                if e.code in (A.CANCELLED, A.TARGET_REMOVED, A.IO_FAILED):
+                    raise
+                raise ArchiveError(A.VERIFICATION_FAILED, 'a timing document read back from the medium is not valid', {'reason': e.code},
+                                   stage='verifying', partial=name + A.PARTIAL) from e
+            if problems:
+                raise ArchiveError(A.VERIFICATION_FAILED, 'a timing document is not valid timing knowledge', {'songs': sorted(problems)[:16]},
+                                   stage='verifying', partial=name + A.PARTIAL)
         fault('archive.verified')
         # completion marker LAST, then the single rename
         stage = 'completing'
         check('completing')
-        marker = fsio.dumps({'format': A.FORMAT, 'manifest_sha256': mdigest, 'manifest_bytes': mbytes})
+        marker = fsio.dumps({'format': doc['format'], 'manifest_sha256': mdigest, 'manifest_bytes': mbytes})
         fsio.write_file(os.path.join(partial, A.COMPLETE), marker, fault, 'archive.complete', 0o644)
         fault('archive.complete.written')
         fsio.fsync_dir(partial)
@@ -329,7 +384,7 @@ def export(source: ExportSource, target, name: str, *, export_id: str, created: 
     prove_durable(target, root, fault, name, sealed)
     exported = total + mbytes + len(marker)
     return ExportResult(name, mdigest, mbytes, exported, len(closure), sum(len(a['chunks']) for a in assets.values()),
-                        closure)
+                        closure, doc['format'])
 
 
 def _write_asset(source, digest, partial, chunk_size, fault, check, tick) -> dict:

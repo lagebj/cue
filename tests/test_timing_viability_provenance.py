@@ -164,16 +164,14 @@ class FullScopeTests(Base):
         self.assertIn('future_cap', pb.stated)
 
 
-class StagedDeliveryTests(Base):
-    def test_a_timing_dependent_export_is_still_refused_by_the_writer_path(self):
+class DeliveredTests(Base):
+    def test_a_timing_dependent_export_is_planned_as_a_format_2_archive_since_t5(self):
         from tests.backuprig import Lifecycle
-        from cue.backup.service import ServiceError
         life = Lifecycle(store_rig=self.r)
         self.addCleanup(life.cleanup)
         bid = self.r.publish(self.r.pin(self.rec))
-        with self.assertRaises(ServiceError) as c:
-            life.service.plan_backup('performance', life.media_id, setlist_id='both', build_id=bid)
-        self.assertEqual(c.exception.detail['reason'], E.TIMING_BACKUP_UNSUPPORTED)
+        plan = life.service.plan_backup('performance', life.media_id, setlist_id='both', build_id=bid)
+        self.assertEqual((plan['executable'], plan['format']), (True, 2))
 
 
 if __name__ == '__main__':

@@ -33,9 +33,14 @@ from types import MappingProxyType
 
 from ..domain import capabilities as CAP
 from ..domain import manifest as M
+from ..domain import reconstruction as RC
 from ..domain.model import Extent, Termination, bad_id
+from ..store import errors as E
+from . import timing_block as TB
 
-FORMAT = 1
+FORMAT = 1                           # the LOWEST format: what a timing-independent export is written as, byte for byte as V4.3 wrote it
+FORMAT_TIMING = 2                    # T5 (ADR 0043 section 5): an export that carries timing knowledge, a coverage scope or timing capability provenance
+LATEST_FORMAT = FORMAT_TIMING        # the newest format this release reads (it reads every format it ever wrote)
 KIND = 'cue-archive'
 APPLICATION = 'cue'
 MANIFEST, COMPLETE, ASSETS, PARTIAL = 'manifest.json', 'COMPLETE', 'assets', '.partial'
@@ -167,6 +172,9 @@ class Manifest:
     assets: object               # digest -> {'size': int, 'chunks': tuple[(index, size, sha256)]}
     receipt: object
     build: object = None         # BuildInfo when the export is of a PUBLISHED BUILD (F03), else None
+    format: int = 1              # the manifest's own format (1: no timing; 2: the `timing`, `coverage` and `capabilities.stated` of T5)
+    timing: object = None        # `reconstruction.ExportTiming` (format 2 only): the records, the pins, the coverage scope and the stated names
+    stated: tuple = ()           # format 2 only: the capability names STATED or INHERITED (the rest of `required` is derived)
 
     @property
     def total_bytes(self) -> int:
@@ -234,13 +242,13 @@ def validate_manifest(doc) -> Manifest:
     f = doc.get('format')
     if type(f) is not int:
         raise bad(MANIFEST_INVALID, 'the manifest has no format version')
-    if f > FORMAT:
-        raise bad(UNSUPPORTED_FORMAT, f'this archive is format {f}; this release understands format {FORMAT}. '
-                  'Update Cue to restore it; nothing was read further', found=f, supported=FORMAT)
+    if f > LATEST_FORMAT:
+        raise bad(UNSUPPORTED_FORMAT, f'this archive is format {f}; this release understands format {LATEST_FORMAT}. '
+                  'Update Cue to restore it; nothing was read further', found=f, supported=LATEST_FORMAT)
     if f < 1:
         raise bad(MANIFEST_INVALID, 'an unsupported format version')
     _exact(doc, ('format', 'kind', 'profile', 'export', 'writer', 'scope', 'library', 'songs', 'gains', 'capabilities',
-                 'creative', 'assets', 'receipt', 'build'), 'the manifest')
+                 'creative', 'assets', 'receipt', 'build') + (('timing', 'coverage') if f == FORMAT_TIMING else ()), 'the manifest')
     if doc['kind'] != KIND or doc['profile'] not in PROFILES:
         raise bad(MANIFEST_INVALID, 'the manifest is not a Cue archive manifest of a known profile')
     profile = doc['profile']
@@ -271,6 +279,23 @@ def validate_manifest(doc) -> Manifest:
     songs_doc = doc['songs']
     if not isinstance(songs_doc, list) or len(songs_doc) != len(lib.songs) or not songs_doc:
         raise bad(MANIFEST_INVALID, 'the song list does not match the embedded library')
+    t_songs, t_pins, t_scope = {}, (), None
+    if f == FORMAT_TIMING:            # T5: the timing block and the coverage scope, strictly, BEFORE any dependency is trusted
+        try:
+            t_songs, t_pins = TB.parse(doc['timing'], profile)
+            t_scope = TB.parse_coverage(doc['coverage'], profile)
+        except TB.BlockError as ex:
+            raise bad(MANIFEST_INVALID, str(ex)) from None
+        if not t_songs:
+            raise bad(MANIFEST_INVALID, 'a format 2 archive carries timing records; an export without them is written as format 1')
+        if profile == 'performance' and not t_pins:
+            raise bad(MANIFEST_INVALID, 'a Performance archive carries timing only as the pins of its published build')
+        if profile == 'full' and t_pins and doc['build'] is None:
+            raise bad(MANIFEST_INVALID, 'pins belong to a published build')
+        if profile == 'full' and t_scope is None:
+            raise bad(MANIFEST_INVALID, 'a Full archive declares its playback coverage scope')
+        if any(s_ not in {x['song_id'] for x in songs_doc} for s_ in t_songs):
+            raise bad(DEPENDENCY_MISSING, 'timing records name a song the archive does not hold')
     songs, seen = [], set()
     for i, s in enumerate(songs_doc):
         _exact(s, ('song_id', 'label', 'revision_id', 'revision_index', 'assets'), f'songs[{i}]')
@@ -291,6 +316,8 @@ def validate_manifest(doc) -> Manifest:
         if profile == 'performance' and (song.draft is not None or len(song.revisions) != 1):
             raise bad(MANIFEST_INVALID, 'a performance archive holds exactly the exported revision and no draft')
         want = song_closure(lib, sid, profile)
+        if f == FORMAT_TIMING and sid in t_songs:
+            want = tuple(sorted(set(want) | set(t_songs[sid].digests())))      # the timing documents are ordinary assets of THEIR song
         if s['assets'] != list(want):
             raise bad(DEPENDENCY_MISSING, f'songs[{i}] does not list exactly its dependency closure')
         songs.append(SongOut(sid, s['label'], s['revision_id'], s['revision_index'], want))
@@ -324,7 +351,7 @@ def validate_manifest(doc) -> Manifest:
     if build is not None:
         _validate_build_gains(build, gains, lib)
     cap = doc['capabilities']
-    _exact(cap, ('required', 'reserved'), 'the capabilities block')
+    _exact(cap, ('required', 'reserved') + (('stated',) if f == FORMAT_TIMING else ()), 'the capabilities block')
     req = cap['required']
     if not isinstance(req, list) or not 1 <= len(req) <= MAX_REQUIRED_CAPABILITIES or req != sorted(set(req)) \
             or not all(isinstance(c, str) and _CAP.fullmatch(c) for c in req):
@@ -336,6 +363,16 @@ def validate_manifest(doc) -> Manifest:
         need = set(CAP.required_for_revisions(lib.song(sid).revision(rid) for sid, rid in build.entries))
         if not need <= set(req):
             raise bad(MANIFEST_INVALID, 'the required capabilities state less than the pinned revisions need')
+    stated = ()
+    if f == FORMAT_TIMING:
+        # D-T4-2: the two reasons for a requirement are kept apart and must account for it EXACTLY: what is stated or inherited, what the exported
+        # content derives and what the timing dependency derives (`adaptive_timing`, only because timing content exists)
+        stated = cap['stated']
+        if not CAP.valid_names(stated, 0):
+            raise bad(MANIFEST_INVALID, 'the stated capability provenance is invalid')
+        derived = set(CAP.required_for_library(lib)) | {CAP.ADAPTIVE_TIMING}
+        if set(req) != set(stated) | derived:
+            raise bad(MANIFEST_INVALID, 'the stated capability provenance does not account for the required capabilities')
     cr = doc['creative']
     if not isinstance(cr, dict) or not all(isinstance(k, str) and _CAP.fullmatch(k) for k in cr):
         raise bad(MANIFEST_INVALID, 'the creative block is invalid')
@@ -375,10 +412,41 @@ def validate_manifest(doc) -> Manifest:
     if (rc['export_id'] != e['id'] or rc['profile'] != profile or rc['closure'] != closure
             or rc['songs'] != {s.song_id: s.revision_index for s in songs}):
         raise bad(MANIFEST_INVALID, 'the receipt description does not match the archive')
+    timing = None
+    if f == FORMAT_TIMING:
+        timing = RC.ExportTiming(MappingProxyType(dict(t_songs)), t_pins, tuple(stated), t_scope)
+        _validate_timing(profile, timing, lib, songs, req, build)
     return Manifest(profile, e['id'], e['created'], e['clock'], w['version'], sc['kind'], sc['setlist_id'], lib,
                     tuple(songs), MappingProxyType({k: dict(v) for k, v in gains.items()}), tuple(req),
                     MappingProxyType(dict(cap['reserved'])), MappingProxyType(dict(cr)), MappingProxyType(assets),
-                    MappingProxyType({'songs': dict(rc['songs']), 'closure': tuple(rc['closure'])}), build)
+                    MappingProxyType({'songs': dict(rc['songs']), 'closure': tuple(rc['closure'])}), build, f, timing, tuple(stated))
+
+
+def _validate_timing(profile, timing, lib, songs, req, build) -> None:
+    """The pure reconstruction validity of a format 2 manifest: the SAME functions the intended source and the reconciliation use
+    (`reconstruction.check_closures`, `timing_records.check_export_song`, `role_conflict`, `export_component`), so the archive on a medium and
+    the export that was intended can never be judged by two definitions. Nothing here reads a filesystem."""
+    from ..store import timing_records as TR
+    held = {sid: ts for sid, ts in timing.songs.items() if not ts.empty}
+    try:
+        for sid, ts in sorted(held.items()):
+            TR.check_export_song(ts, sid, profile)
+        if TR.role_conflict(TR.TimingCatalog(MappingProxyType(dict(held)))) is not None:
+            raise bad(MANIFEST_INVALID, 'one content digest is declared as incompatible timing document kinds')
+        if (problem := TR.bounds_problem(TR.TimingCatalog(MappingProxyType(dict(held))))) is not None:
+            raise bad(LIMIT_EXCEEDED, 'the timing records exceed a confirmed limit', constraint=problem)
+        audio = {x.song_id: set(song_closure(lib, x.song_id, profile)) for x in songs}
+        closures = {x.song_id: set(x.assets) for x in songs}
+        RC.check_closures(closures, audio, timing)
+        if RC.export_component(profile, timing, req, closures, build) is None:
+            raise bad(MANIFEST_INVALID, 'a format 2 archive carries timing content')
+        for sid in held:
+            if sid not in closures:
+                raise bad(DEPENDENCY_MISSING, 'timing records name a song the archive does not hold')
+    except RC.TimingIdentityError as ex:
+        raise bad(MANIFEST_INVALID, f'the timing facts are inconsistent: {ex}') from None
+    except E.StoreError as ex:
+        raise bad(MANIFEST_INVALID, f'the timing records are invalid: {ex.message}') from None
 
 
 def _validate_build_block(b, sc, lib):

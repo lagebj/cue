@@ -11,6 +11,7 @@ transactions and an attached cache writer are serialised), plus a process-level 
 for management operations only: never GO, STOP, navigation, HID, nor under the application arbitration lock. Reads for
 inspection come from an immutable in-memory `Snapshot`, which does no I/O."""
 import fcntl
+import io
 import os
 import threading
 from dataclasses import dataclass, field
@@ -23,12 +24,14 @@ from ..domain import timing as T
 from ..domain.model import (Asset, ContentDigest, DomainError, Library, Termination, bad_id, id_violations,
                             label_violations, validate_build)
 from ..domain.profiles import selected_build_readiness
+from ..archive import viability as V
 from ..storage.ledger import Request
 from . import errors as E
 from . import evidence as EV
 from . import fsio
 from . import layout as L
 from . import schema as S
+from . import timing_records as TR
 from .errors import Problem, StoreError
 from .objects import ObjectStore
 from .shared import Admission, SharedStorage
@@ -1111,7 +1114,8 @@ class Store(TimingOps, TimingPins):
     # -- retaining assets and library edits ---------------------------------------------------------------------
     def commit_library(self, *, sources=(), edit: Callable | None = None, pins_add=(), pins_remove=(),
                        extensions=None, expected_generation: int | None = None, category: str = 'created',
-                       max_object_bytes: int = L.MAX_OBJECT_BYTES, restored_build: dict | None = None) -> S.Catalog:
+                       max_object_bytes: int = L.MAX_OBJECT_BYTES, restored_build: dict | None = None,
+                       timing_restore: dict | None = None) -> S.Catalog:
         """The one transaction that changes the retained library: retain audio (`sources`), apply a domain edit
         `edit(library, new_assets) -> library` (create, rename, publish a song revision, reorder a setlist, ... all through
         the domain model), pin or unpin digests, add or extend extension roots. Returns the new committed catalog.
@@ -1132,16 +1136,29 @@ class Store(TimingOps, TimingPins):
             self._check_generation(expected_generation)
             if not self.shared.ledger.policy.categories.get(category):
                 raise StoreError(E.STORAGE_REFUSED, 'unknown storage category', {'reasons': ['CATEGORY_UNKNOWN']})
+            tr = self._plan_timing_restore(cat, timing_restore)        # T5: validated before anything is written; None for a plain restore
             srcs = self._plan_sources(sources, cat)
             modes, final_novel, temp_extra, repairs = self._plan_writes(srcs, cat)
             old_cat = len(S.encode_catalog(cat))
             est_cat = self._estimate_catalog(old_cat, len(srcs) + 4)
+            if tr is not None:
+                est_cat += tr['catalog_bytes']                          # the timing section the restore adds, as encoded
             fin = final_novel + max(0, L.alloc(est_cat) - L.alloc(old_cat))
             peak = fin + temp_extra + L.alloc(est_cat) + 4 * L.ALLOC_BLOCK
             req = Request(category, fin, peak, 'temporary')
             # a repair grows the category the object is RECORDED in, which may not be the one this call names
             extra_cats = sorted(c for c, n in repairs.items() if c != category and n)
             reqs = [req] + [Request(c, repairs[c], repairs[c], 'temporary') for c in extra_cats]
+            if tr is not None and tr['docs']:                           # the timing documents: their own category, final and temporary bytes
+                tfin = sum(L.alloc(len(b)) for d, b in tr['docs'].items() if d not in cat.objects)
+                ttmp = sum(L.alloc(len(b)) for b in tr['docs'].values())
+                if L.TIMING_CATEGORY in extra_cats:
+                    k = extra_cats.index(L.TIMING_CATEGORY)
+                    reqs[1 + k] = Request(L.TIMING_CATEGORY, repairs[L.TIMING_CATEGORY] + tfin,
+                                          repairs[L.TIMING_CATEGORY] + tfin + ttmp, 'temporary')
+                else:
+                    extra_cats.append(L.TIMING_CATEGORY)
+                    reqs.append(Request(L.TIMING_CATEGORY, tfin, tfin + ttmp + 2 * L.ALLOC_BLOCK, 'temporary'))
             if repairs.get(category):
                 reqs[0] = req = Request(category, fin + repairs[category], peak + repairs[category], 'temporary')
                 fin = req.final_bytes
@@ -1164,7 +1181,12 @@ class Store(TimingOps, TimingPins):
                         if mode != 'hash':
                             written += st.size
                         staged.append((s, st))
-                    digests = tuple(sorted({st.digest for _, st in staged}))
+                    tstaged = []
+                    if tr is not None:
+                        for k, (d, b) in enumerate(sorted(tr['docs'].items())):
+                            tstaged.append(self.objects.ingest(io.BytesIO(b), sdir, f'tdoc-{k}', max_bytes=len(b), expected_digest=d,
+                                                               expected_size=len(b)))
+                    digests = tuple(sorted({st.digest for _, st in staged} | {st.digest for st in tstaged}))
                     self._write_intent(S.Intent(txn, 'commit', base.base_generation, base.base_seq, digests), sdir, 'intent2')
                     adm.recheck(0, self._remaining(adm, written))
                     # Identity discovered while ingesting is resolved against the authoritative catalog BEFORE anything
@@ -1208,11 +1230,20 @@ class Store(TimingOps, TimingPins):
                         new_objects[st.digest] = (st.size, res)
                         if res != 'reused':
                             grown[owner] = grown.get(owner, 0) + max(0, L.alloc(st.size) - old_phys)
+                    for st in tstaged:
+                        dest = self.objects.path(st.digest)
+                        old_phys = fsio.physical_bytes(dest) if fsio.kind(dest) == 'file' else 0
+                        pre.setdefault(st.digest, (L.TIMING_CATEGORY, fsio.kind(dest) is not None or st.digest in cat.objects, old_phys))
+                        res = self.objects.publish(st, check=self._observe_now)
+                        if res != 'reused':
+                            grown[L.TIMING_CATEGORY] = grown.get(L.TIMING_CATEGORY, 0) + max(0, L.alloc(st.size) - old_phys)
                     actual = grown.get(category, 0)
-                    if staged:
+                    if staged or tstaged:
                         self.objects.sync()
-                    new_cat = self._assemble(cat, staged, edit, pins_add, pins_remove, extensions, category)
+                    new_cat = self._assemble(cat, staged, edit, pins_add, pins_remove, extensions, category, timing=tr)
                     self._guard_library_for_timing(cat, new_cat)
+                    if tr is not None:
+                        self._guard_restored_timing(new_cat, tr)
                     if restored_build is not None:
                         # R04/N03: the restored library and the approved performance built from it are ONE commit point.
                         # Constructed and validated first, ADMITTED second, and only then written, never over anything.
@@ -1335,7 +1366,74 @@ class Store(TimingOps, TimingPins):
             out.append(AssetSource(s.source, s.size, s.label, aid, s.expected_digest))
         return out
 
-    def _assemble(self, cat: S.Catalog, staged, edit, pins_add, pins_remove, extensions, category) -> S.Catalog:
+    def _plan_timing_restore(self, cat: S.Catalog, spec: dict | None) -> dict | None:
+        """T5: validate a timing restoration against the COMMITTED catalog before anything is written. `spec` = {'songs': {song_id:
+        TimingSong}, 'docs': {digest: bytes}}, already expressed in this store's identities by the caller. The store never remaps and never
+        overwrites: an identity already taken is refused (`TIMING_REFUSED`, reason `IDENTITY_TAKEN`), a store that has not made the explicit
+        one-way transition is refused (`TIMING_NOT_ENABLED`) and nothing is ever enabled implicitly. Returns the plan (the restored songs with
+        their commit sequences rebased onto the new generations, the generation step, the merged TimingCatalog and the documents)."""
+        if spec is None or not spec.get('songs'):
+            return None
+        if cat.timing is None:
+            raise StoreError(E.TIMING_NOT_ENABLED, 'timing knowledge is not enabled in this store; a restore never makes the explicit '
+                             'one-way transition', {'reason': 'NOT_ENABLED'})
+        self._need_clean_transactions()
+        held = {sid for sid in cat.timing.songs}
+        revision_ids = {r.revision_id for ts in cat.timing.songs.values() for r in ts.revisions}
+        candidate_ids = {c.candidate_id for ts in cat.timing.songs.values() for c in ts.candidates}
+        roles = {}
+        merged = dict(cat.timing.songs)
+        step = 1
+        songs = {}
+        for sid, ts in sorted(spec['songs'].items()):
+            if ts is None or ts.empty:
+                continue
+            if sid in held:
+                raise StoreError(E.TIMING_REFUSED, 'a restored song already holds timing knowledge', {'reason': 'IDENTITY_TAKEN'})
+            if {r.revision_id for r in ts.revisions} & revision_ids or {c.candidate_id for c in ts.candidates} & candidate_ids:
+                raise StoreError(E.TIMING_REFUSED, 'a restored logical identity is already taken; it must be given a new one',
+                                 {'reason': 'IDENTITY_TAKEN'})
+            step = max(step, len(ts.observations), len(ts.candidates), len(ts.revisions))
+            songs[sid] = ts
+        base = cat.generation
+        for sid, ts in songs.items():
+            reseq = TR.rebase(ts, base)
+            merged[sid] = reseq
+            songs[sid] = reseq
+        for d in spec['docs']:
+            if d in cat.objects and cat.objects[d].category != L.TIMING_CATEGORY:
+                raise StoreError(E.TIMING_INVALID, 'a restored timing document is already retained as other material',
+                                 {'reason': 'IDENTITY_COLLISION'})
+        tc = TR.TimingCatalog(MappingProxyType(dict(sorted(merged.items()))))
+        if TR.role_conflict(tc) is not None:
+            raise StoreError(E.TIMING_INVALID, 'a restored document would hold two incompatible roles', {'reason': 'ROLE_CONFLICT'})
+        if (c := TR.bounds_problem(tc)) is not None:
+            raise StoreError(E.TIMING_BOUND_EXCEEDED, 'a confirmed timing limit would be exceeded; nothing was changed', {'constraint': c})
+        want = set()
+        for ts in songs.values():
+            want |= ts.digests()
+        if set(spec['docs']) != want:
+            raise StoreError(E.TIMING_INVALID, 'the restored timing documents are not exactly the ones its records name',
+                             {'reason': 'DOCUMENTS_UNEXPLAINED'})
+        sizes = {d: len(b) for d, b in spec['docs'].items()}
+        return {'songs': songs, 'catalog': tc, 'step': step, 'docs': dict(spec['docs']), 'sizes': sizes,
+                'catalog_bytes': len(S.encode_catalog(S.Catalog(cat.store_id, cat.generation + step, cat.library, cat.objects, (), (),
+                                                                  cat.extensions, tc))) - len(S.encode_catalog(cat))}
+
+    def _guard_restored_timing(self, new_cat: S.Catalog, tr: dict) -> None:
+        """A restored song's complete Full scope is a NEWLY CREATED scope and must itself be backed up within the confirmed bounds (decision D5),
+        and the catalog must stay under the timing admission ceiling. Judged on the projected catalog before anything is committed."""
+        self._admit_timing_catalog(len(S.encode_catalog(new_cat)))
+        for sid in sorted(tr['songs']):
+            try:
+                verdict = V.judge(None, self._viability_measure(new_cat, [sid]), songs_limit=V.SONGS_PER_PLAN)
+            except V.NotEvaluable as e:
+                raise StoreError(E.BACKUP_NOT_VIABLE, 'the backup viability of a restored song cannot be established; nothing was changed',
+                                 {'scope': 'song', 'song_id': sid, 'reasons': [['*', 'NOT_EVALUABLE']], 'why': str(e)}) from e
+            if not verdict.ok:
+                raise self._refuse_not_viable('song', verdict, song_id=sid, cause='RESTORE')
+
+    def _assemble(self, cat: S.Catalog, staged, edit, pins_add, pins_remove, extensions, category, timing: dict | None = None) -> S.Catalog:
         lib = cat.library
         new_assets = []
         try:
@@ -1363,13 +1461,18 @@ class Store(TimingOps, TimingPins):
             ext.setdefault(kind, {})[ident] = tuple(sorted(set(ds)))
         if not all(L.is_sha(d) for d in pins):
             raise StoreError(E.INVALID_IDENTITY, 'a pin is not a content identity')
-        new = S.Catalog(cat.store_id, cat.generation + 1, lib, cat.objects, cat.builds, tuple(sorted(pins)),
-                        MappingProxyType({k: MappingProxyType(v) for k, v in ext.items()}), cat.timing)
+        gen = cat.generation + (timing['step'] if timing is not None else 1)       # a timing restore consumes one generation per record rank
+        new = S.Catalog(cat.store_id, gen, lib, cat.objects, cat.builds, tuple(sorted(pins)),
+                        MappingProxyType({k: MappingProxyType(v) for k, v in ext.items()}),
+                        timing['catalog'] if timing is not None else cat.timing)
         sizes = {st.digest: st.size for _, st in staged}
+        tsizes = timing['sizes'] if timing is not None else {}
         objects = {}
         for d in sorted(S.root_digests(new)):
             if d in cat.objects:
                 objects[d] = cat.objects[d]
+            elif d in tsizes:
+                objects[d] = S.ObjectInfo(tsizes[d], L.TIMING_CATEGORY)
             elif d in sizes:
                 objects[d] = S.ObjectInfo(sizes[d], category)
             else:
@@ -1514,15 +1617,40 @@ class Store(TimingOps, TimingPins):
             raise StoreError(E.INTEGRITY_FAILED, 'the asset closure is incomplete or damaged',
                              {'problems': [p.as_dict() for p in problems[:8]]})
         inherit, inherited_reserved = self._inherited_capabilities([e.song_id for e in build.entries], new_cat)
-        caps = tuple(sorted(set(CAP.required_for_revisions(e.revision for e in build.entries)) | set(spec['required'])
-                            | set(inherit)))
+        snap_lib = S.snapshot_library(new_cat.library, build)
+        pins = tuple(sorted(spec.get('pins') or (), key=lambda p: p.song_id))
+        if pins:
+            # T5: an archive-carried published build that PINS timing is re-created exactly: each pin must verify, against the exact song
+            # revision of this build, from documents this very transaction retains; nothing is chosen, defaulted or inferred
+            if new_cat.timing is None:
+                raise StoreError(E.TIMING_NOT_ENABLED, 'timing knowledge is not enabled in this store; a restore never makes the explicit '
+                                 'one-way transition', {'reason': 'NOT_ENABLED'})
+            revs = {e.song_id: e.revision.revision_id for e in build.entries}
+            memo: dict = {}
+            for p in pins:
+                if p.song_id not in revs:
+                    raise StoreError(E.TIMING_PIN_INVALID, 'a restored pin names a song the build does not contain', {'reason': 'SONG_NOT_IN_BUILD'})
+                try:
+                    self._verify_pin(new_cat, snap_lib, revs[p.song_id], p, memo)
+                except T.TimingError as e:
+                    raise StoreError(E.TIMING_PIN_INVALID, 'a restored pin does not verify against the exact song revision of this build',
+                                     {'reason': e.code, 'song_id': p.song_id}) from e
+            digests = tuple(sorted(set(digests) | S.pin_digests(pins)))
+            stated = set(spec.get('stated') or ()) | set(inherit)
+            caps = tuple(sorted(set(CAP.required_for_revisions(e.revision for e in build.entries)) | set(CAP.required_for_pins(pins)) | stated))
+        else:
+            stated = set()
+            caps = tuple(sorted(set(CAP.required_for_revisions(e.revision for e in build.entries)) | set(spec['required'])
+                                | set(inherit)))
         reserved = self._merge_reserved([('retained builds', inherited_reserved), ('the archive', dict(spec['reserved'] or {}))])
         if old_cat is not None:
-            self._guard_build_for_timing(old_cat, new_cat, bid, build, caps, reserved)
-        snap_lib = S.snapshot_library(new_cat.library, build)
+            self._guard_build_for_timing(old_cat, new_cat, bid, build, CAP.provenance(caps, pins, stated) if pins else caps, reserved)
         pb = S.PublishedBuild(bid, spec['setlist_id'], build, MappingProxyType(pinned), pol,
-                              MappingProxyType({d: new_cat.objects[d].size for d in digests}), new_cat.generation,
-                              '', 0, snap_lib, caps, MappingProxyType(reserved))
+                              MappingProxyType({d: new_cat.objects[d].size for d in sorted({a.digest.value for a in build.assets})}),
+                              new_cat.generation, '', 0, snap_lib, caps, MappingProxyType(reserved), pins,
+                              tuple(sorted(stated)) if pins else ())
+        if pins:
+            self._guard_performance(new_cat, pb)          # the immutable performance as ONE recoverable export, before the build exists
         data = S.encode_build(pb, self.store_id, snap_lib)
         self._check_readable(data, S.decode_build, self.store_id, bid)
         rec = S.BuildRecord(bid, spec['setlist_id'], fsio.sha256_bytes(data), len(data), new_cat.generation, digests)
@@ -2111,16 +2239,20 @@ class Store(TimingOps, TimingPins):
             self._check_generation(expected_generation)
             if expected_selection is not None and expected_selection != (self.selection.seq if self.selection else 0):
                 raise StoreError(E.REVISION_CONFLICT, 'the selection changed since it was read')
+            have = set(closure)
             if profile == 'full' and self.catalog.timing is not None:
-                held = sorted(s[0] for s in songs if not self.catalog.timing.song(s[0]).empty)
-                if held:        # defence in depth (V4T T2): a format 1 export is never an attempt at a COMPLETE backup of timing knowledge
-                    raise StoreError(E.TIMING_BACKUP_UNSUPPORTED, 'a complete backup of songs that hold timing knowledge is not '
-                                     'available yet', {'songs': held[:16]})
-            if build_id is not None:        # defence in depth (V4T T3): a format 1 export is never an attempt at a COMPLETE backup of a pinned performance
+                # defence in depth (T5): an attempt at a COMPLETE backup must protect EVERY timing document of the songs it names; an export whose
+                # closure lacks one (a format 1 export, or an incomplete timing-aware one) is never an attempt at a complete backup
+                held = sorted(s[0] for s in songs if not self.catalog.timing.song(s[0]).empty
+                              and not self.catalog.timing.song(s[0]).digests() <= have)
+                if held:
+                    raise StoreError(E.TIMING_BACKUP_UNSUPPORTED, 'a complete backup of songs that hold timing knowledge must carry that '
+                                     'knowledge', {'songs': held[:16]})
+            if build_id is not None:        # likewise: a performance that pins timing is exported only with the documents of every pin
                 pb, _ = self._load_build(L.need_uuid(build_id))
-                if pb is None or pb.pins:
-                    raise StoreError(E.TIMING_BACKUP_UNSUPPORTED, 'a complete backup of a performance that pins timing knowledge is not '
-                                     'available yet', {'build_id': build_id})
+                if pb is None or not S.pin_digests(pb.pins) <= have:
+                    raise StoreError(E.TIMING_BACKUP_UNSUPPORTED, 'a complete backup of a performance that pins timing knowledge must carry '
+                                     'its pinned documents', {'build_id': build_id})
             digests = tuple(sorted({L.need_sha(d) for d in closure}))
             if len(digests) > EV.MAX_CLOSURE or len(songs) > EV.MAX_SONGS:
                 raise StoreError(E.LIMIT_EXCEEDED, 'the export is larger than the evidence the store keeps')

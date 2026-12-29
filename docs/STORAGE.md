@@ -245,3 +245,5 @@ Implemented as software: the archive (ADR 0037, `cue/archive/`), persistent evid
 ### PR 30 remediation (V4.3)
 
 The store gained, without changing format 1: fingerprints on receipts (strictly validated, `receipts/`), published-build `capabilities` (`required`, opaque `reserved`) with `restore_build`, `playback_support` (an unknown required capability restricts readiness), and `settle_unrecorded`; `end_attempt` releases the in-process claim and the intent on every path. Details and limits: [BACKUP-AND-RESTORE](BACKUP-AND-RESTORE.md), "PR 30 remediation".
+
+**T5 (ADR 0043; owner-assigned 2026-12-29; software evidence only):** archive format 2 carries timing records and documents; restore into a format 2 store consumes catalog generations so the strict per-list record ordering of T2 is kept (recorded as an exposed design choice in ADR 0043). Dual-SSD domain boundaries are unchanged: restored documents are objects of category `timing` under the existing admission; no new store file, pointer or database.

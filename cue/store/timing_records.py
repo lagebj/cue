@@ -305,3 +305,41 @@ def bounds_problem(tc: TimingCatalog) -> str | None:
     if tc.logical_references() > T.MAX_LOGICAL_DOCUMENT_REFERENCES:
         return REFERENCES_PER_STORE
     return None
+
+
+# -- the meaning of a working association against the song structures that exist (ADR 0043 T5; owner decision O-T5-1) ----------------------
+CURRENT, STALE, UNRECONSTRUCTABLE, NONE = 'current', 'stale', 'unreconstructable', 'none'
+
+
+def association_status(ts, song) -> dict:
+    """Whether the working association of `ts` still means what it said, against the structures `song` (a domain Song) has: the CURRENT
+    structure is the draft when one exists, else the latest published revision; the HISTORICAL structures are every other retained published
+    revision. Pure and total; it never changes, adopts, remaps or discards anything.
+
+    * `none`: no working association.
+    * `current`: every named cue exists in the current structure.
+    * `stale`: some named cue exists only in a historical structure. The association is preserved, recognisable as historical, INACTIVE (a
+      working association is never active in Performance and never approved) and never silently re-pointed at another cue.
+    * `unreconstructable`: some named cue exists in no retained structure of the song, so its meaning cannot be reconstructed faithfully.
+    Returns {state, stale: [passage keys], unresolved: [passage keys], active: False}."""
+    if ts is None or not ts.working:
+        return {'state': NONE, 'stale': [], 'unresolved': [], 'active': False}
+    current = {c.cue_id for c in (song.draft.cues if song.draft is not None else (song.revisions[-1].cues if song.revisions else ()))}
+    history = {c.cue_id for r in song.revisions for c in r.cues} | ({c.cue_id for c in song.draft.cues} if song.draft is not None else set())
+    stale, unresolved = [], []
+    for key, cue in ts.working.items():
+        if cue is None or cue in current:
+            continue
+        (stale if cue in history else unresolved).append(key)
+    state = UNRECONSTRUCTABLE if unresolved else STALE if stale else CURRENT
+    return {'state': state, 'stale': stale, 'unresolved': unresolved, 'active': False}
+
+
+def rebase(ts: TimingSong, base: int) -> TimingSong:
+    """A song's records re-sequenced for a RESTORE commit: the catalog's own rule (`seq` is a commit generation, strictly ordered within a
+    list) is kept by giving the n records of each list the generations base+1 .. base+n in their canonical order; the restore commit consumes
+    as many generations as its longest list needs. Order, identities, digests, states and lineage are untouched."""
+    from dataclasses import replace
+    return TimingSong(tuple(replace(o, seq=base + 1 + i) for i, o in enumerate(ts.observations)),
+                      tuple(replace(c, seq=base + 1 + i) for i, c in enumerate(ts.candidates)),
+                      tuple(replace(r, seq=base + 1 + i) for i, r in enumerate(ts.revisions)), ts.working, ts.current)

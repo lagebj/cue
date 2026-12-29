@@ -13,8 +13,11 @@ import json
 import os
 import stat
 from dataclasses import dataclass
+from types import MappingProxyType
 
+from ..domain import timing as T
 from ..store import fsio
+from ..store import timing_records as TR
 from ..store.errors import StoreError
 from . import schema as A
 from .schema import ArchiveError, bad
@@ -57,9 +60,9 @@ def _parse(data: bytes, what: str) -> dict:
 def read_marker(archive_dir: str) -> dict:
     doc = _parse(read_small(os.path.join(archive_dir, A.COMPLETE), A.MAX_COMPLETE, 'COMPLETE'), 'COMPLETE')
     f = doc.get('format')
-    if type(f) is int and f > A.FORMAT:
+    if type(f) is int and f > A.LATEST_FORMAT:
         raise bad(A.UNSUPPORTED_FORMAT, f'this archive is format {f}; update Cue to restore it', found=f,
-                  supported=A.FORMAT)
+                  supported=A.LATEST_FORMAT)
     if set(doc) != {'format', 'manifest_sha256', 'manifest_bytes'} or type(f) is not int or f < 1 \
             or not (isinstance(doc['manifest_sha256'], str) and len(doc['manifest_sha256']) == 64
                     and all(c in '0123456789abcdef' for c in doc['manifest_sha256'])) \
@@ -74,7 +77,10 @@ def read_manifest(archive_dir: str, marker: dict) -> tuple:
     h = hashlib.sha256(data).hexdigest()
     if h != marker['manifest_sha256'] or len(data) != marker['manifest_bytes']:
         raise bad(A.MANIFEST_MISMATCH, 'the manifest does not match the digest in the completion marker')
-    return A.validate_manifest(_parse(data, 'the manifest')), h, len(data)
+    m = A.validate_manifest(_parse(data, 'the manifest'))
+    if m.format != marker['format']:
+        raise bad(A.MANIFEST_MISMATCH, 'the completion marker and the manifest name different formats')
+    return m, h, len(data)
 
 
 def scan(archive_dir: str) -> dict:
@@ -383,3 +389,120 @@ def list_archives(root: str, *, limit: int = 128) -> dict:
         except ArchiveError as e:
             out.append({'name': name, 'state': 'invalid', 'code': e.code})
     return {'archives': out, 'truncated': truncated}
+
+
+# -- timing documents (T5; ADR 0043 section 5) -------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class TimingReading:
+    """What the timing documents of a format 2 archive say, each read through the verified asset stream and validated against the schemas and
+    the canonical-byte contract. `docs`: {digest: bytes} of every document of a song WITHOUT a problem. `problems`: {song_id: (stable code,
+    explanation)}: the song is refused as a unit (a song-local failure; independent songs are not affected). `associations`: {song_id:
+    `timing_records.association_status`} against the archive's own song structures (O-T5-1)."""
+    docs: object
+    problems: object
+    associations: object
+
+
+def _read_document(view, digest: str, kind: str, guard, cancel) -> bytes:
+    src = view.asset_source(digest, guard=guard, cancel=cancel)
+    try:
+        out, limit = [], T.BYTE_LIMITS[kind]
+        total = 0
+        while True:
+            b = src.read(A.BLOCK)
+            if not b:
+                break
+            total += len(b)
+            if total > limit:
+                raise T.TimingError(T.BYTE_LIMIT, kind, f'a {kind} document is larger than its bound')
+            out.append(b)
+        return b''.join(out)
+    finally:
+        src.close()
+
+
+def _structure_known(m: A.Manifest, sid: str, ctx) -> bool:
+    song = m.library.song(sid)
+    for r in song.revisions:
+        try:
+            st = T.song_revision_structure(m.library, sid, r.revision_id)
+        except T.TimingError:
+            continue
+        if st.digest == ctx.structure and st.cue_count == ctx.cue_count:
+            return True
+    return False
+
+
+def read_timing(view: ArchiveView, *, guard=None, cancel=None) -> TimingReading:
+    """Read and validate every timing document of `view`, per song. An archive/media failure (a corrupt chunk, a removed medium, a
+    cancellation) is raised as ArchiveError: it is not a property of one song. A document that is unsupported, invalid, inconsistent with its
+    record or with the song structure it names makes THAT SONG refused whole, with a stable code; nothing is repaired or reinterpreted."""
+    m = view.manifest
+    docs, problems, assoc = {}, {}, {}
+    if m.timing is None:
+        return TimingReading(docs, problems, assoc)
+    for sid, ts in sorted(m.timing.songs.items()):
+        if ts.empty:
+            continue
+        got, raw = {}, {}
+        try:
+            def load(d, kind):
+                if (d, kind) not in got:
+                    data = _read_document(view, d, kind, guard, cancel)
+                    T.verify_content_digest(data, d)
+                    got[(d, kind)] = T.decode_document(data, expected_kind=kind)
+                    raw[(d, kind)] = data
+                return got[(d, kind)]
+            song = m.library.song(sid)
+            for o in ts.observations:
+                doc = load(o.digest, T.OBSERVATION)
+                if doc.run.run_id != o.run_id:
+                    raise T.TimingError(T.IDENTITY_MISMATCH, 'run', 'an observation record names another run than its document')
+                if not _structure_known(m, sid, doc.attribution.context):
+                    raise T.TimingError(T.STRUCTURE_MISMATCH, 'attribution', 'an observation names a structure this song never had')
+            for c in ts.candidates:
+                doc = load(c.digest, T.CANDIDATE)
+                base = None if c.based_on is None else ts.revision(c.based_on)
+                if (c.based_on is None) != (doc.lineage.based_on is None) or (base is not None and base.revision_digest != doc.lineage.based_on):
+                    raise T.TimingError(T.IDENTITY_MISMATCH, 'lineage', 'a candidate names another base than its record')
+                if ts.current == c.candidate_id and tuple(sorted(ts.working, key=T._knum)) != tuple(p.key for p in doc.passages):
+                    raise T.TimingError(T.INVALID_ASSOCIATION, 'working', 'the working association does not name the passages of its candidate')
+            pinned = {p.revision_id: p for p in m.timing.pins if p.song_id == sid}
+            entry = {e[0]: e[1] for e in (m.build.entries if m.build is not None else ())}
+            for r in ts.revisions:
+                load(r.revision_digest, T.REVISION)
+                load(r.profile_digest, T.PROFILE)
+                lookup = (lambda d, r=r: raw.get((d, T.PROFILE)) if d == r.profile_digest else None)
+                if r.revision_id in pinned:       # a published dependency is verified against the EXACT song revision its build pins
+                    T.verify_published_pin(pin=T.PublishedTimingPin(sid, r.revision_id, r.revision_digest),
+                                           logical=T.LogicalRevision(sid, r.revision_id, r.revision_digest, r.profile_digest),
+                                           revision_bytes=raw[(r.revision_digest, T.REVISION)], profile_lookup=lookup,
+                                           library=m.library, song_revision_id=entry[sid])
+                    continue
+                err = None
+                for sr in song.revisions:         # historical approval: valid against SOME retained revision (nothing is adopted)
+                    try:
+                        T.verify_approved_meaning(revision_bytes=raw[(r.revision_digest, T.REVISION)],
+                                                  expected_revision_digest=r.revision_digest, profile_lookup=lookup, library=m.library,
+                                                  song_id=sid, song_revision_id=sr.revision_id, expected_profile_digest=r.profile_digest)
+                        err = None
+                        break
+                    except T.TimingError as e:
+                        err = err if err is not None and err.code != T.STRUCTURE_MISMATCH else e
+                if err is not None:
+                    raise err
+            st = TR.association_status(ts, song)
+            if st['state'] == TR.UNRECONSTRUCTABLE:
+                problems[sid] = ('TIMING_ASSOCIATION_UNRECONSTRUCTABLE',
+                                 'this song contains an earlier cue association whose meaning cannot be reconstructed faithfully')
+                continue
+            assoc[sid] = st
+            docs.update({d: raw[(d, k)] for (d, k) in raw})
+        except T.TimingError as e:
+            if e.code in (T.UNSUPPORTED_SCHEMA, T.UNKNOWN_KIND, T.UNKNOWN_FIELD, T.INVALID_ENUM):
+                problems[sid] = ('TIMING_UNSUPPORTED', 'this song contains timing knowledge written by a newer or different version, '
+                                                       'which this version cannot restore faithfully')
+            else:
+                problems[sid] = ('TIMING_DOCUMENT_INVALID', 'this song contains timing knowledge that is damaged or does not describe '
+                                                            'this song, so it cannot be restored faithfully')
+    return TimingReading(MappingProxyType(docs), MappingProxyType(problems), MappingProxyType(assoc))

@@ -396,16 +396,16 @@ class RestoreTests(unittest.TestCase):
         import json, hashlib
         p = os.path.join(self.src.media_dir, self.name, 'manifest.json')
         doc = json.load(open(p))
-        doc['format'] = 2
+        doc['format'] = A.LATEST_FORMAT + 1                      # T5: format 2 is now supported; a format newer than this release is not
         data = json.dumps(doc).encode()
         open(p, 'wb').write(data)
         open(os.path.join(self.src.media_dir, self.name, 'COMPLETE'), 'wb').write(json.dumps(
-            {'format': 1, 'manifest_sha256': hashlib.sha256(data).hexdigest(), 'manifest_bytes': len(data)}).encode())
+            {'format': A.LATEST_FORMAT + 1, 'manifest_sha256': hashlib.sha256(data).hexdigest(), 'manifest_bytes': len(data)}).encode())
         l = self.fresh()
         with self.assertRaises(ServiceError) as cm:
             l.service.plan_restore(l.media_id, self.name)
         self.assertEqual(cm.exception.code, S.ARCHIVE_UNSUPPORTED)
-        self.assertIn('Update Cue', cm.exception.message)
+        self.assertIn('update Cue', cm.exception.message)
 
     def test_a_restored_song_reports_unsupported_required_capabilities_instead_of_ignoring_them(self):
         src = Lifecycle()

@@ -55,7 +55,10 @@ class Pinned(unittest.TestCase):
         tc = self.r.store.catalog.timing
         t = {p.song_id: (TR.TimingSong(revisions=(tc.song(p.song_id).revision(p.revision_id),)) if profile == 'performance' else tc.song(p.song_id))
              for p in pb.pins}
-        return PF.source_from_build(self.r.lib(), pb, profile, objects=self.r.store.catalog.objects, timing=t)
+        scope = None
+        if profile == 'full':                                              # T5: a Full source declares its playback coverage scope (D-T4-1)
+            scope = BS._expected_timing(self.r.store.snapshot(), 'full', [p.song_id for p in pb.pins], pb).scope
+        return PF.source_from_build(self.r.lib(), pb, profile, objects=self.r.store.catalog.objects, timing=t, scope=scope)
 
     def bind(self, src, bid=None, profile=None, setlist='both'):
         """`_bind_source` is the authoritative entry; on the reviewed commit only `_bind_timing(snap, src, pb)` existed (no selection)."""

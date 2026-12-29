@@ -26,7 +26,7 @@ class SourceError(Exception):
 
 
 def source_from_build(lib: Library, pb, profile: str, *, sizes=None, objects=None, opener=None, version: str = '1',
-                      timing: dict | None = None) -> W.ExportSource:
+                      timing: dict | None = None, scope=None) -> W.ExportSource:
     """`lib` is the retained library, `pb` the (published or projected) build, `sizes` an explicit {digest: size} or None to take every size
     from `objects` ({digest: record with .size}). `timing` = {song_id: TimingSong} of the pinned revisions only."""
     snapshot = pb.snapshot
@@ -71,6 +71,6 @@ def source_from_build(lib: Library, pb, profile: str, *, sizes=None, objects=Non
     # the export binds the timing of ITS build: the build's own pins and the records `timing` supplies, never a working profile, a newer
     # approved revision or the pins of another retained build (T4). A build that pins timing always carries an ExportTiming, so a caller
     # that supplied no records is detected by the identity as inconsistent rather than silently timing-independent.
-    export_timing = RC.ExportTiming(dict(timing or {}), RC.pins_of(pb.pins), tuple(pb.stated)) if (timing or pb.pins) else None
+    export_timing = RC.ExportTiming(dict(timing or {}), RC.pins_of(pb.pins), tuple(pb.stated), scope) if (timing or pb.pins or scope) else None
     return W.ExportSource(profile, 'setlist', pb.setlist_id, sub, tuple(out), sizes, opener, gains, {}, dict(pb.reserved or {}), required,
                           version, info, tuple(pb.stated), export_timing)

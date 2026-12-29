@@ -42,8 +42,8 @@ class StructuralTests(unittest.TestCase):
             for n in imports(p):
                 top = n.split('.')[0]
                 if top == 'cue':
-                    if os.path.basename(p) in ('timing_ops.py', 'timing_pins.py') and n in ('cue.archive', 'cue.archive.viability'):
-                        continue            # V4T T2/T3: the one pure, shared backup-viability evaluator (ADR 0043 section 11.9)
+                    if os.path.basename(p) in ('timing_ops.py', 'timing_pins.py', 'store.py') and n in ('cue.archive', 'cue.archive.viability'):
+                        continue            # V4T T2/T3/T5: the one pure, shared backup-viability evaluator (ADR 0043 section 11.9); store.py applies it to restored songs
                     self.assertTrue(n == 'cue' or n.startswith(allowed), (p, n))
                     for bad in ('cue.app', 'cue.playback', 'cue.audio', 'cue.hid', 'cue.cache', 'cue.importer',
                                 'cue.display', 'cue.usb', 'cue.terminal', 'cue.config', 'cue.status', 'cue.controller'):

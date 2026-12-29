@@ -33,6 +33,7 @@ independent of physical deduplication. Pure: no I/O, no state."""
 from dataclasses import dataclass
 
 from ..domain import capabilities as CAP
+from ..domain import reconstruction as RC
 from ..domain.model import Library
 from ..store import evidence as EV
 from ..store import fsio
@@ -167,19 +168,25 @@ def measure_source(src: W.ExportSource, timing_songs: dict | None = None, pins=(
         payload, biggest = sum(sizes.values()), max(sizes.values(), default=0)
         assets_n, gains_n = len(src.library.assets), len(src.gains or {})
         required = list(src.required or A.required_capabilities(src.library))
+        native = W.format_of(src) == A.FORMAT_TIMING       # T5: the export itself carries timing; the REAL writer document is measured
+        if native and not timing_songs:
+            timing_songs = {sid: ts for sid, ts in src.timing.songs.items() if ts is not None and not ts.empty}
         if timing_songs and TB.CAPABILITY not in required:
             required = sorted(set(required) | {TB.CAPABILITY})
         # the manifest: the real document with EMPTY chunk lists, plus the exact arithmetic of every chunk list
         doc = W.manifest_document(src, {d: {'size': sizes[d], 'chunks': []} for d in closure}, _ID, '2000-01-01T00:00:00Z', 'unreliable')
         doc['writer']['version'] = _wide(32)
         doc['capabilities']['required'] = required
-        if timing_songs:
+        if timing_songs and not native:      # a source that does not itself carry timing is measured as the format 2 archive it would become
             doc['format'] = 2
             doc['timing'] = TB.block(timing_songs, pins)
+            doc['coverage'] = None if src.profile == 'performance' else TB.coverage_block(())
             # the prospective format 2 capability section carries the SAME provenance field as a published build (`stated`, ADR 0043 T3 F02;
             # the T5 writer must emit it). EXACT when the source knows it; otherwise `required`, which is a proven upper bound because the
             # invariant `stated ⊆ required` holds for every admissible build and the serialised size of a sorted list of names is monotone in
             # the set (a subset is never longer): the measurement never under-estimates.
+            doc['capabilities']['stated'] = sorted(src.stated if src.stated is not None else required)
+        elif native:
             doc['capabilities']['stated'] = sorted(src.stated if src.stated is not None else required)
         manifest = _json_len(doc) + sum(chunk_list_bytes(n, chunk_size) for n in sizes.values())
         songs = list(src.songs)
@@ -220,8 +227,15 @@ def measure(library: Library, song_ids, sizes, timing: TR.TimingCatalog | None, 
             out.append(A.SongOut(s.song_id, s.label or s.song_id, s.revisions[-1].revision_id, len(s.revisions),
                                  tuple(sorted(audio | tds))))
         caps = tuple(sorted(set(A.required_capabilities(sub)) | set(required)))
+        stated = tuple(sorted(set(required)))                  # a song archive has no pins: what it states is exactly the inherited provenance
+        timing_t = None
+        if held:
+            # the coverage scope is bounded by the song's approved revisions (a scope has at most one pin per logical revision); measuring ALL of
+            # them is a proven upper bound of whatever the retained builds actually pin, so the measurement never under-estimates
+            scope = tuple(RC.Pin(sid, r.revision_id, r.revision_digest, r.profile_digest) for sid, ts in sorted(held.items()) for r in ts.revisions)
+            timing_t = RC.ExportTiming(held, (), stated, scope)
         src = W.ExportSource('full', 'songs', None, sub, tuple(out), dict(sizes), None, {}, {}, dict(reserved or {}), caps, '1', None,
-                             tuple(sorted(set(required))))      # a song archive has no pins: what it states is exactly the inherited provenance
+                             stated, timing_t)
     except NotEvaluable:
         raise
     except Exception as e:

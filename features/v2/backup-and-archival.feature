@@ -439,13 +439,13 @@ Feature: Setlist export, archival and restoration
   # ---- V4T timing persistence in backup and restore (PR 31; Accepted ADR 0043 decides the format) ----------------
   # ADR 0043 was Accepted on 2026-12-28 (architecture only). Existing implemented V4.3 scenarios are unchanged. None of these is implemented.
 
-  @status:planned @spec:A117 @adr:0043 @adr:0037
+  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_archive_timing_roundtrip.RoundTripTests.test_a_full_archive_restores_into_a_clean_eligible_instance_and_survives_restart_and_reexport @test:tests.test_archive_timing_roundtrip.FormatSelectionTests.test_a_full_export_of_a_song_with_timing_is_format_2_with_every_block_and_ordinary_assets
   Scenario: A Full project backup carries retained timing knowledge as archive assets
     Given a project with observations, candidates, approved and retired revisions, passage associations and layer material
     When a Full backup is exported, verified by read-back and restored into a clean instance
     Then all of them are present, the approved revisions are byte-identical by digest and the receipt covers the timing documents
 
-  @status:planned @spec:A117 @adr:0043 @adr:0037
+  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_archive_timing_roundtrip.PerformanceVersusFullTests.test_a_performance_archive_carries_exactly_the_pinned_revisions_and_no_working_knowledge @test:tests.test_archive_timing_roundtrip.PerformanceVersusFullTests.test_a_performance_archive_pins_the_build_revision_not_the_latest_approved_one @test:tests.test_archive_timing_roundtrip.RoundTripTests.test_a_complete_pinned_performance_restores_as_an_inactive_retained_build_with_its_exact_meaning
   Scenario: A Performance backup carries exactly the pinned approved revisions and nothing that learned
     Given a published performance that pins approved revisions and a store that also holds candidates, observations and unpinned revisions
     When a Performance backup is exported and restored into a clean instance
@@ -457,49 +457,49 @@ Feature: Setlist export, archival and restoration
     When backup status and the reclamation review are read
     Then the performance revision is partly or not backed up, removal is not offered, and only a backup whose closure contains the pinned document establishes coverage
 
-  @status:planned @spec:A117 @adr:0043 @adr:0037
+  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_v43_golden_compat.GoldenArchiveTests.test_every_golden_archive_opens_fully_verified_with_the_frozen_identities @test:tests.test_v43_golden_compat.GoldenStoreTests.test_verified_backup_receipts_survive_with_their_identities
   Scenario: Existing backup receipts stay valid for songs without timing data
     Given verified V4.3 receipts and a timing-capable release
     When coverage is evaluated for songs with no timing data
     Then every fingerprint equals the V4.3 value and no receipt is invalidated by the upgrade
 
-  @status:planned @spec:A117 @adr:0043 @adr:0037
+  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_archive_timing_roundtrip.FormatSelectionTests.test_a_timing_independent_export_from_a_format_2_store_stays_format_1_with_the_v43_key_set @test:tests.test_archive_timing_roundtrip.FormatSelectionTests.test_an_opaque_legacy_adaptive_timing_declaration_is_not_timing_content @test:tests.test_archive_timing_roundtrip.FormatSelectionTests.test_the_frozen_v43_reader_refuses_a_real_format_2_archive_unchanged
   Scenario: Archives are written at the lowest compatible format and never strip dependencies
     Given a format 2 store, an export with no timing data or requirement in scope, and an export whose build pins a timing revision or whose Full scope retains timing evidence
     When each is exported
     Then the first archive is format 1 byte for byte as the V4.3 release writes it, the second is format 2 and carries every dependency, no dependency or metadata is omitted to reach a lower format, and a release that understands only format 1 restores the first and refuses the second before reading the manifest further
 
-  @status:planned @spec:A117 @adr:0043 @adr:0037
+  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_v43_golden_compat.GoldenArchiveTests.test_restoring_each_golden_archive_never_activates_or_plays @test:tests.test_v43_golden_compat.GoldenArchiveTests.test_a_restored_archive_reproduces_content_and_pinned_semantics
   Scenario: A timing-capable release restores every earlier supported archive
     Given the committed golden format 1 archive written by the V4.3 release
     When it is restored by the timing-capable release
     Then it restores exactly as before, with no timing data invented and no capability changed
 
-  @status:planned @spec:A117 @adr:0043 @adr:0037
+  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_archive_timing_adversarial.StructuralTests.test_unknown_top_level_keys_and_a_foreign_format_are_refused @test:tests.test_archive_timing_adversarial.StructuralTests.test_unknown_timing_block_fields_and_enums_are_refused @test:tests.test_archive_timing_adversarial.StructuralTests.test_oversized_lists_are_refused_by_the_accepted_bounds @test:tests.test_archive_timing_adversarial.StructuralTests.test_hostile_paths_in_asset_names_are_not_followed @test:tests.test_archive_timing_adversarial.DocumentTests.test_a_corrupt_document_is_a_digest_failure @test:tests.test_backup_timing_restore.DocumentRefusalTests.test_an_unsupported_document_schema_refuses_its_song_as_a_unit_and_independent_songs_follow_the_plan @test:tests.test_archive_timing_adversarial.DocumentTests.test_a_refused_song_is_never_partly_restored
   Scenario: A hostile or unsupported timing block is refused before anything is staged
     Given archives with a link, a device entry, an unknown timing key or value, a newer timing schema, a digest or size mismatch, a candidate inside a Performance archive and an oversized timing block
     When each is verified and a restore is planned
     Then each is refused with a stable code before any write, and an unsupported timing schema refuses only the dependent songs as a unit
 
-  @status:planned @spec:A117 @adr:0043 @adr:0037
+  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_backup_timing_restore.ConflictTests.test_a_second_restore_of_the_same_archive_is_a_copy_with_new_logical_identities_and_no_overwrite @test:tests.test_backup_timing_restore.ConflictTests.test_an_equal_revision_id_with_a_different_digest_is_a_conflict_never_an_overwrite @test:tests.test_backup_timing_restore.PublishedPerformanceRestoreTests.test_the_restored_build_pins_the_restored_logical_revision_when_the_identity_had_to_change @test:tests.test_archive_timing_roundtrip.RoundTripTests.test_physical_deduplication_survives_while_logical_revisions_stay_distinct
   Scenario: Restore deduplicates revisions by digest and never overwrites a different one
     Given a clean instance, an instance already holding the same revision, and an instance holding a different revision under the same identity
     When the archive is restored into each
-    Then the first creates it, the second stores nothing new, the third receives a new identity with only the restored build's pin rewritten, and no local revision is overwritten
+    Then the first creates it, the second and the third each receive a new logical identity (the same digest is stored once; a differing revision is never overwritten) with only the restored build's pin rewritten, and no local revision is overwritten
 
-  @status:planned @spec:A117 @adr:0043 @adr:0037
+  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_archive_timing_roundtrip.RoundTripTests.test_a_complete_pinned_performance_restores_as_an_inactive_retained_build_with_its_exact_meaning @test:tests.test_backup_timing_restore.NoSideEffectTests.test_the_missing_runtime_capability_is_reported_explicitly
   Scenario: A restored timing-dependent performance without the capability reports it and is never silently reinterpreted
     Given a restored build that pins a profile and a release that cannot play adaptive timing
     When the build is inspected and selected
     Then the missing capability is shown, playback is refused, no free-running substitute is chosen, nothing is activated and no audio starts
 
-  @status:planned @spec:A117 @adr:0043 @adr:0037
+  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_backup_timing_restore.NoSideEffectTests.test_a_restore_never_starts_audio_activates_approves_or_promotes @test:tests.test_backup_timing_restore.StoreTransitionTests.test_a_format_1_destination_refuses_the_timing_songs_and_never_enables_timing
   Scenario: Restoring timing knowledge never activates, plays or promotes anything
     Given an archive with candidates, observations and approved revisions
     When it is restored
     Then the selection is unchanged, no audio starts, candidates stay candidates and no profile becomes performance-visible without publication and activation
 
-  @status:planned @spec:A117 @adr:0043 @adr:0037
+  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_archive_timing_admission.AtomicRestoreTests.test_the_restore_is_all_or_nothing_at_every_store_boundary_and_a_retry_succeeds @test:tests.test_archive_timing_admission.AtomicRestoreTests.test_a_restore_that_fails_leaves_no_staged_object_behind_and_changes_no_selection @test:tests.test_archive_timing_admission.WriteFailureTests.test_enospc_is_a_failed_attempt_and_never_evidence_for_the_timing_song @test:tests.test_archive_timing_admission.WriteFailureTests.test_removal_of_the_medium_is_an_interrupted_attempt @test:tests.test_backup_timing_reconcile.BoundaryTests.test_a_kill_at_every_durability_boundary_leaves_the_library_unchanged_and_the_attempt_resolvable
   Scenario: An interrupted export or restore of timing data leaves no partial state
     Given an export or a restore of timing documents interrupted at each boundary and by media removal
     When the operation is retried or the store reopened
@@ -513,13 +513,13 @@ Feature: Setlist export, archival and restoration
 
   # ---- PR 31 remediation F03: complete reconstruction identity (planned) ----
 
-  @status:planned @spec:A117 @adr:0043 @adr:0037
+  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_backup_timing_reconcile.MatchingTests.test_an_interrupted_timing_backup_is_reconciled_and_covers_exactly_the_song @test:tests.test_backup_timing_reconcile.PerformanceReconcileTests.test_an_unchanged_pinned_performance_reconciles
   Scenario: Timing-aware reconciliation accepts an archive that is exactly the intended export
     Given an interrupted timing-aware backup whose verified archive carries the intended revisions, associations, pins and capability requirements
     When the evidence is reconciled
     Then a verified receipt and the matching coverage are established and the reconstruction identity derived from the source equals the one derived from the archive
 
-  @status:planned @spec:A117 @adr:0043 @adr:0037
+  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_backup_timing_reconcile.MatchingTests.test_matching_audio_alone_is_never_enough_a_dropped_timing_record_refuses @test:tests.test_backup_timing_reconcile.MatchingTests.test_a_changed_working_association_refuses @test:tests.test_backup_timing_reconcile.MatchingTests.test_a_changed_coverage_scope_refuses @test:tests.test_backup_timing_reconcile.MatchingTests.test_a_changed_capability_provenance_refuses @test:tests.test_backup_timing_reconcile.MatchingTests.test_a_format_1_archive_of_a_timing_dependent_attempt_refuses @test:tests.test_backup_timing_reconcile.PerformanceReconcileTests.test_a_pinned_performance_attempt_is_reconciled_and_a_pin_difference_refuses @test:tests.test_backup_timing_reconcile.MatchingTests.test_the_documents_of_the_archive_are_read_back_not_just_listed
   Scenario: Reconciliation refuses an archive whose timing pin, association, revision identity or metadata differs
     Given an otherwise valid archive whose document bytes equal the intended export but whose published profile pin, immutable association, logical revision identity, timing metadata or required dependency differs
     When the evidence is reconciled
@@ -548,13 +548,13 @@ Feature: Setlist export, archival and restoration
     When both are planned
     Then the first is executable and the second is refused before the writer starts, and the plan never reports an executable selection that the writer will refuse
 
-  @status:planned @spec:A117 @adr:0043 @adr:0037
+  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_archive_timing_admission.GroupingTests.test_an_individually_oversized_song_is_named_and_never_offered_as_a_group_of_one
   Scenario: A single song that cannot fit one complete Full archive is named and never silently reduced
     Given a song whose audio and retained timing documents total more than the archive closure limit
     When a Full backup of it is planned
     Then the refusal names the song and the limit, offers no one-song group, omits no timing document or approved material, and states the safe next steps without requesting deletion
 
-  @status:planned @spec:A117 @adr:0043 @adr:0037
+  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_archive_timing_admission.GroupingTests.test_a_setlist_that_fits_is_one_group_and_complete @test:tests.test_archive_timing_admission.GroupingTests.test_a_setlist_over_the_plan_limit_is_split_in_its_own_order_and_every_song_is_in_exactly_one_group @test:tests.test_archive_timing_admission.GroupingTests.test_the_planned_groups_are_valid_archives_by_construction
   Scenario: A Full setlist backup that needs several song groups is planned from the actual closures
     Given a setlist of songs of very different sizes sharing audio objects and timing documents
     When a Full backup of the setlist is planned
@@ -572,7 +572,7 @@ Feature: Setlist export, archival and restoration
     When backup status and the reclamation review are read
     Then no receipt covers the build, the song archives are labelled as song backups only, setlist order, pinned timing revisions, gains and capabilities are not claimed, and removal of the build's material is not offered
 
-  @status:planned @spec:A117 @adr:0043 @adr:0031
+  @status:implemented @spec:A117 @adr:0043 @adr:0031 @test:tests.test_archive_timing_roundtrip.CoverageAndProvenanceTests.test_a_performance_receipt_of_one_build_does_not_claim_the_scope_of_two @test:tests.test_archive_timing_roundtrip.CoverageAndProvenanceTests.test_receipt_evidence_authorises_only_what_the_archive_reconstructs @test:tests.test_archive_timing_roundtrip.CoverageAndProvenanceTests.test_stated_and_derived_provenance_are_kept_apart_and_survive_the_round_trip
   Scenario: Grouped backups never combine incomplete receipts or weaken capability provenance
     Given several archives that each cover different songs of one setlist
     When coverage is evaluated
@@ -624,11 +624,11 @@ Feature: Setlist export, archival and restoration
 
   # ---- V4T T3 staged delivery: a structurally viable future export is not evidence that this release implements it ----
 
-  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_backup_timing_pin_guard.PinnedPerformanceTests.test_a_performance_export_of_the_pinned_build_is_refused_whether_named_active_or_newest @test:tests.test_backup_timing_pin_guard.PinnedPerformanceTests.test_a_full_export_of_the_pinned_build_is_refused_too @test:tests.test_backup_timing_pin_guard.PinnedPerformanceTests.test_the_store_itself_refuses_an_attempt_for_a_build_that_pins_timing @test:tests.test_backup_timing_pin_guard.PinnedPerformanceTests.test_a_refusal_fabricates_no_receipt_and_creates_no_reclamation_authority @test:tests.test_backup_timing_pin_guard.TimingIndependentUnchangedTests.test_a_timing_independent_performance_backup_of_a_named_plain_build_is_the_v43_format_1_archive
-  Scenario: A performance that pins timing is never exported as a format 1 archive until archive format 2 exists
-    Given a published build that pins an approved timing revision and a release that writes only archive format 1
+  @status:implemented @spec:A117 @adr:0043 @adr:0037 @test:tests.test_backup_timing_pin_guard.PinnedPerformanceTests.test_a_performance_export_of_the_pinned_build_is_a_format_2_archive_whether_named_active_or_newest @test:tests.test_backup_timing_pin_guard.PinnedPerformanceTests.test_a_full_export_of_the_pinned_build_is_format_2_and_carries_the_pins_and_the_scope_separately @test:tests.test_backup_timing_pin_guard.PinnedPerformanceTests.test_the_store_refuses_an_attempt_for_a_pinned_build_whose_closure_lacks_the_pinned_documents @test:tests.test_backup_timing_pin_guard.PinnedPerformanceTests.test_the_store_accepts_an_attempt_for_a_timing_independent_build_and_for_none @test:tests.test_backup_timing_pin_guard.PinnedPerformanceTests.test_the_pinned_backup_writes_a_verified_format_2_archive_and_a_receipt_that_covers_the_pins @test:tests.test_backup_timing_pin_guard.PinnedPerformanceTests.test_the_worker_refuses_a_confirmation_reviewed_for_another_build @test:tests.test_backup_timing_pin_guard.TimingIndependentUnchangedTests.test_a_timing_independent_performance_backup_of_a_named_plain_build_is_the_v43_format_1_archive
+  Scenario: A performance that pins timing is exported as a format 2 archive carrying its pins, never as a format 1 archive
+    Given a published build that pins an approved timing revision
     When a Performance or Full backup of that build is planned, confirmed, started or attempted directly at the store
-    Then it is refused at every stage before any write, no plan becomes executable by omitting the pins, no receipt, archive, partial archive or reclamation authority results, and timing-independent backups and restores are unchanged
+    Then it is written as a format 2 archive that carries the pins and the pinned documents (a Full archive additionally declares its coverage scope separately from the pins), a confirmation reviewed for another build is refused, the store admits an attempt only when its closure carries the pinned documents, and timing-independent backups and restores stay format 1 and unchanged
 
   # ---- V4T T4 final remediation (PR 38): authoritative scope, one role per digest, and the T5 working-association requirement ----
 
@@ -644,7 +644,7 @@ Feature: Setlist export, archival and restoration
     When its reconstruction identity is calculated or an attempted export is reconciled
     Then it is refused as inconsistent by the store's own role invariant, matching malformed intent and manifest do not reconcile, and legitimate same-kind sharing and distinct logical revisions of identical bytes are unaffected
 
-  @status:planned @spec:A117 @adr:0043
+  @status:implemented @spec:A117 @adr:0043 @test:tests.test_backup_timing_restore.HistoricalAssociationTests.test_a_stale_association_is_preserved_as_historical_inactive_knowledge @test:tests.test_backup_timing_restore.HistoricalAssociationTests.test_a_stale_association_in_a_copy_keeps_naming_the_historical_cues_of_the_copy @test:tests.test_backup_timing_restore.HistoricalAssociationTests.test_an_association_whose_meaning_cannot_be_reconstructed_refuses_the_song_and_not_the_independent_one
   Scenario: Restoring a working association never silently adopts, substitutes or drops timing knowledge
     Given a Full archive whose working association refers to a cue that no longer exists in the song structure the archive carries
     When a timing-aware restore is planned and applied

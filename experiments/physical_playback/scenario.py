@@ -4,6 +4,8 @@ Bus A carries a looping pulse asset from frame 0; Bus B carries the same kind of
 the marker positions are authored arithmetic (not read back from the renderer), the expected onset of every pulse on every output
 channel is known independently of the code under test. All values are original synthetic data; nothing here is show audio.
 """
+import math
+
 from cue.domain.model import ContentDigest, Cue, Extent, Layer, Termination
 from cue.schedule import plan as P
 from cue.schedule.sim import AssetData
@@ -53,3 +55,37 @@ def expected_onsets(markers: dict, route: dict, total_frames: int, cycles: int |
             f += period
         out[ch] = lst
     return out
+
+
+# ---- the release signal (investigation I05) --------------------------------------------------------------------------------------
+# The marker cue above is deliberately sparse (short pulses, long silences): that is right for alignment and drift, and wrong for the end
+# of a sound, because its own silences are indistinguishable from a release. I05 therefore uses a separate, original, CONTINUOUS low-level
+# tone: one sine per bus, an exact whole number of cycles per loop (a seamless loop, no seam artefact), at an authored peak of
+# TONE_PEAK before the authored -6 dB gain (about -26 dBFS: inside the -20 dBFS experimental ceiling). It sounds until STOP; the
+# authored release ramp (rate // 100 frames) is then the only thing that ends it.
+TONE_PEAK = 0.1
+TONE_HZ = {'A': 1000, 'B': 1500}          # whole multiples of 10 Hz: a loop of rate // 10 frames holds a whole number of cycles
+
+
+def tone_asset(period: int, hz: int, rate: int, peak: float = TONE_PEAK) -> AssetData:
+    if period * hz % rate:
+        raise ValueError(f'{hz} Hz does not fit a whole number of cycles in {period} frames at {rate} Hz: the loop would click')
+    x = tuple(peak * math.sin(2 * math.pi * hz * i / rate) for i in range(period))
+    return AssetData(x, x, DIGEST)
+
+
+def release_cue(rate: int = 48000, cue_id: str = 'v6-release-tone'):
+    """(plan, data, info): a continuous tone on bus A and on bus B, operator-ended (loops until STOP). `info` carries what the analysis
+    needs from the AUTHORED values (the release length in frames), never from the renderer."""
+    if rate % 10:
+        raise ValueError('the release signal needs a sample rate divisible by 10')
+    period = rate // 10
+    a, b = tone_asset(period, TONE_HZ['A'], rate), tone_asset(period, TONE_HZ['B'], rate)
+    fade = rate // 100
+    spec_a = P.LayerSpec('la', 0, P.Loop(P.Region(0, period), P.UntilStop()), P.StopAt.IMMEDIATE, fade_frames=fade, gain_db=-6.0)
+    spec_b = P.LayerSpec('lb', 0, P.Loop(P.Region(0, period), P.UntilStop()), P.StopAt.IMMEDIATE, fade_frames=fade, gain_db=-6.0)
+    cue = Cue(cue_id, 'v6 release tone', Termination.OPERATOR_ENDED,
+              (Layer('la', 'x1', 'A', Extent.INDEFINITE), Layer('lb', 'x2', 'B', Extent.INDEFINITE)))
+    prepared = (P.PreparedAsset('x1', DIGEST, period, rate, 2, a.peak), P.PreparedAsset('x2', DIGEST, period, rate, 2, b.peak))
+    plan = P.CuePlan(cue, rate, (spec_a, spec_b), prepared, rate // 20)
+    return plan, {'x1': a, 'x2': b}, {'release_frames': fade, 'loop_frames': period, 'tone_hz': dict(TONE_HZ), 'tone_peak_before_gain': TONE_PEAK}

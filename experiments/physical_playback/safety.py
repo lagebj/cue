@@ -126,3 +126,14 @@ def confirm_each(prompt: str, input_fn=None) -> bool:
     """A typed word for EVERY sounding step. Anything but exactly SOUND declines."""
     input_fn = input_fn or input                 # looked up at call time
     return input_fn(f'{prompt} -- type SOUND to play this step, anything else skips: ').strip() == 'SOUND'
+
+
+ATTEST_WORD = 'SETTINGS UNCHANGED'
+
+
+def attest_settings(note: str, input_fn=None) -> bool:
+    """The hardware mixer, monitor and phones switches cannot be read by this tool. Before a real two-bus run the operator is shown what
+    was recorded and must type the exact phrase to attest that those settings are STILL in force. Anything else declines."""
+    input_fn = input_fn or input
+    print(f'The mapping observation was made with these hardware mixer / monitor settings:\n    {note}', file=sys.stderr)
+    return input_fn(f'ATTEST: type {ATTEST_WORD} if every one of them is still exactly so (this tool cannot check): ').strip() == ATTEST_WORD

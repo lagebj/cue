@@ -7,9 +7,12 @@ What it adds, and nothing else:
   * a bounded block pump: render one block from the scheduler-driven backend (gain is applied there, once), interleave, write;
   * honest reports: an underrun, a stalled or lost device is a controlled whole-cue failure; the abort acknowledgement and every
     late confirmation of silence come from the DEVICE's own answer to `drop()`, never from a presumption;
-  * four distinct facts, never conflated: the scheduler is exhausted; the final block was submitted; the device queue was READ as empty;
-    the executor acknowledged the end. The engine hears "ended" or "stopped/released" only at the last one (the lifecycle holds the event,
-    `SimulatedPlayback(executor_completion=True)`); an output failure before it is an error with silence owed, never a completion.
+  * distinct facts, never conflated (`end_facts()`): the scheduler is exhausted; the final block was submitted; the device DRAIN was
+    started; the device reported the drain FINISHED; an underrun was seen; the stream was stopped (driver-confirmed); the executor
+    acknowledged the end. The engine hears "ended" or "stopped/released" only at the last one (the lifecycle holds the event,
+    `SimulatedPlayback(executor_completion=True)`). An output failure before it, including an XRUN, a failed wait or delay query, a
+    failed drain or a drain that never finishes, is an error with silence owed, never a completion; a later successful drop may confirm the
+    silence (driver-confirmed termination) but never makes the playback successful.
 
 It defines no cue state, timing, gain, routing or termination policy and is not a second scheduler. OD-V5T-7 (isolation of a failing
 OPTIONAL layer) is NOT implemented: `LAYER_ISOLATION_SUPPORTED` is False, so every executor failure is the established controlled whole-cue
@@ -42,6 +45,12 @@ class PumpStats:
     total_block_s: float = 0.0
     cpu_s: float = 0.0
     peak_dbfs: float | None = None             # highest absolute sample written (post gain), for the operator
+    scheduler_exhausted: bool = False          # the scheduler produced its last frame
+    final_block_submitted: bool = False        # ... and that block was handed to the device
+    drain_started: bool = False                # the device was asked to drain
+    drained: bool = False                      # the device REPORTED the drain finished
+    underrun_seen: bool = False                # an XRUN was observed by any operation (write, wait, delay, drain)
+    stopped_confirmed: bool = False            # the driver confirmed the stream stopped (after a finished drain or a drop)
     stop_queue_frames: int | None = None       # device queue depth at the moment of the last STOP: the digital STOP-to-audible floor
     failures: list = field(default_factory=list)   # at most MAX_FAILURES reasons
 
@@ -81,6 +90,9 @@ class PhysicalPlayback:
         self._deadline: float | None = None
         self._peak = 0.0
         self.output_failed = False
+        self.stop_record: dict | None = None        # the STOP command on the scheduler/stream timeline (investigation I05)
+        self._t0: float | None = None               # monotonic time of the first write of the instance
+        self.timeline: dict = {}
 
     # -- explicit device ownership ------------------------------------------------------------------------------------------------
     def open(self) -> O.Granted:
@@ -102,7 +114,12 @@ class PhysicalPlayback:
 
     # -- GO ---------------------------------------------------------------------------------------------------------------------
     def queue_depth(self) -> int | None:
-        return self.device.delay_frames()
+        """The device queue depth for a decision or a report; None when it cannot be read (including an XRUN or a lost device, which are
+        counted by the device and reach the failure boundary through the pump). Unknown is never empty."""
+        try:
+            return self.device.delay_frames()
+        except O.OutputError:
+            return None
 
     def go(self) -> GoResult:
         """Refuses, before any state change or sound, unless: the device is open and healthy, no previous instance awaits its end or
@@ -133,6 +150,7 @@ class PhysicalPlayback:
         res = pb.go()
         if res.started:
             self._rendered, self.stats, self._gen, self._deadline, self._peak = 0, PumpStats(), eng.generation, None, 0.0
+            self.stop_record, self._t0, self.timeline = None, None, {}
         return res
 
     def worst_case_dbfs(self, plan, route) -> float | None:
@@ -199,9 +217,19 @@ class PhysicalPlayback:
                 if pk > self.ceiling * (1 + 1e-9):
                     raise O.OutputError(f'level ceiling exceeded on channel {ch}: {20 * math.log10(pk):.1f} dBFS > {self.ceiling_dbfs} dBFS')
             data = pcm.interleave(chans, self.granted.channels, self.block, self.granted.fmt)
-            if self.device.delay_frames() is not None and self.device.delay_frames() >= self.queue_blocks * self.block:
+            depth = self.device.delay_frames()                 # an XRUN raises here: it is a failure, not a small queue
+            if depth is not None and depth >= self.queue_blocks * self.block:
                 self.device.wait_writable(budget)
+            if self._t0 is None:
+                self._t0 = time.monotonic()
             self.device.write(data)
+            if self.stop_record is not None and 'release_block_written_s' not in self.stop_record:
+                self.stop_record['release_block_written_s'] = time.monotonic() - self._t0
+            if not s.active:                                   # the scheduler is exhausted: that block was the LAST one
+                st.scheduler_exhausted = st.final_block_submitted = True
+                self.timeline['final_submitted_frame'] = b
+                self.device.start_drain()                      # the intentional end of the stream: a device drain, not an inferred empty queue
+                st.drain_started = True
         except Exception as e:                                 # rendering, conversion and output errors alike reach ONE boundary
             self._device_failed(e)
             return False
@@ -223,22 +251,39 @@ class PhysicalPlayback:
         return DRAIN_MARGIN_S + (self.granted.buffer_frames / self.params.rate)
 
     def _poll_end(self) -> bool:
-        """One bounded step of waiting for the finished instance's output to end. The end is acknowledged only when the queue was READ
-        as empty AND the driver confirmed the stream stopped; a queue that never empties, an unreadable depth past the deadline or a
-        failed stop is an output failure (silence owed), never a completion."""
-        if self._deadline is None:
-            self._deadline = time.monotonic() + self._drain_limit()
-        d = self.queue_depth()
-        if d == 0:
-            if self.device.drop():
-                return self.pb.acknowledge_completion(self._gen)
-            self._device_failed(O.OutputError('the stream could not be stopped after the queue emptied'))
-            return False
-        if time.monotonic() >= self._deadline:
-            self._device_failed(O.OutputError(f'the output did not drain in time (queue depth {"unknown" if d is None else d})'))
-            return False
-        self.device.wait_writable(0.005)
+        """One bounded step of waiting for the finished instance's output to end. The end is acknowledged only when the DEVICE reported
+        the drain finished AND the driver confirmed the stream stopped. An XRUN, a failed wait or query, a drain that never finishes, an
+        unreadable state or a failed stop is an output failure (silence owed), never a completion."""
+        st = self.stats
+        st.scheduler_exhausted = True
+        try:
+            if self._deadline is None:
+                self._deadline = time.monotonic() + self._drain_limit()
+            if not st.drain_started:                           # (a path that reached the end without the last block, e.g. a late poll)
+                self.device.start_drain()
+                st.drain_started = True
+            if self.device.drain_status():
+                after = self.queue_depth()                     # a cross-check, not the evidence: the evidence is the device's drain report
+                self.timeline['queue_after_drain'] = after if after is not None else 'unknown'
+                if after:
+                    raise O.OutputError(f'the device reported the drain finished but its queue still reads {after} frames')
+                st.drained = True
+                self.timeline['drain_finished_s'] = time.monotonic() - (self._t0 or time.monotonic())
+                if self.device.drop():                         # driver-confirmed stop of the finished stream
+                    st.stopped_confirmed = True
+                    self.timeline['termination_confirmed_s'] = time.monotonic() - (self._t0 or time.monotonic())
+                    return self.pb.acknowledge_completion(self._gen)
+                raise O.OutputError('the stream could not be confirmed stopped after the drain finished')
+            if time.monotonic() >= self._deadline:
+                raise O.OutputError(f'the output did not drain in time (queue depth {self._depth_text()})')
+            self.device.wait_writable(0.005)
+        except Exception as e:                                 # every end-of-stream problem reaches the ONE failure boundary
+            self._device_failed(e)
         return False
+
+    def _depth_text(self) -> str:
+        d = self.queue_depth()
+        return 'unknown' if d is None else str(d)
 
     def finish(self, max_wait_s: float = 1.0) -> bool:
         """Wait (bounded) for the finished instance's output to end. True only when the end was acknowledged; on timeout the output is
@@ -260,9 +305,24 @@ class PhysicalPlayback:
         """STOP through the lifecycle. After the scheduler has finished (the output is only draining) STOP discards the queue and the end is
         acknowledged only if the device confirms the drop. A hard abort (a second STOP while stopping) drops the queue and is
         acknowledged only if the device reports it; otherwise it fails unconfirmed at its bound."""
-        self.stats.stop_queue_frames = self.queue_depth()
+        if self.output_failed:
+            return None
+        try:
+            depth = self.device.delay_frames()
+        except O.OutputError as e:                             # an XRUN (or lost device) found at STOP is a failure, never a clean STOP
+            self._device_failed(e)
+            return 'drop'
+        self.stats.stop_queue_frames = depth
+        s = self.pb.session
+        rec = {'command_frame': s.now if s is not None else None, 'submitted_frames': self._rendered, 'queue_frames_at_stop': depth,
+               'command_s': (time.monotonic() - self._t0) if self._t0 is not None else None}
+        if self.stop_record is None:                           # the FIRST STOP is the measured one; a second is the abort
+            self.stop_record = rec
+        else:
+            self.stop_record.setdefault('abort', rec)
         if self.pb.awaiting_executor:
             if self.device.drop():
+                self.stats.stopped_confirmed = True
                 self.pb.acknowledge_completion(self._gen)
             else:
                 self._device_failed(O.OutputError('the queue could not be discarded on STOP'))
@@ -300,6 +360,8 @@ class PhysicalPlayback:
     # -- failure and silence ----------------------------------------------------------------------------------------------------
     def _device_failed(self, exc: Exception) -> None:
         self.stats.fail(f'{type(exc).__name__}: {exc}')
+        if isinstance(exc, O.Underrun):
+            self.stats.underrun_seen = True
         self.output_failed = True
         self.pb.report_failure(f'output failure: {type(exc).__name__}')
         self.confirm_silence()
@@ -346,8 +408,55 @@ class PhysicalPlayback:
     def silence_confirmed(self) -> bool:
         return self.pb.silence_confirmed
 
+    def stop_timeline(self) -> dict | None:
+        """The STOP of this instance, on the scheduler / stream timeline (investigation I05), as FACTS of three kinds kept apart:
+          * scheduler facts (cue frames, from the lifecycle's own event log): the frame at which STOP arrived and release began, the frame
+            at which the last layer finished releasing, the last frame submitted;
+          * software facts (this host's monotonic clock): when STOP was called and when the first block carrying the release was written;
+          * device facts (as the driver reports them): the queue depth at STOP, when the drain finished, when the stop was confirmed.
+        `predicted_stop_to_silence_frames` is a MODEL (queued frames plus the authored release), not a measurement; the measurement is
+        `release-analyse` on a loopback or external capture. None when no STOP happened."""
+        rec = self.stop_record
+        if rec is None:
+            return None
+        log = self.pb.log
+        begins = [e.frame for e in log if e.kind == 'release_begin']
+        ends = [e.frame for e in log if e.kind in ('layer_released', 'layer_silenced', 'layer_cancelled')]
+        qs = rec.get('queue_frames_at_stop')
+        release_frames = (max(ends) - min(begins)) if begins and ends else None
+        out = {
+            'scheduler': {'stop_command_cue_frame': rec['command_frame'], 'release_initiated_cue_frame': min(begins) if begins else None,
+                          'release_end_cue_frame': max(ends) if ends else None, 'release_frames': release_frames,
+                          'final_submitted_frame': self.timeline.get('final_submitted_frame'), 'submitted_frames_at_stop': rec['submitted_frames']},
+            'software': {'stop_command_s': rec['command_s'], 'first_release_block_written_s': rec.get('release_block_written_s'),
+                         'command_to_first_release_block_s': (None if rec.get('release_block_written_s') is None or rec['command_s'] is None
+                                                              else rec['release_block_written_s'] - rec['command_s']),
+                         'clock': 'monotonic seconds since the first block of this instance was written, on THIS host'},
+            'device': {'queue_frames_at_stop': qs, 'drain_finished_s': self.timeline.get('drain_finished_s'),
+                       'termination_confirmed_s': self.timeline.get('termination_confirmed_s'), 'played_out': self.end_facts()['played_out'],
+                       'termination_confirmed': self.end_facts()['termination_confirmed']},
+            'model': {'audible_position_at_stop_frames': None if qs is None else rec['submitted_frames'] - qs,
+                      'predicted_stop_to_silence_frames': None if qs is None or release_frames is None else qs + release_frames,
+                      'predicted_after_abort_frames': 0 if qs is not None else None,
+                      'meaning': 'queued frames plus the authored release; excludes any converter or analogue delay beyond what the driver reports'},
+        }
+        if 'abort' in rec:
+            out['abort'] = {'command_cue_frame': rec['abort']['command_frame'], 'queue_frames_at_abort': rec['abort']['queue_frames_at_stop']}
+        return out
+
+    def end_facts(self) -> dict:
+        """The facts about the END of the output, kept apart. `played_out` is True only for a drain the device reported finished with no
+        underrun, a stop the driver confirmed and an executor acknowledgement; a failure followed by a successful drop leaves
+        `termination_confirmed` True and `played_out` False."""
+        st, eng = self.stats, self.pb.engine
+        return {'scheduler_exhausted': st.scheduler_exhausted, 'final_block_submitted': st.final_block_submitted, 'drain_started': st.drain_started,
+                'drained_by_device': st.drained, 'underrun_seen': st.underrun_seen, 'device_underruns_counted': self.device.diagnostics().get('underruns'),
+                'stop_confirmed_by_driver': st.stopped_confirmed, 'output_failed': self.output_failed,
+                'termination_confirmed': bool(self.pb.silence_confirmed) and not eng.termination_unconfirmed,
+                'played_out': bool(st.drained and not st.underrun_seen and st.stopped_confirmed and not self.output_failed and not self.pb.awaiting_executor)}
+
     def diagnostics(self) -> dict:
-        return {'pump': self.stats.as_dict(), 'device': self.device.diagnostics(), 'block_frames': self.block,
+        return {'end': self.end_facts(), 'stop_record': self.stop_record, 'timeline': dict(self.timeline), 'pump': self.stats.as_dict(), 'device': self.device.diagnostics(), 'block_frames': self.block,
                 'queue_blocks': self.queue_blocks, 'granted': None if self.granted is None else self.granted.__dict__,
                 'level_ceiling_dbfs': self.ceiling_dbfs, 'awaiting_end': self.pb.awaiting_executor,
                 'layer_isolation_supported': LAYER_ISOLATION_SUPPORTED, 'silence_confirmed': self.silence_confirmed}

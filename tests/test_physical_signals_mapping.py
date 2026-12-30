@@ -126,8 +126,9 @@ class Mapping(unittest.TestCase):
         self.assertIn('Bus B right', p[3].label)
 
     def test_a_correct_observation_is_complete_and_a_candidate_never_physical(self):
-        ev = M.evaluate(self.plan(), self.good())
+        ev = M.evaluate(self.plan(), self.good(), 'monitor mix off')
         self.assertTrue(ev['complete_and_consistent'])
+        self.assertFalse(M.evaluate(self.plan(), self.good())['complete_and_consistent'])      # no mixer note: never a candidate
         self.assertEqual(ev['status'], M.STATUS_CANDIDATE)
         self.assertEqual(M.channel_jacks(self.plan(), ev), {1: 'OUT 1', 2: 'OUT 2', 3: 'OUT 3', 4: 'OUT 4'})
 
@@ -167,7 +168,7 @@ class Mapping(unittest.TestCase):
         self.assertEqual(M.evaluate(self.plan(), self.good(), 'MIX knob fully left')['hardware_mixer_note'], 'MIX knob fully left')
 
     def test_a_complete_record_yields_an_experiment_profile_that_performance_still_refuses(self):
-        ev = M.evaluate(self.plan(), self.good())
+        ev = M.evaluate(self.plan(), self.good(), 'monitor mix off')
         prof = M.candidate_profile('card4', (48000,), 4, BUSES, ev)
         self.assertEqual(prof.verification, Verification.SIMULATED)
         plan, _ = R.make([R.one_shot(bus='A'), R.loop(bus='B')])

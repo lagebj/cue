@@ -22,8 +22,8 @@ BLOCK = pcm.interleave({}, 4, 256, 'S32_LE')
 
 class FakeLib:
     """Just enough of libasound for AlsaOutput, with scripted write results. Arguments arrive as ctypes objects."""
-    def __init__(self, writes=(), wait=1, delay=0, state=2, drop=0, prepare=0, follow=False):
-        self.follow = follow
+    def __init__(self, writes=(), wait=1, delay=0, state=2, drop=0, prepare=0, follow=False, drain=0):
+        self.follow, self.drain_rc = follow, drain
         self.writes, self.wait_rc, self.delay_rc, self.st, self.drop_rc, self.prepare_rc = list(writes), wait, delay, state, drop, prepare
         self.calls = []
 
@@ -79,6 +79,12 @@ class FakeLib:
         if self.drop_rc >= 0 and self.follow:
             self.st = 1
         return self.drop_rc
+
+    def snd_pcm_drain(self, h):
+        self.calls.append(('drain',))
+        if self.drain_rc >= 0 and self.follow:
+            self.st = 5
+        return self.drain_rc
 
     def snd_pcm_prepare(self, h):
         if self.prepare_rc >= 0 and self.follow:
@@ -145,8 +151,10 @@ class BoundedWrites(unittest.TestCase):
     def test_an_unreadable_queue_depth_is_unknown_never_zero(self):
         d = opened(FakeLib(delay=-errno.EINVAL))
         self.assertIsNone(d.delay_frames())
-        d = opened(FakeLib(delay=-errno.EPIPE, state=4))           # an xrun: the buffer ran dry, nothing is queued
-        self.assertEqual(d.delay_frames(), 0)
+        d = opened(FakeLib(delay=-errno.EPIPE, state=4))           # an xrun: the buffer ran dry. That is an UNDERRUN, not an empty queue
+        with self.assertRaises(O.Underrun):
+            d.delay_frames()
+        self.assertEqual(d.counters.underruns, 1)
 
     def test_a_drop_the_driver_refuses_is_not_a_stop(self):
         self.assertFalse(opened(FakeLib(drop=-errno.EIO)).drop())
@@ -177,12 +185,18 @@ class PlayBlocksWithFaults(unittest.TestCase):
         dev = O.FakeOutput(queue_frames=256); dev.open(P)
         r = O.play_blocks(dev, [BLOCK], drain_timeout_s=0.05)
         self.assertFalse(r['drained'])
-        self.assertTrue(r['stopped'])
+        self.assertFalse(r['completed'])
+        self.assertTrue(r['stopped'])                                # the drop confirmed a stop; the signal still did not complete
 
-    def test_an_unknown_depth_is_not_reported_drained(self):
-        dev = O.FakeOutput(delay_unknown=True); dev.open(P)
+    def test_the_drain_verdict_is_the_devices_report_not_a_depth_reading(self):
+        dev = O.FakeOutput(delay_unknown=True); dev.open(P)          # an unreadable depth is never read as empty ...
+        self.assertIsNone(dev.delay_frames())
+        r = O.play_blocks(dev, [BLOCK], drain_timeout_s=0.05)        # ... and the drain is the device's own report
+        self.assertTrue(r['drained'])
+        dev = O.FakeOutput(drain_never_finishes=True); dev.open(P)
         r = O.play_blocks(dev, [BLOCK], drain_timeout_s=0.05)
         self.assertFalse(r['drained'])
+        self.assertIn('did not finish draining', r['error'])
 
     def test_a_signal_is_played_to_its_end_not_truncated_by_the_drop(self):
         dev = O.FakeOutput(queue_frames=512, drain_per_wait=128); dev.open(P)

@@ -19,6 +19,13 @@ def pulses(n, at, width=24, amp=0.5):
     return x
 
 
+def A(chs, rate, block, exp, cls, **kw):
+    """`analyse` with a realistic intended span unless the test states one: the markers' own extent plus a margin (coverage is part of the verdict)."""
+    last = max((max(v) for v in exp.values() if v), default=0)
+    kw.setdefault('expected_frames', last + 1000)
+    return M.analyse(chs, rate, block, exp, cls, **kw)
+
+
 class Alignment(unittest.TestCase):
     def test_the_tolerance_is_the_i04_target_not_a_new_threshold(self):
         self.assertEqual(M.tolerance_frames(48000, 256), 48)         # 1 ms at 48 kHz is smaller than one 256-frame block
@@ -27,45 +34,45 @@ class Alignment(unittest.TestCase):
 
     def test_perfect_alignment_is_conclusive_and_within_tolerance(self):
         at = [100, 4900, 9700]
-        r = M.analyse([pulses(12000, at), pulses(12000, at)], RATE, 256, {1: at, 2: at}, 'digital')
+        r = A([pulses(12000, at), pulses(12000, at)], RATE, 256, {1: at, 2: at}, 'digital')
         self.assertTrue(r['all_conclusive_and_within_tolerance'])
         self.assertEqual(r['channels'][1]['max_abs_deviation_frames'], 0)
 
     def test_an_offset_beyond_tolerance_fails_and_one_within_passes(self):
         at = [100, 4900, 9700]
-        ok = M.analyse([pulses(12000, [a + 40 for a in at])] * 2, RATE, 256, {1: at, 2: at}, 'digital')
-        bad = M.analyse([pulses(12000, [a + 49 for a in at])] * 2, RATE, 256, {1: at, 2: at}, 'digital')
+        ok = A([pulses(12000, [a + 40 for a in at])] * 2, RATE, 256, {1: at, 2: at}, 'digital')
+        bad = A([pulses(12000, [a + 49 for a in at])] * 2, RATE, 256, {1: at, 2: at}, 'digital')
         self.assertTrue(ok['all_conclusive_and_within_tolerance'])
         self.assertFalse(bad['all_conclusive_and_within_tolerance'])
 
     def test_drift_is_measured_in_ppm(self):
         exp = [1000 + i * 4800 for i in range(20)]
         drifting = [e + round(e * 100e-6) for e in exp]               # +100 ppm
-        r = M.analyse([pulses(100000, drifting)] * 2, RATE, 256, {1: exp, 2: exp}, 'loopback')
+        r = A([pulses(100000, drifting)] * 2, RATE, 256, {1: exp, 2: exp}, 'loopback')
         self.assertAlmostEqual(r['channels'][1]['drift_ppm'], 100, delta=8)
 
     def test_relative_start_between_channels_is_reported_in_ms(self):
         a, b = pulses(8000, [100, 4900]), pulses(8000, [148, 4948])   # 48 frames = 1 ms later
-        r = M.analyse([a, b], RATE, 256, {1: [100, 4900], 2: [100, 4900]}, 'digital')
+        r = A([a, b], RATE, 256, {1: [100, 4900], 2: [100, 4900]}, 'digital')
         self.assertAlmostEqual(r['relative_start_ms'][2], 1.0, places=6)
         self.assertEqual(r['relative_start_frames'][1], 0)
 
     def test_a_missing_or_extra_onset_is_inconclusive_never_ignored(self):
-        r = M.analyse([pulses(12000, [100, 4900]), pulses(12000, [100, 4900, 9700])], RATE, 256, {1: [100, 4900, 9700], 2: [100, 4900, 9700]}, 'digital')
+        r = A([pulses(12000, [100, 4900]), pulses(12000, [100, 4900, 9700])], RATE, 256, {1: [100, 4900, 9700], 2: [100, 4900, 9700]}, 'digital')
         self.assertFalse(r['channels'][1]['conclusive'])
         self.assertFalse(r['all_conclusive_and_within_tolerance'])
-        r = M.analyse([pulses(12000, [100])], RATE, 256, {2: [100]}, 'digital')
+        r = A([pulses(12000, [100])], RATE, 256, {2: [100]}, 'digital')
         self.assertFalse(r['all_conclusive_and_within_tolerance'])
 
     def test_a_silent_capture_is_inconclusive(self):
-        self.assertFalse(M.analyse([[0.0] * 9000] * 2, RATE, 256, {1: [100, 4900], 2: [100, 4900]}, 'digital')['all_conclusive_and_within_tolerance'])
+        self.assertFalse(A([[0.0] * 9000] * 2, RATE, 256, {1: [100, 4900], 2: [100, 4900]}, 'digital')['all_conclusive_and_within_tolerance'])
 
     def test_the_evidence_class_is_declared_by_the_caller_and_explained(self):
         for k in M.EVIDENCE_CLASSES:
-            self.assertIn(k, M.analyse([pulses(900, [10])], RATE, 256, {1: [10]}, k)['evidence_class'])
-        self.assertIn('says nothing about the interface', M.analyse([pulses(900, [10])], RATE, 256, {1: [10]}, 'digital')['meaning'])
+            self.assertIn(k, A([pulses(900, [10])], RATE, 256, {1: [10]}, k)['evidence_class'])
+        self.assertIn('says nothing about the interface', A([pulses(900, [10])], RATE, 256, {1: [10]}, 'digital')['meaning'])
         with self.assertRaises(M.MeasurementRefused):
-            M.analyse([pulses(900, [10])], RATE, 256, {1: [10]}, 'physical')
+            A([pulses(900, [10])], RATE, 256, {1: [10]}, 'physical')
 
     def test_a_burst_with_zero_crossings_is_one_onset(self):
         import math
@@ -92,7 +99,7 @@ class Wav(unittest.TestCase):
                 self.write(p, [pulses(9000, [200, 4200]), pulses(9000, [260, 4260])], width)
                 rate, ch = M.read_wav(p)
                 self.assertEqual((rate, len(ch)), (RATE, 2))
-                r = M.analyse(ch, rate, 256, {1: [200, 4200], 2: [200, 4200]}, 'loopback')
+                r = A(ch, rate, 256, {1: [200, 4200], 2: [200, 4200]}, 'loopback')
                 self.assertAlmostEqual(r['relative_start_ms'][2], 60 * 1000 / RATE, places=6)
 
     def test_a_non_pcm_or_missing_file_is_an_error(self):
@@ -164,6 +171,8 @@ def det(found, expected, **kw):
     """Deterministic analysis from already-found onsets (no samples): {channel: onsets} against {channel: expected}."""
     n = max(found)
     by = [found.get(c + 1, []) for c in range(n)]
+    kw.setdefault('expected_frames', 20000)
+    kw.setdefault('capture_frames', 60000)                  # ample: a test about coverage states its own figures
     return M.analyse_onsets(by, kw.pop('rate', RATE), kw.pop('block', 256), expected, kw.pop('cls', 'digital'), **kw)
 
 
@@ -196,14 +205,14 @@ class RelativeAlignment(unittest.TestCase):
     def test_accumulating_relative_drift_is_detected_and_reported_in_ppm(self):
         exp = [1000 + i * 4800 for i in range(40)]
         drifting = [e + round((e - 1000) * 600e-6) for e in exp]               # +600 ppm on channel 2 only
-        r = det({1: exp, 2: drifting}, {1: exp, 2: exp})
+        r = det({1: exp, 2: drifting}, {1: exp, 2: exp}, expected_frames=250000, capture_frames=260000)
         self.assertFalse(r['all_conclusive_and_within_tolerance'])
         self.assertAlmostEqual(r['relative_drift_ppm_vs_reference'][2], 600, delta=20)
 
     def test_small_relative_drift_inside_the_tolerance_over_the_whole_capture_passes(self):
         exp = [1000 + i * 4800 for i in range(40)]
         slow = [e + round((e - 1000) * 100e-6) for e in exp]                   # 100 ppm: ends 19 frames off
-        r = det({1: exp, 2: slow}, {1: exp, 2: exp})
+        r = det({1: exp, 2: slow}, {1: exp, 2: exp}, expected_frames=250000, capture_frames=260000)
         self.assertTrue(r['all_conclusive_and_within_tolerance'])
 
 
@@ -241,7 +250,7 @@ class Coverage(unittest.TestCase):
     def test_zero_expected_markers_are_never_conclusive(self):
         r = det({1: [], 2: []}, {1: [], 2: []})
         self.assertFalse(r['all_conclusive_and_within_tolerance'])
-        self.assertFalse(M.analyse_onsets([], RATE, 256, {}, 'digital')['all_conclusive_and_within_tolerance'])
+        self.assertFalse(M.analyse_onsets([], RATE, 256, {}, 'digital', capture_frames=10, expected_frames=10)['all_conclusive_and_within_tolerance'])
 
     def test_missing_and_extra_markers_are_inconclusive(self):
         self.assertFalse(det({1: EXP, 2: EXP[:-1]}, {1: EXP, 2: EXP})['all_conclusive_and_within_tolerance'])
@@ -309,7 +318,7 @@ class PositiveControls(unittest.TestCase):
         chans = pcm.deinterleave(bytes(dev.captured), 4, 'S32_LE')
         chans = [c[:stop] for c in chans]
         exp = S.expected_onsets(mk, ROUTE, stop)
-        r = M.analyse(chans, RATE, 256, exp, 'digital', expected_frames=stop, expected_rate=RATE, stream_channels=4, capture_channels=4)
+        r = A(chans, RATE, 256, exp, 'digital', expected_frames=stop, expected_rate=RATE, stream_channels=4, capture_channels=4)
         self.assertTrue(r['all_conclusive_and_within_tolerance'], r['problems'])
         self.assertEqual(r['max_relative_divergence_frames'], 0)
         ph.shutdown()

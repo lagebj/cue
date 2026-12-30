@@ -131,7 +131,7 @@ class Interleaving(unittest.TestCase):
         ph.pump(100)
         c = chans(dev)
         exp = scenario.expected_onsets(mk, ROUTE, len(c[0]))
-        r = measure.analyse(c, RATE, BLOCK, exp, 'digital')
+        r = measure.analyse(c, RATE, BLOCK, exp, 'digital', expected_frames=len(c[0]))
         self.assertTrue(r['all_conclusive_and_within_tolerance'])
         self.assertEqual(all(r['channels'][k]['max_abs_deviation_frames'] == 0 for k in r['channels']), True)
         a_first = r['channels'][1]['onsets'][0]
@@ -327,7 +327,7 @@ class StopReleaseAbort(unittest.TestCase):
         ph.pump(10)
         self.assertEqual(len(dev.captured), n)                      # nothing more is written once the cue is complete
         c = chans(dev)
-        r = measure.analyse(c, RATE, BLOCK, scenario.expected_onsets(mk, ROUTE, len(c[0]), 3), 'digital')
+        r = measure.analyse(c, RATE, BLOCK, scenario.expected_onsets(mk, ROUTE, len(c[0]), 3), 'digital', expected_frames=len(c[0]))
         self.assertTrue(r['all_conclusive_and_within_tolerance'])
 
     def test_go_is_refused_while_the_previous_instance_is_still_draining(self):

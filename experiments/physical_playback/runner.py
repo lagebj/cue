@@ -15,9 +15,17 @@ ROUTE = {'A': (1, 2), 'B': (3, 4)}
 
 
 def build_rig(device, *, rate=48000, channels=4, fmt='S32_LE', block=256, queue_blocks=3, cycles=None, target='null',
-              verification=Verification.SIMULATED, card_id='experiment', profile=None, status=None, purpose=None):
-    """`verification` SIMULATED means 'experiment scope, operator-observed or fixture'; PERFORMANCE admission still refuses it."""
-    plan, data, markers = scenario.two_bus_cue(rate, cycles=cycles)
+              verification=Verification.SIMULATED, card_id='experiment', profile=None, status=None, purpose=None, signal='markers'):
+    """`verification` SIMULATED means 'experiment scope, operator-observed or fixture'; PERFORMANCE admission still refuses it. `signal`:
+    'markers' (sparse pulses for alignment and drift, I01/I04) or 'tone' (a continuous tone for release and STOP, I05; operator-ended only)."""
+    if signal == 'tone':
+        if cycles is not None:
+            raise ValueError('the release tone is operator-ended: it has no finite form')
+        plan, data, markers = scenario.release_cue(rate)
+    elif signal == 'markers':
+        plan, data, markers = scenario.two_bus_cue(rate, cycles=cycles)
+    else:
+        raise ValueError(f'unknown signal {signal!r}')
     prof = profile or DeviceProfile(card_id, (rate,), channels, tuple((b, c) for b, c in ROUTE.items()), verification)
     st = status or AudioStatus('ready', 'explicit', card_id, 'alsa/' + target, card_id, (card_id,))
     box = {'st': st}
@@ -27,6 +35,7 @@ def build_rig(device, *, rate=48000, channels=4, fmt='S32_LE', block=256, queue_
                            domain_assets=[Asset(a.asset_id, a.asset_id + '.wav', a.digest) for a in plan.assets], **({'purpose': purpose} if purpose else {}))
     ph = PB.PhysicalPlayback(sp, device, O.OpenParams(target, rate, channels, fmt, block, block * 4), block_frames=block, queue_blocks=queue_blocks)
     ph.status_box = box                      # tests and the operator tool change what discovery reports through this one cell
+    ph.signal = signal
     return ph, markers
 
 
@@ -49,8 +58,9 @@ FAULT_EXPECTATIONS = {                  # scenario -> (engine state, silence con
 class Opened:
     """What the explicit open step observed: the device, the granted stream, the discovered card (None for null/fake) and the profile
     of a validated routing record (None for null/fake: those run with a labelled synthetic experiment profile)."""
-    def __init__(self, dev, granted, device=None, profile=None, card_id='experiment', mapping_evidence='none (fake or null device)'):
+    def __init__(self, dev, granted, device=None, profile=None, card_id='experiment', mapping_evidence='none (fake or null device)', attestation=None):
         self.dev, self.granted, self.device, self.profile, self.card_id, self.mapping_evidence = dev, granted, device, profile, card_id, mapping_evidence
+        self.attestation = attestation
 
 
 def _cycle(ph, a, c, entry, route, markers, cycles) -> str | None:
@@ -90,8 +100,9 @@ def run_scenario(a, opened, dump, scratch_root=None) -> int:
     cycles = 3 if a.scenario == 'natural' else None
     profile = opened.profile
     route = dict(profile.bus_map) if profile is not None else ROUTE
+    signal = getattr(a, 'signal', 'markers')
     ph, markers = build_rig(opened.dev, rate=a.rate, channels=a.channels, fmt=a.format, block=a.period, cycles=cycles, target=a.device,
-                            card_id=opened.card_id, profile=profile)
+                            card_id=opened.card_id, profile=profile, signal=signal)
     ph.granted, ph.output_failed = opened.granted, False
     results, mark, unexpected, interrupted = [], 0, None, False
     dev = opened.dev
@@ -105,7 +116,8 @@ def run_scenario(a, opened, dump, scratch_root=None) -> int:
                 ph.pb.command('reset')                      # the operator's RESET re-arms the same cue; never automatic
             problem = _cycle(ph, a, c, entry, route, markers, cycles)
             entry.update(_summary(ph))
-            if use_fake and dev.captured:
+            entry['stop_timeline'] = ph.stop_timeline()
+            if use_fake and dev.captured and signal == 'markers':
                 bpf = pcm.bytes_per_frame(a.format, a.channels)
                 seg = bytes(dev.captured[mark:])
                 mark = len(dev.captured)
@@ -137,9 +149,9 @@ def run_scenario(a, opened, dump, scratch_root=None) -> int:
         elif unexpected is None:
             unexpected = f'the injected {a.scenario} did not produce the defined behaviour'
     rc = 130 if interrupted else (1 if unexpected else 0)
-    report = {'device': a.device, 'fake': use_fake, 'scenario': a.scenario, 'rc': rc, 'unexpected_failure': unexpected, 'interrupted': interrupted,
+    report = {'device': a.device, 'fake': use_fake, 'scenario': a.scenario, 'signal': signal, 'rate': a.rate, 'rc': rc, 'unexpected_failure': unexpected, 'interrupted': interrupted,
               'fault_injection': fault, 'final': final, 'shutdown': shutdown, 'cycles': results,
-              'mapping_evidence': opened.mapping_evidence, 'granted': opened.granted.__dict__,
+              'mapping_evidence': opened.mapping_evidence, 'operator_attestation': opened.attestation, 'granted': opened.granted.__dict__,
               'profile_verification': (profile.verification.value if profile is not None else 'synthetic experiment profile (simulated)'),
               'stream_properties_describe': 'the hardware' if opened.granted.hardware_properties else 'the CLIENT stream only (a conversion-capable access path): not proof of the hardware',
               'evidence': 'simulated (fake device)' if use_fake else ('null-device (ALSA null PCM, not paced)' if a.device == 'null' else 'real device: driver-reported facts only')}
@@ -167,7 +179,7 @@ def soak(seconds: float, rate=48000, channels=4, fmt='S32_LE', block=256) -> dic
         ph.pump(8)
     exp = scenario.expected_onsets(markers, ROUTE, frames)
     found = [[o for o in ch if o < frames] for ch in det.found]
-    report = measure.analyse_onsets(found, rate, block, exp, 'digital')
+    report = measure.analyse_onsets(found, rate, block, exp, 'digital', capture_frames=frames, expected_frames=frames, expected_rate=rate)
     return {'evidence': 'digital soak on the fake device (bounded memory)', 'audio_seconds': frames / rate, 'engine_state': ph.pb.engine.state.value,
             'silence_confirmed': ph.silence_confirmed, 'pump': ph.stats.as_dict(), 'alignment_digital': report,
             'pulses_per_channel': {c: len(v) for c, v in exp.items()}}

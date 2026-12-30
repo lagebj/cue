@@ -87,9 +87,9 @@ class NaturalCompletion(unittest.TestCase):
         self.assertTrue(ph.go().started)
         dev.delay_unknown = True                                    # the depth becomes unreadable mid-run
         run_scheduler(ph)
-        self.assertTrue(ph.draining())
-        self.assertFalse(ph.finish(0.05))
-        self.assertNotEqual(ph.pb.engine.state, State.COMPLETE)
+        self.assertTrue(ph.draining())                              # unknown is never empty ...
+        self.assertTrue(ph.finish(0.5))                             # ... but the END is the device's own drain report, recorded with the unknown depth
+        self.assertEqual(ph.timeline['queue_after_drain'], 'unknown')
 
     def test_a_failed_drop_after_an_empty_queue_does_not_complete_or_confirm(self):
         ph = go(O.FakeOutput(drop_fails=True))

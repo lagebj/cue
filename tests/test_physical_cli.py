@@ -62,7 +62,7 @@ class SilentByDefault(Rig):
         bad = os.path.join(self.scratch, 'b.json')
         for path, obs in ((good, {'0': ['A'], '1': ['B'], '2': ['C'], '3': ['D'], '4': []}), (bad, {'0': ['A', 'B'], '1': ['B'], '2': ['C'], '3': ['D'], '4': []})):
             with open(path, 'w') as f:
-                json.dump({'observed': obs}, f)
+                json.dump({'observed': obs, 'hardware_mixer_note': 'monitor mix off'}, f)
         self.assertEqual(run('mapping-evaluate', good)[0], 0)
         rc, out, _ = run('mapping-evaluate', bad)
         self.assertEqual(rc, 2)
@@ -105,7 +105,7 @@ class SilentByDefault(Rig):
             inter[0::2], inter[1::2] = data, data
             w.writeframes(inter.tobytes())
         with open(exp, 'w') as f:
-            json.dump({'expected': {'1': [150, 4950], ' 2'.strip(): [150, 4950]}, 'rate': 48000, 'frames': 6000, 'stream_channels': 2, 'block_frames': 256}, f)
+            json.dump({'schema': 'cue-v6-expected/2', 'expected': {'1': [150, 4950], '2': [150, 4950]}, 'rate': 48000, 'frames': 6000, 'stream_channels': 2, 'block_frames': 256}, f)
         rc, out, _ = run(*self.base(), 'analyse', cap, exp, '--evidence-class', 'loopback', '--offset-frames', '50')
         self.assertEqual(rc, 0)
         d = json.loads(out)

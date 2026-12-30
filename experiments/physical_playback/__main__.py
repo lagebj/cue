@@ -1,10 +1,12 @@
 """python3 -m experiments.physical_playback --scratch-root <dir> <command>  (operator-run investigation tooling; see docs/PHYSICAL-PLAYBACK-RUNBOOK.md)
 
-Read-only and silent by default: `discover`, `compare`, `mapping-plan`, `mapping-evaluate`, `analyse`, `expected`, `scratch-check`, `bench`,
-`soak`, and `play-test` against the device `null`. Only `mapping-run` and `play-test --device hw:...` can make a sound, and only with
---operator-armed in an interactive terminal with a typed confirmation per step. A real `play-test` additionally needs a routing record
-from `mapping-run` that matches the device, endpoint, access path and stream observed now. Every result is written exclusively into the
-operator's scratch root (resolved, never through a link), and every limit is validated before a device is opened."""
+Read-only and silent by default: `discover`, `compare`, `mapping-plan`, `mapping-evaluate`, `analyse`, `release-analyse`, `expected`,
+`scratch-check`, `bench`, `soak`, and `play-test` against the device `null`. Only `mapping-run` and `play-test --device hw:...` can make a
+sound, and only with --operator-armed in an interactive terminal with a typed confirmation per step. A real `play-test` additionally
+needs a routing record from `mapping-run` that matches the device, endpoint, access path and stream observed now and whose every step
+was played to its end; the operator then attests that the hardware mixer and monitor settings recorded with it are unchanged. Every
+result is written exclusively into the operator's scratch root (resolved, never through a link), and every limit is validated before a
+device is opened. Nothing here is a qualification: results are evidence of the class they are labelled with."""
 import argparse
 import json
 import re
@@ -139,54 +141,78 @@ def cmd_mapping_run(a):
     try:
         for s in plan:
             if not safety.confirm_each(f'step {s.index}: {s.label}'):
-                played[s.index] = {'skipped': True}
+                played[s.index] = {'skipped': True, 'completed': False}
                 continue
             blocks = (signals.step_blocks(s.channel, a.channels, a.rate, a.format, info['level_dbfs']) if s.channel
                       else signals.silence_blocks(limits.SILENCE_STEP_S, a.channels, a.rate, a.format))
-            res = O.play_blocks(dev, blocks)                # the signal is played to its END (queue read as empty), then the stream is stopped
+            try:
+                # the signal is submitted completely, then the DEVICE is asked to drain and its own report is awaited; only then is the stream stopped
+                res = O.play_blocks(dev, blocks, expected_frames=mapping.expected_step_frames(s, a.rate))
+            except KeyboardInterrupt:
+                played[s.index] = {'interrupted': True, 'completed': False}
+                interrupted = True                           # play_blocks already dropped the stream: the signal was DISCARDED, not completed
+                break
             played[s.index] = res
-            if res['error'] or not res['stopped']:
-                problem = f'step {s.index}: {res["error"] or "the driver did not confirm the stream stopped"}: no further step is played'
+            if not res['completed']:                         # a discarded, incomplete, underrun or failed signal is never an observation
+                why = res['error'] or ('the device did not report the drain finished' if not res['drained'] else 'the stream stop was not confirmed')
+                problem = f'step {s.index} was not played to its end ({why}): no further step is played'
                 break
             observed[s.index] = _jacks_prompt()
-    except KeyboardInterrupt:
-        interrupted = True                                   # play_blocks already dropped the stream; the signal was DISCARDED, not completed
     finally:
         dev.drop()
         dev.close()
     note = None if (problem or interrupted) else (input('note the interface mixer / monitor / phones switch settings used: ').strip() or None)
     ev = mapping.evaluate(plan, observed, note)
-    rec = mapping.build_record(ev, device=op.device, target=a.device, granted=op.granted, bus_map=bus_map)
-    rec['steps_played'] = {str(k): v for k, v in played.items()}
-    rec['interrupted'], rec['problem'] = interrupted, problem
-    if problem or interrupted:
-        rec['status'], rec['complete_and_consistent'] = 'not-verified', False
+    rec = mapping.build_record(ev, device=op.device, target=a.device, granted=op.granted, bus_map=bus_map, steps_played=played,
+                               interrupted=interrupted, problem=problem)
     _dump(rec, a.out, a.scratch_root)
-    print(f'status: {rec["status"]}' + (f'  PROBLEM: {problem}' if problem else '') + ('  INTERRUPTED' if interrupted else ''))
+    print(f'status: {rec["status"]}' + (f'  PROBLEM: {problem}' if problem else '') + ('  INTERRUPTED' if interrupted else '') +
+          ('  MISSING: ' + ', '.join(rec['missing']) if rec.get('missing') else ''), file=sys.stderr)
     return 130 if interrupted else (1 if problem else (0 if rec['complete_and_consistent'] else 2))
 
 
 def cmd_analyse(a):
     _early_out(a)
+    thr = limits.number('--threshold', a.threshold, 0.0, 1.0)
+    if thr <= 0:
+        raise safety.Refused('--threshold must be greater than 0')
     cap = safety.check_existing(a.capture, a.scratch_root)
-    spec = limits.read_json(safety.check_existing(a.expected, a.scratch_root))
-    exp = {int(k): v for k, v in spec['expected'].items()}
-    rate, frames, det = measure.stream_wav(cap, a.threshold)          # bounded memory: an hour-long capture is fine
-    found, layout = det.found, {'stream_channels': spec.get('stream_channels'), 'capture_channels': det.channels_in_capture}
+    spec = measure.validate_expected(limits.read_json(safety.check_existing(a.expected, a.scratch_root)))    # refuses with EVERY problem listed
+    exp = spec['expected']
+    rate, frames, det = measure.stream_wav(cap, thr)                    # bounded memory: an hour-long capture is fine
+    found, layout = det.found, {'stream_channels': spec['stream_channels'], 'capture_channels': det.channels_in_capture}
     if a.capture_channel_map:
-        cm = {int(x.split(':')[0]): int(x.split(':')[1]) for x in a.capture_channel_map.split(',')}
-        if set(cm) != set(exp) or not all(1 <= v <= det.channels_in_capture for v in cm.values()):
-            raise safety.Refused('--capture-channel-map must map every expected channel to an existing capture channel')
-        found = [found[cm[k] - 1] if k in cm else [] for k in range(1, max(exp) + 1)]
+        cm = measure.parse_channel_map(a.capture_channel_map, exp, det.channels_in_capture)    # one-to-one, complete, nothing overwritten
+        found = [found[cm[k] - 1] if k in cm else [] for k in range(1, spec['stream_channels'] + 1)]
         layout['capture_channels'] = None                              # the operator stated the layout explicitly
-    rep = measure.analyse_onsets(found, rate, spec.get('block_frames', 256), exp, a.evidence_class, offset_frames=a.offset_frames,
-                                 capture_frames=frames, expected_frames=spec.get('frames'), expected_rate=spec.get('rate'), **layout)
+    elif max(exp) > det.channels_in_capture:
+        raise safety.Refused(f'the expectation uses channel {max(exp)}, the capture has {det.channels_in_capture} channels')
+    rep = measure.analyse_onsets(found, rate, spec['block_frames'], exp, a.evidence_class, offset_frames=a.offset_frames,
+                                 capture_frames=frames, expected_frames=spec['frames'], expected_rate=spec['rate'], **layout)
     rep['capture_frames_read'], rep['capture_header_frames'] = frames, det.header_frames
     if det.header_frames != frames:
         rep['problems'].append(f'the capture file ends after {frames} of the {det.header_frames} frames its header claims (truncated)')
         rep['all_conclusive_and_within_tolerance'] = False
     _dump(rep, a.out, a.scratch_root)
     return 0 if rep['all_conclusive_and_within_tolerance'] else 2
+
+
+def cmd_release_analyse(a):
+    """The audible end of the release tone in a loopback or external capture against the STOP timeline of the same play-test run (I05)."""
+    _early_out(a)
+    cap = safety.check_existing(a.capture, a.scratch_root)
+    report = limits.read_json(safety.check_existing(a.report, a.scratch_root))
+    channels = None
+    if a.channels:
+        channels = [limits.integer('--channels', int(x), 1, measure.MAX_CAPTURE_CHANNELS) for x in a.channels.split(',')]
+    rate, frames, det = measure.stream_levels(cap)
+    rep = measure.release_analysis(det, rate, frames, report, a.cycle, a.evidence_class, channels)
+    rep['capture_header_frames'] = det.header_frames
+    if det.header_frames != frames:
+        rep['problems'].append(f'the capture file ends after {frames} of the {det.header_frames} frames its header claims (truncated)')
+        rep['conclusive'] = False
+    _dump(rep, a.out, a.scratch_root)
+    return 0 if rep['conclusive'] else 2
 
 
 def cmd_soak(a):
@@ -249,7 +275,7 @@ def _load_record(a, opened):
                             fmt=a.format, bus_map=bus_map)
     if why:
         raise safety.Refused('the routing record does not back this run:\n  - ' + '\n  - '.join(why))
-    return M.profile_from_record(record, opened.card_id, (a.rate,), a.channels)
+    return M.profile_from_record(record, opened.card_id, (a.rate,), a.channels), record
 
 
 def cmd_play_test(a):
@@ -267,8 +293,15 @@ def cmd_play_test(a):
     opened = _open(a, a.channels, a.rate)
     try:
         if a.device != 'null':
-            opened.profile = _load_record(a, opened)
+            opened.profile, record = _load_record(a, opened)
             opened.mapping_evidence = f'operator-observed candidate record {a.mapping_record} (Verification.SIMULATED, never PHYSICAL)'
+            opened.attestation = {'machine_verified': list(mapping.MACHINE_VERIFIABLE), 'operator_attested': list(mapping.OPERATOR_ATTESTED),
+                                  'mixer_settings_attested_unchanged': False, 'recorded_mixer_note': record['hardware_mixer_note']}
+            if not safety.attest_settings(record['hardware_mixer_note']):
+                opened.dev.close()
+                print('refused: the operator did not attest that the hardware mixer / monitor settings are unchanged', file=sys.stderr)
+                return 1
+            opened.attestation['mixer_settings_attested_unchanged'] = True
             if not safety.confirm_each('play the two-bus test cue'):
                 opened.dev.close()
                 return 1
@@ -321,12 +354,18 @@ def build_parser():
         else:
             s.add_argument('--scenario', default='start-stop', choices=('start-stop', 'abort', 'natural', 'underrun', 'device-loss'))
             s.add_argument('--seconds', type=float, default=2.0); s.add_argument('--cycles', type=int, default=1)
+            s.add_argument('--signal', default='markers', choices=('markers', 'tone'),
+                           help='markers: sparse pulses for alignment (I01/I04); tone: a continuous tone for STOP and release (I05; start-stop and abort only)')
             s.add_argument('--mapping-record', help='the routing record written by mapping-run for this device, endpoint, access path and stream')
     s = add('analyse', cmd_analyse, help='alignment and drift from a capture (digital, loopback or external)')
     s.add_argument('capture'); s.add_argument('expected')
     s.add_argument('--evidence-class', required=True, choices=measure.EVIDENCE_CLASSES); s.add_argument('--threshold', type=float, default=0.01)
     s.add_argument('--offset-frames', type=int, default=None, help='capture frame at which cue frame 0 is expected, INCLUDING calibrated path latency')
     s.add_argument('--capture-channel-map', help='expected-channel:capture-channel pairs, e.g. 1:1,2:2,3:3,4:4, when the capture layout differs')
+    s = add('release-analyse', cmd_release_analyse, help='audible end of the release tone against the STOP timeline of a play-test run (I05)')
+    s.add_argument('capture'); s.add_argument('report', help='the play-test report written with --out for the same run')
+    s.add_argument('--evidence-class', required=True, choices=measure.EVIDENCE_CLASSES)
+    s.add_argument('--cycle', type=int, default=0); s.add_argument('--channels', help='capture channels carrying the tone, e.g. 1,2,3,4 (default: all)')
     s = add('expected', cmd_expected, help='write the authored expected-onsets file for `analyse` (silent)')
     s.add_argument('--seconds', type=float, required=True); s.add_argument('--rate', type=int, default=48000)
     s.add_argument('--period', type=int, default=256); s.add_argument('--offset-frames', type=int, default=None, help=argparse.SUPPRESS)

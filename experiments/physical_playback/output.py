@@ -10,8 +10,15 @@ renderer applies gain once, this boundary only moves finished frames and reports
 
 Stream lifecycle (explicit; the same for the fake and the ALSA binding):
 
-    open -> PREPARED --write--> RUNNING --(queue reported empty, then drop)--> SETUP --prepare--> PREPARED ...
-    any state --drop--> SETUP (queue discarded; the driver reports it) ; XRUN (buffer ran dry) --prepare--> PREPARED
+    open -> PREPARED --write--> RUNNING --start_drain--> DRAINING --(device finished)--> SETUP --prepare--> PREPARED ...
+    any state --drop--> SETUP (queue discarded; the driver reports it) ; XRUN (buffer ran dry) --drop/prepare--> SETUP/PREPARED
+
+The END of a stream is an explicit device operation, never an inference from an empty queue. After the last frame is submitted the
+executor asks the device to DRAIN (`start_drain`, non-blocking `snd_pcm_drain`); the end counts as played out only when the device then
+reports the drain finished (`drain_status` True). A buffer that ran dry on its own (XRUN) is an UNDERRUN: it raises `Underrun`, is counted
+once, and is never drain evidence. The same holds for a failed wait, a failed delay query, a lost device and a drain that never finishes:
+none of them is a successful end. A successful `drop` afterwards can confirm that the stream is stopped (driver-confirmed termination,
+silence owed is discharged); it never turns a failed playback into a successful one.
 
 A write in SETUP or XRUN is refused (`ALSA: file descriptor in bad state`); a NEW execution must `prepare()` first, and a failed cue is
 never recovered and resumed automatically. A queue depth that cannot be read is UNKNOWN, never zero.
@@ -130,6 +137,7 @@ class Counters:
     underruns: int = 0
     stalls: int = 0
     drops: int = 0
+    drains: int = 0
     prepares: int = 0
     max_write_s: float = 0.0
     max_delay_frames: int = 0
@@ -146,11 +154,15 @@ class FakeOutput:
 
     def __init__(self, *, open_fails=None, grant=None, underrun_at_write=None, lost_at_write=None, stall_at_write=None,
                  drop_fails=False, prepare_fails=False, queue_frames=0, drain_per_wait=0, delay_unknown=False,
-                 capture_limit_frames=1 << 20, sink=None):
+                 capture_limit_frames=1 << 20, sink=None, xrun_when_empty=False, underrun_at_drain_start=False,
+                 underrun_while_draining=False, drain_start_fails=False, drain_never_finishes=False, delay_underrun=False, wait_fails=None):
         self.open_fails, self.grant, self.underrun_at_write = open_fails, grant, underrun_at_write
         self.lost_at_write, self.stall_at_write, self.drop_fails = lost_at_write, stall_at_write, drop_fails
         self.prepare_fails, self.drain_per_wait, self.delay_unknown = prepare_fails, drain_per_wait, delay_unknown
         self.queue_frames, self.capture_limit = queue_frames, capture_limit_frames
+        self.xrun_when_empty, self.underrun_at_drain_start, self.underrun_while_draining = xrun_when_empty, underrun_at_drain_start, underrun_while_draining
+        self.drain_start_fails, self.drain_never_finishes, self.delay_underrun, self.wait_fails = drain_start_fails, drain_never_finishes, delay_underrun, wait_fails
+        self._xrun_counted = False
         self.sink = sink                       # a callable receiving each block INSTEAD of retaining it (bounded long runs)
         self.params: OpenParams | None = None
         self.captured = bytearray()
@@ -165,7 +177,7 @@ class FakeOutput:
         check_params(p)
         if self.open_fails:
             raise DeviceUnavailable(self.open_fails)
-        self.params, self.opened, self._state = p, True, 'PREPARED'
+        self.params, self.opened, self._state, self._xrun_counted = p, True, 'PREPARED', False
         return self.grant or Granted(p.rate, p.channels, p.fmt, p.period_frames, p.buffer_frames, 'simulated', 'fake', False)
 
     def state(self) -> str:
@@ -175,8 +187,16 @@ class FakeOutput:
         self.counters.prepares += 1
         if self.lost or self.prepare_fails or not self.opened:
             return False
-        self._state = 'PREPARED'
+        self._state, self._xrun_counted = 'PREPARED', False
         return True
+
+    def _underrun(self, why: str = 'buffer underrun (xrun)'):
+        """One XRUN event is counted once, however many operations observe it."""
+        self._state = 'XRUN'
+        if not self._xrun_counted:
+            self._xrun_counted = True
+            self.counters.underruns += 1
+        raise Underrun(why)
 
     def write(self, data: bytes) -> int:
         p = self.params
@@ -191,11 +211,11 @@ class FakeOutput:
         if self.stall_at_write is not None and n == self.stall_at_write:
             self.counters.stalls += 1
             raise WriteStalled(f'no progress for {MAX_WRITE_STALL_S} s')
+        if self._state == 'XRUN':
+            self._underrun()
         if self.underrun_at_write is not None and n == self.underrun_at_write:
-            self.counters.underruns += 1
             self.counters.writes += 1
-            self._state = 'XRUN'
-            raise Underrun('buffer underrun (xrun)')
+            self._underrun()
         if self.sink is not None:
             self.sink(data)
         elif len(self.captured) + len(data) > self.capture_limit * bpf:
@@ -211,18 +231,59 @@ class FakeOutput:
         return frames
 
     def wait_writable(self, timeout_s: float) -> bool:
+        if self.lost:
+            raise DeviceLost('device disappeared')
+        if self.wait_fails:
+            raise OutputError(f'wait failed: {self.wait_fails}')
+        if self._state == 'XRUN':
+            self._underrun()
         self._queued = max(0, self._queued - self.drain_per_wait)
+        if self._state == 'RUNNING' and self.xrun_when_empty and self._queued == 0:
+            self._state = 'XRUN'                       # the buffer ran dry on its own: observed by the NEXT operation, like a driver
         return not self.lost
 
     def delay_frames(self) -> int | None:
-        return None if (self.lost or self.delay_unknown) else self._queued
+        """Frames queued; None when unknown. An XRUN raises `Underrun` (an empty queue because the buffer ran dry is not an empty queue
+        because it was played out)."""
+        if self.lost or self.delay_unknown:
+            return None
+        if self._state == 'XRUN' or (self.delay_underrun and self._state in ('RUNNING', 'DRAINING')):
+            self._underrun()
+        return self._queued
+
+    def start_drain(self) -> None:
+        """Ask the device to play out what is queued and then stop (non-blocking). An already-dry buffer is an underrun, not a drain."""
+        self.counters.drains += 1
+        if self.lost:
+            raise DeviceLost('device disappeared')
+        if self._state == 'XRUN' or self.underrun_at_drain_start:
+            self._underrun('buffer underrun (xrun) before the drain could start')
+        if self.drain_start_fails:
+            raise OutputError('drain failed: not accepted by the device')
+        if self._state not in ('PREPARED', 'RUNNING'):
+            raise StreamState(f'drain failed: stream is {self._state}')
+        self._state = 'DRAINING'
+
+    def drain_status(self) -> bool:
+        """True only when the device reports the started drain FINISHED; False while it is still playing out. Raises Underrun/DeviceLost/
+        StreamState for anything else."""
+        if self.lost:
+            raise DeviceLost('device disappeared')
+        if self._state == 'XRUN' or (self.underrun_while_draining and self._state == 'DRAINING'):
+            self._underrun('buffer underrun (xrun) while draining')
+        if self._state != 'DRAINING':
+            raise StreamState(f'drain status asked while the stream is {self._state}')
+        if self.drain_never_finishes or self._queued > 0:
+            return False
+        self._state = 'SETUP'
+        return True
 
     def drop(self) -> bool:
         """True only when the device itself reports the queue discarded and the stream stopped. A lost device cannot say so."""
         self.counters.drops += 1
         if self.lost or self.drop_fails:
             return False
-        self.dropped, self._queued, self._state = True, 0, 'SETUP'
+        self.dropped, self._queued, self._state, self._xrun_counted = True, 0, 'SETUP', False
         return True
 
     def close(self) -> None:
@@ -260,7 +321,7 @@ def load_alsa():
     sig = {
         'snd_pcm_open': ([pl(vp), ctypes.c_char_p, i, i], i), 'snd_pcm_set_params': ([vp, i, i, ui, ui, i, ui], i),
         'snd_pcm_writei': ([vp, vp, ul], ctypes.c_long), 'snd_pcm_delay': ([vp, pl(ctypes.c_long)], i), 'snd_pcm_wait': ([vp, i], i),
-        'snd_pcm_state': ([vp], i), 'snd_pcm_drop': ([vp], i), 'snd_pcm_prepare': ([vp], i), 'snd_pcm_close': ([vp], i),
+        'snd_pcm_state': ([vp], i), 'snd_pcm_drop': ([vp], i), 'snd_pcm_drain': ([vp], i), 'snd_pcm_prepare': ([vp], i), 'snd_pcm_close': ([vp], i),
         'snd_strerror': ([i], ctypes.c_char_p),
         'snd_pcm_hw_params_malloc': ([pl(vp)], i), 'snd_pcm_hw_params_free': ([vp], None), 'snd_pcm_hw_params_current': ([vp, vp], i),
         'snd_pcm_hw_params_get_rate': ([vp, pl(ui), pl(i)], i), 'snd_pcm_hw_params_get_channels': ([vp, pl(ui)], i),
@@ -289,6 +350,8 @@ class AlsaOutput:
         self.granted: Granted | None = None
         self.counters = Counters()
         self._bpf = 0
+        self._xrun_counted = False
+        self._drain_started = False
 
     def _err(self, n: int) -> str:
         return (self.lib.snd_strerror(int(n)) or b'?').decode(errors='replace')
@@ -333,10 +396,14 @@ class AlsaOutput:
             lib.snd_pcm_hw_params_free(hp)
 
     def _fail(self, n: int, what: str):
+        """The one place a negative libasound result becomes an error. An XRUN (EPIPE) is counted ONCE per event, whichever operation
+        (write, wait, delay, drain) observed it."""
         n = -int(n)
         if n == errno.EPIPE:
-            self.counters.underruns += 1
-            raise Underrun('buffer underrun (xrun)')
+            if not self._xrun_counted:
+                self._xrun_counted = True
+                self.counters.underruns += 1
+            raise Underrun(f'buffer underrun (xrun) during: {what}')
         if n in _LOST:
             raise DeviceLost(self._err(-n))
         if n == errno.EBADFD:
@@ -367,23 +434,56 @@ class AlsaOutput:
         self.counters.writes += 1
         self.counters.frames_written += done
         self.counters.max_write_s = max(self.counters.max_write_s, time.monotonic() - t0)
+        self._drain_started = False
         d = self.delay_frames()
         if d is not None:
             self.counters.max_delay_frames = max(self.counters.max_delay_frames, d)
         return done
 
     def wait_writable(self, timeout_s: float) -> bool:
+        """True when the stream can take data. A FAILED wait (xrun, lost device, any error) raises; it is never a quiet False."""
         r = self.lib.snd_pcm_wait(self.pcm_handle, int(min(timeout_s, self.stall_s) * 1000))
+        if r < 0:
+            self._fail(r, 'wait failed')
         return r > 0
 
     def delay_frames(self) -> int | None:
-        """Frames queued, or None when the driver cannot say. A buffer that ran dry (XRUN) is reported by the driver as an error; that
-        state means nothing is queued, so it reads 0 here; any other failure is UNKNOWN, never zero."""
+        """Frames queued, or None when the driver cannot say (never zero). An XRUN raises `Underrun`: a dry buffer is not a drained one.
+        A lost device raises `DeviceLost`."""
         d = ctypes.c_long()
         r = self.lib.snd_pcm_delay(self.pcm_handle, ctypes.byref(d))
         if r >= 0:
             return int(d.value)
-        return 0 if (r == -errno.EPIPE and self.state() == 'XRUN') else None
+        if r == -errno.EPIPE or -r in _LOST:
+            self._fail(r, 'delay query failed')
+        return None
+
+    def start_drain(self) -> None:
+        """Non-blocking `snd_pcm_drain`: the stream plays out what is queued and then stops. -EAGAIN means the drain is under way. A
+        stream that already ran dry (XRUN, -EPIPE) cannot drain: that is an underrun."""
+        self.counters.drains += 1
+        r = self.lib.snd_pcm_drain(self.pcm_handle)
+        if r < 0 and r != -errno.EAGAIN:
+            self._fail(r, 'drain failed')
+        self._drain_started = True
+        if self.state() == 'XRUN':
+            self._fail(-errno.EPIPE, 'drain found the stream dry')
+
+    def drain_status(self) -> bool:
+        """True only when the device reports the drain FINISHED (stream stopped normally, in SETUP) after `start_drain`; False while it is
+        still DRAINING. XRUN is an underrun; a vanished device is `DeviceLost`; any other state is an error, never success."""
+        if not self._drain_started:
+            raise StreamState('drain status asked before a drain was started')
+        st = self.state()
+        if st == 'DRAINING' or st == 'RUNNING':
+            return False
+        if st == 'SETUP' or st == 'PREPARED':
+            return True
+        if st == 'XRUN':
+            self._fail(-errno.EPIPE, 'stream ran dry while draining')
+        if st in ('DISCONNECTED', 'SUSPENDED'):
+            raise DeviceLost(f'stream is {st}')
+        raise OutputError(f'the stream is {st} after a drain was started')
 
     def state(self) -> str:
         return _STATE_NAMES.get(self.lib.snd_pcm_state(self.pcm_handle), 'UNKNOWN')
@@ -391,7 +491,10 @@ class AlsaOutput:
     def prepare(self) -> bool:
         """Make the stream ready for a NEW execution (after a drop or a drain). It never resumes anything."""
         self.counters.prepares += 1
-        return self.lib.snd_pcm_prepare(self.pcm_handle) >= 0 and self.state() == 'PREPARED'
+        ok = self.lib.snd_pcm_prepare(self.pcm_handle) >= 0 and self.state() == 'PREPARED'
+        if ok:
+            self._xrun_counted = self._drain_started = False
+        return ok
 
     def drop(self) -> bool:
         """True only when the driver accepted the drop and reports a stopped stream. This is DRIVER evidence; analogue silence is a
@@ -399,6 +502,7 @@ class AlsaOutput:
         self.counters.drops += 1
         if self.lib.snd_pcm_drop(self.pcm_handle) < 0:
             return False
+        self._xrun_counted = self._drain_started = False
         return self.state() in ('SETUP', 'PREPARED', 'OPEN')
 
     def close(self) -> None:
@@ -411,30 +515,40 @@ class AlsaOutput:
                 'granted': self.granted.__dict__ if self.granted else None, **self.counters.as_dict()}
 
 
-def play_blocks(dev, blocks, drain_timeout_s: float = 2.0) -> dict:
-    """Play one bounded signal to its END and report what actually happened. The stream is prepared first; after the last block the
-    queue is waited out (bounded) so the tail is not cut off; only then is the stream stopped. An error or Ctrl-C drops the stream and
-    is reported, never swallowed. Returns frames, `drained` (the queue was READ as empty), `stopped` (the driver confirmed the stop)."""
-    res = {'frames': 0, 'drained': False, 'stopped': False, 'error': None}
+def play_blocks(dev, blocks, drain_timeout_s: float = 2.0, expected_frames: int | None = None) -> dict:
+    """Play one bounded signal to its END and report, as separate facts, what actually happened. The stream is prepared; every block is
+    submitted (`frames`, compared with `expected_frames` when given); the DEVICE is then asked to drain and its own report of a finished
+    drain is awaited (bounded); only then is the stream stopped (`stopped`: the driver confirmed it). A discarded, incomplete,
+    underrun, failed or interrupted signal is never `completed`: that needs every frame submitted, a drain the device reported finished,
+    no underrun, a confirmed stop and no error. An error or Ctrl-C drops the stream, is reported and never swallowed."""
+    res = {'expected_frames': expected_frames, 'frames': 0, 'submitted_all': False, 'drain_started': False, 'drained': False,
+           'underrun': False, 'stopped': False, 'error': None, 'interrupted': False, 'completed': False}
     try:
         if not dev.prepare():
             raise OutputError('the stream could not be prepared')
         for b in blocks:
             res['frames'] += dev.write(b)
+        res['submitted_all'] = expected_frames is None or res['frames'] == expected_frames
+        if not res['submitted_all']:
+            raise OutputError(f'only {res["frames"]} of the {expected_frames} frames of the signal were submitted')
+        dev.start_drain()
+        res['drain_started'] = True
         end = time.monotonic() + drain_timeout_s
         while True:
-            d = dev.delay_frames()
-            if d == 0:
+            if dev.drain_status():
                 res['drained'] = True
                 break
-            if d is None or time.monotonic() >= end:       # unknown or not draining in time is NOT empty
-                break
+            if time.monotonic() >= end:
+                raise OutputError('the device did not finish draining in time')
             dev.wait_writable(0.01)
+    except Underrun as e:
+        res['underrun'], res['error'] = True, f'Underrun: {e}'
     except OutputError as e:
         res['error'] = f'{type(e).__name__}: {e}'
     except BaseException as e:                              # Ctrl-C and anything unexpected: request termination, record, re-raise
-        res['error'] = f'{type(e).__name__}'
+        res['error'], res['interrupted'] = f'{type(e).__name__}', isinstance(e, KeyboardInterrupt)
         res['stopped'] = dev.drop()
         raise
     res['stopped'] = dev.drop()
+    res['completed'] = bool(res['error'] is None and res['submitted_all'] and res['drained'] and not res['underrun'] and res['stopped'])
     return res

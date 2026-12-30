@@ -14,6 +14,7 @@ from . import pcm
 MAX_LEVEL_DBFS = -20.0         # hard ceiling of any experimental test signal
 DEFAULT_LEVEL_DBFS = -40.0     # the default: quiet enough to start with monitors at a reduced level
 MAX_SECONDS = 4.0
+SILENCE_STEP_S = 2.0           # the 'nothing should sound' step of a mapping run
 BURST_S = 0.12
 GAP_S = 0.18
 FADE_S = 0.01                  # raised-cosine edges: no click
@@ -58,6 +59,16 @@ def identity_signal(channel: int, rate: int, level_dbfs: float = DEFAULT_LEVEL_D
         out.extend([0.0] * n_gap)
     out.extend([0.0] * round(TAIL_S * rate))
     return out
+
+
+def step_total_frames(channel: int, rate: int) -> int:
+    """Frames of the identity signal of `channel`, from the same arithmetic `identity_signal` uses (what a complete step must submit)."""
+    n_lead, n_burst, n_gap, n_tail = (round(x * rate) for x in (LEAD_S, BURST_S, GAP_S, TAIL_S))
+    return n_lead + channel * (n_burst + n_gap) + n_tail
+
+
+def silence_total_frames(seconds: float, rate: int) -> int:
+    return round(seconds * rate)
 
 
 def step_blocks(channel: int, n_channels: int, rate: int, fmt: str, level_dbfs: float = DEFAULT_LEVEL_DBFS, block_frames: int = 1024):

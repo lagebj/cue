@@ -31,12 +31,14 @@ class Rig(unittest.TestCase):
         os.makedirs(self.scratch)
         self.dev = None
 
-    def cli(self, *argv, grant=None, dev=None, jacks=('J1', 'J2', 'J3', 'J4', ''), note='monitor mix off; phones muted'):
+    def cli(self, *argv, grant=None, dev=None, jacks=('J1', 'J2', 'J3', 'J4', ''), note='monitor mix off; phones muted', attest='SETTINGS UNCHANGED'):
         out, err = io.StringIO(), io.StringIO()
         it = iter(jacks)
         def fake_input(prompt=''):
             if 'type SOUND' in prompt:
                 return 'SOUND'
+            if 'ATTEST' in prompt:
+                return attest
             if 'which output jacks' in prompt:
                 return next(it)
             return note
@@ -105,7 +107,10 @@ class RefusedRecords(Rig):
 
     def test_a_missing_hardware_mixer_note_is_refused(self):
         rec, rc, _ = self.make_record(note='')
-        self.assertEqual(rc, 0)
+        self.assertEqual(rc, 2)                                              # a run without the mixer note is NOT a candidate
+        r = json.load(open(rec))
+        self.assertEqual(r['status'], 'not-verified')
+        self.assertEqual(r['missing'], ['hardware_mixer_note'])
         self.assertRefused(self.play(rec), 'mixer')
 
     def test_a_contradictory_table_is_refused(self):

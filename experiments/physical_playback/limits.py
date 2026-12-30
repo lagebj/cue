@@ -16,7 +16,7 @@ MIN_RATE, MAX_RATE = 8000, 192000
 MAX_SOAK_SECONDS = 4 * 3600.0
 MAX_BENCH_SECONDS = 60.0
 MAX_EXPECTED_SECONDS = 7200.0
-SILENCE_STEP_S = 2.0
+SILENCE_STEP_S = signals.SILENCE_STEP_S
 MAX_JSON_INPUT_BYTES = 64 * 1024 * 1024
 DRAIN_ALLOWANCE_S = 0.5            # the stream is stopped about this long after the last block in the playback scenarios
 
@@ -51,6 +51,11 @@ def check_level(level) -> float:
 def play_plan(a) -> dict:
     """Validated play-test limits and the intended sounding time (seconds, cycles, total)."""
     check_stream(a)
+    if getattr(a, 'signal', 'markers') == 'tone':
+        if a.scenario not in ('start-stop', 'abort'):
+            raise Refused('--signal tone is the release signal (I05): it is operator-ended and exists for the start-stop and abort scenarios only')
+        if a.rate % 10:
+            raise Refused('--signal tone needs a sample rate divisible by 10 (a whole number of cycles per loop)')
     seconds = number('--seconds', a.seconds, 0.0, MAX_PLAY_SECONDS)
     cycles = integer('--cycles', a.cycles, 1, MAX_CYCLES)
     if a.scenario == 'natural':

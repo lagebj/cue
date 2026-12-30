@@ -24,6 +24,10 @@ Creative, analysis and AI work must not disturb playback or STOP. Splitting this
 - **Before a resource-intensive workload is enabled on an operational appliance, the isolation is verified on the OptiPlex** (playback xruns and STOP latency under worker load and worker crash). Until then such workloads stay disabled by default.
 - Software milestones may use fake workers and simulated load to test the contract.
 
+## Investigation note (2026-12-29, V6 preparation; no status change, nothing qualified)
+
+The physical-playback investigation ([PHYSICAL-PLAYBACK](../PHYSICAL-PLAYBACK.md) section 9) records implications for the mechanism chosen after I14: the audio executor works to a block deadline (5.3 ms in the measured configuration), so a worker sharing its core can cause an underrun; the measured cost of the reference renderer grows linearly with layers (11.7 to 1.5 audio seconds per CPU second from two to sixteen layers in the devcontainer, not the OptiPlex), so a layer budget derived from OptiPlex measurement is a prerequisite; STOP, status and the executor must not wait on any worker. Counters for underruns, deadline misses, worst block time and CPU are collected by the experimental tool and would be the V6T0 measurements. This ADR remains Proposed and unaccepted, and no workload isolation has been qualified.
+
 ## Acceptance gates
 
 - **Contract gate (no hardware):** Owner decision on the requirements.

@@ -238,6 +238,18 @@ class SimulatedSession:
         self._ack_at = None
         self.unconfirmed = True
 
+    def acknowledge_abort(self) -> tuple:
+        """The executor's REAL acknowledgement that an aborted instance is silent (V6 seam: a physical path acknowledges only what its
+        device confirmed, never a fault-injected delay). Accepted only while an abort is owed; anything else changes nothing."""
+        if self.sched.state != 'aborting':
+            return ()
+        ack = tuple(self.sched.acknowledge_abort(self.now))
+        if ack:
+            self._ack_at = None
+            self.unconfirmed = False
+            self.backend.silence(self.now)
+        return ack
+
     def confirm_silence(self) -> bool:
         """The backend's late confirmation. Accepted only while silence is genuinely owed; anything else changes nothing."""
         if not self.unconfirmed:
@@ -395,7 +407,7 @@ class SimulatedPlayback:
     The engine is the single lifecycle authority: this controller keeps no silence or completion state of its own."""
 
     def __init__(self, engine: PreparedCueEngine, plans: dict, data: dict, profiles: dict, status, purpose=Purpose.SIMULATION,
-                 faults=None, *, domain_assets, timing_env=None):
+                 faults=None, *, domain_assets, timing_env=None, executor_completion=False):
         self.engine, self.plans, self.data, self.profiles, self.status = engine, plans, data, profiles, status   # status: () -> AudioStatus
         self.domain_assets, self.purpose, self.faults = tuple(domain_assets), purpose, faults or Faults()
         self.session: SimulatedSession | None = None
@@ -408,6 +420,12 @@ class SimulatedPlayback:
         self._tlog: deque = deque(maxlen=LOG_SEAM_LIMIT)
         self.timing_dropped = 0
         self.last_timing_admission = None
+        # V6 seam: when an EXECUTOR owns the output, the scheduler finishing is not the cue finishing. The terminal engine event of a
+        # natural completion or a STOP/release settling is HELD until the executor acknowledges that its output actually ended
+        # (`acknowledge_completion`); an executor failure in between is an error with silence owed, never a completion.
+        self.executor_completion = bool(executor_completion)
+        self._held: tuple | None = None            # (engine event, generation) awaiting the executor's acknowledgement
+        self._held_failed = False                  # the held instance failed before the acknowledgement: silence is owed
 
     # -- diagnostics: bounded; events themselves are returned to (or streamed for) the caller ---------------------------------
     @property
@@ -486,6 +504,7 @@ class SimulatedPlayback:
         gen = self.engine.generation
         session.bind_generation(gen)
         self.session = session
+        self._held, self._held_failed = None, False
         self._milestones, self._seams, self._count, self.seams_dropped = [], deque(maxlen=LOG_SEAM_LIMIT), 0, 0
         self._tlog, self.timing_dropped = deque(maxlen=LOG_SEAM_LIMIT), 0
         try:
@@ -543,6 +562,8 @@ class SimulatedPlayback:
 
     def stop(self) -> str | None:
         self.sync()
+        if self._held is not None:
+            return None            # the scheduler is finished; the EXECUTOR is draining and owns what happens to its output
         intent = self.engine.command('stop')
         s = self.session
         if s is None or intent is None:
@@ -561,8 +582,57 @@ class SimulatedPlayback:
         session with an error; recovery never starts audio."""
         self.sync()
         s = self.session
-        if s is not None and s.active and bound_interface_lost(s.interface, self.status()):
-            self._deliver(s.fail('audio interface lost'), s.generation)
+        if s is not None and (s.active or self._held is not None) and bound_interface_lost(s.interface, self.status()):
+            self.report_failure('audio interface lost')
+
+    @property
+    def awaiting_executor(self) -> bool:
+        """The scheduler has finished but the executor has not yet acknowledged that its output ended."""
+        return self._held is not None
+
+    def report_failure(self, reason: str) -> bool:
+        """The EXECUTOR reports a failure it observed (an output error, an underrun, a lost device): the whole cue fails with an error and
+        silence stays owed until the executor's confirmation is accepted (`late_silence_ack`). Also valid after the scheduler finished
+        but before the executor acknowledged the end (the held completion becomes this error, never a completion). Ignored otherwise."""
+        self.sync()
+        s = self.session
+        if s is None:
+            return False
+        if s.active:
+            self._deliver(s.fail(reason), s.generation)
+            return True
+        if self._held is not None and self._held[1] == s.generation:
+            _, gen = self._held
+            self._held, self._held_failed = None, True
+            s.unconfirmed = True                  # the output may still sound: owed until the executor's acknowledgement is accepted
+            self._record(Event(s.now, 'cue_failed', None, reason, 'failure'))
+            return self.engine.event('error', gen, reason, unconfirmed=True)
+        return False
+
+    def acknowledge_completion(self, generation: int | None = None) -> bool:
+        """The executor acknowledges that its output of the finished instance has ended (drained and stopped). The engine then receives
+        the held terminal event. A stale generation, a duplicate, or nothing held changes nothing."""
+        h = self._held
+        s = self.session
+        if h is None or s is None or h[1] != s.generation or (generation is not None and generation != h[1]):
+            return False
+        name, gen = h
+        self._held = None
+        ok = self.engine.event(name, gen)
+        self._release_context(s)
+        return ok
+
+    def acknowledge_abort(self) -> bool:
+        """The executor confirms an owed hard-abort silence. The engine decides: only a genuinely owed acknowledgement of the
+        current generation is accepted; anything else changes nothing."""
+        s = self.session
+        if s is None or s.sched.state != 'aborting':
+            return False
+        events = s.acknowledge_abort()
+        if not events:
+            return False
+        self._deliver(events, s.generation)
+        return True
 
     def inject_late(self, generation: int, event: str) -> bool:
         """A delayed completion from some older instance: the engine fences it by generation."""
@@ -572,11 +642,12 @@ class SimulatedPlayback:
         """The backend's late confirmation of silence for an instance whose termination could not be confirmed. The engine decides:
         a stale, duplicate, wrongly timed or unowed acknowledgement is rejected and changes nothing, here or in the engine."""
         s = self.session
-        if s is None or not s.unconfirmed or s.sched.state != 'failed':
+        if s is None or not s.unconfirmed or not (s.sched.state == 'failed' or self._held_failed):
             return False
         if not self.engine.event('aborted', s.generation if generation is None else generation):
             return False
         s.confirm_silence()
+        self._held_failed = False
         self._release_context(s)                    # termination is now positively established
         return True
 
@@ -588,17 +659,24 @@ class SimulatedPlayback:
         if t is not None:
             t.release(session.generation)
 
+    def _complete(self, name, gen) -> None:
+        if self.executor_completion:
+            self._held = (name, gen)
+        else:
+            self.engine.event(name, gen)
+
     def _deliver(self, events, gen) -> None:
         s = self.session
         for e in events:
             self._record(e)
-            if s is not None and s.generation == gen and (e.kind in ('cue_complete', 'cue_settled', 'abort_acknowledged') or
-                                                          (e.kind == 'cue_failed' and not s.unconfirmed)):
+            held = self.executor_completion and e.kind in ('cue_complete', 'cue_settled')
+            if s is not None and s.generation == gen and not held and (e.kind in ('cue_complete', 'cue_settled', 'abort_acknowledged') or
+                                                                       (e.kind == 'cue_failed' and not s.unconfirmed)):
                 self._release_context(s)       # positively ended; an uncertain failure keeps ownership until silence is confirmed
             if e.kind == 'cue_complete':
-                self.engine.event('ended', gen)
+                self._complete('ended', gen)
             elif e.kind == 'cue_settled':
-                self.engine.event(e.detail, gen)
+                self._complete(e.detail, gen)
             elif e.kind == 'abort_acknowledged':
                 self.engine.event('aborted', gen)
             elif e.kind == 'cue_failed':

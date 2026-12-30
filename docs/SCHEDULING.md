@@ -4,6 +4,12 @@ Status: **implemented as pure software contracts and a SIMULATED engine; not a r
 
 Software completion is not hardware qualification, deployment, operational readiness or concert readiness. No audio backend is selected (ADR 0029 stays Proposed); the deployed USB-only mpv and ALSA path is unchanged; `PLAYBACK_CAPABILITIES` still lists only `legacy_cue`, so a build with a composite, multi-bus or indefinite cue is stored and verified but never ready to play. Nothing in `cue/schedule/` is imported by a runtime module (`tests/test_schedule_isolation.py`).
 
+## Executor seams (V6 preparation)
+
+A physical executor reuses this package unchanged and adds only an output boundary (see [PHYSICAL-PLAYBACK](PHYSICAL-PLAYBACK.md)). Two public seams exist for an executor to report what it actually knows: `SimulatedPlayback.report_failure(reason)` (an observed output failure; `audio_changed` uses the same path) and `SimulatedPlayback.acknowledge_abort()` / `SimulatedSession.acknowledge_abort()` (a hard abort acknowledged only when the device confirmed silence). A physical executor must run with `Faults(abort_ack_delay=None, stop_all_fails=True)` so that no silence is presumed. No backend is selected.
+
+**Scheduler completion is not output completion.** With `SimulatedPlayback(executor_completion=True)` (default off: every V5 and V5T behaviour and test is unchanged) the terminal engine event of a natural completion or of a STOP or release settling is **held** when the scheduler finishes, and delivered only by `acknowledge_completion(generation)`, which the executor calls once the DEVICE reported its drain finished (an explicit end-of-stream drain, never an inferred empty queue: a dry buffer or an underrun is a failure, not a drain) and the driver confirmed the stream stopped; a later successful drop can confirm termination after a failure but never turns the playback into a success. `awaiting_executor` says that the scheduler has finished but the output has not; STOP is then the executor's business. `report_failure` is also valid while the completion is held: it turns the held completion into an error with silence owed (`late_silence_ack` confirms it). Stale, duplicate and unowed acknowledgements are rejected by generation and by state. No second scheduler or lifecycle exists.
+
 ## Modules
 
 | Module | Responsibility | Reuses |
